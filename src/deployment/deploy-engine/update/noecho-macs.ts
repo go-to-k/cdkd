@@ -1,3 +1,4 @@
+import { namesCondition } from '../../../analyzer/cross-stack-preview.js';
 import type { PseudoParameterName } from '../../intrinsic-resolver/pseudo-parameter-values.js';
 import { mentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -100,6 +101,24 @@ export function readsOnlyNoEchoParameters(value: unknown, noEcho: ReadonlySet<st
 
 function boundAndEqual(recorded: string | undefined, today: string | undefined): boolean {
   return recorded !== undefined && today !== undefined && recorded === today;
+}
+
+/** Whether the `NoEcho` parameters a property reads are as last sent; undefined: it reads none. */
+export async function noEchoParametersSettled(
+  record: ResourceState | undefined,
+  key: string,
+  expression: unknown,
+  sources: NoEchoPositionSources | undefined,
+  /** Conditions over a `NoEcho` parameter, which no MAC covers. */
+  hidden: ReadonlySet<string>,
+  macs: () => Promise<ReadonlyMap<string, NoEchoMac> | undefined>
+): Promise<boolean | undefined> {
+  if (namesCondition(expression, hidden)) return false;
+  const parameters = noEchoMacParametersOf(expression, sources);
+  if (parameters.length === 0) return undefined;
+  const recorded = record && noEchoValueMacsOf(record).get(key);
+  if (recorded === undefined) return false;
+  return noEchoMacVerdict(recorded, parameters, await macs()) === 'confirmed';
 }
 
 export function noEchoMacVerdicts(args: {

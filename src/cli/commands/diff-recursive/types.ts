@@ -65,6 +65,9 @@ export type UnreadableContainer = 'resources' | 'orphans';
 /** What the parent's record and plan say about the row of the nested stack being diffed. */
 export interface ParentRowInputs {
   changedParameters: ReadonlySet<string>;
+  record?: ResourceState | undefined;
+  /** The deploy runs it only to give a masked output again. */
+  runsForRead?: boolean;
   recordedAttributes?: Readonly<Record<string, unknown>> | undefined;
 }
 

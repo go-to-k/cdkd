@@ -40,11 +40,13 @@ PADDED_JSON="\"  ${MARKER}\\n\""
 BOUND_JSON="\"${MARKER}\""
 # The parameter is `u:` and the secret: only its own edges are trimmed.
 URL="db://u:  ${MARKER}@h"
+HIDDEN_URL="one://n:  ${MARKER}@h"
+ENCODED_URL="one://u:  ${MARKER}@h"
 FUNCTION="cdkd-padded-secret-out"
 DOCUMENT="${FUNCTION}-document"
 SECRET_STRING="{\"pw\":${PADDED_JSON},\"document\":\"  ${DOCUMENT}\\n\"}"
 ROLE_NAME="cdkd-padded-secret-out-role"
-ROWS="child parent direct consumer"
+ROWS="child parent direct masked consumer"
 HELD_ROWS="child parent consumer"
 
 live() { # usage: live <row> <variable>, as JSON
@@ -161,6 +163,9 @@ assert_live() { # usage: assert_live "<when>"
   # A nested output that holds text around the secret, read by its parent and by another stack.
   assert_value "$1" direct URL "\"url=${URL}\""
   assert_value "$1" consumer URL "\"${URL}\""
+  # Nested outputs that state holds as ***.
+  assert_value "$1" masked URL "\"${HIDDEN_URL}\""
+  assert_value "$1" masked ENCODED "\"$(printf '%s' "${ENCODED_URL}" | base64 | tr -d '\n')\""
 }
 assert_state() { # usage: assert_state "<when>"
   local key
@@ -176,6 +181,11 @@ assert_state() { # usage: assert_state "<when>"
       type == "string" and test("^'"${PADDED_SCHEME:-db}"'://u: *[{][{]resolve:secretsmanager:[^{}]*[}][}]@h$"))' \
     "${WORK}/state.json" >/dev/null; then
     echo "FAIL: $1: the parent's record does not hold its output as the text with the reference" >&2
+    exit 1
+  fi
+  if ! jq -se '[.[].resources[]? | select(.resourceType == "AWS::CloudFormation::Stack")
+      | .attributes | to_entries[] | select(.value == "***")] | length == 2' "${WORK}/state.json" >/dev/null; then
+    echo "FAIL: $1: the parent's record does not hold two nested outputs as ***" >&2
     exit 1
   fi
   if ! jq -se '[.[] | .resources[]? | select(.resourceType == "AWS::Lambda::Function")
@@ -272,7 +282,24 @@ BEFORE="$(sent_at)"
 run_cdkd 0 "${WORK}/scheme-again.log" deploy "${STACK}" "${CONSUMER}" --yes
 [ "$(sent_at)" = "${BEFORE}" ] || { echo "FAIL: the deploy after the text changed sent an update" >&2; exit 1; }
 
-echo "==> Phase 7: destroy"
+echo "==> Phase 7: nested outputs that state holds as *** reach their reader"
+export PADDED_HIDDEN=two
+HIDDEN_URL="two://n:  ${MARKER}@h"
+ENCODED_URL="two://u:  ${MARKER}@h"
+run_cdkd 0 "${WORK}/hidden.log" deploy "${STACK}" "${CONSUMER}" --yes
+assert_live "after the text of a masked output changed"
+assert_state "after the text of a masked output changed"
+BEFORE="$(sent_at)"
+run_cdkd 0 "${WORK}/hidden-again.log" deploy "${STACK}" "${CONSUMER}" --yes
+[ "$(sent_at)" = "${BEFORE}" ] || { echo "FAIL: the deploy after a masked output changed sent an update" >&2; exit 1; }
+# Only the reader is edited: the nested stack runs to give the values again.
+export PADDED_EDIT=second
+run_cdkd 0 "${WORK}/edited.log" deploy "${STACK}" "${CONSUMER}" --yes
+assert_value "after the reader alone changed" masked EDIT '"second"'
+assert_live "after the reader alone changed"
+assert_state "after the reader alone changed"
+
+echo "==> Phase 8: destroy"
 LEFT_KEYS="$(state_keys)"
 for stack in "${CONSUMER}" "${STACK}"; do
   rc=0

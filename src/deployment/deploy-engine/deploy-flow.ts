@@ -1,6 +1,6 @@
 import { nestedOutputsOf } from '../nested-output-spelling.js';
 import { nameLeftoverChildren } from '../unfinished-nested-creates.js';
-import { unfinishedChildNote, unfinishedNestedChildren } from '../unfinished-nested-children.js';
+import { unfinishedNestedChildren } from '../unfinished-nested-children.js';
 import { recordNestedStackTags } from '../nested-stack-tags.js';
 import { stampSupersededJournalSegments } from '../../types/state/superseded-journal-segments.js';
 import { ownStackOf } from '../nested-output-templates.js';
@@ -75,10 +75,12 @@ import { parametersForConditions, resolveDeployParameters } from './deploy-flow/
 import { evaluateDeployConditions } from './deploy-flow/conditions.js';
 import { validateAndBuildGraph } from './deploy-flow/validate.js';
 import { comparingQuietly } from '../earlier-comparison.js';
+import { recordedDigestsOf } from '../nested-output-digests.js';
 import { nestedRowsHoldingSentText, nestedSentTextNote } from '../nested-unsent-references.js';
 import { nestedRowsPassingSsmKey, nestedSsmKeyDeferredNote } from '../nested-ssm-key-rows.js';
 import { nestedOutsideReadRowsOf, noteNestedRowsLeftBehind } from './deploy-flow/outside-reads.js';
 import { calculateDeployDiff } from './deploy-flow/diff.js';
+import { nestedStacksToLeave, noteUnfinishedNestedStacks } from './reverted-nested-runs.js';
 import { snapshotLoadedRecord } from './deploy-flow/record-rewrites.js';
 import { stateWithoutRedactedSiblingMembers } from '../sibling-redacted-baselines.js';
 import { getCurrentNestedStackContext } from '../../provisioning/nested-stack-context.js';
@@ -220,6 +222,7 @@ export async function doDeployWithPrefetch(
     healSsmNames();
     // Before the mask: an older record's text still tells whether this run changes it.
     engine.secretsRun.outputsBefore = nestedOutputsOf(currentState.resources ?? {});
+    engine.secretsRun.outputDigestsBefore = recordedDigestsOf(currentState.resources ?? {});
     const legacyMaskedReads = maskLegacyTaintedRowOutputs(
       currentState,
       template,
@@ -475,26 +478,32 @@ export async function doDeployWithPrefetch(
         ]),
       }),
     ]);
-    for (const row of unfinishedChildren) engine.logger.info(unfinishedChildNote(row));
     const marksNestedCheck =
       nestedCheck?.complete === true &&
       !Object.values(orphanPlan.adopted).some(
         (r) => r.resourceType === 'AWS::CloudFormation::Stack'
       );
     await ensureSignalReceiver(engine, stackName, effectiveTemplate, currentState);
+    const plan = {
+      stackName,
+      currentState,
+      effectiveTemplate,
+      parameterValues,
+      conditions,
+      clock,
+      forcedNestedChildRuns: new Set([...(nestedCheck?.forcedRows ?? []), ...sentTextRows]),
+      ssmKeyChildRuns: ssmKeyRows.forcedRows,
+      outsideReadChildRuns: outsideReads.forcedRows,
+      unfinishedChildren,
+    };
+    const left = await nestedStacksToLeave(engine, plan, { ssmNameHeals, legacyMaskedReads });
     const { diffResolverContext, maskedInputs, changes, expectedChildTags } =
       await calculateDeployDiff(engine, {
-        stackName,
-        currentState,
-        effectiveTemplate,
-        parameterValues,
-        conditions,
-        clock,
-        forcedNestedChildRuns: new Set([...(nestedCheck?.forcedRows ?? []), ...sentTextRows]),
-        ssmKeyChildRuns: ssmKeyRows.forcedRows,
-        outsideReadChildRuns: outsideReads.forcedRows,
-        unfinishedChildren,
+        ...plan,
+        unfinishedChildren: new Set([...unfinishedChildren].filter((id) => !left.has(id))),
+        notRun: new Set(left.keys()),
       });
+    noteUnfinishedNestedStacks(engine, unfinishedChildren, left, changes);
     noteNestedRowsLeftBehind(engine, outsideReads.deferredRows, changes);
     clock.lap('diff');
     createOnlyPrefetch.cancel();

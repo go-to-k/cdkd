@@ -54,6 +54,8 @@ export interface PassedOutputs {
 /** What a nested stack's row records for an output, its secrets as whole references. */
 export interface OutputText {
   text: string;
+  /** Texts of different kinds are not comparable. Absent for a text the row spells. */
+  kind?: string;
   /** This run gave the output another text. */
   changed: boolean;
 }
@@ -242,6 +244,7 @@ export interface SpelledInput {
   node: unknown;
   /** A nested stack's output. Records of an earlier cdkd have no digest for one. */
   output?: true;
+  kind?: string;
   /** This run gave it another text. */
   changed?: boolean;
   /** Absent where a parent passes a secret whose reference it cannot name. */
@@ -599,6 +602,12 @@ async function objectForm(
     ...proof(walk, () => parts.every(isProven)),
   };
 }
+
+/** What a condition gives here; `secret` where its verdict would tell of a secret. */
+export const conditionVerdict = (
+  name: string,
+  sources: MaskedInputSources
+): boolean | 'secret' | 'unknown' => conditionInput(name, newWalk(sources));
 
 /** The branch a condition over a secret takes; undefined counts both as used. */
 function secretVerdict(name: string, walk: Walk): boolean | undefined {

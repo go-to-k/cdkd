@@ -153,6 +153,42 @@ export const SITES: Site[] = [
   },
   {
     role: 'signal',
+    files: ['src/deployment/deploy-engine/reverted-nested-runs.ts'],
+    anchor: 'export async function nestedStacksToLeave(',
+    why: 'an unfinished child that only a rollback left so, where the deploy would refuse its run',
+  },
+  {
+    role: 'signal',
+    files: ['src/deployment/masked-read-runs.ts'],
+    anchor: 'export async function runStacksForMaskedReads(',
+    why: 'a run of the child gives again an output state holds masked, for a planned reader',
+  },
+  {
+    role: 'consumer',
+    files: ['src/deployment/deploy-engine/output-digests.ts'],
+    anchor: 'const sentNothing =',
+    why: 'asks whether the run changed a resource of its own, below nested rows too',
+  },
+  {
+    role: 'consumer',
+    files: ['src/deployment/deploy-engine/update/unmoved-outputs.ts'],
+    anchor: 'export function readsOnlyUnmovedOutputs(',
+    why: 'a reader of a child whose run changed no resource is not sent the same value again',
+  },
+  {
+    role: 'consumer',
+    files: ['src/deployment/deploy-engine/update/held-nested-outputs.ts'],
+    anchor: 'export async function settleHeldNestedOutputs(',
+    why: 'a reader whose child outputs AWS already holds is not sent them again',
+  },
+  {
+    role: 'consumer',
+    files: ['src/cli/commands/diff-recursive/moved-outputs.ts'],
+    anchor: 'const suppliedByDeploy =',
+    why: 'asks whether the deploy gives the value an output of the child is made of',
+  },
+  {
+    role: 'signal',
     files: ['src/deployment/nested-ssm-key-rows.ts'],
     anchor: 'export function ssmKeyChildRunsFor(',
     why: 'rows passing an SSM-typed key, and the outside-read mark for diff',

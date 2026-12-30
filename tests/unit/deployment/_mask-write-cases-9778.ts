@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vite-plus/test';
 import { SOURCES, TEXTS, textsOf, type SourceName } from './_mask-write-app-9778.js';
 import { changes, outcomes, pathsOf, type Outcome } from './_mask-write-scenario-9778.js';
 
-/** `other`: another stack holds the value. `same`: a nested stack or a resource answers it. */
-type Kind = 'parameter' | 'other' | 'same';
+/** `other`: another stack holds the value. `same`: a resource answers it. `nested`: a nested stack does. */
+type Kind = 'parameter' | 'other' | 'same' | 'nested';
 
 /** The deploys in which cdkd has only the mask to read, so that a changed reader is refused. */
 function readsOnlyTheMask(kind: Kind, { edit, scope }: Outcome['step']): boolean {
-  if (kind === 'parameter' || edit === 'nothing' || edit === 'the secret') return false;
+  // A run of the nested stack gives the value again.
+  if (kind === 'parameter' || kind === 'nested' || edit === 'nothing' || edit === 'the secret') return false;
   return kind === 'other' ? scope !== undefined && scope !== 'all' : edit !== "the source's stack too";
 }
 
@@ -60,7 +61,7 @@ function expectOutcomes(kind: Kind, path: string, text: string, steps: readonly 
     }
     if (step.fails) return;
     // `cdkd diff` does not see that a secret changed, unless its source changes in the same stack.
-    const unseen = step.edit === 'the secret' && kind !== 'same';
+    const unseen = step.edit === 'the secret' && kind !== 'same' && kind !== 'nested';
     if (index === 0) expect(planned, `${at}: in the plan`).toBe(changed && !unseen);
   });
 }

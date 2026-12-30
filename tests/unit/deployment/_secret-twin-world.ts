@@ -79,6 +79,8 @@ function stable(line: string): string {
     .replace(/\\n    at [^"\\]*/g, '')
     .replace(/ETag: "\d+"/g, '<etag>')
     .replace(/(:key\/[0-9a-f-]+):[A-Za-z0-9+/]{43}=/g, '$1:<mac>')
+    // The last part of a nested output's digest is a hash of MACs.
+    .replace(/\b([0-9a-f]{64}|opaque):([0-9a-f]{64}):[0-9a-f]{64}\b/g, '$1:$2:<macs>')
     .replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '<time>')
     .replace(/\d{8}T\d{9}Z-[0-9a-f]{8}/g, '<run>')
     .replace(/\b[12]\d{12}(-[a-z0-9]+)?\b/g, '<ms>')
