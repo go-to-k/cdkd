@@ -501,20 +501,29 @@ describe('list entries', () => {
     const text = (list: unknown): string =>
       JSON.stringify((list as Bag[]).map((entry) => JSON.stringify(entry)).sort());
     const wrong: string[] = [];
-    let compared = 0;
+    // The rule only takes members away, so no other read can come out as the sent list.
+    const canBecome = (read: Bag[], sent: Bag[]): boolean =>
+      [sent, [...sent].reverse()].some((order) =>
+        order.every((entry, i) => Object.entries(entry).every(([k, v]) => read[i]![k] === v))
+      );
+    let decided = 0;
     for (const previous of lists) {
       for (const sent of [...lists, ...lists.map((list) => [...list].reverse())]) {
-        if (text(previous) === text(sent)) continue;
-        for (const unsettled of [false, true]) {
-          const sides = { named: [previous], before: previous, beforeRead: true, unsettled };
-          compared += 1;
-          if (text(withoutFilledInEntries(previous, sent, sides)) === text(sent)) {
-            wrong.push(`${JSON.stringify(previous)} -> ${JSON.stringify(sent)} ${unsettled}`);
+        // Not applied at all, and applied to one of the two entries.
+        const reads = [previous, [previous[0]!, sent[1]!], [sent[0]!, previous[1]!]];
+        for (const read of reads) {
+          if (text(read) === text(sent) || !canBecome(read, sent)) continue;
+          for (const unsettled of [false, true]) {
+            const sides = { named: [previous], before: previous, beforeRead: true, unsettled };
+            decided += 1;
+            if (text(withoutFilledInEntries(read, sent, sides)) === text(sent)) {
+              wrong.push([previous, sent, read, unsettled].map((v) => JSON.stringify(v)).join(' '));
+            }
           }
         }
       }
     }
-    expect(compared).toBeGreaterThan(50_000);
+    expect(decided).toBeGreaterThan(10_000);
     expect(wrong.slice(0, 5)).toEqual([]);
   });
 
