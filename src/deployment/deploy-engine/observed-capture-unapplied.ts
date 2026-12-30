@@ -154,9 +154,14 @@ function stillUnshownKeys(
   );
   const [resent, unsettled] = [unsettledPropertiesOf(prior), unsettledPropertiesOf(record)];
   // The save puts the earlier baseline of a key that holds a secret back, after this, unless AWS
-  // shows the template itself. A key sent again and settled since is no longer late.
+  // shows the template itself. A key sent again and settled since is no longer late, unless this
+  // read can still be the late one.
   const isSecretStillLate = (key: string): boolean =>
-    !(resent.has(key) && !unsettled.has(key)) &&
+    !(
+      resent.has(key) &&
+      !unsettled.has(key) &&
+      (readback === undefined || !mayBeRecorded(prior?.observedProperties?.[key], readback[key]))
+    ) &&
     (readback === undefined || !sameContent(readback[key], record.properties![key]));
   return [...sentUnshownKeysOf(prior)].filter((key) => {
     const [recorded, taken] = [prior?.properties?.[key], prior?.observedProperties?.[key]];

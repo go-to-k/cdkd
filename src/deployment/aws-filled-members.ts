@@ -61,45 +61,58 @@ export function sameEntryOf(entry: unknown, siblings: readonly unknown[], list: 
   return undefined;
 }
 
-function idOf(entry: unknown, key: string): string | undefined {
-  const id = memberOf(entry, key);
-  return typeof id === 'string' || typeof id === 'number' ? String(id) : undefined;
+/** What each member that names entries holds in `entry`. */
+function idsOf(entry: unknown): ReadonlyMap<string, string> {
+  const out = new Map<string, string>();
+  for (const key of ENTRY_IDENTITIES) {
+    const id = memberOf(entry, key);
+    if (typeof id === 'string' || typeof id === 'number') out.set(key, String(id));
+  }
+  return out;
 }
 
+type Ids = ReadonlyMap<string, string>;
+
 /** Whether a member that names entries is the same in both, and none differs. */
-function isOneEntry(a: unknown, b: unknown): boolean {
-  const shared = ENTRY_IDENTITIES.map((key) => [idOf(a, key), idOf(b, key)] as const).filter(
-    ([x, y]) => x !== undefined && y !== undefined
-  );
-  return shared.length > 0 && shared.every(([x, y]) => x === y);
+function isOneEntry(a: Ids, b: Ids): boolean {
+  const shared = [...a].filter(([key]) => b.has(key));
+  return shared.length > 0 && shared.every(([key, id]) => b.get(key) === id);
 }
 
 /**
- * For an entry of `siblings`, the entries of a list that can be it: each one a member of it names,
- * else every one no other sibling is, as it may have been renamed since. With `asProof`, a rename is
- * not assumed.
+ * For the entry at an index of `siblings`, the entries of a list that can be it: each one a member of
+ * it names, else every one that is not another sibling for certain, as it may have been renamed
+ * since. With `asProof`, a rename is not assumed.
  */
 function possibleEntries(
   siblings: readonly unknown[]
-): (entry: unknown, list: readonly unknown[], asProof?: boolean) => readonly unknown[] {
-  const unclaimed = new Map<readonly unknown[], readonly unknown[]>();
-  return (entry, list, asProof = false) => {
-    const found = new Set<unknown>();
-    for (const key of ENTRY_IDENTITIES) {
-      const id = idOf(entry, key);
-      if (id === undefined || siblings.filter((other) => idOf(other, key) === id).length !== 1) {
-        continue;
-      }
-      for (const other of list) if (idOf(other, key) === id) found.add(other);
-    }
-    if (found.size > 0) return [...found];
-    if (asProof && ENTRY_IDENTITIES.some((key) => idOf(entry, key) !== undefined)) return [];
-    let left = unclaimed.get(list);
-    if (left === undefined) {
-      left = list.filter((other) => !siblings.some((sibling) => isOneEntry(sibling, other)));
-      unclaimed.set(list, left);
-    }
-    return left;
+): (index: number, list: readonly unknown[], asProof?: boolean) => readonly unknown[] {
+  const own = siblings.map(idsOf);
+  const read = new Map<readonly unknown[], { ids: readonly Ids[]; ownerOf: readonly number[] }>();
+  const readList = (list: readonly unknown[]) => {
+    const known = read.get(list);
+    if (known !== undefined) return known;
+    const ids = list.map(idsOf);
+    // The one sibling an entry is, or -1: entries that share a name leave it open which is which.
+    const ownerOf = ids.map((other) => {
+      if (other.size === 0) return -1;
+      const owner = own.findIndex((sibling) => isOneEntry(sibling, other));
+      return own.some((sibling, at) => at > owner && isOneEntry(sibling, other)) ? -1 : owner;
+    });
+    const out = { ids, ownerOf };
+    read.set(list, out);
+    return out;
+  };
+  return (index, list, asProof = false) => {
+    const { ids, ownerOf } = readList(list);
+    const mine = own[index]!;
+    const naming = [...mine].filter(
+      ([key, id]) => own.filter((other) => other.get(key) === id).length === 1
+    );
+    const found = list.filter((_, at) => naming.some(([key, id]) => ids[at]!.get(key) === id));
+    if (found.length > 0) return found;
+    if (asProof && mine.size > 0) return [];
+    return list.filter((_, at) => ownerOf[at] === -1 || ownerOf[at] === index);
   };
 }
 
@@ -291,7 +304,7 @@ export function withoutFilledInEntries(
         const own = sameEntryOf(entry, held, want) ?? (want.length === held.length && want[i]);
         if (typeof entry !== 'object' || typeof own !== 'object') return entry;
         const of = (lists: readonly unknown[], asProof = false): unknown[] =>
-          lists.flatMap((list) => (Array.isArray(list) ? possible(entry, list, asProof) : [list]));
+          lists.flatMap((list) => (Array.isArray(list) ? possible(i, list, asProof) : [list]));
         return walk(
           entry,
           own,

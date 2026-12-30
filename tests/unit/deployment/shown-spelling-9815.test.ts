@@ -29,6 +29,8 @@ async function capture(args: {
   marks?: string[];
   /** More of the earlier record. */
   prior?: Partial<ResourceState>;
+  /** More of the new record. */
+  current?: Partial<ResourceState>;
 }): Promise<ResourceState> {
   const real = args.provider ?? realAws.getProviderFor({ resourceType: args.type }).provider;
   // Neither may be asked: that is an AWS call.
@@ -41,6 +43,7 @@ async function capture(args: {
     ...base,
     properties: args.sent,
     observedProperties: structuredClone(args.kept ?? args.read),
+    ...args.current,
   } as ResourceState;
   const prior = {
     ...base,
@@ -470,6 +473,62 @@ describe('list entries', () => {
     expect(withoutFilledInEntries(read, [{ Name: 'api' }], sides)).toEqual(read);
   });
 
+  it('two entries of one name: the member one of them dropped stays', async () => {
+    const records = (more: Bag = {}): Bag => ({
+      HostedZoneId: 'Z1',
+      RecordSets: [
+        { Name: 'a.example.com.', Type: 'A', TTL: '60', ResourceRecords: ['192.0.2.1'], ...more },
+        { Name: 'a.example.com.', Type: 'AAAA', TTL: '60', ResourceRecords: ['2001:db8::1'] },
+      ],
+    });
+    const old = records({ HealthCheckId: 'h' });
+    const type = 'AWS::Route53::RecordSetGroup';
+    const states = { type, previous: old, before: old, sent: records() };
+    expect((await capture({ ...states, read: old })).unsettledProperties).toEqual(['RecordSets']);
+  });
+
+  it('the previous value never reads as the sent one, whatever names the entries', () => {
+    const some = [undefined, 'a', 'b'].flatMap((Name) =>
+      [undefined, 'x', 'y'].flatMap((Region) =>
+        [undefined, 'v'].map((Extra) =>
+          Object.fromEntries(
+            Object.entries({ Name, Region, Extra }).filter(([, value]) => value !== undefined)
+          )
+        )
+      )
+    );
+    const lists = some.flatMap((one, i) => some.slice(i).map((two) => [one, two]));
+    const text = (list: unknown): string =>
+      JSON.stringify((list as Bag[]).map((entry) => JSON.stringify(entry)).sort());
+    const wrong: string[] = [];
+    let compared = 0;
+    for (const previous of lists) {
+      for (const sent of [...lists, ...lists.map((list) => [...list].reverse())]) {
+        if (text(previous) === text(sent)) continue;
+        for (const unsettled of [false, true]) {
+          const sides = { named: [previous], before: previous, beforeRead: true, unsettled };
+          compared += 1;
+          if (text(withoutFilledInEntries(previous, sent, sides)) === text(sent)) {
+            wrong.push(`${JSON.stringify(previous)} -> ${JSON.stringify(sent)} ${unsettled}`);
+          }
+        }
+      }
+    }
+    expect(compared).toBeGreaterThan(50_000);
+    expect(wrong.slice(0, 5)).toEqual([]);
+  });
+
+  it('an entry another shown one is only by half of its names may still be this one', () => {
+    const named = [{ Name: 'A', Region: 't', RoleArn: 'r' }];
+    const sent = [
+      { Name: 'B', Region: 't' },
+      { Name: 'C', Region: 'q' },
+    ];
+    const read = [sent[0], { ...sent[1], RoleArn: 'r' }];
+    const sides = { named: [named], before: named, beforeRead: true, unsettled: false };
+    expect(withoutFilledInEntries(read, sent, sides)).toEqual(read);
+  });
+
   it('an entry renamed outside cdkd keeps what the template named before', () => {
     const read = [{ Name: 'B', Times: ['09:00'] }];
     const sent = [{ Name: 'B' }];
@@ -575,6 +634,14 @@ it.each<[string, string, Bag, Bag, Bag, boolean]>([
     false,
   ],
   [
+    'no private link enforcement where off was sent',
+    'AWS::ElasticLoadBalancingV2::LoadBalancer',
+    { [LINK]: 'on' },
+    { [LINK]: 'off' },
+    {},
+    true,
+  ],
+  [
     'the enforcement still off',
     'AWS::ElasticLoadBalancingV2::LoadBalancer',
     { [LINK]: 'off' },
@@ -673,6 +740,12 @@ describe('the mark over a deploy that does not send the key', () => {
         ['stays', filled, {}, true],
         ['goes where AWS shows the template itself', {}, {}, false],
         ['goes where the key was sent again and settled', filled, { unsettledProperties }, false],
+        [
+          'stays where it settled but this read is the late one',
+          { Size: 1 },
+          { unsettledProperties },
+          true,
+        ],
       ])('%s', async (_what, more, prior, stays) => {
         const record = await capture({
           type: 'Test::Mark::Entry',
@@ -688,6 +761,22 @@ describe('the mark over a deploy that does not send the key', () => {
       });
     }
   );
+  it('stays where a key that holds a secret was sent again and is unsettled still', async () => {
+    const unsettledProperties = ['Setting'];
+    const bag = (Secret: string, more: Bag = {}): Bag => ({ Setting: { Size: 2, Secret, ...more } });
+    const record = await capture({
+      type: 'Test::Mark::Entry',
+      provider: {} as ResourceProvider,
+      previous: bag('***'),
+      before: { Setting: { Size: 1, Secret: '***' } },
+      sent: bag('plain'),
+      read: bag('plain', { Filled: 'x' }),
+      marks: ['Setting'],
+      prior: { unsettledProperties },
+      current: { unsettledProperties },
+    });
+    expect(record.sentUnshownKeys).toEqual(['Setting']);
+  });
   it('stays over a member AWS chooses again, though AWS still shows the late read', async () => {
     const policy = (Count: number, Description: string, Times?: string[]): Bag => ({
       Description,
