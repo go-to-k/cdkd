@@ -30,6 +30,7 @@ cd "$(dirname "$0")"
 export AWS_PAGER="" AWS_CLI_AUTO_PROMPT=off
 STACK="CdkdGlobalAcceleratorListOrderExample"
 REGION="${AWS_REGION:-us-east-1}"
+export AWS_REGION="${REGION}" # an unset one lets the profile's region pick where the deploy goes
 # Global Accelerator has one API endpoint, whatever region the endpoint group is in.
 GA_REGION="us-west-2"
 STATE_PREFIX="cdkd/${STACK}/${REGION}"
@@ -43,13 +44,17 @@ SENT="443:9443 80:9080 8000:9000"
 WORK="$(mktemp -d)"
 LOG="${WORK}/out.log"
 CLEANED_UP=0
+DESTROYED=0
 
 cleanup() {
   [ "${CLEANED_UP}" = "1" ] && return 0
   CLEANED_UP=1
   set +eu
   echo "==> Cleanup"
-  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${WORK}/cleanup.log" 2>&1
+  # Without --stack-region it destroys the one record left, another region's included.
+  if [ "${DESTROYED}" != "1" ]; then
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --region "${REGION}" --yes >"${WORK}/cleanup.log" 2>&1
+  fi
   if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then
     echo "WARN: state destroy left ${STATE_KEY}; the accelerator may still exist:" >&2
     tail -20 "${WORK}/cleanup.log" >&2
@@ -82,6 +87,11 @@ live_overrides() { # prints "<listener>:<endpoint> ..." in the order AWS answers
   aws globalaccelerator describe-endpoint-group --region "${GA_REGION}" --endpoint-group-arn "${GROUP_ARN}" \
     --output json | jq -r '[.EndpointGroup.PortOverrides[]? | "\(.ListenerPort):\(.EndpointPort)"] | join(" ")'
 }
+cc_overrides() { # the same through Cloud Control, which is what cdkd reads
+  aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::GlobalAccelerator::EndpointGroup \
+    --identifier "${GROUP_ARN}" --query 'ResourceDescription.Properties' --output text |
+    jq -r '[.PortOverrides[]? | "\(.ListenerPort):\(.EndpointPort)"] | join(" ")'
+}
 sorted() { tr ' ' '\n' <<<"$1" | sort | paste -sd' ' -; }
 assert_unmarked() { # usage: assert_unmarked <when>
   local record
@@ -95,14 +105,18 @@ env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "$
   fail "the first deploy failed"
 GROUP_ARN="$(group_record | jq -er '.physicalId')" || fail "no endpoint group ARN in state"
 ACCELERATOR_ARN="${GROUP_ARN%%/listener/*}"
-[ -z "$(live_overrides)" ] || fail "premise: the new endpoint group already has port overrides"
+LIVE="$(live_overrides)" || fail "could not read the new endpoint group"
+[ -z "${LIVE}" ] || fail "premise: the new endpoint group already has port overrides"
+ADDRESS_IDS="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
+  jq -er '[.resources[] | select(.resourceType == "AWS::EC2::EIP") | .attributes.AllocationId] | select(length == 2 and all(startswith("eipalloc-"))) | .[]')" ||
+  fail "no two allocation ids in state"
 
 export CDKD_TEST_UPDATE=true
 
 echo "==> Phase 2: add three port overrides; AWS answers them in another order"
 run 0 "the deploy that adds the port overrides" deploy "${STACK}"
 [ "$(group_record | jq -r '.physicalId')" = "${GROUP_ARN}" ] || fail "adding port overrides replaced the endpoint group"
-LIVE="$(live_overrides)" || fail "could not read the endpoint group"
+LIVE="$(cc_overrides)" || fail "could not read the endpoint group"
 echo "    sent: ${SENT}; AWS answers: ${LIVE}"
 [ "$(sorted "${LIVE}")" = "$(sorted "${SENT}")" ] || fail "AWS does not hold the port overrides that were sent"
 [ "${LIVE}" != "${SENT}" ] || fail "premise (#9857): AWS answered in the order sent, so nothing below tests the order"
@@ -129,13 +143,18 @@ REVERT_RC=0
 node "${LOCAL_DIST}" drift "${STACK}" --revert -y --state-bucket "${STATE_BUCKET}" >"${LOG}" 2>&1 || REVERT_RC=$?
 revert_identity_verify "${WORK}/ids-before" "${WORK}/ids-after" 1 "${LOG}" || fail "the revert replaced the endpoint group"
 [ "${REVERT_RC}" -eq 0 ] || fail "drift --revert exited ${REVERT_RC}, expected 0 (#9857: pre-fix it refused PortOverrides)"
-[ "$(sorted "$(live_overrides)")" = "$(sorted "${SENT}")" ] || fail "the revert did not restore the port overrides"
+LIVE="$(live_overrides)" || fail "could not read the endpoint group after the revert"
+[ "$(sorted "${LIVE}")" = "$(sorted "${SENT}")" ] || fail "the revert did not restore the port overrides"
 assert_unmarked "after the revert"
 run 0 "drift after the revert" drift "${STACK}"
 
 echo "==> Phase 5: destroy"
 run 0 "destroy" destroy "${STACK}" --force
+DESTROYED=1
 assert_gone "accelerator still exists after destroy" aws globalaccelerator describe-accelerator --region "${GA_REGION}" --accelerator-arn "${ACCELERATOR_ARN}"
+for id in ${ADDRESS_IDS}; do
+  assert_gone "Elastic IP ${id} still exists after destroy" aws ec2 describe-addresses --region "${REGION}" --allocation-ids "${id}"
+done
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 echo "[verify] PASS — an endpoint group whose port overrides AWS reorders settles, reverts and reads clean"

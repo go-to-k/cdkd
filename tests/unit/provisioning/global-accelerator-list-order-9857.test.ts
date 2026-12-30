@@ -14,6 +14,7 @@ const TYPE = 'AWS::GlobalAccelerator::EndpointGroup';
 type Bag = Record<string, unknown>;
 
 const port = (ListenerPort: number, EndpointPort: number) => ({ ListenerPort, EndpointPort });
+// The template declares the member AWS otherwise fills in, which is go-to-k/cdkd#9815.
 const endpoint = (EndpointId: string, Weight: number) => ({
   EndpointId,
   Weight,

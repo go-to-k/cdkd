@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
+import { sentUnshownDriftKeys } from '../../../src/cli/commands/drift/revert-deploy-sent.js';
 import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
 import {
   markUnappliedSentKeys,
@@ -15,7 +16,8 @@ import type { ResourceState } from '../../../src/types/state.js';
 /**
  * go-to-k/cdkd#9857 (after #8144 and #9607): every list measured to come back in AWS's own order is
  * compared as a set by each reader of the order: drift, the check after a revert, the read after a
- * deploy, and the refusal of a marked key. Generated from the two tables, so a new row is covered.
+ * deploy, and the two refusals of a marked key. Generated from the two tables, so a new row is
+ * covered.
  */
 const measured = [POSITIONAL_LIST_CLASSIFICATION, UNMARKED_UNORDERED_LISTS].flatMap((table) =>
   Object.entries(table).flatMap(([type, rows]) =>
@@ -101,6 +103,31 @@ describe('every measured-unordered list is a set to each reader of its order', (
       await markUnappliedSentKeys({ warn: () => {} }, { provider }, 'R', after, before, live);
       return [...(after.sentUnshownKeys ?? []), ...(after.unsettledProperties ?? [])];
     };
+    // AWS still answers the two elements the update replaced, in its own order.
+    const lateApply = async () => {
+      const late = bagWith(type, path, [c, b]);
+      const after = record(type, sent, late);
+      const before = record(type, bagWith(type, path, [b, c]), bagWith(type, path, [b, c]));
+      await markUnappliedSentKeys({ warn: () => {} }, { provider }, 'R', after, before, late);
+      return after.unsettledProperties;
+    };
+    /** A record an earlier version marked, whose list was changed by hand since. */
+    const unshown = (live: Bag) =>
+      sentUnshownDriftKeys(
+        { ...record(type, sent, live), sentUnshownKeys: [key] },
+        {
+          kind: 'drifted',
+          logicalId: 'R',
+          resourceType: type,
+          changes: [{ path: key, stateValue: live[key], awsValue: [] }],
+          awsProperties: { [key]: [] },
+          secrets: new Map(),
+          maskedPaths: new Set<string>(),
+          uncertifiedPaths: [],
+          secretsIncomplete: false,
+          notComparedCause: undefined,
+        }
+      );
     const marked = (live: Bag) =>
       unappliedMarkKeys({ ...record(type, sent, live), unsettledProperties: [key] }, provider);
 
@@ -108,10 +135,13 @@ describe('every measured-unordered list is a set to each reader of its order', (
     expect(revertCheck(reordered)).toEqual([]);
     expect(await afterDeploy(reordered)).toEqual([]);
     expect(await marked(reordered)).toEqual([]);
+    expect(unshown(reordered)).toEqual([]);
+    expect(await lateApply()).toEqual([key]);
 
     expect(drift(changed)).not.toEqual([]);
     expect(revertCheck(changed)).not.toEqual([]);
     expect(await afterDeploy(changed)).toEqual([key]);
     expect(await marked(changed)).toEqual([key]);
+    expect(unshown(changed)).toEqual([key]);
   });
 });
