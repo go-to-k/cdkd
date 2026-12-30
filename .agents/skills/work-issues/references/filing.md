@@ -46,11 +46,10 @@ carries it. Put a type's claim, measurement or decision in a comment on ITS
 issue; the sync never rewrites comments. A PR writes `Closes` on the type's
 issue only if it takes that type to zero, `Refs` otherwise.
 
-**Resolve whatever you file against the issues ALREADY FILED, closed ones
-included** — a sibling ISSUE, not a sibling site. A CLOSED hit sharing the root
-cause is a RECURRENCE: the earlier fix closed an instance, not the class. Title
-and body say `recurrence of #N`, and its fix owes `implement.md` §5-b's class
-closure, unasked (#7037).
+**Search open and closed issues.** Check the scope actually covered
+(`implement.md` §5-b). A closed issue with the same cause means recurrence
+even if its fix excluded this path. Put `recurrence of #N` in the title
+and body and close the class per §5-b (#7037).
 
 ```bash
 # The CONCEPT, not this instance's spelling. `--state all`: a recurrence hides
@@ -64,8 +63,7 @@ gh issue list --state open --limit 200 --json number,title,body \
         | "\(.number)\t\(.title)"'
 ```
 
-Search the CODE PATH too. On a HIT the finding is a CHECKLIST ROW, not a new
-issue:
+Search the code path too. Add new sites to an OPEN same-cause issue:
 
 ```bash
 U=$(mktemp)   # NOT a fixed path -- lanes share /tmp
@@ -80,7 +78,7 @@ gh issue view <hit> --json body -q .body > "$U" \
 `owner/repo#N`; and state a folded row's severity as PROSE, since the body-wide
 CI scan reads a `Severity:` key as the UMBRELLA's.
 
-On a MISS, apply hunt-bugs §6's three questions, then
+Otherwise apply hunt-bugs §6's three questions, then
 resolve its PREMISE (`triage.md` §3: read the code it calls a
 hole, a reviewer's or diagnosis subagent's too, #6175, #9350; a Cloud Control gap needs `describe-type --query
 ProvisioningType` not `NON_PROVISIONABLE` (no record, #7394)), then file it:

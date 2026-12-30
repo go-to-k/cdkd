@@ -83,12 +83,12 @@ done                                                               # RIGHT
   A masking fix's population is every SINK the value reaches, each `warn` that
   names the error CLASS included (a test puts the secret IN the class), and the
   lane prompt NAMES each one (#5248).
-- **A class closes as a CLASS** — a recurrence (`recurrence of #N`, or
-  `gh issue list --state all --search '<root-cause concept>'` finds a closed
-  one, `filing.md`) or a sibling the fix or review turns up proves one. A fix
-  keyed on this instance's shape leaves the third open; a name or doc wording
-  that decides coverage is a hand list, so its check fails on every NEW
-  input until reviewed. The PR owes three things, named in its body, item 3
+- **A recurrence or sibling found in a fix or review proves a class.**
+  `gh issue list --state all --search '<cause>'`: check closing code and
+  tests against all input sources and consumers. Lists based on names or
+  wording must fail on new inputs until reviewed. For a missed input, derive
+  the audit population independently of registered rows. Fail on missing rows.
+  List unmeasured inputs. The PR owes three things, named in its body, item 3
   as its own `Class-closure-test: <path>` line, never inside a numbered
   item; only item 3 may move, to a same-run PR
   (`Class-closure-test: none — <that PR>`), never `next` reason (b) (#8215):
