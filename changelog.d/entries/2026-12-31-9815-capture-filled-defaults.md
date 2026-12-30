@@ -5,7 +5,7 @@
   marked every change of that property, and a later change by hand could not be reverted. Such a member no longer
   counts, on any type, in or out of Cloud Control, unless the last template named it or AWS showed it before cdkd set
   the property. The spellings and defaults `cdkd drift` already folds are now also accepted, unless the fold makes the
-  earlier value equal to the sent one or hides a member the two sides hold differently. For a KMS alias that AWS answers
+  earlier value equal to the sent one, hides a member the two sides hold differently or leaves one the template dropped. For a KMS alias that AWS answers
   with its key (a Lambda MicroVM image), `--revert` asks KMS which key the alias names; a deploy makes no new AWS call.
   In the other direction, the mark of a value AWS applied late now survives a deploy that does not send the property,
   where `--revert` used to undo the applied update. A mark an earlier version left on a filled-in list is still

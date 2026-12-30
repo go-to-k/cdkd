@@ -13,6 +13,7 @@ import {
   unknownListPaths,
   withoutUnreadWriteOnlyLeaves,
 } from '../cli/commands/drift/write-only-gaps.js';
+import { alignCidrSpellings } from '../provisioning/providers/ec2/cidr-spelling.js';
 import { withoutServiceAddedEntries } from '../provisioning/cc-service-added-entries.js';
 import { IncompleteReadError, type ResourceProvider } from '../types/resource.js';
 import { refuseIncompleteRead } from './complete-live-read.js';
@@ -541,6 +542,7 @@ export function sentValueUnheld(
       unsettled: new Set([name]),
     }).live;
   }
+  live = alignCidrSpellings(cmp.resourceType, sentDesired, live);
   if (MERGE_SEMANTICS_KEYS.has(name)) return !tagsHeld(desired[name], live[name]);
   if (heldWhereFoldDropped(desired[name], sentDesired[name], live[name])) return true;
   if (sentDesired[name] === undefined) return false;

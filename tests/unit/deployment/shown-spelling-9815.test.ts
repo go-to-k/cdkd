@@ -275,6 +275,11 @@ describe('what the earlier record says of a member only AWS shows', () => {
       { previous: {}, before: {}, prior: { observedCaptureMissed: true } },
       true,
     ],
+    [
+      'the property is new and the read before could not show it',
+      { previous: {}, before: {}, prior: { unreadKeysAtCapture: ['Setting'] } },
+      true,
+    ],
     ['unsettled: the baseline lacks it', { before: list(1), prior: unsettled }, true],
     ['unsettled: the baseline has it', { before: list(1, X), prior: unsettled }, false],
     [
@@ -370,21 +375,18 @@ describe('what the earlier record says of a member only AWS shows', () => {
 });
 
 describe('an EMR group whose spelling AWS changes', () => {
-  const scaling = (count: number, cooldown?: number | string): Bag => ({
+  const scaling = (count: number, more: Bag = {}): Bag => ({
     Constraints: { MinCapacity: 1, MaxCapacity: count },
     Rules: [
       {
         Name: 'r',
-        Action: {
-          SimpleScalingPolicyConfiguration: {
-            ScalingAdjustment: 1,
-            ...(cooldown !== undefined && { CoolDown: cooldown }),
-          },
-        },
+        Action: { ...more, SimpleScalingPolicyConfiguration: { ScalingAdjustment: 1 } },
         Trigger: { CloudWatchAlarmDefinition: { MetricName: 'm', Period: 300, Threshold: 1 } },
       },
     ],
   });
+  // EMR does not store it for a group.
+  const market = { Market: 'ON_DEMAND' };
   const cluster = (size: number, devices: Bag[], policy: Bag): Bag => ({
     Instances: {
       TaskInstanceGroups: [
@@ -398,7 +400,7 @@ describe('an EMR group whose spelling AWS changes', () => {
     },
   });
   const spec = { VolumeSpecification: { VolumeType: 'gp2', SizeInGB: 32 } };
-  const sent = (n: number): Bag => cluster(n, [{ ...spec, VolumesPerInstance: 2 }], scaling(n));
+  const sent = (n: number): Bag => cluster(n, [{ ...spec, VolumesPerInstance: 2 }], scaling(n, market));
   const shown = (n: number): Bag => cluster(n, [spec, spec], scaling(n));
 
   it('one device per volume is the count sent, and a stale read is not', async () => {
@@ -407,6 +409,16 @@ describe('an EMR group whose spelling AWS changes', () => {
     expect([applied.sentUnshownKeys, applied.unsettledProperties]).toEqual([undefined, undefined]);
     const stale = await capture({ ...states, read: shown(1) });
     expect(stale.unsettledProperties).toEqual(['Instances']);
+  });
+
+  it('so is the scaling policy of a group declared by itself', async () => {
+    const group = (n: number, more?: Bag): Bag => ({ AutoScalingPolicy: scaling(n, more) });
+    const states = { previous: group(1, market), before: group(1), sent: group(2, market) };
+    const type = 'AWS::EMR::InstanceGroupConfig';
+    const applied = await capture({ type, ...states, read: group(2) });
+    expect([applied.sentUnshownKeys, applied.unsettledProperties]).toEqual([undefined, undefined]);
+    const stale = await capture({ type, ...states, read: group(1) });
+    expect(stale.unsettledProperties).toEqual(['AutoScalingPolicy']);
   });
 });
 
@@ -456,6 +468,28 @@ describe('list entries', () => {
     const read = [{ Name: 'api', Dns: 'mine' }];
     const sides = { named: [[{ Name: 'web' }]], before, beforeRead: true, unsettled: true };
     expect(withoutFilledInEntries(read, [{ Name: 'api' }], sides)).toEqual(read);
+  });
+
+  it('an entry renamed outside cdkd keeps what the template named before', () => {
+    const read = [{ Name: 'B', Times: ['09:00'] }];
+    const sent = [{ Name: 'B' }];
+    const sides = { beforeRead: true, unsettled: false };
+    const old = (Name: string): Bag[] => [{ Name, Times: ['09:00'] }];
+    for (const named of [old('A'), old('***')]) {
+      const earlier = { ...sides, named: [named], before: named };
+      expect(withoutFilledInEntries(read, sent, earlier)).toEqual(read);
+    }
+    const hidden = { ...sides, named: [], before: old('***') };
+    expect(withoutFilledInEntries(read, sent, hidden)).toEqual(read);
+  });
+
+  it('an unsettled entry no member names needs every earlier entry to have shown the value', () => {
+    const read = [{ Size: 2, Extra: 'v' }];
+    const sides = { named: [[{ Size: 1 }]], beforeRead: true, unsettled: true };
+    const own = (...before: Bag[]): unknown =>
+      withoutFilledInEntries(read, [{ Size: 2 }], { ...sides, before });
+    expect(own({ Size: 1, Extra: 'v' }, { Size: 3 })).toEqual(read);
+    expect(own({ Size: 1, Extra: 'v' }, { Size: 3, Extra: 'v' })).toEqual([{ Size: 2 }]);
   });
 
   it('a baseline kept as a mask may hold the member', () => {
@@ -513,6 +547,47 @@ it.each<[string, Bag | undefined, boolean]>([
   expect(marks.includes('EvaluationWindow')).toBe(named);
 });
 
+const IPV6 = (cidr: string): Bag => ({ Addresses: [cidr, '2001:db8:9::/48'] });
+const LINK = 'EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic';
+it.each<[string, string, Bag, Bag, Bag, boolean]>([
+  [
+    'an IPv6 address WAF writes its own way',
+    'AWS::WAFv2::IPSet',
+    IPV6('2001:db8:2::/48'),
+    IPV6('2001:0DB8:1::/48'),
+    IPV6('2001:db8:1::/48'),
+    false,
+  ],
+  [
+    'the address before it',
+    'AWS::WAFv2::IPSet',
+    IPV6('2001:db8:2::/48'),
+    IPV6('2001:0DB8:1::/48'),
+    IPV6('2001:db8:2::/48'),
+    true,
+  ],
+  [
+    'no private link enforcement, which is on',
+    'AWS::ElasticLoadBalancingV2::LoadBalancer',
+    { [LINK]: 'off' },
+    { [LINK]: 'on' },
+    {},
+    false,
+  ],
+  [
+    'the enforcement still off',
+    'AWS::ElasticLoadBalancingV2::LoadBalancer',
+    { [LINK]: 'off' },
+    { [LINK]: 'on' },
+    { [LINK]: 'off' },
+    true,
+  ],
+])('AWS shows %s', async (_what, type, previous, sent, read, named) => {
+  const record = await capture({ type, previous, before: previous, sent, read });
+  const marks = [...(record.sentUnshownKeys ?? []), ...(record.unsettledProperties ?? [])];
+  expect(marks).toEqual(named ? Object.keys(previous) : []);
+});
+
 /**
  * The capture does not use a pair fold: it answers by copying a side or by asking AWS. A new one
  * fails here until it is known why no update needs it, or its default gets a per-side hook.
@@ -523,7 +598,8 @@ const PAIR_FOLDS: Record<string, string> = {
   AppSyncProvider: 'reads S3; a schema text has a per-side fold',
   ASGProvider: 'the metrics AWS lists for an entry without any are a filled-in member',
   BudgetsBudgetProvider: 'drops a limit whose month passed since the baseline',
-  CloudControlProvider: 'takes the declared spelling of a read; the names it adds are filled in',
+  CloudControlProvider:
+    'CIDR spellings are folded for every type; the rest asks EC2 or SSM, or completes an older baseline',
   CloudTrailProvider: 'completes an older baseline',
   CloudWatchAlarmProvider: 'per-side hook',
   CodeBuildProvider: 'completes an older baseline; the rest has a per-side fold',
@@ -535,7 +611,7 @@ const PAIR_FOLDS: Record<string, string> = {
   DynamoDBTableProvider: 'corrects an older baseline; the rest has a per-side fold',
   EC2Provider: 'per-side hook; the rest asks EC2',
   ECSProvider: 'the names ECS adds are filled-in members',
-  ELBv2Provider: 'drops an attribute AWS no longer returns',
+  ELBv2Provider: 'its own verdict takes the default AWS omits; the rest drops an attribute no longer returned',
   EMRClusterProvider: 'per-side hook; the rest are filled-in members',
   FSxFileSystemProvider: 'completes an older baseline',
   FirehoseProvider: 'completes an older baseline',
@@ -584,19 +660,34 @@ describe('the mark over a deploy that does not send the key', () => {
   it('stays where the baseline is still the late read and AWS has moved on', async () => {
     expect((await run(at(2), at(1))).sentUnshownKeys).toEqual(['Setting']);
   });
-  it.each(['{{resolve:secretsmanager:s:SecretString:p}}', '***'])('stays where the key holds a secret recorded as %s', async (Recorded) => {
-    const bag = (Secret: string, Size: number, Note: string): Bag => ({ Setting: { Size, Secret }, Note });
-    const record = await capture({
-      type: 'Test::Mark::Entry',
-      provider: {} as ResourceProvider,
-      previous: bag(Recorded, 2, 'a'),
-      before: bag(Recorded, 1, 'a'),
-      sent: bag('plain', 2, 'b'),
-      read: bag('plain', 2, 'b'),
-      marks: ['Setting'],
-    });
-    expect(record.sentUnshownKeys).toEqual(['Setting']);
-  });
+  describe.each(['{{resolve:secretsmanager:s:SecretString:p}}', '***'])(
+    'where the key holds a secret recorded as %s',
+    (Recorded) => {
+      const bag = (Secret: string, Note: string, more: Bag = {}): Bag => ({
+        Setting: { Size: 2, Secret, ...more },
+        Note,
+      });
+      const filled = { Filled: 'x' };
+      const unsettledProperties = ['Setting'];
+      it.each<[string, Bag, Partial<ResourceState>, boolean]>([
+        ['stays', filled, {}, true],
+        ['goes where AWS shows the template itself', {}, {}, false],
+        ['goes where the key was sent again and settled', filled, { unsettledProperties }, false],
+      ])('%s', async (_what, more, prior, stays) => {
+        const record = await capture({
+          type: 'Test::Mark::Entry',
+          provider: {} as ResourceProvider,
+          previous: bag(Recorded, 'a'),
+          before: { ...bag(Recorded, 'a'), Setting: { Size: 1, Secret: Recorded } },
+          sent: bag('plain', 'b'),
+          read: bag('plain', 'b', more),
+          marks: ['Setting'],
+          prior,
+        });
+        expect(record.sentUnshownKeys).toEqual(stays ? ['Setting'] : undefined);
+      });
+    }
+  );
   it('stays over a member AWS chooses again, though AWS still shows the late read', async () => {
     const policy = (Count: number, Description: string, Times?: string[]): Bag => ({
       Description,

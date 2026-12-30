@@ -179,15 +179,6 @@ const NOT_A_FILL = [
   'AWS::S3::Bucket NotificationConfiguration.LambdaConfigurations.[] Event/Function',
 ];
 
-/** The write names another entry, and what AWS shows for it still names the one before. */
-const NAMES_THE_ENTRY_BEFORE = [
-  'AWS::Connect::HoursOfOperation ChildHoursOfOperations.[] Id/Name',
-  'AWS::Connect::HoursOfOperation ParentHoursOfOperations.[] Id/Name',
-  'AWS::DataPipeline::Pipeline PipelineObjects.[] Id/Name',
-  'AWS::IoTManagedIntegrations::ManagedThing CapabilityReport.Endpoints.[].Capabilities.[] Id/Name',
-  'AWS::ResilienceHub::App EventSubscriptions.[] EventType/Name',
-];
-
 describe('a list entry member only AWS shows, over every list of every type (go-to-k/cdkd#9815)', () => {
   it('sees the lists', () => {
     expect(cases.length).toBeGreaterThan(750);
@@ -200,7 +191,7 @@ describe('a list entry member only AWS shows, over every list of every type (go-
       sent: entry(2),
       read: entry(2, 7),
     }));
-    expect(wrong.sort()).toEqual([...NOT_A_FILL, ...NAMES_THE_ENTRY_BEFORE].sort());
+    expect(wrong.sort()).toEqual(NOT_A_FILL);
   });
 
   it('does so where the write adds the property', async () => {

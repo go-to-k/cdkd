@@ -3,6 +3,8 @@
  * alias with its key. The provider's alias lookup decides, and any other difference stays refused.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import { savedKeyIsSentAlias } from '../../../src/cli/commands/drift/saved-alias-write.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
 const logLines = vi.hoisted(() => [] as string[]);
@@ -170,11 +172,6 @@ describe('drift --revert of a key AWS answers for a KMS alias (go-to-k/cdkd#9815
   it.each<[string, Bag, string | Error]>([
     ['the alias names another key than the saved one', { KmsKeyIdentifier: KEY }, OTHER],
     ['the lookup fails', { KmsKeyIdentifier: KEY }, new Error('AccessDenied')],
-    [
-      'the saved read holds a member the template lacks',
-      { KmsKeyIdentifier: { Key: KEY, Kept: 30 } },
-      KEY,
-    ],
     ['the saved value is another alias', { KmsKeyIdentifier: `${KMS}alias/old` }, KEY],
   ])('stays refused where %s', async (_what, baseline, aliasNames) => {
     const result = await revert({ ...byAlias, baseline, aliasNames });
@@ -188,5 +185,27 @@ describe('drift --revert of a key AWS answers for a KMS alias (go-to-k/cdkd#9815
       baseline: { KmsKeyIdentifier: KEY },
     });
     expect(result).toMatchObject({ refused: true, key: OTHER, looked: [] });
+  });
+
+  it.each<[string, Bag, Partial<ResourceState>, boolean]>([
+    ['only the alias differs', { Key: KEY }, {}, true],
+    ['the read holds a member the template lacks', { Key: KEY, Kept: 30 }, {}, false],
+    ['the read after the deploy was missed', { Key: KEY }, { observedCaptureMissed: true }, false],
+  ])('a nested key: %s', async (_what, Config, more, expected) => {
+    const provider = {
+      canonicalizeDriftPair: (_type: string, baseline: Bag, aws: Bag) =>
+        Promise.resolve({
+          baseline: { Config: { ...(baseline['Config'] as Bag), Key: KEY } },
+          aws,
+        }),
+    } as unknown as ResourceProvider;
+    const record = {
+      physicalId: 'p-1',
+      resourceType: 'Test::Alias::Nested',
+      properties: { Config: { Key: ALIAS } },
+      observedProperties: { Config },
+      ...more,
+    } as unknown as ResourceState;
+    expect(await savedKeyIsSentAlias(record, 'Config', provider)).toBe(expected);
   });
 });

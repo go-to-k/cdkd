@@ -152,14 +152,20 @@ function stillUnshownKeys(
   const chosen = new Set(
     repickedPaths(record.resourceType, record.properties ?? {}).map(({ path: [key] }) => key)
   );
+  const [resent, unsettled] = [unsettledPropertiesOf(prior), unsettledPropertiesOf(record)];
+  // The save puts the earlier baseline of a key that holds a secret back, after this, unless AWS
+  // shows the template itself. A key sent again and settled since is no longer late.
+  const isSecretStillLate = (key: string): boolean =>
+    !(resent.has(key) && !unsettled.has(key)) &&
+    (readback === undefined || !sameContent(readback[key], record.properties![key]));
   return [...sentUnshownKeysOf(prior)].filter((key) => {
     const [recorded, taken] = [prior?.properties?.[key], prior?.observedProperties?.[key]];
     return (
       record.properties?.[key] !== undefined &&
       mayBeRecorded(recorded, record.properties[key]) &&
-      // The save puts the earlier baseline of a key that holds a secret back, after this.
-      (sameContent(taken, record.observedProperties?.[key]) ||
-        !comparableRecordedValue(recorded)) &&
+      (comparableRecordedValue(recorded)
+        ? sameContent(taken, record.observedProperties?.[key])
+        : isSecretStillLate(key)) &&
       (readback === undefined || chosen.has(key) || !sameContent(taken, readback[key]))
     );
   });
