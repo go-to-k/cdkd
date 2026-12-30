@@ -725,9 +725,9 @@ async function stackDiffOf(
     options.inheritedInputs?.numberRespellings,
     Object.keys(effectiveTemplate.Parameters ?? {})
   );
-  const respelled = respellings(stackName, planned, effectiveTemplate, spellings, conditionScope);
-  for (const line of respelled.warnings) warnOfRefusal(logger, stackName, printing.mask(line));
-  blocking = [...blocking, ...respelled.blocking];
+  const respelling = respellings(stackName, planned, effectiveTemplate, spellings, conditionScope);
+  for (const line of respelling.warnings) warnOfRefusal(logger, stackName, printing.mask(line));
+  blocking = [...blocking, ...respelling.blocking];
   warnLegacySpelling(changes, effectiveTemplate, stackName, logger);
   const heldText: string[] = [];
   const macMoved = await previewNoEchoMacChanges({

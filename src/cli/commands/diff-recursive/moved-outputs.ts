@@ -153,14 +153,12 @@ export async function movedOutputsReader(
           !holdsMaskLeaf(attribute === undefined ? row.attributes : row.attributes?.[attribute])
         );
       });
-    // Once it runs for a change of its own, the deploy sends the readers its masked outputs again.
-    const givesAgain = options.ssmNameHeal === 'apply' && parentRow.runsForRead !== true;
+    const runsForItself = options.ssmNameHeal === 'apply' && parentRow.runsForRead !== true;
     const readsPlannedMove = movedValueReader({ ...planned, nestedOutputs });
     for (const [name, value] of Object.entries(outputTemplateValues)) {
       const stored = preview.storedOutputs?.[name];
       // A masked output cannot be compared, so ask whether what feeds it changes.
       if (isMaskLeaf(stored) && readsChangedParameter(value)) moved.add(name);
-      const sentAgain = givesAgain && isMaskLeaf(stored) && suppliedByDeploy(value);
       // A killed deploy can leave the nested stack's record ahead of the parent's.
       const attribute = `Outputs.${name}`;
       const before = writtenInputsOf(recordedDigest(parentRow.record, attribute));
@@ -169,7 +167,6 @@ export async function movedOutputsReader(
         if (before !== now && suppliedByDeploy(value)) moved.add(name);
         // The mask makes the preview differ from the record.
         else if (
-          !sentAgain &&
           holdsMaskLeaf(stored) &&
           !readsPlannedMove(value) &&
           !readsChangedParameter(value)
@@ -177,7 +174,16 @@ export async function movedOutputsReader(
           moved.delete(name);
         }
       }
-      if (sentAgain) moved.add(name);
+      // An earlier cdkd recorded no digest: the deploy sends the value, moved or not.
+      if (
+        runsForItself &&
+        isMaskLeaf(stored) &&
+        before === undefined &&
+        now !== undefined &&
+        suppliedByDeploy(value)
+      ) {
+        moved.add(name);
+      }
       const recorded = parentRow.recordedAttributes?.[attribute];
       if (
         stored !== undefined &&

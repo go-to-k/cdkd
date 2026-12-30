@@ -98,7 +98,7 @@ async function runGives(
   const name = attribute.slice(OUTPUT_PREFIX.length);
   if (child === undefined || !Object.hasOwn(outputs, name)) return false;
   const childName = nestedChildStackName(stackName, row);
-  const state = await scope.stateOf(childName).catch(() => undefined);
+  const state = await scope.stateOf(childName);
   if (state === undefined) return false;
   return given(
     outputs[name]?.Value,

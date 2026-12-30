@@ -216,7 +216,7 @@ describe.each(cases)('%s, read through %s, %i nested, KMS usable: %s', (shape, r
     expect(await shown({ scheme: 'pg' })).toEqual(expect.arrayContaining(['C', 'K', 'L', 'N']));
   });
 
-  it('the diff lists every resource the deploy sends', async () => {
+  it('the diff lists every resource that the deploy changes', async () => {
     const recorded = RECORDS.find((r) => r.shape === shape && r.levels === levels)!;
     const upgraded = (): World => {
       kms.usable = usable;
@@ -230,8 +230,15 @@ describe.each(cases)('%s, read through %s, %i nested, KMS usable: %s', (shape, r
       for (const edit of [{ inside: 'y' }, { scheme: 'pg' }, { own: 'other' }]) {
         const w = await start();
         const listed = (await w.diff(templateOf(w, edit))).changed.map((id) => id.split('/')[1]);
+        // The deploy sends `L` the same value again, which is no change.
+        if (start === deployed && 'inside' in edit) expect(listed).not.toContain('L');
+        const before = structuredClone([...w.live]);
         expect(await w.deploy(templateOf(w, edit))).toBeUndefined();
-        expect([edit, ids(w).filter((id) => !listed.includes(id))]).toEqual([edit, []]);
+        const changed = ids(w).filter(
+          (id) => JSON.stringify(w.live.get(id)) !== JSON.stringify(new Map(before).get(id))
+        );
+        expect(changed).not.toEqual([]);
+        expect([edit, changed.filter((id) => !listed.includes(id))]).toEqual([edit, []]);
       }
     }
   });
@@ -438,8 +445,19 @@ describe('an edit of what a nested output is made of', () => {
   });
 });
 
-it('no hash in state depends on what a handler answers beside a mapping entry', async () => {
-  const stored = async (answer: string): Promise<string> => {
+const MAPPED = { 'Fn::FindInMap': ['Map', 'prod', 'Prefix'] };
+const ANSWER = { 'Fn::GetAtt': ['Source', 'Secret'] };
+const PASSED: Record<string, unknown> = {
+  join: { 'Fn::Join': ['', [MAPPED, ANSWER]] },
+  sub: { 'Fn::Sub': ['${M}${Source.Secret}', { M: MAPPED }] },
+  select: { 'Fn::Select': [1, { 'Fn::Split': ['|', { 'Fn::Join': ['|', [MAPPED, ANSWER]] }] }] },
+  base64: { 'Fn::Base64': { 'Fn::Join': ['', [MAPPED, ANSWER]] } },
+};
+const ANSWERS: Array<[string | number, string | number]> = [['answer-one', 'answer-two'], ['abc', 'xyz'], [7, 8]];
+it.each(
+  Object.keys(PASSED).flatMap((shape) => ANSWERS.map(([a, b]) => [shape, a, b] as const))
+)('no hash in state depends on what a handler answers: %s, %s or %s', async (shape, one, two) => {
+  const stored = async (answer: string | number): Promise<string> => {
     resetDoubles();
     kms.usable = false;
     const w = new World();
@@ -459,12 +477,11 @@ it('no hash in state depends on what a handler answers beside a mapping entry', 
       Resources: { F: holding({ A: { Ref: 'P' } }) },
       Outputs: { Out: { Value: { Ref: 'P' } } },
     };
-    const parts = [{ 'Fn::FindInMap': ['Map', 'prod', 'Prefix'] }, { 'Fn::GetAtt': ['Source', 'Secret'] }];
     const template = {
       Mappings: { Map: { prod: { Prefix: 'public-' } } },
       Resources: {
         Source: { Type: 'Custom::Source', Properties: { ServiceToken: 'arn:fn', Secret: 'same' } },
-        C: w.nested(child, { P: { 'Fn::Join': ['', parts] } }),
+        C: w.nested(child, { P: PASSED[shape] }),
       },
     };
     expect(await w.deploy(template)).toBeUndefined();
@@ -475,7 +492,7 @@ it('no hash in state depends on what a handler answers beside a mapping entry', 
     expect(JSON.stringify(records)).toMatch(/sha256|opaque/);
     return JSON.stringify(records);
   };
-  expect(await stored('answer-one')).toBe(await stored('answer-two'));
+  expect(await stored(one)).toBe(await stored(two));
 });
 
 beforeEach(() => {

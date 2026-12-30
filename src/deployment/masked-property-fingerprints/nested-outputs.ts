@@ -17,7 +17,6 @@ import {
   conditionClosure,
   getAttTarget,
   hasOpaqueAttributes,
-  holdsNeedle,
   inputForm,
   intrinsicKey,
   isProven,
@@ -643,12 +642,11 @@ export async function passedParameterTextsFor(
           },
           resolve: async (node: unknown) => {
             told = false;
-            const { value, secrets, keepAsWritten } = await sources.resolve(node);
-            // A text is hashed without a key.
-            if (keepAsWritten === true || holdsNeedle(canonicalJson(value), [secrets])) {
-              throw new Error('a value that holds a secret is no text');
+            // A text is hashed without a key, and no scan finds a short or a numeric secret in it.
+            if (typeof node !== 'string' && !(await inputForm(node, newWalk(sources))).concrete) {
+              throw new UnknownInput();
             }
-            return value;
+            return (await sources.resolve(node)).value;
           },
         };
         if (!readsReference(expression, held)) continue;
