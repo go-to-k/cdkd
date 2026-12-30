@@ -529,6 +529,14 @@ describe('list entries', () => {
     expect(withoutFilledInEntries(read, sent, sides)).toEqual(read);
   });
 
+  it('an entry that shares its name is still the only one an earlier entry can be', () => {
+    const named = [{ Name: 'a', Region: 'y', Extra: 'v' }];
+    const sent = [{ Name: 'a', Region: 'x' }, { Name: 'a' }];
+    const read = [sent[0], { ...sent[1], Extra: 'v' }];
+    const sides = { named: [named], before: named, beforeRead: true, unsettled: false };
+    expect(withoutFilledInEntries(read, sent, sides)).toEqual(read);
+  });
+
   it('an entry that may have been renamed does not make up for a missed read', () => {
     const read = [{ Name: 'B', Times: ['09:00'] }];
     const sides = { before: undefined, beforeRead: false, unsettled: false };
