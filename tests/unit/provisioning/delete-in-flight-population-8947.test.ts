@@ -81,6 +81,7 @@ const WAITS: Record<string, WaitClass> = {
       'lambda-policy-turn.ts#waitBehind',
       'final-snapshot/in-flight-delete.ts#statusShowsDelete',
       'recorded-identity.ts#assertRecordedIdentity',
+      'secret-written-versions.ts#readWrittenVersion',
       `${P}agentcore-runtime/wait.ts#waitForRuntimeSettledBeforeDelete`,
       `${P}asg/delete.ts#pause`,
       `${P}asg/delete.ts#scaleInThenDelete`,
