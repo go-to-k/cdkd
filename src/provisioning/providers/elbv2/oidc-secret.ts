@@ -29,6 +29,42 @@ export function withoutOidcSecretMembers<T>(action: T): T {
   return { ...action, AuthenticateOidcConfig: rest };
 }
 
+/**
+ * AWS refuses an update whose OIDC action names neither secret member. CloudFormation keeps the
+ * stored secret there, and AWS refuses the flag where it stores none.
+ */
+export function keepingStoredOidcSecret<T>(action: T): T {
+  if (!isBag(action)) return action;
+  const oidc = action['AuthenticateOidcConfig'];
+  if (!isBag(oidc)) return action;
+  if (oidc['ClientSecret'] !== undefined || oidc['UseExistingClientSecret'] !== undefined) {
+    return action;
+  }
+  return { ...action, AuthenticateOidcConfig: { ...oidc, UseExistingClientSecret: true } };
+}
+
+/**
+ * Whether AWS holds the secret `action` goes with: another client's, kept, would break sign-in.
+ * An update that changed the client but set no secret left the one from before.
+ */
+export function storedOidcSecretIsFor(
+  action: unknown,
+  previousActions: unknown,
+  previousIsRead: boolean
+): boolean {
+  const wanted = isBag(action) ? action['AuthenticateOidcConfig'] : undefined;
+  if (!isBag(wanted) || !Array.isArray(previousActions)) return false;
+  return previousActions.some((previous) => {
+    const held = isBag(previous) ? previous['AuthenticateOidcConfig'] : undefined;
+    return (
+      isBag(held) &&
+      held['ClientSecret'] === undefined &&
+      (!previousIsRead ||
+        (held['Issuer'] === wanted['Issuer'] && held['ClientId'] === wanted['ClientId']))
+    );
+  });
+}
+
 export function oidcWithoutSecret(action: unknown): boolean {
   if (!isBag(action)) return false;
   const oidc = action['AuthenticateOidcConfig'];

@@ -12,7 +12,7 @@ agentcore-gateway-role-propagation	2026-12-23T13:58:46Z	PASS	110	verify.sh	#9025
 agentcore-tools	2026-12-03T17:24:13Z	PASS	113	verify.sh	rc ok, orph clean; #7653 probe RED pre-fix (ConflictException line)
 alb	2026-12-25T21:18:58Z	PASS	757	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=own, orph clean
 alb-advanced	2026-11-29T14:47:59Z	PASS	145	standard	rc ok, orph clean; #7208 full sweep
-alb-listener-rule-update	2026-12-30T00:48:43Z	PASS	1263	verify.sh	PR 9731 at ecde9dcf05: rc ok, orph clean
+alb-listener-rule-update	2026-12-30T13:45:40Z	PASS	1093	verify.sh	PR 9840 at 61515fea49 (us-west-2): rc ok, orph clean
 api-cognito	2026-11-29T13:01:46Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
 api-gateway-retained-references	2026-12-23T15:26:04Z	PASS	216	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 apigateway	2026-12-26T14:57:10Z	PASS	160	verify.sh	PR 9409 at 0c826d3dd: rc ok, orph clean

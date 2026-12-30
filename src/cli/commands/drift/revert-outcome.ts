@@ -49,6 +49,7 @@ import {
   maskedMemberPaths,
   maskedPlaceholderPaths,
 } from '../../../provisioning/cloud-control/read-masked-members.js';
+import { templateHeldMemberPaths } from '../../../provisioning/cloud-control/send-only-members.js';
 import type { RevertTally, RevertDriftedOutcomeArgs } from './revert.js';
 import { applyRevertUpdate } from './revert-apply.js';
 import { withoutReplacedDefaultEgress } from '../../../provisioning/sg-egress-holders.js';
@@ -586,7 +587,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       maskPreserved.properties,
       resolvedDeclared,
       provisionedBy === 'cc-api' ? args.writeOnlyResend : [],
-      [...getSettledWriteOnlyPropertyPaths(outcome.resourceType), ...masked],
+      templateHeldMemberPaths(outcome.resourceType),
       await scalarTypeTreeFor(outcome.resourceType),
       outcome.resourceType
     );
