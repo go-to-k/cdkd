@@ -229,11 +229,13 @@ aws iam delete-role --role-name "${READER_1}"
 assert_gone "${READER_1} still exists after its out-of-band delete" \
   aws iam get-role --role-name "${READER_1}"
 
-echo "==> Phase 4: cdkd rollback"
+echo "==> Phase 4: cdkd rollback --revert-failed"
+# Gate's failed update, left unreverted, would hold every copy of ${READER_ID} it orders after.
 set +e
 RB_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
+  --revert-failed \
   --force 2>&1)
 RB_RC=$?
 set -e

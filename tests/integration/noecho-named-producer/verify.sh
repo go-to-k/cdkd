@@ -48,11 +48,13 @@ export AWS_PAGER=""
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 RUN_HEX="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 TOKEN="cdkd-test-noecho-producer-${RUN_HEX}"
+ENCODED=$(printf 'name=%s' "${TOKEN}" | base64 | tr -d '\n')
 QUEUE_NAME="cdkd-test-noecho-producer-q-${RUN_HEX}"
 PARAM_NAME="/cdkd-test/noecho-producer/${RUN_HEX}"
 READER_NAME="${PARAM_NAME}/name"
 URL_READER_NAME="${PARAM_NAME}/url"
 BOTH_READER_NAME="${PARAM_NAME}/both"
+ENCODED_READER_NAME="${PARAM_NAME}/encoded"
 if [ "${#RUN_HEX}" -ne 16 ]; then
   echo "FAIL: premise: could not generate the per-run value" >&2
   exit 1
@@ -97,6 +99,7 @@ cleanup() {
   aws ssm delete-parameter --name "${READER_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${URL_READER_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${BOTH_READER_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws ssm delete-parameter --name "${ENCODED_READER_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws sns delete-topic --topic-arn "${TOPIC_ARN}" --region "${REGION}" >/dev/null 2>&1 || true
   local queue_url
   queue_url=$(aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}" \
@@ -119,7 +122,7 @@ trap '(exit 143); cleanup; exit 143' TERM
 # Never echo a captured output that may carry the value outside the topic's ARN.
 assert_value_only_in_arn() { # assert_value_only_in_arn <label> <text>
   local stripped="${2//"${TOPIC_ARN}"/}"
-  if [[ "${stripped}" == *"${TOKEN}"* ]]; then
+  if [[ "${stripped}" == *"${TOKEN}"* ]] || [[ "${stripped}" == *"${ENCODED}"* ]]; then
     echo "FAIL: $1 carries the NoEcho value outside the topic's ARN (go-to-k/cdkd#4849)" >&2
     exit 1
   fi
@@ -279,6 +282,7 @@ reader_deploy() { # reader_deploy <label> <reader description> <expected version
   assert_reader "$1" "${READER_NAME}" "${TOKEN}" "$3"
   assert_reader "$1" "${URL_READER_NAME}" "name=${TOKEN}" 1
   assert_reader "$1" "${BOTH_READER_NAME}" "${TOKEN}" 1
+  assert_reader "$1" "${ENCODED_READER_NAME}" "${ENCODED}" 1
 }
 assert_reader() { # assert_reader <label> <parameter> <value> <version>
   local live
@@ -357,6 +361,8 @@ assert_gone "${URL_READER_NAME} exists after destroy" \
   aws ssm get-parameter --name "${URL_READER_NAME}" --region "${REGION}"
 assert_gone "${BOTH_READER_NAME} exists after destroy" \
   aws ssm get-parameter --name "${BOTH_READER_NAME}" --region "${REGION}"
+assert_gone "${ENCODED_READER_NAME} exists after destroy" \
+  aws ssm get-parameter --name "${ENCODED_READER_NAME}" --region "${REGION}"
 assert_gone "topic ${TOPIC_ARN} exists after destroy" \
   aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
 assert_gone "subscription ${SUB_ARN_P3} exists after destroy" \
