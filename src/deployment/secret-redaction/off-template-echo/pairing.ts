@@ -1,12 +1,18 @@
 import { isScalar } from '../scalar-text.js';
 import { identityKeyFor } from '../identity-keys.js';
-import { pairListByContent } from '../list-content-pairing.js';
+import { pairListByContent, type Pairs } from '../list-content-pairing.js';
 import type { NoEchoCoordinate } from '../noecho-leaves.js';
 import { mentionsMask, opensDynamicReferenceTo } from '../recorded-secrecy.js';
 import { dynamicReferenceTokens } from '../redact-path/reference-tokens.js';
 import { isPlainObject } from '../rules.js';
 
 export type SecretReferenceTest = (token: string) => boolean;
+
+/**
+ * The pairs of one pass, which makes its own test: the callers ask again for each masked leaf. No
+ * pass may change a list in place.
+ */
+const pairsOfPass = new WeakMap<SecretReferenceTest, Pairs>();
 
 /**
  * A plain `ssm` token surviving in persisted properties names a SecureString, so it is secret
@@ -135,7 +141,9 @@ export function listPairing(
   ) {
     return (index) => index;
   }
-  const order = pairListByContent(live, recorded);
+  let known = pairsOfPass.get(isSecretReference);
+  if (known === undefined) pairsOfPass.set(isSecretReference, (known = new Map()));
+  const order = pairListByContent(live, recorded, known);
   return order && ((index) => order[index]);
 }
 

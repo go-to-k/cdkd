@@ -527,6 +527,28 @@ describe('the class: a list without a Name or a Key, captured with no plaintext 
     expect(out['observedProperties']).toEqual({ L: nested(6, REF, true) });
   });
 
+  it('records, tests and heals a long reordered list without testing every pair', () => {
+    const size = 1500;
+    const listOf = (each: (i: number) => Bag): Bag => ({ L: Array.from({ length: size }, (_, i) => each(i)) });
+    const item = (i: number, value: string): Bag => ({ In: { Id: `i${i}`, N: null }, V: [value] });
+    const properties = listOf((i) => item(i, REF));
+    const live = (value: string): Bag => listOf((i) => ({ ...item(size - 1 - i, value), Extra: false }));
+    const masked = live(MASK);
+    const start = performance.now();
+    expect(saved(properties, live(SECRET))['observedProperties']).toEqual(live(REF));
+    expect(
+      isMaskedBaselineRecaptureCandidate({
+        physicalId: 'id',
+        resourceType: 'T',
+        properties,
+        observedProperties: masked,
+        observedMaskedLeaves: Array.from({ length: size }, (_, i) => ['L', i, 'V', 0]),
+      } as never)
+    ).toBe(true);
+    expect(heal(masked, live(SECRET), properties)).toEqual(live(REF));
+    expect(performance.now() - start).toBeLessThan(3_000);
+  });
+
   it('masks both secrets where nothing tells their elements apart', () => {
     const properties = {
       L: [

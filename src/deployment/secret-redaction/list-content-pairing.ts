@@ -10,7 +10,7 @@ import { singleSpanFrame } from './positions.js';
 type Bag = Record<string, unknown>;
 
 /** The pairs of one call: without them each level of a nested list is paired again and again. */
-type Pairs = Map<unknown, Map<unknown, number[] | undefined>>;
+export type Pairs = Map<unknown, Map<unknown, number[] | undefined>>;
 
 /**
  * The live index of each declared element, whatever order AWS returns. `undefined` unless each has
@@ -39,10 +39,17 @@ function pairOnce(
   // Which part of the live text is which secret is not known, so no copy of one could be found.
   if (someText(declared, (text) => dynamicReferenceTokens(text).length > 1)) return undefined;
   const pairs: number[] = [];
+  const taken = new Set<number>();
+  const mayHold = candidateIndex(live);
   for (const element of declared) {
-    const candidates = live.flatMap((item, i) => (contains(item, element, known) ? [i] : []));
-    const [only] = candidates;
-    if (only === undefined || candidates.length > 1 || pairs.includes(only)) return undefined;
+    let only: number | undefined;
+    for (const i of mayHold(element)) {
+      if (!contains(live[i], element, known)) continue;
+      if (only !== undefined) return undefined;
+      only = i;
+    }
+    if (only === undefined || taken.has(only)) return undefined;
+    taken.add(only);
     pairs.push(only);
   }
   // AWS may reorder an inner list too, so elements that differ only in its order are not told apart.
@@ -64,6 +71,32 @@ function pairOnce(
     })
   );
   return isMoved ? undefined : pairs;
+}
+
+/**
+ * The items of `live` that can hold a declared element: those with its rarest literal at the same
+ * place. Testing every pair instead blocks the event loop on a long list.
+ */
+function candidateIndex(live: readonly unknown[]): (element: unknown) => Iterable<number> {
+  const holders = new Map<string, Map<unknown, Set<number>>>();
+  live.forEach((item, i) =>
+    eachLiteral(item, (literal, at) => {
+      let byLiteral = holders.get(at);
+      if (byLiteral === undefined) holders.set(at, (byLiteral = new Map()));
+      const own = byLiteral.get(literal);
+      if (own === undefined) byLiteral.set(literal, new Set([i]));
+      else own.add(i);
+    })
+  );
+  return (element) => {
+    let rarest: ReadonlySet<number> | undefined;
+    eachLiteral(element, (literal, at) => {
+      if (typeof literal === 'string' && isDynamicReferenceString(literal)) return;
+      const own = holders.get(at)?.get(literal) ?? new Set<number>();
+      if (rarest === undefined || own.size < rarest.size) rarest = own;
+    });
+    return rarest ?? live.keys();
+  };
 }
 
 /**
@@ -146,6 +179,18 @@ function eachText(value: unknown, visit: (text: string, at: string) => void, at 
     for (const item of value) eachText(item, visit, `${at}/*`);
   } else if (value !== null && typeof value === 'object') {
     for (const [key, child] of Object.entries(value)) eachText(child, visit, placeBelow(at, key));
+  }
+}
+
+/** Every scalar but `NaN`, which equals nothing. `at` is as in `eachText`. */
+function eachLiteral(value: unknown, visit: (literal: unknown, at: string) => void, at = ''): void {
+  if (Array.isArray(value)) {
+    for (const item of value) eachLiteral(item, visit, `${at}/*`);
+  } else if (value !== null && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value))
+      eachLiteral(child, visit, placeBelow(at, key));
+  } else if (!Number.isNaN(value)) {
+    visit(value, at);
   }
 }
 
