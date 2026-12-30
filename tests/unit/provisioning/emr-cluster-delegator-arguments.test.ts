@@ -117,6 +117,7 @@ const KEPT_ON_CLASS = new Set([
   'getDriftAbsentMeansDefaultKeys',
   'getDriftOnlyReadKeys',
   'canonicalizeDriftPair',
+  'canonicalizeUnsettledProperties',
 ]);
 
 type Callable = (...args: unknown[]) => unknown;
