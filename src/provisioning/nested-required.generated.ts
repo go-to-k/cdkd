@@ -2648,7 +2648,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::BedrockAgentCore::Evaluator',
-    '{"EvaluatorConfig":{"CodeBased":{"$":["LambdaConfig"],"LambdaConfig":{"$":["LambdaArn"]}},"Derived":{"$":["BaseEvaluatorId","ModelConfig"],"ModelConfig":{"BedrockEvaluatorModelConfig":{"$":["ModelId"]},"ResponsesEvaluatorModelConfig":{"$":["ModelId"]}}},"LlmAsAJudge":{"$":["Instructions","ModelConfig","RatingScale"],"ModelConfig":{"BedrockEvaluatorModelConfig":{"$":["ModelId"]},"ResponsesEvaluatorModelConfig":{"$":["ModelId"]}},"RatingScale":{"Categorical":{"$":["Definition","Label"]},"MultiDimensional":{"$":["DimensionInstruction","DimensionName","DimensionRatingScale"],"DimensionRatingScale":{"Categorical":{"$":["Definition","Label"]},"Numerical":{"$":["Definition","Label","Value"]}}},"Numerical":{"$":["Definition","Label","Value"]}}}},"Tags":{"$":["Key","Value"]}}',
+    '{"EvaluatorConfig":{"CodeBased":{"$":["LambdaConfig"],"LambdaConfig":{"$":["LambdaArn"]}},"Derived":{"$":["BaseEvaluatorId","ModelConfig"],"ModelConfig":{"BedrockEvaluatorModelConfig":{"$":["ModelId"],"PromptCachingConfig":{"$":["Mode"]}},"ResponsesEvaluatorModelConfig":{"$":["ModelId"],"PromptCachingConfig":{"$":["Mode"]}}}},"LlmAsAJudge":{"$":["Instructions","ModelConfig","RatingScale"],"ModelConfig":{"BedrockEvaluatorModelConfig":{"$":["ModelId"],"PromptCachingConfig":{"$":["Mode"]}},"ResponsesEvaluatorModelConfig":{"$":["ModelId"],"PromptCachingConfig":{"$":["Mode"]}}},"RatingScale":{"Categorical":{"$":["Definition","Label"]},"MultiDimensional":{"$":["DimensionInstruction","DimensionName","DimensionRatingScale"],"DimensionRatingScale":{"Categorical":{"$":["Definition","Label"]},"Numerical":{"$":["Definition","Label","Value"]}}},"Numerical":{"$":["Definition","Label","Value"]}}}},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::BedrockAgentCore::Gateway',
@@ -4893,7 +4893,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ['AWS::Route53Resolver::OutpostResolver', '{"Tags":{"$":["Key","Value"]}}'],
   [
     'AWS::Route53Resolver::ResolverEndpoint',
-    '{"IpAddresses":{"$":["SubnetId"]},"Tags":{"$":["Key","Value"]}}',
+    '{"IpAddresses":{"$":["SubnetId"]},"Tags":{"$":["Key","Value"]},"UpdateIpAddresses":{"$":["IpId","Ipv6"]}}',
   ],
   ['AWS::Route53Resolver::ResolverRule', '{"Tags":{"$":["Key","Value"]}}'],
   [

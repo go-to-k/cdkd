@@ -214,8 +214,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 A scan of what each read builds, checked against `scripts/drift-readback-members-baseline.ts`. Undecided means that the scan cannot follow the code, not that the member is left out.
 
 - Read back: **5785**
-- Read-only in the schema, or not in the SDK: **70**
-- Undecided: **288**
+- Read-only in the schema, or not in the SDK: **78**
+- Undecided: **280**
 
 | Type | Left out | Reason |
 | --- | --- | --- |
@@ -242,7 +242,6 @@ A scan of what each read builds, checked against `scripts/drift-readback-members
 | --- | --- | --- |
 | `AWS::ApiGatewayV2::Integration` | `ResponseParameters` | ResponseParameters, ResponseParameters.Destination, ResponseParameters.Source |
 | `AWS::ApiGatewayV2::Route` | `RequestParameters` | Required |
-| `AWS::BedrockAgentCore::Evaluator` | `EvaluatorConfig` | Derived.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig, Derived.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig.Mode, Derived.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig, Derived.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig.Mode, LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig, LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig.Mode, LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig, LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig.Mode |
 | `AWS::CloudFront::Distribution` | `DistributionConfig` | CacheBehaviors.FunctionAssociations.EventType, CacheBehaviors.FunctionAssociations.FunctionARN, CacheBehaviors.LambdaFunctionAssociations.EventType, CacheBehaviors.LambdaFunctionAssociations.IncludeBody, CacheBehaviors.LambdaFunctionAssociations.LambdaFunctionARN, DefaultCacheBehavior.FunctionAssociations.EventType, DefaultCacheBehavior.FunctionAssociations.FunctionARN, DefaultCacheBehavior.LambdaFunctionAssociations.EventType, DefaultCacheBehavior.LambdaFunctionAssociations.IncludeBody, DefaultCacheBehavior.LambdaFunctionAssociations.LambdaFunctionARN |
 | `AWS::CloudTrail::Trail` | `AdvancedEventSelectors` | FieldSelectors.EndsWith, FieldSelectors.Equals, FieldSelectors.Field, FieldSelectors.NotEndsWith, FieldSelectors.NotEquals, FieldSelectors.NotStartsWith, FieldSelectors.StartsWith |
 | `AWS::Cognito::UserPool` | `AcrConfiguration` | Level1, Level1.AcrValue, Level2, Level2.AcrValue, Level3, Level3.AcrValue, Level4, Level4.AcrValue |
