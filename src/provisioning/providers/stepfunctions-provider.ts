@@ -19,7 +19,7 @@ import {
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
 import { markNotGone } from '../not-gone.js';
-import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
+import { isSecretDerivedName, maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import { definedAttributes } from '../attribute-map.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
@@ -64,6 +64,12 @@ import {
 } from './stepfunctions/delete-wait.js';
 import { waitForGoneAfterDelete } from '../delete-gone-wait.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import {
+  DefinitionYamlError,
+  rewrittenSecret,
+  yamlDefinitionToJson,
+  type ConvertedDefinition,
+} from './stepfunctions/yaml-definition.js';
 import { readCurrentState, importImpl } from './stepfunctions/read-state.js';
 
 const STATE_MACHINE_READBACK_KEYS = [
@@ -170,7 +176,10 @@ export class StepFunctionsProvider implements ResourceProvider {
       (this.generatedCreateName(resourceType, logicalId, properties) as string);
 
     try {
-      const definitionString = await this.buildDefinitionString(properties);
+      const definitionString = await this.buildDefinitionString(
+        properties,
+        maskerOrIdentity(context?.maskSecrets)
+      );
 
       const tags: Tag[] | undefined =
         properties['Tags'] !== undefined && properties['Tags'] !== null
@@ -532,7 +541,10 @@ export class StepFunctionsProvider implements ResourceProvider {
    * DefinitionSubstitutions applies to inline bodies too: CDK and SAM emit `${name}` there as
    * plain text, not in Fn::Sub.
    */
-  async buildDefinitionString(properties: Record<string, unknown>): Promise<string> {
+  async buildDefinitionString(
+    properties: Record<string, unknown>,
+    mask: MaskerFn
+  ): Promise<string> {
     const inline = inlineDefinitionBody(properties);
     if (inline !== undefined) return inline;
 
@@ -546,10 +558,58 @@ export class StepFunctionsProvider implements ResourceProvider {
         s3Location.Key,
         s3Location.Version
       );
-      return applyDefinitionSubstitutions(body, substitutions);
+      return this.definitionJson(
+        body,
+        substitutions,
+        `s3://${mask(s3Location.Bucket)}/${mask(s3Location.Key)}`,
+        mask
+      );
     }
 
     return '{}';
+  }
+
+  /** CloudFormation accepts YAML in the S3 object; Step Functions takes JSON only. */
+  private definitionJson(
+    template: string,
+    substitutions: unknown,
+    source: string,
+    mask: MaskerFn
+  ): string {
+    const body = applyDefinitionSubstitutions(template, substitutions);
+    if (isJsonText(body)) return body;
+    let converted: ConvertedDefinition;
+    try {
+      converted = yamlDefinitionToJson(body);
+    } catch (error) {
+      throw new Error(
+        `DefinitionS3Location object ${source} is neither JSON nor YAML that can be read as a state machine definition (${error instanceof DefinitionYamlError ? error.message : 'unreadable'})`
+      );
+    }
+    const values = (substitutions ?? {}) as Readonly<Record<string, unknown>>;
+    const rewritten = rewrittenSecret(
+      (filling) => yamlDefinitionToJson(applyDefinitionSubstitutions(template, filling)).json,
+      values,
+      Object.keys(values).filter(
+        (name) => isSecretDerivedName(values[name], mask) && template.includes(`\${${name}}`)
+      )
+    );
+    if (rewritten !== undefined) {
+      throw new Error(
+        `The secret that DefinitionSubstitutions passes as ${rewritten} changes when DefinitionS3Location object ${source} is read as YAML, so the state machine would hold another value than the secret. Write the placeholder in double quotes in the file: "\${${rewritten}}". If it is quoted already, the value holds a character that YAML quoting changes: read the secret at run time instead.`
+      );
+    }
+    if (converted.aliasLines.length > 0) {
+      this.logger.warn(
+        safeMsg`DefinitionS3Location object ${source} uses YAML aliases (line ${converted.aliasLines.join(', ')}). CloudFormation does not expand them in a state machine definition, so cdkd sends each one as plain text too. Write the value out instead.`
+      );
+    }
+    if (converted.swallowedLines.length > 0) {
+      this.logger.warn(
+        safeMsg`DefinitionS3Location object ${source} is not valid JSON and was read as YAML, where a // or /* comment or a missing comma makes the text around it one value (line ${converted.swallowedLines.join(', ')}). CloudFormation sends the same, so members may be missing from the definition. Remove the comment or add the comma.`
+      );
+    }
+    return converted.json;
   }
 
   private async fetchDefinitionFromS3(
@@ -571,6 +631,15 @@ export class StepFunctionsProvider implements ResourceProvider {
       throw new Error(`DefinitionS3Location object s3://${bucket}/${key} returned an empty body`);
     }
     return body;
+  }
+}
+
+function isJsonText(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
   }
 }
 
