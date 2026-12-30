@@ -21,6 +21,7 @@ const hooks = vi.hoisted(() => ({
   stackOf: undefined as undefined | (() => { parentStackName: string } | undefined),
   /** Every S3 and AWS call the plan made, as `<method>(<first two arguments>)`. */
   planCalls: [] as string[],
+  asMain: false,
 }));
 
 const logger = vi.hoisted(() => {
@@ -135,6 +136,7 @@ vi.mock('../../../src/deployment/rollback-executor/failed-line.js', async (impor
 });
 vi.mock('../../../src/cli/commands/rollback/preview.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/cli/commands/rollback/preview.js')>();
+  const main = await import('./_main-plan/preview.js');
   return {
     ...actual,
     printRollbackPlanSegments: async (ctx: Parameters<typeof actual.printRollbackPlanSegments>[0]) => {
@@ -149,7 +151,10 @@ vi.mock('../../../src/cli/commands/rollback/preview.js', async (importOriginal) 
       ].filter(([, f]) => vi.isMockFunction(f)) as Array<readonly [string, { mock: { calls: unknown[][] } }]>;
       const before = mocks.map(([, f]) => f.mock.calls.length);
       try {
-        await actual.printRollbackPlanSegments({ ...ctx, logger: planLogger });
+        await (hooks.asMain ? main.printRollbackPlanSegments : actual.printRollbackPlanSegments)({
+          ...ctx,
+          logger: planLogger,
+        } as never);
       } finally {
         hooks.inPlan = false;
         hooks.planCalls = mocks.flatMap(([name, f], i) =>
@@ -168,8 +173,6 @@ import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
 import { getNestedRevertRun } from '../../../src/deployment/nested-child-journal.js';
 import { getCurrentNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
-import { PlannedGate } from '../../../src/cli/commands/rollback/preview-left-live.js';
-import { PlannedRepoints } from '../../../src/cli/commands/rollback/preview-holds.js';
 import {
   makeBucket,
   makeProvider,
@@ -243,22 +246,13 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
   return { deleted, refused, calls, plan: [...hooks.plan], errors, planCalls: [...hooks.planCalls] };
 }
 
-/**
- * The plan with every prediction and the gate switched off, and the calls it makes. Both run the
- * same first pass, so equality proves the overlay pass calls nothing; that the first pass is main's
- * walk rests on its silenced predictions and gate.
- */
+/** The calls main's own plan (`_main-plan/`, vendored from origin/main) makes in this world. */
 async function mainPlanCalls(s: Scenario): Promise<string[]> {
-  const spies = [
-    vi.spyOn(PlannedRepoints.prototype, 'note').mockReturnValue(new Map()),
-    vi.spyOn(PlannedRepoints.prototype, 'readers').mockReturnValue([]),
-    vi.spyOn(PlannedRepoints.prototype, 'reaches').mockReturnValue(undefined),
-    vi.spyOn(PlannedGate.prototype, 'held').mockReturnValue(new Set()),
-  ];
+  hooks.asMain = true;
   try {
-    return (await runCommand(s, true)).planCalls;
+    return (await runCommand(s, true)).planCalls ?? [];
   } finally {
-    for (const spy of spies) spy.mockRestore();
+    hooks.asMain = false;
   }
 }
 
