@@ -253,7 +253,10 @@ async function operationFailure(
       session.preferences.OperationPreferences ?? {};
     const tolerant = Boolean(Number(FailureToleranceCount) || Number(FailureTolerancePercentage));
     if (status === 'SUCCEEDED' && !tolerant) return undefined;
-    if (status === 'SUCCEEDED' || status === 'FAILED' || status === 'STOPPED') {
+    if (status === 'STOPPED') {
+      return { reason: StackSetOperation?.StatusReason || status, stopped: true };
+    }
+    if (status === 'SUCCEEDED' || status === 'FAILED') {
       const failed: StackSetOperationResultSummary[] = [];
       let NextToken: string | undefined;
       do {
@@ -270,7 +273,7 @@ async function operationFailure(
       const reasons = new Set(failed.map((s) => s.StatusReason).filter(Boolean));
       return {
         reason: [...reasons].slice(0, 3).join('; ') || StackSetOperation?.StatusReason || status,
-        stopped: status === 'STOPPED',
+        stopped: false,
       };
     }
     await pause(POLL_MS, session);

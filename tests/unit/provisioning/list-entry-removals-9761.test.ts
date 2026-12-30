@@ -440,6 +440,7 @@ describe('stack set instances (#9761, #9762)', () => {
     );
     await expect(destroy(groups(['us-east-1', 'us-west-2']))).rejects.toThrow('Rate exceeded');
     expect(sent(cfn, 'DeleteStackInstancesCommand')).toHaveLength(1);
+    expect(sent(cfn, 'ListStackSetOperationResultsCommand')).toEqual([]);
   });
 
   it.each([{ FailureToleranceCount: 1 }, { FailureTolerancePercentage: 10 }])(
