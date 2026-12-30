@@ -48,7 +48,7 @@ import {
 } from '../../../src/deployment/superseded-resources.js';
 import { removeMovedRecords } from '../../../src/state/logical-id-rename.js';
 import { withRecreatedId } from '../../../src/deployment/rollback-executor/plan/classify.js';
-import { replayMovesOf } from '../../../src/deployment/rollback-executor/revision-readers.js';
+import { addProvenCopies, replayMovesOf } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import {
   addRollbackJournalEvidence,
   popRollbackJournalSegment,
@@ -288,7 +288,7 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
               addRollbackJournalEvidence: (stack, region, evidence, at) => {
                 // A copy's evidence is saved before the state save that records it.
                 const recorded = new Set(Object.values(saved.resources).map((r) => r.physicalId));
-                for (const id of Object.values(evidence.recreatedCopies ?? {}).flatMap((p) => Object.values(p))) {
+                for (const id of Object.values(evidence.provenCopies ?? {}).flatMap((p) => Object.values(p).map((l) => l.to))) {
                   if (!evidenceSeen.has(id) && recorded.has(id)) evidenceAfterState.push(id);
                   evidenceSeen.add(id);
                 }
@@ -546,6 +546,7 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
       properties: { RestApiId: 'api-2' },
       attributes: {},
       dependencies: ['Api'],
+      incarnation: { id: 'auth-2', token: 'token-1' },
     } as ResourceState;
     const revisionMoves = new Map([
       ['A', new Map([['auth-1', 'auth-2']])],
@@ -554,7 +555,10 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
     // The re-create's own evidence (#9446), not the move, ties auth-2 to the journaled auth-1.
     expect(withRecreatedId(op, { A: record }, replayMovesOf(revisionMoves))).toBe(op);
     const moves = replayMovesOf(revisionMoves);
+    // An in-place revert's move is no re-create: only the token-bound link vouches (#9741).
     moves.noteOwned!('A', 'auth-1', 'auth-2');
+    expect(withRecreatedId(op, { A: record }, moves)).toBe(op);
+    addProvenCopies(revisionMoves, { A: { 'auth-1': { to: 'auth-2', token: 'token-1' } } });
     expect(withRecreatedId(op, { A: record }, moves)).toMatchObject({
       physicalId: 'auth-2',
       properties: { RestApiId: 'api-2' },

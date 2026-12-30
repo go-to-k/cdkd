@@ -9,7 +9,7 @@ import {
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import type { ResourceState } from '../../../src/types/state.js';
-import { addRecreatedCopies } from '../../../src/deployment/rollback-executor/revision-readers.js';
+import { addProvenCopies } from '../../../src/deployment/rollback-executor/revision-readers.js';
 
 const seen = vi.hoisted(() => ({ copies: [] as Array<Map<string, ResourceState>> }));
 
@@ -81,10 +81,12 @@ async function run(moved: boolean) {
     previousState: rec('t-old', 'a'),
     oldResourceRetained: false,
   };
-  const state: Record<string, ResourceState> = { T: rec('t-moved', 'b') };
+  const state: Record<string, ResourceState> = {
+    T: { ...rec('t-moved', 'b'), incarnation: { id: 't-moved', token: 'token-1' } },
+  };
   const revisionMoves = new Map([['X', new Map([['t-new', 't-moved']])]]);
   // A newer segment's reversal re-created T's new copy under t-moved (#9446: the evidence, not the move).
-  if (moved) addRecreatedCopies(revisionMoves, { T: { 't-new': 't-moved' } });
+  if (moved) addProvenCopies(revisionMoves, { T: { 't-new': { to: 't-moved', token: 'token-1' } } });
   await replayRollback([op], state, 'S', ctx, { revisionMoves });
   return { deleted, copies: seen.copies };
 }

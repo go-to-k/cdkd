@@ -100,7 +100,7 @@ import {
 } from './reversal-stamp.js';
 import { noteRestoredMarkedCopy } from './replay-failed-skips.js';
 import { ownRecord } from './replay-failed-checks.js';
-import { replayRunOperations, replayRunView } from './replay-view.js';
+import { replayRunOperationAtUse, replayRunOperations, replayRunView } from './replay-view.js';
 import {
   copyDeletingSteps,
   listedCopyReaders,
@@ -772,7 +772,7 @@ export async function replayRollbackUnbound(
       const failuresBefore = result.failures;
       const skippedBefore = result.skipped;
       await replaySingle(
-        op,
+        replayRunOperationAtUse(op, stateResources, movedView),
         stateResources,
         stackName,
         ctx,

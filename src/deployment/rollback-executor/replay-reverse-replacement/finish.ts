@@ -1,4 +1,5 @@
 import { owedDeleteContext } from '../../../state/unsettled-properties.js';
+import { recreatedTokenOf, withMintedIncarnation } from '../../../types/state/incarnation.js';
 import {
   oldCopyGoneCause,
   unrecordedOldCopyRemedy,
@@ -198,7 +199,13 @@ export async function finishReverseReplacement(
   if (!keepLiveRecord)
     stateResources[op.logicalId] = redactRollbackRecord(
       {
-        ...withNameGenerationReached(prevRecord, op.logicalId, op.nameGeneration),
+        ...withMintedIncarnation(
+          {
+            ...withNameGenerationReached(prevRecord, op.logicalId, op.nameGeneration),
+            physicalId: createResult.physicalId,
+          },
+          prev.physicalId
+        ),
         physicalId: createResult.physicalId,
         attributes: createResult.attributes ?? {},
         properties: restoredProperties,
@@ -220,6 +227,7 @@ export async function finishReverseReplacement(
     fromId: prev.physicalId,
     createdId: createResult.physicalId,
     replacedId: current.physicalId,
+    prevToken: recreatedTokenOf(prev),
   });
   stateResources[op.logicalId] = withRegeneratedVersions(
     withoutVersionAttestation(stateResources[op.logicalId]!),

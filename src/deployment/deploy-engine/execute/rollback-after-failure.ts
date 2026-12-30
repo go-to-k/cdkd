@@ -1,4 +1,5 @@
 import type { RestoredRecords } from '../../../types/rollback-journal.js';
+import { withoutTokens } from '../../../types/state/incarnation.js';
 import { restoredByReplay } from '../../rollback-executor/restored-records.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import {
@@ -133,8 +134,8 @@ export async function rollbackFailedDeploy(
   let rollbackRevisionMoves: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined;
   let rollbackRegeneratedSecrets: ReadonlySet<string> | undefined;
   let rollbackSteps: RollbackStepSaves | undefined;
-  const postRollbackState = (): StackState =>
-    postRollbackStateOf(
+  const postRollbackState = (): StackState => {
+    const state = postRollbackStateOf(
       engine,
       stackName,
       currentState,
@@ -146,6 +147,13 @@ export async function rollbackFailedDeploy(
         revisionMoves: rollbackRevisionMoves,
       }
     );
+    // The save that ends the journal: its own segment is the only one, and it settles (#9741).
+    return autoRollbackClean &&
+      engine.journalSegmentsAtStart?.length === 0 &&
+      rollbackRemainingFailedOps.length === 0
+      ? withoutTokens(state)
+      : state;
+  };
 
   const restoredRecords = (): RestoredRecords =>
     restoredByReplay(

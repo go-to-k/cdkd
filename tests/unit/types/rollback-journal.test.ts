@@ -13,6 +13,7 @@ beforeEach(() => {
 });
 import {
   ROLLBACK_JOURNAL_VERSION,
+  TOKEN_JOURNAL_VERSION,
   parseRollbackJournal,
   isMarkFor,
   retainedOldPhysicalId,
@@ -46,8 +47,13 @@ describe('parseRollbackJournal', () => {
   });
 
   it('throws UnknownRollbackJournalVersionError on a newer version', () => {
-    const body = JSON.stringify({ ...valid, journalVersion: ROLLBACK_JOURNAL_VERSION + 1 });
+    const body = JSON.stringify({ ...valid, journalVersion: TOKEN_JOURNAL_VERSION + 1 });
     expect(() => parseRollbackJournal(body, 'MyStack')).toThrow(UnknownRollbackJournalVersionError);
+  });
+
+  it('reads the token journal version (#9741)', () => {
+    const body = JSON.stringify({ ...valid, journalVersion: TOKEN_JOURNAL_VERSION });
+    expect(parseRollbackJournal(body, 'MyStack').journalVersion).toBe(TOKEN_JOURNAL_VERSION);
   });
 
   it('throws on invalid JSON', () => {
@@ -211,7 +217,7 @@ describe('parseRollbackJournal refuses to forge a line (issue #3064)', () => {
     // is a value a caller may key on and stays exactly what was passed.
     const hostile = 'Gho\u200bst\n  PhysicalID: arn:forged';
     const body = JSON.stringify({
-      journalVersion: ROLLBACK_JOURNAL_VERSION + 1,
+      journalVersion: TOKEN_JOURNAL_VERSION + 1,
       stackName: 'X',
       segments: [],
     });

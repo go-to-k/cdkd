@@ -251,25 +251,11 @@ const SITES: Record<string, Site> = {
     count: 1,
   },
 
-  [`${JOURNAL}#appendRollbackJournalSegment#JSON.stringify(journal, null, 2)`]: {
+  [`${JOURNAL}#putJournal#JSON.stringify(journal, null, 2)`]: {
     kind: 'carry',
-    why: 'appends the segment its caller built (classified above) to the loaded journal',
+    why: `every journal write (#9741): ${JOURNAL_EDIT}, appends the segment its caller built (classified above), or adds re-create links (with their tokens) and held copy ids`,
     count: 1,
   },
-  [`${JOURNAL}#setRollbackJournalFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  [`${JOURNAL}#dropRollbackJournalFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  [`${JOURNAL}#rewriteRollbackJournalFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  [`${JOURNAL}#rewriteRollbackJournalOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  [`${JOURNAL}#reduceRollbackJournalToFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  [`${JOURNAL}#popRollbackJournalSegment#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  [`${JOURNAL}#markRollbackJournalSuperseded#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  [`${JOURNAL}#addRollbackJournalEvidence#JSON.stringify(journal, null, 2)`]: {
-    kind: 'carry',
-    why: 'adds physical ids of re-created and held copies to a segment appendRollbackJournalSegment already wrote redacted',
-    count: 1,
-  },
-  [`${JOURNAL}#markRollbackJournalImported#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  [`${JOURNAL}#dropRollbackJournalSegments#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   ['src/state/s3-state-backend/sidecars.ts#saveCreateTokenLedger#JSON.stringify(ledger, null, 2)']: {
     kind: 'no-record',
     why: 'the create-token ledger: logical ids, client tokens and a nonce',

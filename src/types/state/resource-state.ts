@@ -242,6 +242,12 @@ export interface ResourceState {
    * legacy `stack/cdkd-<logicalId>/cdkd`.
    */
   customResourceStackId?: string | undefined;
+
+  /**
+   * v20 (#9741): a rollback re-created this copy; `token` is in the journal link that names it.
+   * Read only through `recreatedTokenOf`, which binds it to `id`.
+   */
+  incarnation?: { id: string; token: string; from?: string } | undefined;
 }
 
 export function hasUnverifiableParameterRefusal(

@@ -2834,6 +2834,36 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
       R1: { 'r1-a': 'r1-x' },
       R0: { 'r0-b': 'r0-bprime' },
     });
+    // No token in it: written as the version a cdkd before #9741 reads.
+    expect(body.journalVersion).toBe(1);
+  });
+
+  it("popRollbackJournalSegment carries the popped segment's provenCopies onto the older one (#9741)", async () => {
+    const two = {
+      journalVersion: 2,
+      stackName: 'S',
+      region: 'us-east-1',
+      segments: [
+        { ...segment('interrupted'), provenCopies: { R1: { 'r1-a': { to: 'r1-x', token: 't1' } } } },
+        {
+          ...segment('no-rollback-failure'),
+          provenCopies: { R0: { 'r0-b': { to: 'r0-bprime', token: 't0', prevToken: 'tp' } } },
+        },
+      ],
+    };
+    s3Client.send.mockResolvedValueOnce({ Body: rawBody(two) }); // load
+    s3Client.send.mockResolvedValueOnce({}); // put
+    await backend.popRollbackJournalSegment('S', 'us-east-1');
+    const put = s3Client.send.mock.calls
+      .map((c: unknown[]) => c[0])
+      .find((cmd: unknown) => cmd instanceof PutObjectCommand) as PutObjectCommand;
+    const body = JSON.parse(put.input.Body as string);
+    expect(body.journalVersion).toBe(2);
+    expect(body.segments).toHaveLength(1);
+    expect(body.segments[0].provenCopies).toEqual({
+      R1: { 'r1-a': { to: 'r1-x', token: 't1' } },
+      R0: { 'r0-b': { to: 'r0-bprime', token: 't0', prevToken: 'tp' } },
+    });
   });
 
   // go-to-k/cdkd#9446: the marks of copies a newer segment left travel with its evidence.
@@ -2998,7 +3028,7 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
   it('addRollbackJournalEvidence refuses a journal without the segment, so the caller warns', async () => {
     s3Client.send.mockResolvedValueOnce({ Body: rawBody({ journalVersion: 1, stackName: 'S', region: 'us-east-1', segments: [{ ...segment('interrupted'), timestamp: 5 }] }) });
     await expect(
-      backend.addRollbackJournalEvidence('S', 'us-east-1', { recreatedCopies: { R: { a: 'b' } } }, { timestamp: 9 })
+      backend.addRollbackJournalEvidence('S', 'us-east-1', { provenCopies: { R: { a: { to: 'b', token: 't' } } } }, { timestamp: 9 })
     ).rejects.toThrow(/no longer holds the segment/);
   });
 
@@ -3006,13 +3036,16 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
     ['the newest segment', undefined, 1],
     ['the segment the timestamp names', 1, 0],
   ])('addRollbackJournalEvidence saves on %s, merged', async (_what, timestamp, index) => {
+    // An older cdkd's links are carried as they are, never added to (#9741).
+    const LEGACY = { R1: { 'r1-a': 'r1-x' } };
+    const HAD = { R1: { 'r1-a': { to: 'r1-x', token: 'tok-1' } } };
     const two = {
       journalVersion: 1,
       stackName: 'S',
       region: 'us-east-1',
       segments: [
-        { ...segment('interrupted'), timestamp: 1, recreatedCopies: { R1: { 'r1-a': 'r1-x' } } },
-        { ...segment('no-rollback-failure'), timestamp: 2, recreatedCopies: { R1: { 'r1-a': 'r1-x' } } },
+        { ...segment('interrupted'), timestamp: 1, recreatedCopies: LEGACY, provenCopies: HAD },
+        { ...segment('no-rollback-failure'), timestamp: 2, recreatedCopies: LEGACY, provenCopies: HAD },
       ],
     };
     s3Client.send.mockResolvedValueOnce({ Body: rawBody(two) }); // load
@@ -3020,19 +3053,22 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
     await backend.addRollbackJournalEvidence(
       'S',
       'us-east-1',
-      { recreatedCopies: { R0: { 'r0-b': 'r0-c' } }, heldCopies: { R0: ['r0-c'] } },
+      { provenCopies: { R0: { 'r0-b': { to: 'r0-c', token: 'tok-0', prevToken: 'tok-p' } } }, heldCopies: { R0: ['r0-c'] } },
       timestamp === undefined ? undefined : { timestamp }
     );
     const put = s3Client.send.mock.calls
       .map((c: unknown[]) => c[0])
       .find((cmd: unknown) => cmd instanceof PutObjectCommand) as PutObjectCommand;
     const body = JSON.parse(put.input.Body as string);
-    expect(body.segments[index].recreatedCopies).toEqual({
-      R1: { 'r1-a': 'r1-x' },
-      R0: { 'r0-b': 'r0-c' },
+    expect(body.journalVersion).toBe(2);
+    expect(body.segments[index].provenCopies).toEqual({
+      ...HAD,
+      R0: { 'r0-b': { to: 'r0-c', token: 'tok-0', prevToken: 'tok-p' } },
     });
+    expect(body.segments[index].recreatedCopies).toEqual(LEGACY);
     expect(body.segments[index].heldCopies).toEqual({ R0: ['r0-c'] });
-    expect(body.segments[1 - index].recreatedCopies).toEqual({ R1: { 'r1-a': 'r1-x' } });
+    expect(body.segments[1 - index].provenCopies).toEqual(HAD);
+    expect(body.segments[1 - index].recreatedCopies).toEqual(LEGACY);
   });
 
   it('addRollbackJournalEvidence never writes on another run whose segment shares the timestamp', async () => {

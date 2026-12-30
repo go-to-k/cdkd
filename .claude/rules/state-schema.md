@@ -1,5 +1,5 @@
 ---
-description: cdkd S3 state schema - StackState v1-v19 and per-field semantics
+description: cdkd S3 state schema - StackState v1-v20 and per-field semantics
 paths:
   - 'src/state/**'
   - 'src/types/state.ts'
@@ -12,8 +12,8 @@ paths:
 
 ```typescript
 interface StackState {
-  version: 1 | 2 | ... | 19; // each bump is its fields' `vN+`; 17 only with `noEchoValueMacs`, 18 only with `versionsSent`, 19 only with `heldForCredentialReaders` (a superseded entry)
-  minReaderVersion?: StateSchemaVersion; // no bump (#6440): absent = version; bump rule: state-schema-internals
+  version: 1 | 2 | ... | 20; // each bump is its fields' `vN+`; 17 only with `noEchoValueMacs`, 18 only with `versionsSent`, 19 only with `heldForCredentialReaders` (a superseded entry), 20 only with `incarnation`
+  minReaderVersion?: StateSchemaVersion; // no bump (#6440): absent = version; written only by v20 (#9741); bump rule: state-schema-internals
   stackName: string;
   region?: string; // required on v2+ (the S3 key); on READ the KEY wins and a disagreeing body warns
   resources: Record<string, ResourceState>;
@@ -88,6 +88,7 @@ interface ResourceState {
   unsettledProperties?: string[]; // v14+: names a failed update had started changing (#5380)
   unsettledItems?: Record<string, string[]>; // v15+: item names its ACCEPTED calls added, per path under an unsettled name (#5498)
   customResourceStackId?: string; // no bump: CR Create's StackId, re-sent; absent = legacy; unsafe to downgrade pre-v1 (#7400, #6441)
+  incarnation?: { id: string; token: string; from?: string }; // v20 (#9741): minted only by a reversal's re-create; read only via `recreatedTokenOf` (bound to `physicalId`, a save drops a mismatch); a new copy no reversal minted strips it; the save ending the journal, and a deploy with no journal, drop it
 }
 ```
 
@@ -168,6 +169,6 @@ Per member path (closed vocabulary: `GlobalSecondaryIndexes`, `Tags`, `DesiredSh
 
 ## Rollback journal (NOT part of the state schema)
 
-`rollback-journal.json` sits beside `state.json` (own `journalVersion`). One `segment` per failed attempt whose rollback is unfinished: verbatim `CompletedOperation[]` (UPDATE ops carry the ADDITIVE `previousResourceType`, #2668, `forwardUnsettledValues` for keys left unsettled, redacted like `attemptedProperties`, #8726, and replacements `nameGeneration`) plus ADDITIVE `failedOperations` (each failed op's `previousState`, resolved `attemptedProperties`, `acceptedWrite` #9326, `sentAsChanged` #9209), and a provider-proven CREATE orphan's `physicalIdRecoveredFromError` + `deletionPolicy` (#1710) (no bump; older classifiers skip the op). A credential rotation carries `readersPresent`; each reading op's start marks it `readerStarted` / `startedReaders` (#8841, no bump; no `readersPresent` or a malformed mark keeps the copy). `cdkd rollback` reads it (`--revert-failed`: `failedOperations`); popped per replay, deleted by the next success (reduced while an orphan delete fails, #4600), clean rollback, destroy. A NESTED child's success APPENDS a `nested-pending-parent` one (ADDITIVE reason, `previousOutputs`, `previousNestedStackTags` restored or rows marked, `previousConditionVerdicts`, no bump) its parent's revert replays by `runId`; the ROOT's success deletes descendant journals (#3754). Unknown `journalVersion` errors.
+`rollback-journal.json` sits beside `state.json` (own `journalVersion`). One `segment` per failed attempt whose rollback is unfinished: verbatim `CompletedOperation[]` (UPDATE ops carry the ADDITIVE `previousResourceType`, #2668, `forwardUnsettledValues` for keys left unsettled, redacted like `attemptedProperties`, #8726, and replacements `nameGeneration`) plus ADDITIVE `failedOperations` (each failed op's `previousState`, resolved `attemptedProperties`, `acceptedWrite` #9326, `sentAsChanged` #9209), and a provider-proven CREATE orphan's `physicalIdRecoveredFromError` + `deletionPolicy` (#1710) (no bump; older classifiers skip the op). A credential rotation carries `readersPresent`; each reading op's start marks it `readerStarted` / `startedReaders` (#8841, no bump; no `readersPresent` or a malformed mark keeps the copy). `cdkd rollback` reads it (`--revert-failed`: `failedOperations`); popped per replay, deleted by the next success (reduced while an orphan delete fails, #4600), clean rollback, destroy. A NESTED child's success APPENDS a `nested-pending-parent` one (ADDITIVE reason, `previousOutputs`, `previousNestedStackTags` restored or rows marked, `previousConditionVerdicts`, no bump) its parent's revert replays by `runId`; the ROOT's success deletes descendant journals (#3754). `journalVersion` 2 only while `provenCopies` or a journaled `incarnation` exists (#9741), else 1 (`putJournal`); unknown errors.
 
 **Secret redaction.** Its `properties` / `attemptedProperties` / `previousState` take `state.json`'s redaction (a public `String` / `StringList` ssm value stays resolved). The replay RE-RESOLVES them before `create()` / `update()`, re-redacting the rebuilt record.

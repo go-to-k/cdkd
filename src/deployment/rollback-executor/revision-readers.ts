@@ -4,6 +4,7 @@ import type { ResourceState, StackState } from '../../types/state.js';
 import {
   safeMoveKey,
   type HeldCopies,
+  type ProvenCopies,
   sameHeldCopies,
   type RollbackJournalSegment,
 } from '../../types/rollback-journal.js';
@@ -25,6 +26,19 @@ import { asIsMessage, displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { BARE_NUMBER, entryMoves, onlyGainsEntries, revisionValues } from './revision-values.js';
 import { regeneratedSecretsSoFar } from './regenerated-scope.js';
+import { linkNames, vouches } from './proven-copies.js';
+import {
+  addProvenCopies,
+  legacyLinksFromOf,
+  linksFromOf,
+  ownedProvenOf,
+  provenOfLegacy,
+  savableProven,
+} from './proven-links.js';
+
+export { addProvenCopies };
+
+import { recreatedTokenOf } from '../../types/state/incarnation.js';
 
 export type RevisionMoves = Map<string, ReadonlyMap<string, string>>;
 
@@ -397,10 +411,17 @@ export function ownedMovesOf(
 export function noteRecreatedCopy(
   moves: RevisionMoves,
   stateResources: Record<string, ResourceState>,
-  recreated: { logicalId: string; fromId: unknown; createdId: unknown; replacedId: unknown },
+  recreated: {
+    logicalId: string;
+    fromId: unknown;
+    createdId: unknown;
+    replacedId: unknown;
+    /** The token the record re-created from carried (`recreatedTokenOf`). */
+    prevToken?: string | undefined;
+  },
   listedIds: Iterable<string>
 ): void {
-  const { logicalId, fromId, createdId, replacedId } = recreated;
+  const { logicalId, fromId, createdId, replacedId, prevToken } = recreated;
   if (typeof fromId !== 'string' || typeof createdId !== 'string') return;
   if (createdId === replacedId) return;
   if ([...moves.values()].some((pairs) => [...pairs.values()].includes(createdId))) return;
@@ -411,28 +432,18 @@ export function noteRecreatedCopy(
   if (recorded) return;
   const owned = ownedMovesOf(moves);
   owned.set(logicalId, new Map([...(owned.get(logicalId) ?? []), [fromId, createdId]]));
-}
-
-/** Re-create evidence an earlier run of the rollback saved in the journal: read, never noted. */
-const CARRIED = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, RevisionMoves>();
-
-const FLUSHED = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, string>();
-
-function carriedMovesOf(moves: ReadonlyMap<string, ReadonlyMap<string, string>>): RevisionMoves {
-  let carried = CARRIED.get(moves);
-  if (carried === undefined) {
-    carried = new Map();
-    CARRIED.set(moves, carried);
-  }
-  return carried;
-}
-
-/** Load a segment's `recreatedCopies`: copies a reversal that ran made, by logical id. */
-export function addRecreatedCopies(
-  moves: RevisionMoves,
-  recreated: Record<string, Record<string, string>> | undefined
-): void {
-  addRestoredMoves(carriedMovesOf(moves), recreated);
+  // The record the re-create wrote carries the token minted for this link (#9741).
+  const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
+  const token = record?.physicalId === createdId ? recreatedTokenOf(record) : undefined;
+  if (token === undefined || !safeMoveKey(logicalId) || !safeMoveKey(fromId)) return;
+  const proven = ownedProvenOf(moves);
+  proven.set(
+    logicalId,
+    new Map([
+      ...(proven.get(logicalId) ?? []),
+      [fromId, { to: createdId, token, ...(prevToken !== undefined && { prevToken }) }],
+    ])
+  );
 }
 
 /** By logical id, the copies a newer segment's op left in the record: no op takes one as its own. */
@@ -468,6 +479,7 @@ type LoadedSegment = Pick<
   | 'operations'
   | 'failedOperations'
   | 'restoredMoves'
+  | 'provenCopies'
   | 'recreatedCopies'
   | 'heldCopies'
   | 'leftCopies'
@@ -567,7 +579,8 @@ export function heldCopiesUnsavedLine(errorText: string): string {
 /** What a newer segment's replay carried onto this one, or saved on it before an interrupt. */
 export function loadSegmentMoves(moves: RevisionMoves, segment: LoadedSegment): void {
   addRestoredMoves(moves, segment.restoredMoves);
-  addRecreatedCopies(moves, segment.recreatedCopies);
+  addProvenCopies(moves, segment.provenCopies);
+  addRestoredMoves(provenOfLegacy(moves), segment.recreatedCopies);
   addHeld(moves, segment.heldCopies ?? {});
 }
 
@@ -612,13 +625,15 @@ const FLUSHING = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, P
  * state save that records a re-created copy, so a re-run after an interrupt still knows it; saves
  * run one at a time. A failed save warns: the re-run then skips that copy instead of acting on it.
  */
+const FLUSHED = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, string>();
+
 export function saveRecreatedCopies(
   moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
-  save: (recreated: Record<string, Record<string, string>>) => Promise<void>,
+  save: (proven: ProvenCopies) => Promise<void>,
   onError: (error: unknown) => void
 ): Promise<void> {
   const next = (FLUSHING.get(moves) ?? Promise.resolve()).then(async () => {
-    const owned = savableMoves(movesRecord(ownedMovesOf(moves)));
+    const owned = savableProven(ownedProvenOf(moves));
     if (Object.keys(owned).length === 0) return;
     const text = JSON.stringify(owned);
     if (FLUSHED.get(moves) === text) return;
@@ -698,8 +713,8 @@ export function recreatedCopiesSaver(
       const { moves, key } = at;
       await saveRecreatedCopies(
         moves,
-        (recreatedCopies) =>
-          backend.addRollbackJournalEvidence(stackName, region, { recreatedCopies }, key),
+        (provenCopies) =>
+          backend.addRollbackJournalEvidence(stackName, region, { provenCopies }, key),
         (error) =>
           logger.warn(recreatedCopiesUnsavedLine(displaySafe(describeAwsFailure(error).detail)))
       );
@@ -743,43 +758,16 @@ export function recreatedCopiesSaver(
   };
 }
 
-/** A self-link is no evidence, and the journal's parser refuses an unsafe key. */
-function savableMoves(
-  record: Record<string, Record<string, string>>
-): Record<string, Record<string, string>> {
-  const out: Record<string, Record<string, string>> = {};
-  for (const [logicalId, pairs] of Object.entries(record)) {
-    if (!safeMoveKey(logicalId)) continue;
-    const kept = Object.entries(pairs).filter(
-      ([from, to]) => from !== to && safeMoveKey(from) && to !== ''
-    );
-    if (kept.length > 0) out[logicalId] = Object.fromEntries(kept);
-  }
-  return out;
-}
-
-/** Each link is one reversal that ran, so a chain of them stays this logical id's lineage. */
+/** The one predicate every arm asks, at the moment it acts (#9741). */
 function recreatedLineageHas(
   moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
   logicalId: string,
   fromId: string,
-  copyId: string
+  record: ResourceState | undefined
 ): boolean {
-  if (HELD.get(moves)?.get(logicalId)?.has(copyId) === true) return false;
-  const owned = ownedMovesOf(moves).get(logicalId);
-  const carried = carriedMovesOf(moves).get(logicalId);
-  const seen = new Set<string>([fromId]);
-  const frontier = [fromId];
-  while (frontier.length > 0) {
-    const id = frontier.pop()!;
-    for (const next of [owned?.get(id), carried?.get(id)]) {
-      if (next === undefined || seen.has(next)) continue;
-      if (next === copyId) return true;
-      seen.add(next);
-      frontier.push(next);
-    }
-  }
-  return false;
+  if (record === undefined) return false;
+  if (HELD.get(moves)?.get(logicalId)?.has(record.physicalId) === true) return false;
+  return vouches(linksFromOf(moves, logicalId), fromId, record);
 }
 
 export function replayMovesOf(
@@ -788,8 +776,11 @@ export function replayMovesOf(
 ): ReplayMoves {
   return {
     ownedTo: (logicalId, id) => ownedMovesOf(moves).get(logicalId)?.get(id),
-    recreatedFrom: (logicalId, fromId, copyId) =>
-      recreatedLineageHas(moves, logicalId, fromId, copyId),
+    recreatedFrom: (logicalId, fromId, record) =>
+      recreatedLineageHas(moves, logicalId, fromId, record),
+    linkNames: (logicalId, fromId, copyId) =>
+      linkNames(linksFromOf(moves, logicalId), fromId, copyId) ||
+      linkNames(legacyLinksFromOf(moves, logicalId), fromId, copyId),
     heldCopy: (logicalId, physicalId) => isHeldCopy(moves, logicalId, physicalId),
     noteRecreated: (stateResources, recreated) =>
       noteRecreatedCopy(moves, stateResources, recreated, listedIds()),

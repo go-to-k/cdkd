@@ -1,4 +1,5 @@
 import { replayCreateBags } from '../../provisioning/cloud-control/shared-data-lake-settings.js';
+import { recreatedTokenOf, withMintedIncarnation } from '../../types/state/incarnation.js';
 import { convertReplayedScalars } from '../scalar-coerce.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -453,7 +454,13 @@ export async function recreateFailedReplacedDeleted(
     withoutVersionAttestation(
       redactRollbackRecord(
         {
-          ...withNameGenerationReached(prevRecord, op.logicalId, op.nameGeneration),
+          ...withMintedIncarnation(
+            {
+              ...withNameGenerationReached(prevRecord, op.logicalId, op.nameGeneration),
+              physicalId: createResult.physicalId,
+            },
+            prev.physicalId
+          ),
           physicalId: createResult.physicalId,
           attributes: createResult.attributes ?? {},
           properties: restoredProperties,
@@ -524,6 +531,7 @@ export async function recreateFailedReplacedDeleted(
         fromId: op.previousState?.physicalId,
         createdId: createResult.physicalId,
         replacedId: op.physicalId,
+        prevToken: recreatedTokenOf(prev),
       },
       [...(s.options.listedCopies?.() ?? []), ...(ctx.supersededResources ?? [])]
         .map((entry) => entry?.state?.physicalId)

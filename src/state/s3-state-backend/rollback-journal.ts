@@ -10,11 +10,13 @@ import {
 import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import {
   ROLLBACK_JOURNAL_VERSION,
+  TOKEN_JOURNAL_VERSION,
   parseRollbackJournal,
   mergedLeftLiveReads,
   safeMoveKey,
   type HeldCopies,
   type JournalEvidence,
+  type ProvenCopies,
   type ImportedResourceMark,
   type RestoredMoves,
   type RollbackJournal,
@@ -38,6 +40,7 @@ import {
 } from './kept-keys.js';
 import { heldRotationKey } from '../../deployment/credential-rotation-marks.js';
 import type { StackState } from '../../types/state.js';
+import { holdsIncarnation } from '../../types/state/incarnation.js';
 import { journalKeyRows } from '../kept-access-keys.js';
 
 /** The access keys a journal keeps (its `Retain` failed creates), by key id. */
@@ -99,6 +102,32 @@ async function keepLeavingKeys(
   await keepKeyEntries(backend, stackName, region, leaving);
 }
 
+function journalHoldsTokens(journal: RollbackJournal): boolean {
+  return journal.segments.some(
+    (segment) =>
+      Object.keys(segment.provenCopies ?? {}).length > 0 ||
+      [...segment.operations, ...(segment.failedOperations ?? [])].some((op) =>
+        holdsIncarnation(op.previousState)
+      )
+  );
+}
+
+/** Every journal PUT: version 2 only while a token is in it, so a journal without one is as on main. */
+async function putJournal(
+  backend: S3StateBackend,
+  stackName: string,
+  region: string,
+  journal: RollbackJournal
+): Promise<void> {
+  journal.journalVersion = journalHoldsTokens(journal)
+    ? TOKEN_JOURNAL_VERSION
+    : ROLLBACK_JOURNAL_VERSION;
+  await backend.putRawObject(
+    backend.getRollbackJournalKey(stackName, region),
+    JSON.stringify(journal, null, 2)
+  );
+}
+
 export async function loadRollbackJournal(
   this: S3StateBackend,
   stackName: string,
@@ -144,10 +173,7 @@ export async function appendRollbackJournalSegment(
   dropVoidProofs(journal.segments, segment, saved);
   journal.segments.push(segment);
   await keepLeavingKeys(this, stackName, region, held, journal);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
 }
 
 /**
@@ -175,10 +201,7 @@ export async function setRollbackJournalFailedOperations(
   const regenerated = new Set([...(newest.regeneratedSecrets ?? []), ...regeneratedSecrets]);
   if (regenerated.size > 0) newest.regeneratedSecrets = [...regenerated];
   await keepLeavingKeys(this, stackName, region, held, journal);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
 }
 
 function dropFailedOperations(
@@ -217,10 +240,7 @@ export async function dropRollbackJournalFailedOperations(
     ];
   });
   await keepLeavingKeys(this, stackName, region, held, journal);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
   return removed;
 }
 
@@ -247,10 +267,7 @@ export async function rewriteRollbackJournalFailedOperations(
   }
   if (changed === 0) return 0;
   await keepLeavingKeys(this, stackName, region, held, journal);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
   return changed;
 }
 
@@ -274,10 +291,7 @@ export async function rewriteRollbackJournalOperations(
   }
   if (changed === 0) return 0;
   await keepLeavingKeys(this, stackName, region, held, journal);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
   return changed;
 }
 
@@ -337,10 +351,7 @@ export async function reduceRollbackJournalToFailedOperations(
     await this.deleteRollbackJournal(stackName, region, { keysKept: true });
     return 0;
   }
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
   return count;
 }
 
@@ -360,6 +371,25 @@ function mergedMoves(...sources: (RestoredMoves | undefined)[]): RestoredMoves {
   return Object.fromEntries(
     [...merged].map(([logicalId, pairs]) => [logicalId, Object.fromEntries(pairs)])
   );
+}
+
+function mergedProven(...sources: (ProvenCopies | undefined)[]): ProvenCopies {
+  const out: ProvenCopies = {};
+  for (const source of sources) {
+    for (const [logicalId, links] of Object.entries(source ?? {})) {
+      if (!safeMoveKey(logicalId)) continue;
+      for (const [from, link] of Object.entries(links)) {
+        if (!safeMoveKey(from) || typeof link?.to !== 'string' || link.to === '') continue;
+        (out[logicalId] ??= {})[from] = { ...link };
+      }
+    }
+  }
+  return out;
+}
+
+function setProven(segment: RollbackJournalSegment, proven: ProvenCopies): void {
+  if (Object.keys(proven).length > 0) segment.provenCopies = proven;
+  else delete segment.provenCopies;
 }
 
 function mergedHeld(...sources: (HeldCopies | undefined)[]): HeldCopies {
@@ -398,6 +428,7 @@ export function carryEvidence(
     mergedMoves(older.recreatedCopies, removed.recreatedCopies),
     mergedHeld(older.heldCopies, removed.heldCopies, removed.leftCopies, heldCopies)
   );
+  setProven(older, mergedProven(older.provenCopies, removed.provenCopies));
   setLeftLiveReads(older, older.leftLiveReads, removed.leftLiveReads);
 }
 
@@ -431,9 +462,10 @@ export async function addRollbackJournalEvidence(
   const held = keysBefore(journal);
   setEvidence(
     segment,
-    mergedMoves(segment.recreatedCopies, evidence.recreatedCopies),
+    mergedMoves(segment.recreatedCopies),
     mergedHeld(segment.heldCopies, evidence.heldCopies)
   );
+  setProven(segment, mergedProven(segment.provenCopies, evidence.provenCopies));
   if (evidence.leftCopies !== undefined) {
     segment.leftCopies = mergedHeld(evidence.leftCopies);
     delete segment.ownRestoredRecords;
@@ -441,10 +473,7 @@ export async function addRollbackJournalEvidence(
   }
   setLeftLiveReads(segment, segment.leftLiveReads, evidence.leftLiveReads);
   await keepLeavingKeys(this, stackName, region, held, journal);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
 }
 
 export async function popRollbackJournalSegment(
@@ -491,10 +520,7 @@ export async function popRollbackJournalSegment(
     await this.deleteRollbackJournal(stackName, region, { keysKept: true });
     return 0;
   }
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
   return journal.segments.length;
 }
 
@@ -509,10 +535,7 @@ export async function markRollbackJournalSuperseded(
   const newest = journal?.segments[journal.segments.length - 1];
   if (!journal || !newest) return;
   addSupersededIds(newest, logicalIds);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
 }
 
 /**
@@ -548,10 +571,7 @@ export async function markRollbackJournalImported(
   }
   if (marked.size === 0) return [];
   addSupersededIds(journal.segments[journal.segments.length - 1]!, [...marked]);
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
   return [...marked];
 }
 
@@ -580,10 +600,7 @@ export async function dropRollbackJournalSegments(
     await this.deleteRollbackJournal(stackName, region, { keysKept: true });
     return removed;
   }
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
+  await putJournal(this, stackName, region, journal);
   return removed;
 }
 

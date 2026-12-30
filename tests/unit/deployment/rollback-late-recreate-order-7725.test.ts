@@ -18,7 +18,7 @@ import {
   recreateAwaitsCompletedReversal,
 } from '../../../src/deployment/rollback-executor/plan.js';
 import type { ResourceState } from '../../../src/types/state.js';
-import { addRecreatedCopies } from '../../../src/deployment/rollback-executor/revision-readers.js';
+import { addProvenCopies } from '../../../src/deployment/rollback-executor/revision-readers.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
@@ -335,13 +335,17 @@ describe('a re-run after a Ctrl-C between a late re-create and its sweep (#7725 
       previousState: rec(C_OLD, { Target: ARN(P_OLD) }, ['P']),
     } as unknown as FailedOperation;
     const state: Record<string, ResourceState> = {
-      P: { ...rec(P_RE, { Subnet: 's-1' }), attributes: { Arn: ARN(P_RE) } },
+      P: {
+        ...rec(P_RE, { Subnet: 's-1' }),
+        attributes: { Arn: ARN(P_RE) },
+        incarnation: { id: P_RE, token: 'token-of-p-re' },
+      },
       C: rec(C_RE, { Target: ARN(P_RE) }, ['P']),
       R: rec('rtbassoc-r-000000000001', { Ref: C_OLD }, ['C']),
     };
     const moves = new Map<string, ReadonlyMap<string, string>>();
     // What the first run saved on the segment before the state save recording P_RE.
-    addRecreatedCopies(moves, { P: { [P_OLD]: P_RE } });
+    addProvenCopies(moves, { P: { [P_OLD]: { to: P_RE, token: 'token-of-p-re' } } });
     const result = await replayRollback([p], state, 'S', ctx, {
       revisionMoves: moves,
       lateFailedOps: {

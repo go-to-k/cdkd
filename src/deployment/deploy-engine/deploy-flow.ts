@@ -1,4 +1,5 @@
 import { nestedOutputsOf } from '../nested-output-spelling.js';
+import { stripTokensInPlace } from '../../types/state/incarnation.js';
 import { nameLeftoverChildren } from '../unfinished-nested-creates.js';
 import { unfinishedChildNote, unfinishedNestedChildren } from '../unfinished-nested-children.js';
 import { recordNestedStackTags } from '../nested-stack-tags.js';
@@ -723,6 +724,8 @@ export async function doDeployWithPrefetch(
     }
     recordNestedStackTags(newState, expectedChildTags);
     stampSupersededJournalSegments(newState, engine.journalSegmentsAtStart);
+    // A success supersedes every segment, so no re-create link is left to answer (#9741).
+    stripTokensInPlace(newState);
 
     // A secret recorded late may miss newState.outputs: every consumer after the drain must redact
     // it again.

@@ -2,6 +2,8 @@ import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-
 import type { ReplayMoves } from './plan/classify.js';
 import { ownRecord } from './replay-failed-checks.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
+import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
 import { type NewCopyReaders, type ReplayDeferral } from './replay-scope.js';
 import { type MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
@@ -166,6 +168,31 @@ export async function replaySingle(
             scope,
             op,
             'Its record holds the copy a newer deploy made, which this rollback left as that deploy made it, so the rollback left it as it is; manual attention may be required.'
+          );
+          return;
+        }
+        // The op's own copy, or for a reverted replacement the copy before it.
+        const linkFroms = [op.physicalId, op.previousState?.physicalId].filter(
+          (id): id is string => typeof id === 'string'
+        );
+        if (
+          current !== undefined &&
+          linkFroms.some(
+            (from) => movedView?.linkNames?.(op.logicalId, from, current.physicalId) === true
+          )
+        ) {
+          const next = safeMsg`Check it with ${proseQuoted(cdkdRemedy('cdkd state show'))}, then delete it by hand if it is, or run ${proseQuoted(cdkdRemedy('cdkd deploy'))} to converge.`;
+          logger.warn(
+            safeMsg`  Rollback: Skipping ${safe(op.logicalId)} — its record holds ${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}, ` +
+              'which a rollback re-created from this resource, but nothing proves the id still ' +
+              'names that copy (ids recur), so the rollback left it as it is. ' +
+              safeMsg`${next}`
+          );
+          recordRollbackSkip(
+            scope,
+            op,
+            'Its record holds a copy a rollback re-created from this resource, but nothing proves the id still names that copy, so the rollback left it as it is. ' +
+              next
           );
           return;
         }

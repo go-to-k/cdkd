@@ -152,16 +152,25 @@ export interface ReplayMoves {
    */
   ownedTo?: (logicalId: string, physicalId: string) => string | undefined;
   /**
-   * Whether `copyId` descends from `fromId` through re-creates of `logicalId` by reversals that ran,
-   * in this run or one the journal records. Never a re-point move or equal properties.
+   * Whether `record`'s copy descends from `fromId` through re-creates of `logicalId` by reversals
+   * that ran, in this run or one the journal records, proven by the token the record carries
+   * (#9741). Never a re-point move or equal properties.
    */
-  recreatedFrom?: (logicalId: string, fromId: string, copyId: string) => boolean;
+  recreatedFrom?: (logicalId: string, fromId: string, record: ResourceState) => boolean;
+  /** Whether any link of `logicalId`, proven or not, names `copyId` (for the skip's warning). */
+  linkNames?: (logicalId: string, fromId: string, copyId: string) => boolean;
   /** A copy a newer segment's op left in the record (`heldCopies`): no op's own, as ids recur. */
   heldCopy?: (logicalId: string, physicalId: string) => boolean;
   /** Record a re-create's own result, when it succeeds. */
   noteRecreated?: (
     stateResources: Record<string, ResourceState>,
-    recreated: { logicalId: string; fromId: unknown; createdId: unknown; replacedId: unknown }
+    recreated: {
+      logicalId: string;
+      fromId: unknown;
+      createdId: unknown;
+      replacedId: unknown;
+      prevToken?: string | undefined;
+    }
   ) => void;
   /** Record that this run's in-place revert left `from`'s copy on `to` (a moved or answered id). */
   noteOwned?: (logicalId: string, from: string, to: string) => void;
@@ -179,14 +188,36 @@ const NO_MOVES: ReplayMoves = {
 function recreatedNewCopy(
   op: CompletedOperation,
   current: ResourceState,
-  moves: ReplayMoves
+  moves: ReplayMoves,
+  stateResources: Record<string, ResourceState>
 ): boolean {
   return (
     op.properties !== undefined &&
     typeof op.physicalId === 'string' &&
-    moves.recreatedFrom?.(op.logicalId, op.physicalId, current.physicalId) === true &&
+    moves.recreatedFrom?.(op.logicalId, op.physicalId, current) === true &&
     current.resourceType === op.resourceType &&
-    deepEqual(moves.withMoves(current), moves.withMoves({ ...current, properties: op.properties }))
+    deepEqual(
+      moves.withMoves(current),
+      moves.withMoves({ ...current, properties: op.properties })
+    ) &&
+    !heldByAnother(stateResources, op.logicalId, current)
+  );
+}
+
+/**
+ * Another row of the type holds the copy id: the id was reused (a handler answering it), and
+ * deleting or replacing it would reach that row's resource (#9741).
+ */
+function heldByAnother(
+  stateResources: Record<string, ResourceState>,
+  logicalId: string,
+  current: ResourceState
+): boolean {
+  return Object.entries(stateResources).some(
+    ([id, other]) =>
+      id !== logicalId &&
+      other?.physicalId === current.physicalId &&
+      other.resourceType === current.resourceType
   );
 }
 
@@ -202,7 +233,9 @@ export function withRecreatedId(
   const current = Object.hasOwn(stateResources, op.logicalId)
     ? stateResources[op.logicalId]
     : undefined;
-  return op.changeType === 'CREATE' && current && recreatedNewCopy(op, current, moves)
+  return op.changeType === 'CREATE' &&
+    current &&
+    recreatedNewCopy(op, current, moves, stateResources)
     ? { ...op, physicalId: current.physicalId, properties: current.properties }
     : op;
 }
@@ -411,13 +444,13 @@ export function classifyRollbackOp(
     if (op.physicalId !== undefined && current.physicalId !== op.physicalId) {
       if (
         sameTypeAsOld &&
-        moves.recreatedFrom?.(op.logicalId, op.previousState!.physicalId, current.physicalId) ===
-          true &&
-        deepEqual(moves.withMoves(current), moves.withMoves(op.previousState!))
+        moves.recreatedFrom?.(op.logicalId, op.previousState!.physicalId, current) === true &&
+        deepEqual(moves.withMoves(current), moves.withMoves(op.previousState!)) &&
+        !heldByAnother(stateResources, op.logicalId, current)
       ) {
         return 'skip-already-done';
       }
-      if (!recreatedNewCopy(op, current, moves)) return 'skip-mismatch';
+      if (!recreatedNewCopy(op, current, moves, stateResources)) return 'skip-mismatch';
     }
     // `??`, not `||`: an explicit false must not fall back to the previous record's policy.
     if (!resolveReplacementOldType(op).ok) return 'refuse-replacement-routing';

@@ -298,7 +298,7 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
 
   it('a held entry stamps schema v19; none leaves the version as it was', () => {
     expect(stateSchemaVersionFor({ resources: {}, supersededResources: [entry()] })).toBe(19);
-    expect(STATE_SCHEMA_VERSION_CURRENT).toBe(19);
+    expect(STATE_SCHEMA_VERSION_CURRENT).toBe(20);
     expect(stateSchemaVersionFor({ resources: {}, supersededResources: [plain] })).toBe(16);
     expect(classifyStateRecordAccess(19, undefined)).toEqual({ kind: 'writable' });
   });

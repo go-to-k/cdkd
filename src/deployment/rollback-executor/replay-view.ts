@@ -18,10 +18,28 @@ export function replayRunView(
   );
 }
 
+const JOURNALED = new WeakMap<CompletedOperation, CompletedOperation>();
+
 export function replayRunOperations(
   journaled: readonly CompletedOperation[],
   stateResources: Record<string, ResourceState>,
   view: ReplayMoves
 ): CompletedOperation[] {
-  return journaled.map((op) => withRecreatedId(op, stateResources, view));
+  return journaled.map((op) => {
+    const moved = withRecreatedId(op, stateResources, view);
+    if (moved !== op) JOURNALED.set(moved, op);
+    return moved;
+  });
+}
+
+/**
+ * The op as it acts: a CREATE the run moved onto a re-created id at its start is decided again
+ * from the journaled op, over the record and links of now (#9741).
+ */
+export function replayRunOperationAtUse(
+  op: CompletedOperation,
+  stateResources: Record<string, ResourceState>,
+  view: ReplayMoves
+): CompletedOperation {
+  return withRecreatedId(JOURNALED.get(op) ?? op, stateResources, view);
 }

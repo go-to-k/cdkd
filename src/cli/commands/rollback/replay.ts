@@ -1,4 +1,5 @@
 import { newerIdsWalk } from '../../../deployment/rollback-executor/restored-records.js';
+import { holdsTokens, withoutTokensIf } from '../../../types/state/incarnation.js';
 import { olderSegmentRestores } from '../../../deployment/rollback-executor/replay-moved-id-readopt.js';
 import { orphanedReplacements } from '../../../deployment/rollback-executor/unrestored-replacements.js';
 import { failedChildHoldsOperations } from '../../../deployment/unfinished-nested-children.js';
@@ -144,6 +145,7 @@ import {
   failedRollbackTail,
 } from './render.js';
 import type { RollbackOptions } from './options.js';
+import { throwRollbackOutcome } from './replay-outcome.js';
 import {
   refuseDivergentRecordRegionForRollback,
   declineRefusedRewrite,
@@ -503,6 +505,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     const keepDisplacedKeys = displacedKeyRecorder(stackName, logger);
     let started = false;
     let stateSaved = true;
+    let journalEnded = false;
     let reverts: RevertWriteMarks | undefined;
     const saveState = async (): Promise<void> => {
       stateSaved = false;
@@ -515,21 +518,23 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       // Drop `skippedOutputs`: the replay can add attributes that make a skipped output resolve
       // while the diff still reports NO_CHANGE.
       const { skippedOutputs: _droppedByRollback, ...carriedState } = withoutSuperseded(baseState);
-      const next = (): StackState => ({
-        ...carriedState,
-        ...stackInstanceIdCarriedFrom(withoutSuperseded(baseState)),
-        ...keyHolds.apply(
-          supersededAfterRollback(baseState, supersededHost, stateResources),
-          stateResources
-        ),
-        version: STATE_SCHEMA_VERSION_CURRENT,
-        region,
-        resources: { ...(reverts?.overlay(stateResources) ?? stateResources) },
-        outputs: movedOutputs(baseState, revisionMoves, stackName, logger, 'rollback'),
-        ...orphansAfterRollback(baseState, mintedOrphans),
-        ...retiredAfterRollback(baseState, mintedOrphans, rolledBackCreates),
-        lastModified: Date.now(),
-      });
+      // Once the journal is gone, no link is left for a token to answer (#9741).
+      const next = (): StackState =>
+        withoutTokensIf(journalEnded, {
+          ...carriedState,
+          ...stackInstanceIdCarriedFrom(withoutSuperseded(baseState)),
+          ...keyHolds.apply(
+            supersededAfterRollback(baseState, supersededHost, stateResources),
+            stateResources
+          ),
+          version: STATE_SCHEMA_VERSION_CURRENT,
+          region,
+          resources: { ...(reverts?.overlay(stateResources) ?? stateResources) },
+          outputs: movedOutputs(baseState, revisionMoves, stackName, logger, 'rollback'),
+          ...orphansAfterRollback(baseState, mintedOrphans),
+          ...retiredAfterRollback(baseState, mintedOrphans, rolledBackCreates),
+          lastModified: Date.now(),
+        });
       const letGoRolledBackCreates = async (): Promise<void> => {
         ledgerLetGo = await letGoTakenBackCreates(
           createTokenLedger,
@@ -934,7 +939,15 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           ? withoutUnheldVersions(stateResources, baseState)
           : stateResources;
       if (pruned !== stateResources) Object.assign(stateResources, pruned);
-      if (heldAhead || pruned !== stateResources) await saveState();
+      journalEnded = journal.segments.length === 0;
+      const tokensLeft =
+        journalEnded &&
+        holdsTokens({
+          resources: stateResources,
+          orphans: [...(baseState.orphans ?? []), ...mintedOrphans],
+          supersededResources: baseState.supersededResources,
+        });
+      if (heldAhead || pruned !== stateResources || tokensLeft) await saveState();
     } finally {
       await createTokenLedger.saveOutcomes();
       await eventRecorder.finalize(
@@ -958,31 +971,18 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       sdkProviders(providerRegistry)
     );
 
-    if (declinedRewrite) {
-      throw new PartialFailureError(
-        `Rollback stopped: ${declinedRewriteReason}.` +
-          (totalFailures > 0 ? ` ${totalFailures} operation(s) also failed.` : '') +
-          ` Journal preserved (this segment, any older ones, and their failed operations) — ` +
-          `${declinedRewriteRemedy}.`
-      );
-    }
-    if (interrupted) {
-      throw interruptedError();
-    }
-    if (totalFailures > 0) {
-      // A re-run refuses the same segment again: name the way out, not a retry.
-      throw new PartialFailureError(
-        `Rollback completed with ${totalFailures} failed operation(s). Journal preserved` +
-          (newerRefusal !== undefined
-            ? `: a newer segment's record reads what the next segment would delete (see above).`
-            : failedRollbackTail(stackName, region, failedOrphanIds, totalFailures, options))
-      );
-    }
-    if (totalWarnings > 0) {
-      throw new PartialFailureError(
-        `Rollback completed with ${totalWarnings} skipped/unrecoverable operation(s) (see warnings above).`
-      );
-    }
+    throwRollbackOutcome({
+      declinedRewrite: declinedRewrite
+        ? { reason: declinedRewriteReason, remedy: declinedRewriteRemedy }
+        : undefined,
+      interrupted: interrupted ? interruptedError : undefined,
+      totalFailures,
+      totalWarnings,
+      failedTail: () =>
+        newerRefusal !== undefined
+          ? `: a newer segment's record reads what the next segment would delete (see above).`
+          : failedRollbackTail(stackName, region, failedOrphanIds, totalFailures, options),
+    });
     logger.info(`\nRollback of ${stackRegionShown(stackName, region)} complete.`);
   } finally {
     // Lock first, signal handlers after: a Ctrl-C mid-release would strand it for the full TTL.

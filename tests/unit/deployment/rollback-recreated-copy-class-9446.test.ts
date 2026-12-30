@@ -2,9 +2,10 @@
  * Class closure for go-to-k/cdkd#9446 (with #7725, #7726, #9435): a rolled-back CREATE or
  * replacement takes a record on another physical id for its own copy only on evidence that a
  * reversal which RAN re-created that copy from the op's id, for the same logical id, in this run
- * (`noteOwned` / `noteRecreated`) or in an earlier one the journal records (`recreatedCopies`,
- * chained). A re-point move (a held reversal notes one), equal properties, or a re-create for
- * another logical id, from another id or of another copy is none. Walks CREATE and replacement ops
+ * (`noteRecreated`) or in an earlier one the journal records (`provenCopies`, chained), proven
+ * by the token the record carries (#9741). A re-point move (a held reversal notes one), equal
+ * properties, a pre-token `recreatedCopies` link, a token the record does not carry, or a re-create
+ * for another logical id, from another id or of another copy is none. Walks CREATE and replacement ops
  * against records on the op's id, its previous id and a third copy, over every evidence mode,
  * property bag, deletion policy and retain flag, through the real `replayMovesOf` view.
  */
@@ -12,7 +13,8 @@ import { describe, it, expect } from 'vite-plus/test';
 import { classifyRollbackOp } from '../../../src/deployment/rollback-executor/plan.js';
 import { withRecreatedId } from '../../../src/deployment/rollback-executor/plan/classify.js';
 import {
-  addRecreatedCopies,
+  addProvenCopies,
+  loadSegmentMoves,
   noteLeftCopies,
   replayMovesOf,
   type RevisionMoves,
@@ -58,7 +60,9 @@ type Mode =
   | 'chained'
   | 'other-logical'
   | 'other-copy'
-  | 'held';
+  | 'held'
+  | 'legacy'
+  | 'stale-token';
 const MODES: readonly Mode[] = [
   'none',
   'repoint',
@@ -68,6 +72,8 @@ const MODES: readonly Mode[] = [
   'other-logical',
   'other-copy',
   'held',
+  'legacy',
+  'stale-token',
 ];
 const EVIDENCE: ReadonlySet<Mode> = new Set(['owned', 'carried', 'chained']);
 
@@ -112,7 +118,15 @@ function opOf(shape: Shape, retained: boolean): CompletedOperation {
   };
 }
 
-function viewOf(mode: Mode, from: string, recordId: string) {
+const TOKEN = 'token-of-the-copy';
+const MID_TOKEN = 'token-of-mid';
+
+/** The record carries the token of the re-create that made it, whatever the evidence mode. */
+function tokened(record: ResourceState): ResourceState {
+  return { ...record, incarnation: { id: record.physicalId, token: TOKEN } };
+}
+
+function viewOf(mode: Mode, from: string, recordId: string, state: Record<string, ResourceState>) {
   const moves: RevisionMoves = new Map();
   const view = replayMovesOf(moves);
   switch (mode) {
@@ -120,26 +134,43 @@ function viewOf(mode: Mode, from: string, recordId: string) {
       moves.set('T', new Map([[OP_ID, recordId], [PREV_ID, recordId]]));
       break;
     case 'owned':
-      view.noteOwned!('T', from, recordId);
+      view.noteRecreated!(state, { logicalId: 'T', fromId: from, createdId: recordId, replacedId: from });
       break;
     case 'carried':
-      addRecreatedCopies(moves, { T: { [from]: recordId } });
+      addProvenCopies(moves, { T: { [from]: { to: recordId, token: TOKEN } } });
       break;
     case 'chained':
-      addRecreatedCopies(moves, { T: { [from]: MID_ID } });
-      view.noteOwned!('T', MID_ID, recordId);
+      addProvenCopies(moves, { T: { [from]: { to: MID_ID, token: MID_TOKEN } } });
+      view.noteRecreated!(state, {
+        logicalId: 'T',
+        fromId: MID_ID,
+        createdId: recordId,
+        replacedId: MID_ID,
+        prevToken: MID_TOKEN,
+      });
       break;
     case 'other-logical':
-      view.noteOwned!('X', from, recordId);
-      addRecreatedCopies(moves, { X: { [from]: recordId } });
+      addProvenCopies(moves, { X: { [from]: { to: recordId, token: TOKEN } } });
       break;
     case 'other-copy':
-      view.noteOwned!('T', from, MID_ID);
+      addProvenCopies(moves, { T: { [from]: { to: MID_ID, token: TOKEN } } });
       break;
     // A newer segment left the record's copy in place (ids recur): evidence for it changes nothing.
     case 'held':
-      view.noteOwned!('T', from, recordId);
+      addProvenCopies(moves, { T: { [from]: { to: recordId, token: TOKEN } } });
       noteLeftCopies(moves, { T: [recordId] });
+      break;
+    // #9741: a pre-token link proves nothing
+    case 'legacy':
+      loadSegmentMoves(moves, {
+        timestamp: 1,
+        operations: [],
+        recreatedCopies: { T: { [from]: recordId } },
+      });
+      break;
+    // The link names the record's id, but another re-create's token: the id recurred.
+    case 'stale-token':
+      addProvenCopies(moves, { T: { [from]: { to: recordId, token: 'another-token' } } });
       break;
     default:
       break;
@@ -167,9 +198,9 @@ function* cases(): Generator<Case> {
             for (const policy of [undefined, 'Retain', 'Snapshot', 'Delete'] as const) {
               for (const retained of [false, true]) {
                 if (shape === 'create' && (retained || from === PREV_ID)) continue;
-                const current = rec(recordId, props, policy);
+                const current = tokened(rec(recordId, props, policy));
                 const state = { T: current };
-                const view = viewOf(mode, from, recordId);
+                const view = viewOf(mode, from, recordId, state);
                 const op = withRecreatedId(opOf(shape, retained), state, view);
                 yield {
                   label: `${shape} record=${recordId} mode=${mode} from=${from} props=${String(props['DisplayName'])} policy=${policy ?? '-'} retained=${retained}`,
@@ -258,7 +289,7 @@ describe('a CREATE or replacement takes another copy for its own only on re-crea
         ).toBeGreaterThanOrEqual(1);
       }
     }
-    for (const mode of ['none', 'repoint', 'other-logical', 'other-copy'] as const) {
+    for (const mode of ['none', 'repoint', 'other-logical', 'other-copy', 'legacy', 'stale-token'] as const) {
       for (const shape of SHAPES) {
         expect(
           count((c) => c.mode === mode && third(c) && c.shape === shape && c.action === 'skip-mismatch'),

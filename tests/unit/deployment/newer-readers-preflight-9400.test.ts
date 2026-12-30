@@ -18,7 +18,7 @@ import type {
   FailedOperation,
 } from '../../../src/deployment/rollback-executor.js';
 import {
-  addRecreatedCopies,
+  addProvenCopies,
   type RevisionMoves,
 } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -114,7 +114,9 @@ describe('newerReaderHit: the walk (#9400)', () => {
 });
 
 /** A newer replay's re-create of T's old copy, saved in the journal (#9446). */
-const RECREATED_T = { T: { 't-0': 't-new' } };
+const T_TOKEN = 'token-of-t-new';
+const RECREATED_T = { T: { 't-0': { to: 't-new', token: T_TOKEN } } };
+const T_RECREATED_AS = { incarnation: { id: 't-new', token: T_TOKEN } };
 /** The newer segment's own copy of T, since replaced: the record's t-new is no copy of its (#9446). */
 const T_R0 = 't-r0';
 
@@ -139,8 +141,9 @@ describe('newerReaderHit: every act but a skip (#9400)', () => {
       properties: { DisplayName: 'a-3' },
     });
     const moves: RevisionMoves = new Map([['A', new Map([['a-1', 'a-3']])]]);
-    addRecreatedCopies(moves, { A: { 'a-1': 'a-3' } });
-    expect(hit([createA], { A: rec('a-3'), ...t }, ['T', 'A'], [], moves)).toEqual({
+    addProvenCopies(moves, { A: { 'a-1': { to: 'a-3', token: 'token-a' } } });
+    const a3 = rec('a-3', [], { incarnation: { id: 'a-3', token: 'token-a' } });
+    expect(hit([createA], { A: a3, ...t }, ['T', 'A'], [], moves)).toEqual({
       reader: 'T',
       target: 'A',
     });
@@ -355,7 +358,7 @@ describe('newerReaderHit: what owns a newer record (#9400)', () => {
     const moved = {
       A: rec('a-new'),
       X: rec('x-moved'),
-      T: rec('t-new', ['A', 'X'], { properties: { Ref: 'x-moved' } }),
+      T: rec('t-new', ['A', 'X'], { properties: { Ref: 'x-moved' }, ...T_RECREATED_AS }),
     };
     const sameModuloMove = op('T', {
       physicalId: 't-new',
@@ -464,7 +467,7 @@ describe("a nested child's plan reads the moves its revert would (#9400)", () =>
           resources: {
             A: rec('a-new'),
             X: rec('x-moved'),
-            T: rec('t-new', ['A', 'X'], { properties: { Ref: 'x-moved' } }),
+            T: rec('t-new', ['A', 'X'], { properties: { Ref: 'x-moved' }, ...T_RECREATED_AS }),
           },
           outputs: {},
           lastModified: 0,
@@ -480,7 +483,9 @@ describe("a nested child's plan reads the moves its revert would (#9400)", () =>
     const plan = async (carried: Record<string, unknown>) =>
       (await previewNestedChildRevert(backendWith(carried) as never, 'P~C', 'us-east-1', 'r1', false)).join('\n');
     const restoredMoves = { X: { 'x-old': 'x-moved' } };
-    expect(await plan({ restoredMoves, recreatedCopies: RECREATED_T })).not.toContain('REFUSED');
+    expect(await plan({ restoredMoves, provenCopies: RECREATED_T })).not.toContain('REFUSED');
+    // #9741: a pre-token link proves nothing
+    expect(await plan({ restoredMoves, recreatedCopies: { T: { 't-0': 't-new' } } })).toContain('REFUSED');
     // Equal properties modulo a move are no evidence that a reversal re-created T (#9446).
     expect(await plan({ restoredMoves })).toContain('REFUSED');
     expect(await plan({})).toContain('REFUSED');
@@ -655,7 +660,7 @@ describe("a nested child's plan shares its moves across parent segments, as its 
           resources: {
             A: rec('a-new'),
             X: rec('x-moved'),
-            T: rec('t-new', ['A', 'X'], { properties: { Ref: 'x-moved' } }),
+            T: rec('t-new', ['A', 'X'], { properties: { Ref: 'x-moved' }, ...T_RECREATED_AS }),
           },
           outputs: {},
           lastModified: 0,
@@ -665,7 +670,7 @@ describe("a nested child's plan shares its moves across parent segments, as its 
         segments: [
           seg('r1', [reverseA, sameModuloMove]),
           seg('r0', [op('T', { changeType: 'CREATE', physicalId: T_R0 })]),
-          seg('r2', [], { restoredMoves: { X: { 'x-old': 'x-moved' } }, recreatedCopies: RECREATED_T }),
+          seg('r2', [], { restoredMoves: { X: { 'x-old': 'x-moved' } }, provenCopies: RECREATED_T }),
         ],
       }),
     };
@@ -749,7 +754,7 @@ describe("the parent's plan hands each child's moves from one parent segment to 
               resources: {
                 A: rec('a-new'),
                 X: rec('x-moved'),
-                T: rec('t-new', ['A', 'X'], { properties: { Ref: 'x-moved' } }),
+                T: rec('t-new', ['A', 'X'], { properties: { Ref: 'x-moved' }, ...T_RECREATED_AS }),
               },
               outputs: {},
               lastModified: 0,
@@ -761,7 +766,7 @@ describe("the parent's plan hands each child's moves from one parent segment to 
               childSeg('r0', [op('T', { changeType: 'CREATE', physicalId: T_R0 })]),
               childSeg('r2', [], {
                 restoredMoves: { X: { 'x-old': 'x-moved' } },
-                recreatedCopies: RECREATED_T,
+                provenCopies: RECREATED_T,
               }),
             ],
           }),

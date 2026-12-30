@@ -4,8 +4,8 @@
  * through its dependencies is refused before any of its ops runs.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
-import { runScenario, T_NEW, type Scenario } from './_listed-copy-readers-driver.js';
-import { addRecreatedCopies } from '../../../src/deployment/rollback-executor/revision-readers.js';
+import { runScenario, T_NEW, T_NEW_TOKEN, type Scenario } from './_listed-copy-readers-driver.js';
+import { addProvenCopies } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import { ROLLBACK_SEGMENT_READ_BY_NEWER } from '../../../src/deployment/rollback-executor/newer-readers-preflight.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
@@ -143,7 +143,7 @@ describe('a segment whose newer records it owns, or which read nothing it delete
 
   it("reads T's record through this run's moves and re-create evidence before asking", async () => {
     const revisionMoves = new Map([['X', new Map([['x-old', 'x-moved']])]]);
-    addRecreatedCopies(revisionMoves, { T: { 't-0': T_NEW } });
+    addProvenCopies(revisionMoves, { T: { 't-0': { to: T_NEW, token: T_NEW_TOKEN } } });
     const run = await owned({ olderTargetMoved: true, revisionMoves });
     expect(run.refusal).toBeUndefined();
     expect(run.deleted).toContain('a-new');

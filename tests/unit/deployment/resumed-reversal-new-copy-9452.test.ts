@@ -12,7 +12,7 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import { replacementNewCopies } from '../../../src/deployment/rollback-executor/listed-copy-readers.js';
 import {
-  addRecreatedCopies,
+  addProvenCopies,
   type RevisionMoves,
 } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import { classifyRollbackOp } from '../../../src/deployment/rollback-executor/plan/classify.js';
@@ -265,11 +265,13 @@ describe('a resumed replay reads the stamp for what the reversal did (#9452)', (
     const { ctx } = context();
     const stamped: ReversalFact[] = [];
     const op = replaced('T', { properties: { Side: 'b' } });
-    const state: Record<string, ResourceState> = { T: rec('t-moved', { properties: { Side: 'b' } }) };
+    const state: Record<string, ResourceState> = {
+      T: rec('t-moved', { properties: { Side: 'b' }, incarnation: { id: 't-moved', token: 'token-1' } }),
+    };
     // The journal records that a reversal which ran re-created T's copy there (#9446): a re-point
     // move alone makes the copy a newer deploy's, which this op leaves alone and stamps nothing for.
     const moves: RevisionMoves = new Map([['X', new Map([['t-new', 't-moved']])]]);
-    addRecreatedCopies(moves, { T: { 't-new': 't-moved' } });
+    addProvenCopies(moves, { T: { 't-new': { to: 't-moved', token: 'token-1' } } });
     await replayRollback([op], state, 'S', ctx, {
       revisionMoves: moves,
       afterOp: async () => undefined,

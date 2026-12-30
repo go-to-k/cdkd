@@ -13,11 +13,13 @@ import {
   HeadBucketCommand,
 } from '@aws-sdk/client-s3';
 import {
+  minReaderVersionFor,
   readOnlyStateVersionOf,
   stackInstanceIdCarriedFrom,
   stateSchemaVersionFor,
   type StackState,
 } from '../../types/state.js';
+import { withBoundTokens } from '../../types/state/incarnation.js';
 import type { StateReadOptions } from './legacy.js';
 import { notifyStateSaved } from '../create-token-ledger.js';
 import { stateBodyText } from '../state-body-text.js';
@@ -320,12 +322,14 @@ export async function saveState(
   const newKey = this.getStateKey(stackName, region);
   const { expectedEtag, migrateLegacy } = options;
 
-  // minReaderVersion is dropped on purpose: absent means the stamped version is the oldest reader.
-  const { minReaderVersion: _minReaderVersion, ...stateFields } = state;
+  // A carried minReaderVersion is dropped: it is recomputed from the record (v20 only, #9741).
+  const { minReaderVersion: _minReaderVersion, ...stateFields } = withBoundTokens(state);
+  const minReaderVersion = minReaderVersionFor(stateFields);
   const unmasked: StackState = {
     ...stateFields,
     ...stackInstanceIdCarriedFrom(state),
-    version: stateSchemaVersionFor(state),
+    version: stateSchemaVersionFor(stateFields),
+    ...(minReaderVersion !== undefined && { minReaderVersion }),
     stackName,
     region,
   };

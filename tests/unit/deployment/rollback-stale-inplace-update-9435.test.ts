@@ -23,6 +23,7 @@ import {
 } from '../../../src/deployment/rollback-executor/plan/classify.js';
 import { replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
 import {
+  addProvenCopies,
   noteRecreatedCopy,
   noteReversalMove,
   ownedMovesOf,
@@ -72,6 +73,13 @@ function record(physicalId: string, displayName: string): ResourceState {
     provisionedBy: 'sdk',
   };
 }
+
+const RE_TOKEN = 'token-of-t-recreated';
+/** The record of the copy a reversal that ran re-created, with the token its link carries (#9741). */
+const madeAs = (r: ResourceState): ResourceState => ({
+  ...r,
+  incarnation: { id: r.physicalId, token: RE_TOKEN },
+});
 
 /** Deploy 1 (`--no-rollback`, failed): T updated in place on t-0, v1 -> v2. */
 const olderUpdate: CompletedOperation = {
@@ -672,9 +680,9 @@ describe('round 5 (#9435): moved ids and orphaned ids', () => {
   });
 
   it('with nothing skipped, the same CREATE deletes the copy a reversal re-created', async () => {
-    const state: Record<string, ResourceState> = { T: record(T_RE, 'v1') };
+    const state: Record<string, ResourceState> = { T: madeAs(record(T_RE, 'v1')) };
     const revisionMoves: RevisionMoves = new Map([['T', new Map([[T0, T_RE]])]]);
-    replayMovesOf(revisionMoves).noteOwned!('T', T0, T_RE);
+    addProvenCopies(revisionMoves, { T: { [T0]: { to: T_RE, token: RE_TOKEN } } });
     const create: CompletedOperation = {
       logicalId: 'T',
       changeType: 'CREATE',
@@ -1154,7 +1162,7 @@ describe('every replay-order input reads the arm the run takes (#9435)', () => {
       previousState: { ...record('arn:aws:sns:us-east-1:123456789012:r-1', T0), dependencies: ['T'] },
     };
     const state: Record<string, ResourceState> = {
-      T: record(T_RE, 'v2'),
+      T: madeAs(record(T_RE, 'v2')),
       R: { ...record('arn:aws:sns:us-east-1:123456789012:r-1', T_NEW), dependencies: ['T'] },
     };
     const calls: string[] = [];
@@ -1177,7 +1185,7 @@ describe('every replay-order input reads the arm the run takes (#9435)', () => {
       providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
     } as unknown as RollbackExecutorContext;
     const revisionMoves: RevisionMoves = new Map([['T', new Map([[T_NEW, T_RE]])]]);
-    replayMovesOf(revisionMoves).noteOwned!('T', T_NEW, T_RE);
+    addProvenCopies(revisionMoves, { T: { [T_NEW]: { to: T_RE, token: RE_TOKEN } } });
     // The renamed-reversal test reads the run view too: the re-create runs before the reader's
     // revert, and the new copy's delete after it.
     const view = replayMovesOf(revisionMoves);
@@ -1226,12 +1234,13 @@ describe('the releasing set reads the run view (#9435)', () => {
       previousState: { ...record(R1, T_RE), dependencies: ['U'] },
     };
     const state: Record<string, ResourceState> = {
-      T: record(T_RE, 'v2'),
+      T: madeAs(record(T_RE, 'v2')),
       U: record(U_NEW, 'v2'),
       R: { ...record(R1, U_NEW), dependencies: ['U'] },
     };
-    const view = replayMovesOf(new Map([['T', new Map([[T_NEW, T_RE]])]]));
-    view.noteOwned!('T', T_NEW, T_RE);
+    const moves: RevisionMoves = new Map([['T', new Map([[T_NEW, T_RE]])]]);
+    addProvenCopies(moves, { T: { [T_NEW]: { to: T_RE, token: RE_TOKEN } } });
+    const view = replayMovesOf(moves);
     const parts = replaySteps([tOp, uOp, reader], state, new Set(), undefined, view).map(
       (s) => `${s.op.logicalId}:${s.part}`
     );

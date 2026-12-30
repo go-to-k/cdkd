@@ -13,11 +13,11 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import type { ReversalFact } from '../../../src/deployment/rollback-executor/reversal-stamp.js';
 import {
-  addRecreatedCopies,
+  addProvenCopies,
   saveRecreatedCopies,
   type RevisionMoves,
 } from '../../../src/deployment/rollback-executor/revision-readers.js';
-import { parseRollbackJournal } from '../../../src/types/rollback-journal.js';
+import { parseRollbackJournal, type ProvenCopies } from '../../../src/types/rollback-journal.js';
 import type { ResourceState, SupersededResourceRecord } from '../../../src/types/state.js';
 import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
 import {
@@ -64,9 +64,9 @@ vi.mock('../../../src/deployment/old-copy-mismatch.js', async (importOriginal) =
   };
 });
 
-/** What a journal driver saves of a run's moves and a re-run loads back (`recreatedCopies`). */
+/** What a journal driver saves of a run's moves and a re-run loads back (`provenCopies`). */
 async function journaledMoves(moves: ReadonlyMap<string, ReadonlyMap<string, string>>): Promise<RevisionMoves> {
-  let saved: Record<string, Record<string, string>> = {};
+  let saved: ProvenCopies = {};
   await saveRecreatedCopies(
     moves,
     async (recreated) => {
@@ -75,7 +75,7 @@ async function journaledMoves(moves: ReadonlyMap<string, ReadonlyMap<string, str
     () => undefined
   );
   const loaded: RevisionMoves = new Map();
-  addRecreatedCopies(loaded, saved);
+  addProvenCopies(loaded, saved);
   return loaded;
 }
 

@@ -1,3 +1,5 @@
+import { holdsIncarnation } from './state/incarnation.js';
+
 /** Bump the version when an older binary ignoring or dropping a new field would be unsafe. */
 export type StateSchemaVersion =
   | 1
@@ -18,9 +20,11 @@ export type StateSchemaVersion =
   | 16
   | 17
   | 18
-  | 19;
+  | 19
+  | 20;
 export const STATE_SCHEMA_VERSION_LEGACY: StateSchemaVersion = 1;
-export const STATE_SCHEMA_VERSION_CURRENT: StateSchemaVersion = 19;
+export const STATE_SCHEMA_VERSION_CURRENT: StateSchemaVersion = 20;
+export const STATE_SCHEMA_VERSION_WITH_CREDENTIAL_HOLDS: StateSchemaVersion = 19;
 export const STATE_SCHEMA_VERSION_WITH_VERSION_ATTESTATION: StateSchemaVersion = 18;
 export const STATE_SCHEMA_VERSION_WITH_NOECHO_MACS: StateSchemaVersion = 17;
 export const STATE_SCHEMA_VERSION_WITHOUT_NOECHO_MACS: StateSchemaVersion = 16;
@@ -46,6 +50,20 @@ function carriesVersionAttestation(record: unknown): boolean {
 }
 
 export function stateSchemaVersionFor(state: StoredRecordHolder): StateSchemaVersion {
+  return storedRecordsOf(state).some(holdsIncarnation)
+    ? STATE_SCHEMA_VERSION_CURRENT
+    : versionWithoutTokens(state);
+}
+
+/**
+ * v20's oldest reader (#9741): an older binary reads around `incarnation`, but must not write the
+ * record, keeping a token on a copy it re-creates. Absent below 20.
+ */
+export function minReaderVersionFor(state: StoredRecordHolder): StateSchemaVersion | undefined {
+  return storedRecordsOf(state).some(holdsIncarnation) ? versionWithoutTokens(state) : undefined;
+}
+
+function versionWithoutTokens(state: StoredRecordHolder): StateSchemaVersion {
   let holdsCredentialCopy = false;
   const records = storedRecordsOf(state, (entry) => {
     holdsCredentialCopy ||=
@@ -53,7 +71,7 @@ export function stateSchemaVersionFor(state: StoredRecordHolder): StateSchemaVer
       typeof entry === 'object' &&
       (entry as { heldForCredentialReaders?: unknown }).heldForCredentialReaders !== undefined;
   });
-  if (holdsCredentialCopy) return STATE_SCHEMA_VERSION_CURRENT;
+  if (holdsCredentialCopy) return STATE_SCHEMA_VERSION_WITH_CREDENTIAL_HOLDS;
   if (records.some(carriesVersionAttestation)) return STATE_SCHEMA_VERSION_WITH_VERSION_ATTESTATION;
   return records.some(carriesNoEchoValueMacs)
     ? STATE_SCHEMA_VERSION_WITH_NOECHO_MACS
@@ -89,7 +107,7 @@ export function storedRecordsOf(
 }
 
 export const STATE_SCHEMA_VERSIONS_READABLE: readonly StateSchemaVersion[] = [
-  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
 ];
 
 /**

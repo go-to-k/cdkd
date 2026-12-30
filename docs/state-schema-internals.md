@@ -294,13 +294,22 @@ rollback put back are also named in `restoredRecords`, with a digest of that rec
 (`ownRestoredRecords` on a replayed nested segment that stays journaled; both
 additive). While the record still has that digest, the id does not stop an older
 segment's rollback. A rollback also saves
-on the segment it replays the old-to-new ids of the copies it re-created
-(`recreatedCopies`, before each state save), and records the copies its ops left
-in the record as the older segment's `heldCopies`, which no older op treats as its
-own copy: `cdkd rollback` in the pop's own write, a nested child through
-`leftCopies` on the replayed segment, which the drop folds in. Removing a segment
-carries `recreatedCopies` onto the older one too (#9446; all additive, no
-`journalVersion` bump). Before each state save, and before a segment is removed,
+on the segment it replays the copies it re-created (`provenCopies`: per logical
+id, old id to `{ to, token, prevToken? }`, before each state save; #9741), and
+records the copies its ops left in the record as the older segment's
+`heldCopies`, which no older op treats as its own copy: `cdkd rollback` in the
+pop's own write, a nested child through `leftCopies` on the replayed segment,
+which the drop folds in. Removing a segment carries `provenCopies` onto the
+older one too (#9446). The re-create writes the same `token` into the copy's
+record (`incarnation`, state v20), and a link counts only while the record of
+now still carries it bound to its id (`vouches`,
+`src/deployment/rollback-executor/proven-copies.ts`), asked when the op acts:
+an id a later resource reused carries no token. `recreatedCopies`, written by a
+cdkd before #9741, carry no token: they are kept, but never trusted, so the op
+skips with a warning. `journalVersion` is 2 while a segment holds
+`provenCopies` or a journaled `previousState` holds `incarnation`, else 1, so a
+journal with neither keeps main's bytes; a cdkd before #9741 refuses a v2
+journal (`UnknownRollbackJournalVersionError`). Before each state save, and before a segment is removed,
 a rollback also saves on it which resources it left in AWS while they read a
 custom resource's id (`leftLiveReads`: logical ids and that physical id only),
 and, for each copy a failure (not a policy) left, every copy of the logical ids
@@ -598,6 +607,7 @@ reads ([below](#minreaderversion-reading-a-newer-record-read-only)).
 | 17 | `noEchoValueMacs` on each resource; written only for a state that holds one, else 16 |
 | 18 | `referenceProvenance[token].versionsSent`; written only for a state that holds one, else 17 or 16 |
 | 19 | `heldForCredentialReaders` on a superseded entry; written only for a state that holds one, else 18, 17 or 16 |
+| 20 | `incarnation` on a record a rollback re-created; written only while one holds it, with `minReaderVersion` the version it would otherwise be (#9741) |
 
 `version: 2` and `version: 4` have no section of their own below: the first is
 the key layout every later section assumes, and the second is described with
@@ -609,9 +619,9 @@ Issue [#6440](https://github.com/go-to-k/cdkd/issues/6440). `StackState.minReade
 schema version whose reader can READ the record correctly by ignoring the
 fields it does not know. It is not a version bump: ABSENT means it equals
 `version`, which is the strictest reading, so dropping it loses nothing. A
-writer omits it when it equals `version`, and this binary always omits it:
-`saveState` strips any value a state carries, because the record it writes
-holds only the fields of the version it stamps.
+writer omits it when it equals `version`. `saveState` strips any value a state
+carries and computes it from the record (`minReaderVersionFor`): only a v20
+record names one, the version it would be without `incarnation`.
 
 `classifyStateRecordAccess(version, minReaderVersion)` (`src/types/state.ts`)
 decides what a binary may do with a record:

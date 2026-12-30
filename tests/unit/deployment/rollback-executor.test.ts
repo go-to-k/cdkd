@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
-  addRecreatedCopies,
+  addProvenCopies,
+  loadSegmentMoves,
   replayMovesOf,
   type RevisionMoves,
 } from '../../../src/deployment/rollback-executor/revision-readers.js';
@@ -377,11 +378,25 @@ describe('classifyRollbackOp', () => {
       physicalId: 'phys-new',
       previousState: res({ physicalId: 'phys-old', properties: { a: 1 } }),
     };
-    const state = { B: res({ physicalId: 'phys-old-recreated', properties: { a: 1 } }) };
+    const state = {
+      B: res({
+        physicalId: 'phys-old-recreated',
+        properties: { a: 1 },
+        incarnation: { id: 'phys-old-recreated', token: 'token-1' },
+      }),
+    };
     expect(classifyRollbackOp(op, state, new Set())).toBe('skip-mismatch');
     const moves: RevisionMoves = new Map();
-    addRecreatedCopies(moves, { B: { 'phys-old': 'phys-old-recreated' } });
+    addProvenCopies(moves, { B: { 'phys-old': { to: 'phys-old-recreated', token: 'token-1' } } });
     expect(classifyRollbackOp(op, state, new Set(), replayMovesOf(moves))).toBe('skip-already-done');
+    // #9741: a pre-token link proves nothing
+    const legacy: RevisionMoves = new Map();
+    loadSegmentMoves(legacy, {
+      timestamp: 1,
+      operations: [],
+      recreatedCopies: { B: { 'phys-old': 'phys-old-recreated' } },
+    });
+    expect(classifyRollbackOp(op, state, new Set(), replayMovesOf(legacy))).toBe('skip-mismatch');
   });
 });
 

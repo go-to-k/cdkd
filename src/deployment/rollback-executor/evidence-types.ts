@@ -1,11 +1,11 @@
-import type { HeldCopies, RestoredRecords } from '../../types/rollback-journal.js';
+import type { HeldCopies, ProvenCopies, RestoredRecords } from '../../types/rollback-journal.js';
 
 export interface RollbackEvidenceWriter {
   addRollbackJournalEvidence(
     stackName: string,
     region: string,
     evidence: {
-      recreatedCopies?: Record<string, Record<string, string>>;
+      provenCopies?: ProvenCopies;
       heldCopies?: HeldCopies;
       leftCopies?: HeldCopies;
       restored?: RestoredRecords;

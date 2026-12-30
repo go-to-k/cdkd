@@ -18,7 +18,13 @@ import { displaySafe, safeMsg, UNRENDERABLE } from '../utils/display-safe.js';
 import { describeJsonParseFailure, utf8ByteLength } from '../utils/json-parse-failure.js';
 import { getLogger } from '../utils/logger.js';
 
+/** What a journal with no token is written as: a cdkd before #9741 reads it unchanged. */
 export const ROLLBACK_JOURNAL_VERSION = 1;
+/**
+ * Written while a link or a journaled record holds a re-create token (#9741): an older cdkd, which
+ * reads only 1, refuses it rather than replay a record whose token it would keep on a new copy.
+ */
+export const TOKEN_JOURNAL_VERSION = 2;
 
 export type RollbackSegmentReason =
   | 'no-rollback-failure'
@@ -31,11 +37,22 @@ export type RestoredMoves = Record<string, Record<string, string>>;
 
 export type HeldCopies = Record<string, string[]>;
 
+/** One reversal's re-create: `token` is minted into the record of `to` too (#9741). */
+export interface ProvenLink {
+  to: string;
+  token: string;
+  /** The token the record it re-created from carried, if any. */
+  prevToken?: string;
+}
+
+/** By logical id, by the id a reversal re-created from. */
+export type ProvenCopies = Record<string, Record<string, ProvenLink>>;
+
 /** By logical id, the digest of the record a rollback put back (`restoredFingerprint`). */
 export type RestoredRecords = Record<string, string>;
 
 export interface JournalEvidence {
-  recreatedCopies?: RestoredMoves;
+  provenCopies?: ProvenCopies;
   heldCopies?: HeldCopies;
   /** Replaces the segment's own, `{}` included. */
   leftCopies?: HeldCopies;
@@ -79,6 +96,11 @@ export interface RollbackJournalSegment {
    * records the copy, and carried onto the older segment by the pop like `restoredMoves`.
    */
   recreatedCopies?: RestoredMoves;
+  /**
+   * The links that replace `recreatedCopies` (#9741): each vouches only while the record of `to`
+   * carries its token (`vouches`). Saved and carried like `recreatedCopies`, which is never trusted.
+   */
+  provenCopies?: ProvenCopies;
   /**
    * By logical id, copies a newer segment's op left in the record on its new copy (its reversal
    * held, kept or left behind): no op of this segment or an older one takes one for its own, as ids
@@ -207,7 +229,7 @@ export class UnknownRollbackJournalVersionError extends Error {
     // Sanitize the message only; the stackName property stays raw for callers that key on it.
     super(
       `Rollback journal for '${safeJournalText(stackName)}' has journalVersion ${foundVersion}, ` +
-        `but this cdkd only understands up to ${ROLLBACK_JOURNAL_VERSION}. ` +
+        `but this cdkd only understands up to ${TOKEN_JOURNAL_VERSION}. ` +
         `Upgrade cdkd to roll this stack back.`
     );
     this.name = 'UnknownRollbackJournalVersionError';
@@ -636,7 +658,7 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
       `Rollback journal for '${shownStack}' has an invalid 'journalVersion' (${shown}).`
     );
   }
-  if (j.journalVersion > ROLLBACK_JOURNAL_VERSION) {
+  if (j.journalVersion > TOKEN_JOURNAL_VERSION) {
     throw new UnknownRollbackJournalVersionError(j.journalVersion, stackName);
   }
   if (!Array.isArray(j.segments)) {
@@ -744,6 +766,12 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
           `segments[${s}].${field} must map logical ids to {from: to} string maps when present.`
         );
       }
+    }
+    if (seg['provenCopies'] !== undefined && !isProvenCopies(seg['provenCopies'])) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].provenCopies must map logical ids to {from: {to, token}} maps when present.`
+      );
     }
     for (const field of ['heldCopies', 'leftCopies'] as const) {
       const heldCopies = seg[field];
@@ -918,6 +946,28 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
     region: j.region ?? '',
     segments: j.segments,
   };
+}
+
+function isProvenCopies(value: unknown): value is ProvenCopies {
+  const isMap = (v: unknown): v is Record<string, unknown> =>
+    v !== null && typeof v === 'object' && !Array.isArray(v);
+  const nonEmpty = (v: unknown): boolean => typeof v === 'string' && v !== '';
+  return (
+    isMap(value) &&
+    Object.entries(value).every(
+      ([logicalId, links]) =>
+        safeMoveKey(logicalId) &&
+        isMap(links) &&
+        Object.entries(links).every(
+          ([from, link]) =>
+            safeMoveKey(from) &&
+            isMap(link) &&
+            nonEmpty(link['to']) &&
+            nonEmpty(link['token']) &&
+            (link['prevToken'] === undefined || nonEmpty(link['prevToken']))
+        )
+    )
+  );
 }
 
 /**

@@ -32,6 +32,9 @@ import type {
 } from '../../../src/types/state.js';
 import type { ReversalFact } from '../../../src/deployment/rollback-executor/reversal-stamp.js';
 
+/** The token a reversal minted into T's re-created record (#9741). */
+export const T_NEW_TOKEN = 'token-of-t-new';
+
 export const TYPE = 'AWS::SNS::Topic';
 /** A custom resource holding a NoEcho value: its delete needs that value, so no entry lists it. */
 export const UNLISTABLE_TYPE = 'Custom::Unlistable';
@@ -707,6 +710,7 @@ export async function runScenario(sc: Scenario) {
         ...state['T']!,
         properties: { DisplayName: T_NEW, Ref: 'x-moved' },
         dependencies: ['A', 'X'],
+        incarnation: { id: T_NEW, token: T_NEW_TOKEN },
       };
       bySegment[0]!.push({
         logicalId: 'T',

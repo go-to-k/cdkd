@@ -2273,6 +2273,7 @@
         "rollback-same-id-recreate",
         "s3-event-notification",
         "schema-v14-to-v15-migration",
+        "schema-v19-to-v20-migration",
         "serverless-api",
         "sns-event-source",
         "tags-propagation"
@@ -2441,6 +2442,10 @@
         ],
         "schema-v14-to-v15-migration": [
           "l2"
+        ],
+        "schema-v19-to-v20-migration": [
+          "l1",
+          "literal"
         ],
         "serverless-api": [
           "l2"
@@ -16341,6 +16346,7 @@
         "schema-v15-to-v16-migration",
         "schema-v16-to-v17-migration",
         "schema-v17-to-v18-migration",
+        "schema-v19-to-v20-migration",
         "schema-v5-to-v6-migration",
         "schema-v6-to-v7-migration",
         "schema-v7-to-v8-migration",
@@ -16913,6 +16919,10 @@
         ],
         "schema-v17-to-v18-migration": [
           "l2",
+          "literal"
+        ],
+        "schema-v19-to-v20-migration": [
+          "l1",
           "literal"
         ],
         "schema-v5-to-v6-migration": [

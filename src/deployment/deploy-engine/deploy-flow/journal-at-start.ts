@@ -1,4 +1,5 @@
 import type { CompletedOperation } from '../../rollback-executor/types.js';
+import { stripTokensInPlace } from '../../../types/state/incarnation.js';
 import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
 import { NESTED_PENDING_PARENT_REASON } from '../../nested-child-journal.js';
@@ -131,6 +132,8 @@ export async function settleJournalAtStart(
           : Array.isArray(loaded.segments)
             ? loaded.segments
             : undefined;
+    // No journal, so no link a token answers: every save of this deploy writes none (#9741).
+    if (loaded === null) stripTokensInPlace(currentState);
     // No journal: purge versions an earlier delete's unfinished purge left, now, so the success
     // settle need not touch the key.
     if (loaded === null && !engine.options.parentStackInfo && !engine.options.dryRun) {

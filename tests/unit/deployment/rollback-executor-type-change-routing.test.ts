@@ -15,7 +15,7 @@
  */
 
 import {
-  addRecreatedCopies,
+  addProvenCopies,
   replayMovesOf,
   type RevisionMoves,
 } from '../../../src/deployment/rollback-executor/revision-readers.js';
@@ -245,12 +245,17 @@ describe('classification is type-aware', () => {
     const moved = { Thing: newRecord({ physicalId: 'a-third-id', properties: { t: 1 } }) };
     expect(classifyRollbackOp(op, moved, new Set())).toBe('skip-mismatch');
     const movedOldType = {
-      Thing: res({ physicalId: 'a-third-id', resourceType: OLD_TYPE, properties: { t: 1 } }),
+      Thing: res({
+        physicalId: 'a-third-id',
+        resourceType: OLD_TYPE,
+        properties: { t: 1 },
+        incarnation: { id: 'a-third-id', token: 'token-1' },
+      }),
     };
     // Equal bags alone are no evidence; a saved re-create of the old copy is (#9446).
     expect(classifyRollbackOp(op, movedOldType, new Set())).toBe('skip-mismatch');
     const moves: RevisionMoves = new Map();
-    addRecreatedCopies(moves, { Thing: { [OLD_ID]: 'a-third-id' } });
+    addProvenCopies(moves, { Thing: { [OLD_ID]: { to: 'a-third-id', token: 'token-1' } } });
     expect(classifyRollbackOp(op, movedOldType, new Set(), replayMovesOf(moves))).toBe('skip-already-done');
   });
 

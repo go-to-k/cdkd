@@ -9,7 +9,6 @@ import { withRecreatedId } from '../../../src/deployment/rollback-executor/plan/
 import { deleteFirstBlocker } from '../../../src/deployment/rollback-executor/plan/delete-first.js';
 import { newerReaderHit } from '../../../src/deployment/rollback-executor/newer-readers-preflight.js';
 import {
-  addRecreatedCopies,
   leftNewCopies,
   loadNewerSegmentMoves,
   loadSegmentMoves,
@@ -40,7 +39,7 @@ import {
 } from '../../../src/deployment/rollback-executor/plan/failed-ops.js';
 import type { FailedOperation } from '../../../src/deployment/rollback-executor/types.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor/types.js';
-import { parseRollbackJournal } from '../../../src/types/rollback-journal.js';
+import { parseRollbackJournal, type ProvenCopies } from '../../../src/types/rollback-journal.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
@@ -77,6 +76,13 @@ const replace = (from: string, to: string): CompletedOperation => ({
   wasReplaced: true,
   oldDeletedBeforeCreate: true,
 });
+/** A copy a reversal that ran re-created, and the link that proves it (#9741). */
+const tokenOf = (id: string): string => `token-of-${id}`;
+const made = (id: string): ResourceState => ({ ...rec(id), incarnation: { id, token: tokenOf(id) } });
+const proven = (from: string, to: string) => ({ R: { [from]: { to, token: tokenOf(to) } } });
+/** What a reversal that ran notes: its record carries the token minted for the link. */
+const noteMade = (moves: RevisionMoves, from: string, to: string): void =>
+  replayMovesOf(moves).noteRecreated!({ R: made(to) }, { logicalId: 'R', fromId: from, createdId: to, replacedId: from });
 const seg = (operations: CompletedOperation[], extra: Record<string, unknown> = {}) => ({
   timestamp: 1,
   operations,
@@ -88,12 +94,12 @@ describe('a copy a newer segment left in the record is no older op\u2019s (#9446
 
   it('a held mark voids evidence naming the copy, and the CREATE never takes it by its own id', () => {
     const moves: RevisionMoves = new Map();
-    const state = { R: rec('b') };
+    const state = { R: made('b') };
     // The newest segment replaced R back to B and its reversal was held; the oldest CREATEd A, and
     // an earlier rollback re-created A as B.
-    loadSegmentMoves(moves, seg([create('a')], { recreatedCopies: { R: { a: 'b' } }, heldCopies: { R: ['b'] } }));
+    loadSegmentMoves(moves, seg([create('a')], { provenCopies: proven('a', 'b'), heldCopies: { R: ['b'] } }));
     const view = replayMovesOf(moves);
-    expect(view.recreatedFrom!('R', 'a', 'b')).toBe(false);
+    expect(view.recreatedFrom!('R', 'a', made('b'))).toBe(false);
     expect(view.heldCopy!('R', 'b')).toBe(true);
     expect(classifyRollbackOp(withRecreatedId(create('a'), state, view), state, new Set(), view)).toBe(
       'skip-mismatch'
@@ -173,7 +179,7 @@ describe('a copy a newer segment left in the record is no older op\u2019s (#9446
       logger: { info: (m: unknown) => info.push(String(m)), warn: vi.fn(), debug: vi.fn() },
       options: { revertFailed: true },
       inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
-      planStateView: { R: rec('b') },
+      planStateView: { R: made('b') },
       providerRegistry: {},
       region: 'us-east-1',
       setup: { stateBackend: {} },
@@ -260,11 +266,11 @@ describe('a copy a newer segment left in the record is no older op\u2019s (#9446
   it("a nested child's newer segments the run does not replay still load, and mark the copies they made", () => {
     const moves: RevisionMoves = new Map();
     const older = seg([create('a')]);
-    const newer = seg([replace('a', 'c')], { recreatedCopies: { R: { a: 'b' } } });
+    const newer = seg([replace('a', 'c')], { provenCopies: proven('a', 'b') });
     loadNewerSegmentMoves(moves, [older, newer], [older], { R: rec('c') });
     loadSegmentMoves(moves, older);
     const view = replayMovesOf(moves);
-    expect(view.recreatedFrom!('R', 'a', 'b')).toBe(true);
+    expect(view.recreatedFrom!('R', 'a', made('b'))).toBe(true);
     expect(view.heldCopy!('R', 'c')).toBe(true);
   });
 });
@@ -408,16 +414,16 @@ describe("an orphaned child segment's in-memory drop carries what the on-disk dr
       reason: 'nested-pending-parent',
       initialDeploy: false,
       leftCopies: { R: ['x'] },
-      recreatedCopies: { R: { a: 'x' } },
+      provenCopies: proven('a', 'x'),
     });
     const [kept, ...rest] = withoutPendingParentSegments([older, dropped] as never) as unknown as ReturnType<typeof seg>[];
     expect(rest).toEqual([]);
-    expect(kept).toMatchObject({ heldCopies: { R: ['x'] }, recreatedCopies: { R: { a: 'x' } } });
+    expect(kept).toMatchObject({ heldCopies: { R: ['x'] }, provenCopies: proven('a', 'x') });
     expect(older).not.toHaveProperty('heldCopies');
     const moves: RevisionMoves = new Map();
     loadSegmentMoves(moves, kept as never);
     const view = replayMovesOf(moves);
-    expect(classifyRollbackOp(create('x'), { R: rec('x') }, new Set(), view)).toBe('skip-mismatch');
+    expect(classifyRollbackOp(create('x'), { R: made('x') }, new Set(), view)).toBe('skip-mismatch');
   });
 });
 
@@ -454,7 +460,7 @@ describe('the plan reads what the run reads (#9446)', () => {
       logger: { info: (m: unknown) => info.push(String(m)), warn: vi.fn(), debug: vi.fn() },
       options: {},
       inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
-      planStateView: { R: rec('b') },
+      planStateView: { R: made('b') },
       providerRegistry: {},
       region: 'us-east-1',
       setup: { stateBackend: {} },
@@ -465,11 +471,13 @@ describe('the plan reads what the run reads (#9446)', () => {
   };
 
   it("a segment's saved re-create is a delete in the plan, and a held mark a skip", async () => {
-    expect(await plan({ recreatedCopies: { R: { a: 'b' } } })).not.toContain('physical id changed');
+    expect(await plan({ provenCopies: proven('a', 'b') })).not.toContain('physical id changed');
     expect(await plan({})).toContain('physical id changed');
-    expect(await plan({ recreatedCopies: { R: { a: 'b' } }, heldCopies: { R: ['b'] } })).toContain(
+    expect(await plan({ provenCopies: proven('a', 'b'), heldCopies: { R: ['b'] } })).toContain(
       'physical id changed'
     );
+    // #9741: a pre-token link proves nothing
+    expect(await plan({ recreatedCopies: { R: { a: 'b' } } })).toContain('physical id changed');
   });
 });
 
@@ -727,41 +735,42 @@ describe('saveRecreatedCopies (#9446)', () => {
   it('saves only real, parseable links, once per change, and retries after a failure', async () => {
     const moves: RevisionMoves = new Map();
     const view = replayMovesOf(moves);
-    view.noteOwned!('R', '__proto__', '__proto__');
-    view.noteOwned!('R', 'same', 'same');
-    const save = vi.fn(async (_recreated: Record<string, Record<string, string>>) => undefined);
+    noteMade(moves, '__proto__', 'x');
+    noteMade(moves, 'same', 'same');
+    // An in-place revert's move is no re-create: nothing to save.
+    view.noteOwned!('R', 'p', 'q');
+    const save = vi.fn(async (_proven: ProvenCopies) => undefined);
     const onError = vi.fn();
     await saveRecreatedCopies(moves, save, onError);
     expect(save).not.toHaveBeenCalled();
-    view.noteOwned!('R', 'a', 'b');
+    noteMade(moves, 'a', 'b');
     save.mockRejectedValueOnce(new Error('denied'));
     await saveRecreatedCopies(moves, save, onError);
     expect(onError).toHaveBeenCalledTimes(1);
     await saveRecreatedCopies(moves, save, onError);
     await saveRecreatedCopies(moves, save, onError);
     expect(save).toHaveBeenCalledTimes(2);
-    expect(save).toHaveBeenLastCalledWith({ R: { a: 'b' } });
+    expect(save).toHaveBeenLastCalledWith(proven('a', 'b'));
     const journal = {
-      journalVersion: 1,
+      journalVersion: 2,
       stackName: 'S',
       region: 'us-east-1',
-      segments: [{ ...seg([]), reason: 'interrupted', initialDeploy: false, recreatedCopies: save.mock.lastCall![0] }],
+      segments: [{ ...seg([]), reason: 'interrupted', initialDeploy: false, provenCopies: save.mock.lastCall![0] }],
     };
     expect(() => parseRollbackJournal(JSON.stringify(journal), 'S')).not.toThrow();
   });
 
   it('runs saves one at a time', async () => {
     const moves: RevisionMoves = new Map();
-    const view = replayMovesOf(moves);
     const order: string[] = [];
-    const save = vi.fn(async (recreated: Record<string, Record<string, string>>) => {
-      order.push(`start ${Object.keys(recreated['R']!).length}`);
+    const save = vi.fn(async (saved: ProvenCopies) => {
+      order.push(`start ${Object.keys(saved['R']!).length}`);
       await new Promise((resolve) => setTimeout(resolve, 5));
       order.push('end');
     });
-    view.noteOwned!('R', 'a', 'b');
+    noteMade(moves, 'a', 'b');
     const first = saveRecreatedCopies(moves, save, vi.fn());
-    view.noteOwned!('R', 'c', 'd');
+    noteMade(moves, 'c', 'd');
     const second = saveRecreatedCopies(moves, save, vi.fn());
     await Promise.all([first, second]);
     expect(order).toEqual(['start 2', 'end']);
@@ -769,7 +778,7 @@ describe('saveRecreatedCopies (#9446)', () => {
 
   it('warns with what the journal write answered and how a re-run treats the copies', async () => {
     const moves: RevisionMoves = new Map();
-    replayMovesOf(moves).noteOwned!('R', 'a', 'b');
+    noteMade(moves, 'a', 'b');
     const logger = { warn: vi.fn() };
     const saver = recreatedCopiesSaver(
       { addRollbackJournalEvidence: vi.fn().mockRejectedValue(new Error('AccessDenied')) },
@@ -829,7 +838,7 @@ describe("the automatic rollback's step saves (#9446)", () => {
       segmentTimestamp
     );
     const revisionMoves: RevisionMoves = new Map();
-    replayMovesOf(revisionMoves).noteOwned!('R', 'a', 'b');
+    noteMade(revisionMoves, 'a', 'b');
     const hooks = rollbackStepHooks(steps, {
       orphaned: [],
       rolledBackCreates: [],
@@ -852,12 +861,11 @@ describe("the automatic rollback's step saves (#9446)", () => {
     e.stateBackend.saveState.mockRejectedValue(new Error('precondition'));
     const steps = rollbackStepSaves(e as never, 'S', current, {}, [], [], { current: 'e0' }, 7);
     const revisionMoves: RevisionMoves = new Map();
-    const view = replayMovesOf(revisionMoves);
-    view.noteOwned!('R', 'a', 'b');
+    noteMade(revisionMoves, 'a', 'b');
     const progress = { orphaned: [], rolledBackCreates: [], superseded: [], revisionMoves };
     await steps.saveRecreatedCopies!(progress);
     expect(await steps.save(progress)).toBe(false);
-    view.noteOwned!('R', 'c', 'd');
+    noteMade(revisionMoves, 'c', 'd');
     await steps.saveRecreatedCopies!(progress);
     expect(calls.filter((c) => c.startsWith('evidence'))).toHaveLength(1);
   });

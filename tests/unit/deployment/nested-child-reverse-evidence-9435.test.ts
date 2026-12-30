@@ -110,6 +110,11 @@ const created = {
   properties: { DisplayName: 'v0' },
 };
 
+/** The record of a copy a reversal that ran re-created, with the token its link carries (#9741). */
+const TOKEN = 'token-of-later';
+const tokenedLater = { ...topicRecord(LATER, 'v0'), incarnation: { id: LATER, token: TOKEN } };
+const provenLater = { NestedTopic: { [BEFORE]: { to: LATER, token: TOKEN } } };
+
 const del = vi.fn(async () => undefined);
 const calls: string[] = [];
 const addRecreated = vi.fn(async () => {
@@ -130,10 +135,10 @@ function harness(
   runIds: string[] = ['r'],
   childMoves = new Map(),
   /** Every child state save after this many is refused as another process's record. */
-  declineAfter = Infinity
+  declineAfter = Infinity,
+  child: Record<string, unknown> = topicRecord(LATER, 'v0')
 ) {
   let saves = 0;
-  const child = topicRecord(LATER, 'v0');
   const states: Record<string, unknown> = {
     [PARENT]: stateOf(PARENT, {}),
     [CHILD]: stateOf(CHILD, { NestedTopic: child }),
@@ -248,7 +253,7 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
     expect(addRecreated).toHaveBeenCalledWith(
       CHILD,
       REGION,
-      { recreatedCopies: { NestedTopic: { [BEFORE]: RECREATED } } },
+      { provenCopies: { NestedTopic: { [BEFORE]: { to: RECREATED, token: expect.any(String) } } } },
       { timestamp: 1, runId: 'r2' }
     );
     // ...before the state save that records the copy.
@@ -320,7 +325,7 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
     expect(addRecreated).not.toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
-      expect.objectContaining({ recreatedCopies: expect.anything() }),
+      expect.objectContaining({ provenCopies: expect.anything() }),
       expect.anything()
     );
   });
@@ -330,17 +335,28 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
     const carried = {
       ...segment('r', [{ ...created, physicalId: BEFORE }]),
       restoredMoves: { NestedTopic: { [BEFORE]: LATER } },
-      recreatedCopies: { NestedTopic: { [BEFORE]: LATER } },
+      provenCopies: provenLater,
     };
-    await harness([carried as RollbackJournalSegment])();
+    await harness([carried as RollbackJournalSegment], ['r'], new Map(), Infinity, tokenedLater)();
     expect(del).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(del.mock.calls[0])).toContain(LATER);
+  });
+
+  it("an older cdkd's saved re-create deletes nothing", async () => {
+    // #9741: a pre-token link proves nothing
+    const carried = {
+      ...segment('r', [{ ...created, physicalId: BEFORE }]),
+      restoredMoves: { NestedTopic: { [BEFORE]: LATER } },
+      recreatedCopies: { NestedTopic: { [BEFORE]: LATER } },
+    };
+    await harness([carried as RollbackJournalSegment], ['r'], new Map(), Infinity, tokenedLater)();
+    expect(del).not.toHaveBeenCalled();
   });
 
   it('the preview of a saved re-create shows the delete the run sends (#9446)', async () => {
     const preview = async (extra: Record<string, unknown>) => {
       const backend = {
-        getState: vi.fn(async () => ({ state: stateOf(CHILD, { NestedTopic: topicRecord(LATER, 'v0') }) })),
+        getState: vi.fn(async () => ({ state: stateOf(CHILD, { NestedTopic: tokenedLater }) })),
         loadRollbackJournal: vi.fn().mockResolvedValue({
           segments: [{ ...segment('r', [{ ...created, physicalId: BEFORE }]), ...extra }],
         }),
@@ -348,7 +364,9 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
       return (await previewNestedChildRevert(backend as never, CHILD, REGION, 'r', false)).join('\n');
     };
     const moved = { restoredMoves: { NestedTopic: { [BEFORE]: LATER } } };
-    expect(await preview({ ...moved, recreatedCopies: { NestedTopic: { [BEFORE]: LATER } } })).not.toContain(
+    expect(await preview({ ...moved, provenCopies: provenLater })).not.toContain('physical id changed');
+    // #9741: a pre-token link proves nothing
+    expect(await preview({ ...moved, recreatedCopies: { NestedTopic: { [BEFORE]: LATER } } })).toContain(
       'physical id changed'
     );
     expect(await preview(moved)).toContain('physical id changed');
@@ -359,9 +377,9 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
   it("a newer parent run's child segment the run does not replay still lends its saved re-create", async () => {
     const segments = [
       segment('r1', [{ ...created, physicalId: BEFORE }]),
-      { ...segment('r2', []), recreatedCopies: { NestedTopic: { [BEFORE]: LATER } } },
+      { ...segment('r2', []), provenCopies: provenLater },
     ];
-    await harness(segments as RollbackJournalSegment[], ['r1'])();
+    await harness(segments as RollbackJournalSegment[], ['r1'], new Map(), Infinity, tokenedLater)();
     expect(del).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(del.mock.calls[0])).toContain(LATER);
   });

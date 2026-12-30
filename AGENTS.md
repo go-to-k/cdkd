@@ -190,7 +190,7 @@ Each loads on its own when needed.
 | Subject | Loads from | On |
 | --- | --- | --- |
 | Architecture, layer map | [architecture.md](.claude/rules/architecture.md), [code-layout.md](.claude/rules/code-layout.md) | `src/**` |
-| State schema (v19; 16-18 conditional), migrations | [state-schema.md](.claude/rules/state-schema.md) | `src/state/**`, `src/types/state.ts`, `src/types/state/**` |
+| State schema (v20; 16-19 conditional), migrations | [state-schema.md](.claude/rules/state-schema.md) | `src/state/**`, `src/types/state.ts`, `src/types/state/**` |
 | Provider pattern, registration | [providers.md](.claude/rules/providers.md) | `src/provisioning/**` |
 | CLI, synthesis, assets, analyzer | the matching `.claude/rules/*.md` | the matching `src/` path |
 | Testing, fixtures, mutation probes | [testing.md](.claude/rules/testing.md) | `tests/**` |

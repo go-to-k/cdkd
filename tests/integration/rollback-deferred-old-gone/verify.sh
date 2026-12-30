@@ -54,6 +54,8 @@ STALE_A=""
 STALE_B=""
 HELD_TABLE="${STACK}-held"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
+# The S3 write faults of #9741 (shared with that fixture).
+FAULT="${PWD}/../schema-v19-to-v20-migration/s3-write-fault.mjs"
 
 delete_bucket_whole() {
   local bucket="$1"
@@ -86,6 +88,7 @@ delete_role_whole() {
 cleanup() {
   echo "==> Cleanup"
   set +eu
+  unset NODE_OPTIONS CDKD_TEST_S3_FAULT CDKD_TEST_S3_FAULT_SEGMENTS_BELOW
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws ssm delete-parameter --name "${BREAKER_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   [ -n "${FN_NAME}" ] && aws lambda delete-function --function-name "${FN_NAME}" --region "${REGION}" >/dev/null 2>&1
@@ -126,6 +129,7 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 command -v jq >/dev/null || { echo "FAIL: jq required" >&2; exit 1; }
 [ -d node_modules ] || npm install
+[ -f "${FAULT}" ] || { echo "FAIL: ${FAULT} is missing" >&2; exit 1; }
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 LISTED_A="cdkd-rdog-listed-a-${ACCOUNT_ID}-${REGION}"
 LISTED_B="cdkd-rdog-listed-b-${ACCOUNT_ID}-${REGION}"
@@ -796,4 +800,164 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: destroyed clean"
 
-echo "[verify] PASS — rollback-deferred-old-gone (cdkd rollback re-creates a deleted old role before its readers; keeps what a listed copy reads, and what that reads; holds a reader of a replacement whose reversal is refused; an older in-place update on a held newer copy is refused and its journal kept; an older segment keeps what a record a newer one left reads)"
+flat() { sed 's/\x1b\[[0-9;]*m//g' <<<"$1" | tr '\n' ' ' | tr -s ' '; }
+
+# #9741: StaleSub created in one failed deploy, then re-created delete-first under a new ARN in a
+# second; the rollback's reversal re-creates the first copy under a third ARN and links it.
+stale_create_then_filter() { # <label>; sets CSUB_A, CSUB_C
+  env STALE_PHASE=nosub node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  set +e
+  local out rc
+  out=$(env STALE_PHASE=create node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --yes 2>&1)
+  rc=$?
+  set -e
+  printf '%s\n' "${out}"
+  [ "${rc}" -ne 0 ] && grep -q 'StaleBreaker: ParameterPatternMismatchException\|Failed to create SSM parameter StaleBreaker' <<<"${out}" ||
+    { echo "FAIL: $1: premise: the create deploy did not fail on StaleBreaker (rc=${rc})" >&2; exit 1; }
+  CSUB_A=$(state_json | jq -r '.resources.StaleSub.physicalId')
+  set +e
+  out=$(env STALE_PHASE=filter node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --yes 2>&1)
+  rc=$?
+  set -e
+  printf '%s\n' "${out}"
+  [ "${rc}" -ne 0 ] && grep -q 'StaleBreaker: ParameterPatternMismatchException\|Failed to create SSM parameter StaleBreaker' <<<"${out}" ||
+    { echo "FAIL: $1: premise: the filter deploy did not fail on StaleBreaker (rc=${rc})" >&2; exit 1; }
+  CSUB_C=$(state_json | jq -r '.resources.StaleSub.physicalId')
+  [ -n "${CSUB_C}" ] && [ "${CSUB_C}" != "${CSUB_A}" ] ||
+    { echo "FAIL: $1: premise: StaleSub was not re-created under a new ARN (${CSUB_C})" >&2; exit 1; }
+  [ "$(journal_json | jq -r --arg c "${CSUB_C}" '[.segments[-1].operations[]? | select(.logicalId == "StaleSub" and .physicalId == $c and .oldDeletedBeforeCreate == true)] | length')" = "1" ] ||
+    { echo "FAIL: $1: premise: the newer segment does not journal StaleSub's delete-first re-create" >&2; exit 1; }
+  [ "$(journal_json | jq '.journalVersion')" = "1" ] ||
+    { echo "FAIL: $1: premise: the journal holds a token before any rollback ran" >&2; exit 1; }
+}
+
+link_to() { # <from>: the journal's proven link of StaleSub leaving <from>, as "to token"
+  journal_json | jq -r --arg a "$1" '[.segments[] | .provenCopies.StaleSub[$a]? | select(. != null) | "\(.to) \(.token)"] | join(",")'
+}
+
+sub_or_gone() { # <arn>: the subscription's RawMessageDelivery, or GONE
+  if gone_probe aws sns get-subscription-attributes --subscription-arn "$1" --region "${REGION}"; then
+    echo GONE
+  else
+    aws sns get-subscription-attributes --subscription-arn "$1" --region "${REGION}" \
+      --query Attributes.RawMessageDelivery --output text
+  fi
+}
+
+stale_converge_and_destroy() { # <label> <arn>...
+  local label="$1" arn
+  shift
+  env STALE_PHASE=nosub node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  assert_gone "${label}: the journal survived the converging deploy" \
+    aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+  node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  for arn in "$@"; do
+    assert_gone "${label}: subscription ${arn} survived destroy" \
+      aws sns get-subscription-attributes --subscription-arn "${arn}" --region "${REGION}"
+  done
+  assert_gone "${label}: topic ${STALE_NAME} survived destroy" aws sns get-topic-attributes --topic-arn "arn:aws:sns:${REGION}:${ACCOUNT_ID}:${STALE_NAME}" --region "${REGION}"
+  assert_gone "${label}: queue ${STALE_NAME} survived destroy" aws sqs get-queue-url --queue-name "${STALE_NAME}" --region "${REGION}"
+  assert_gone "${label}: SSM parameter ${STALE_BREAKER} exists" aws ssm get-parameter --name "${STALE_BREAKER}" --region "${REGION}"
+  assert_gone "${label}: state file ${STATE_KEY} still exists after destroy" \
+    aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+  echo "    OK: ${label}: destroyed clean"
+}
+
+echo "==> Phase 32: #9741 -- a reused id: the reversal re-creates StaleSub, the pop lands unacknowledged"
+stale_create_then_filter "phase 32"
+set +e
+RA_OUT=$(env NODE_OPTIONS="--import=${FAULT}" CDKD_TEST_S3_FAULT=pop-ack-lost CDKD_TEST_S3_FAULT_SEGMENTS_BELOW=2 \
+  node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
+RA_RC=$?
+set -e
+printf '%s\n' "${RA_OUT}"
+[ "${RA_RC}" -ne 0 ] || { echo "FAIL: phase 32: the rollback exited 0 though its pop was answered 403" >&2; exit 1; }
+grep -qF "[s3-write-fault] rollback-journal.json PUT with 1 segment(s) lands; answering 403" <<<"${RA_OUT}" ||
+  { echo "FAIL: phase 32: premise: the fault never fired (the pop never ran?)" >&2; exit 1; }
+[ "$(journal_json | jq '.segments | length')" = "1" ] && [ "$(journal_json | jq '.journalVersion')" = "2" ] ||
+  { echo "FAIL: phase 32: the journal is not the popped one at version 2" >&2; exit 1; }
+CSUB_R=$(state_json | jq -r '.resources.StaleSub.physicalId')
+[ "${CSUB_R}" != "${CSUB_A}" ] && [ "${CSUB_R}" != "${CSUB_C}" ] ||
+  { echo "FAIL: phase 32: premise: StaleSub's record is not a re-created copy (${CSUB_R})" >&2; exit 1; }
+[ "$(state_json | jq -r '.version')" = "20" ] && [ "$(state_json | jq -r '.resources.StaleSub.incarnation.id // ""')" = "${CSUB_R}" ] ||
+  { echo "FAIL: phase 32: state is not v20 with StaleSub's incarnation bound to ${CSUB_R}" >&2; exit 1; }
+[ "$(link_to "${CSUB_A}")" = "${CSUB_R} $(state_json | jq -r '.resources.StaleSub.incarnation.token')" ] ||
+  { echo "FAIL: phase 32: the journal does not link ${CSUB_A} to ${CSUB_R} with the record's token: $(link_to "${CSUB_A}")" >&2; exit 1; }
+[ "$(sub_or_gone "${CSUB_R}")" = "false" ] || { echo "FAIL: phase 32: the re-created copy ${CSUB_R} is not live as before" >&2; exit 1; }
+[ "$(sub_or_gone "${CSUB_C}")" = "GONE" ] || { echo "FAIL: phase 32: the failed deploy's copy ${CSUB_C} survived the reversal" >&2; exit 1; }
+echo "    OK: StaleSub re-created as ${CSUB_R}, linked and recorded with its token; the pop landed"
+
+echo "==> Phase 33: a later writer's record of the same id, without the token"
+aws sns set-subscription-attributes --subscription-arn "${CSUB_R}" --attribute-name RawMessageDelivery \
+  --attribute-value true --region "${REGION}"
+# Stands in for a later writer: a forward deploy writes its record without a token.
+state_json | jq '(del(.resources.StaleSub.incarnation)) | .version = .minReaderVersion | del(.minReaderVersion)' |
+  aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --content-type application/json >/dev/null
+[ "$(state_json | jq '[.. | objects | select(has("incarnation"))] | length')" = "0" ] ||
+  { echo "FAIL: phase 33: the later writer's record still holds a token" >&2; exit 1; }
+
+echo "==> Phase 34: THE ARM -- cdkd rollback leaves the reused id: the older CREATE skips it with a warning"
+set +e
+RB2_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
+RB2_RC=$?
+set -e
+printf '%s\n' "${RB2_OUT}"
+RB2_FLAT=$(flat "${RB2_OUT}")
+if grep -qF "nothing proves the id still names that copy" <<<"${RB2_FLAT}" && ! grep -qF "Rollback: Skipping StaleSub — its record holds" <<<"${RB2_FLAT}"; then
+  echo "FAIL: phase 34: the skip's wording drifted" >&2; exit 1
+fi
+grep -qF "Rollback: Skipping StaleSub — its record holds" <<<"${RB2_FLAT}" && grep -qF "nothing proves the id still names that copy" <<<"${RB2_FLAT}" ||
+  { echo "FAIL: phase 34: the older CREATE did not skip the reused id with a warning (issue #9741)" >&2; exit 1; }
+[ "$(sub_or_gone "${CSUB_R}")" = "true" ] ||
+  { echo "FAIL: phase 34: the rollback deleted or changed the reused ${CSUB_R} (issue #9741)" >&2; exit 1; }
+[ "$(state_json | jq -r '.resources.StaleSub.physicalId // "<absent>"')" = "${CSUB_R}" ] ||
+  { echo "FAIL: phase 34: state no longer records the reused ${CSUB_R}" >&2; exit 1; }
+[ "${RB2_RC}" -eq 2 ] && grep -qF "skipped/unrecoverable operation(s)" <<<"${RB2_FLAT}" ||
+  { echo "FAIL: phase 34: cdkd rollback did not end with its skip reported (rc=${RB2_RC})" >&2; exit 1; }
+assert_gone "phase 34: the journal survived the finished rollback" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+[ "$(state_json | jq -r '.version')" -lt 20 ] || { echo "FAIL: phase 34: state is still v20" >&2; exit 1; }
+echo "    OK: the reused ${CSUB_R} is live, unchanged and recorded; the rollback skipped it"
+
+echo "==> Phase 35: converge, destroy, gone-probes"
+stale_converge_and_destroy "phase 35" "${CSUB_A}" "${CSUB_C}" "${CSUB_R}"
+
+echo "==> Phase 36: #9741 -- the evidence PUT lands, the state save after it is refused"
+stale_create_then_filter "phase 36"
+set +e
+EV_OUT=$(env NODE_OPTIONS="--import=${FAULT}" CDKD_TEST_S3_FAULT=state-after-evidence \
+  node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
+EV_RC=$?
+set -e
+printf '%s\n' "${EV_OUT}"
+[ "${EV_RC}" -ne 0 ] || { echo "FAIL: phase 36: the rollback exited 0 though its state save was refused" >&2; exit 1; }
+grep -qF "[s3-write-fault] refusing state.json PUT (state-after-evidence)" <<<"${EV_OUT}" ||
+  { echo "FAIL: phase 36: premise: the fault never fired (no evidence PUT?)" >&2; exit 1; }
+EV_LINK=$(link_to "${CSUB_A}")
+CSUB_E="${EV_LINK%% *}"
+[ -n "${CSUB_E}" ] && [ "${CSUB_E}" != "${CSUB_A}" ] && [ "${CSUB_E}" != "${CSUB_C}" ] ||
+  { echo "FAIL: phase 36: the journal does not link ${CSUB_A} to a re-created copy: '${EV_LINK}'" >&2; exit 1; }
+[ "$(state_json | jq -r '.resources.StaleSub.physicalId')" != "${CSUB_E}" ] &&
+  [ "$(state_json | jq '[.. | objects | select(has("incarnation"))] | length')" = "0" ] &&
+  [ "$(state_json | jq -r '.version')" -lt 20 ] ||
+  { echo "FAIL: phase 36: premise: the state save holding ${CSUB_E} landed" >&2; exit 1; }
+echo "    OK: the link to ${CSUB_E} is journaled; the record holds neither it nor a token"
+
+echo "==> Phase 37: THE ARM -- the re-run leaves no copy it does not record"
+set +e
+EV2_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
+EV2_RC=$?
+set -e
+printf '%s\n' "${EV2_OUT}"
+EV2_SUB=$(state_json | jq -r '.resources.StaleSub.physicalId // ""')
+for arn in "${CSUB_C}" "${CSUB_E}"; do
+  if [ "${arn}" != "${EV2_SUB}" ] && [ "$(sub_or_gone "${arn}")" != "GONE" ]; then
+    echo "FAIL: phase 37: ${arn} is live but StaleSub records '${EV2_SUB}' (rollback rc=${EV2_RC}; issue #9741)" >&2; exit 1
+  fi
+done
+echo "    OK: every copy the runs made is gone or recorded (rollback rc=${EV2_RC}, StaleSub '${EV2_SUB}')"
+
+echo "==> Phase 38: converge, destroy, gone-probes"
+stale_converge_and_destroy "phase 38" "${CSUB_A}" "${CSUB_C}" "${CSUB_E}"
+
+echo "[verify] PASS — rollback-deferred-old-gone (cdkd rollback re-creates a deleted old role before its readers; keeps what a listed copy reads, and what that reads; holds a reader of a replacement whose reversal is refused; an older in-place update on a held newer copy is refused and its journal kept; an older segment keeps what a record a newer one left reads; a reused id without its re-create token is skipped, and a lost state save after the evidence leaves no untracked copy)"

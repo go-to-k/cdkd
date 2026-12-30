@@ -1,4 +1,5 @@
 import { UPDATABLE_IDENTIFIER_FIELDS } from '../../provisioning/cloud-control/moved-identifier.js';
+import { withoutIncarnation } from '../../types/state/incarnation.js';
 import type { ResourceState } from '../../types/state.js';
 import { keepingCommandMark, withChildRecordChanged } from '../../state/nested-child-record.js';
 import { convertReplayedScalars } from '../scalar-coerce.js';
@@ -391,7 +392,8 @@ export function recordAfterRollbackUpdate(
   const record = withRevertedVersions(recorded, result?.wasReplaced === true ? undefined : proof);
   if (result?.wasReplaced !== true) return record;
   const { undeclaredWrittenKeys: _oldResourceNames, ...replaced } = record;
-  return markReplacedByRevert(replaced as ResourceState);
+  // A new copy no reversal minted for, under the same id or another (#9741).
+  return markReplacedByRevert(withoutIncarnation(replaced as ResourceState));
 }
 
 /**

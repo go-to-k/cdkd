@@ -270,11 +270,11 @@ async function runOnce(disk: Disk, run: Run): Promise<void> {
             : disk.segments.findLast((x) => x['timestamp'] === at.timestamp && x['runId'] === at.runId);
         if (segment === undefined) throw new Error('the rollback journal no longer holds the segment');
         // As the real writer: re-creates and held copies merge by logical id, left copies replace.
-        const recreated = evidence['recreatedCopies'] as Record<string, Record<string, string>> | undefined;
-        if (recreated !== undefined) {
-          const had = (segment['recreatedCopies'] ?? {}) as Record<string, Record<string, string>>;
-          for (const [id, moves] of Object.entries(recreated)) had[id] = { ...had[id], ...moves };
-          segment['recreatedCopies'] = had;
+        const proven = evidence['provenCopies'] as Record<string, Record<string, unknown>> | undefined;
+        if (proven !== undefined) {
+          const had = (segment['provenCopies'] ?? {}) as Record<string, Record<string, unknown>>;
+          for (const [id, links] of Object.entries(proven)) had[id] = { ...had[id], ...structuredClone(links) };
+          segment['provenCopies'] = had;
         }
         const held = evidence['heldCopies'] as Record<string, string[]> | undefined;
         if (held !== undefined) {

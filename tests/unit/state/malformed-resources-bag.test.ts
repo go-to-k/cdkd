@@ -268,6 +268,7 @@ const ROLLBACK_ORDER = [
   'first-deploy-record.ts',
   'superseded-segments.ts',
   'ledger-hold.ts',
+  'replay-outcome.ts',
   'replay.ts',
   'deferred-readers.ts',
   'preview.ts',
