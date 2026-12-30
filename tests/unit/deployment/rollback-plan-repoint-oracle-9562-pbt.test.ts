@@ -19,6 +19,8 @@ const hooks = vi.hoisted(() => ({
   refusals: [] as Array<{ stack: string; runId: string | undefined; code: string; detail: string }>,
   runOf: undefined as undefined | (() => { runId: string | undefined } | undefined),
   stackOf: undefined as undefined | (() => { parentStackName: string } | undefined),
+  /** Every S3 and AWS call the plan made, as `<method>(<first two arguments>)`. */
+  planCalls: [] as string[],
 }));
 
 const logger = vi.hoisted(() => {
@@ -141,10 +143,20 @@ vi.mock('../../../src/cli/commands/rollback/preview.js', async (importOriginal) 
       (planLogger as { info: (m: unknown) => void }).info = (m: unknown) =>
         hooks.plan.push(...String(m).split('\n'));
       hooks.inPlan = true;
+      const mocks = [
+        ...Object.entries((hooks.setup as { stateBackend: object }).stateBackend).map(([k, f]) => [`S3.${k}`, f] as const),
+        ...Object.entries(hooks.provider as object).map(([k, f]) => [`AWS.${k}`, f] as const),
+      ].filter(([, f]) => vi.isMockFunction(f)) as Array<readonly [string, { mock: { calls: unknown[][] } }]>;
+      const before = mocks.map(([, f]) => f.mock.calls.length);
       try {
         await actual.printRollbackPlanSegments({ ...ctx, logger: planLogger });
       } finally {
         hooks.inPlan = false;
+        hooks.planCalls = mocks.flatMap(([name, f], i) =>
+          f.mock.calls
+            .slice(before[i])
+            .map((c) => `${name}(${c.slice(0, 2).map((a) => (typeof a === 'object' ? '' : String(a))).join(',')})`)
+        );
       }
     },
   };
@@ -156,6 +168,8 @@ import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
 import { getNestedRevertRun } from '../../../src/deployment/nested-child-journal.js';
 import { getCurrentNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
+import { PlannedGate } from '../../../src/cli/commands/rollback/preview-left-live.js';
+import { PlannedRepoints } from '../../../src/cli/commands/rollback/preview-holds.js';
 import {
   makeBucket,
   makeProvider,
@@ -176,6 +190,7 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
   const errors: string[] = [];
   hooks.printPlan = printPlan;
   hooks.plan = [];
+  hooks.planCalls = [];
   hooks.provider = makeProvider(s.world, deleted, errors);
   hooks.refusals = [];
   hooks.runOf = getNestedRevertRun;
@@ -225,7 +240,33 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
   ];
   errors.push(...calls);
   const refused = [...new Set(hooks.refusals.map((r) => `${r.stack}|${r.runId}|${r.code}|${r.detail}`))];
-  return { deleted, refused, calls, plan: [...hooks.plan], errors };
+  return { deleted, refused, calls, plan: [...hooks.plan], errors, planCalls: [...hooks.planCalls] };
+}
+
+/** The plan with every prediction and the gate switched off: main's plan, and the reads it makes. */
+async function mainPlanCalls(s: Scenario): Promise<string[]> {
+  const spies = [
+    vi.spyOn(PlannedRepoints.prototype, 'note').mockReturnValue(new Map()),
+    vi.spyOn(PlannedRepoints.prototype, 'readers').mockReturnValue([]),
+    vi.spyOn(PlannedRepoints.prototype, 'reaches').mockReturnValue(undefined),
+    vi.spyOn(PlannedGate.prototype, 'held').mockReturnValue(new Set()),
+  ];
+  try {
+    return (await runCommand(s, true)).planCalls;
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+}
+
+/** Each call the plan makes that main's plan does not, matched by key and count. */
+function extraCalls(plan: readonly string[], main: readonly string[]): string[] {
+  const left = new Map<string, number>();
+  for (const k of main) left.set(k, (left.get(k) ?? 0) + 1);
+  return plan.filter((k) => {
+    const n = left.get(k) ?? 0;
+    left.set(k, n - 1);
+    return n <= 0;
+  });
 }
 
 /**
@@ -235,12 +276,14 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
 const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
 
 /** Survey-mode counts: how many scenarios reached each outcome. */
-const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0 };
+const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0 };
 
 /** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */
 async function findings(s: Scenario): Promise<string[]> {
   const printed = await runCommand(s, true);
   const bare = await runCommand(s, false);
+  const mainCalls = await mainPlanCalls(s);
+  if (mainCalls.some((k) => k.startsWith('S3.getState(S~'))) stats.childReads++;
   stats.runs++;
   if (printed.deleted.length > 0) stats.deleting++;
   if (printed.refused.length > 0) stats.refusing++;
@@ -259,6 +302,8 @@ async function findings(s: Scenario): Promise<string[]> {
     stats.precise++;
   }
   const found: string[] = [];
+  // The plan reads only what main's plan reads (S3 state, journals, AWS), by key and count.
+  for (const k of extraCalls(printed.planCalls ?? [], mainCalls)) found.push(`plan-extra-call ${k}`);
   // A delete the run's registry holds, of any kind, is never shown as one the plan will send: every
   // delete row of its id carries its worst case.
   const errors = printed.errors.join('\n');
@@ -356,7 +401,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         writeFileSync(OUT, JSON.stringify({ stats, classes: Object.fromEntries(classes) }, null, 1));
         return;
       }
-      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0 });
+      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0 });
       await fc.assert(
         fc.asyncProperty(topSpec(DEPTH), async (spec) => {
           const s = build(spec);
@@ -366,7 +411,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         { seed: SEED, numRuns: RUNS }
       );
       // Not vacuous: about half the rates seed 9562 shows (0.66 deleting, 0.21 refusing, 0.34 nested
-      // deletes, 0.52 kept a created resource, 0.06 a sure delete row).
+      // deletes, 0.52 kept a created resource, 0.06 a sure delete row, 0.40 main's plan read a child).
       expect(stats.runs).toBe(RUNS);
       expect(stats.deleting).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.32));
       expect(stats.refusing).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.1));
@@ -374,6 +419,8 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
       expect(stats.kept).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.26));
       // Runs where a row names a delete the run sends as sure: the gate leaves most to the run.
       expect(stats.precise).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.025));
+      // Runs where main's plan reads a nested child's state: the call-subset property has reads to see.
+      expect(stats.childReads).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.2));
     },
     600_000
   );
@@ -382,7 +429,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
 /** A finding's class: its kind and the depth it is at. */
 function classOf(f: string): string {
   const [kind, what] = f.split(' ');
-  if (kind === 'plan-changes-run') return kind;
+  if (kind === 'plan-changes-run' || kind === 'plan-extra-call') return kind;
   const id = what!.split(/[:>-]/)[0]!;
   const depth = /^K*/.exec(id)![0].length;
   const code = kind === 'unplanned-refusal' ? ` ${f.split(' ').at(-1)}` : '';

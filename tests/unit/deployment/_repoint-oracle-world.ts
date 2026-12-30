@@ -53,6 +53,8 @@ export function planNamesDeleteOfKind(plan: string[], logicalId: string, kind: '
 }
 
 export interface Outcome {
+  /** Every S3 and AWS call the plan made (the oracle's `planCalls`). */
+  planCalls?: string[];
   /** `<logicalId>:<physicalId>` of every Delete sent, at any depth. */
   deleted: string[];
   /**

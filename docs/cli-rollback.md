@@ -177,8 +177,8 @@ In order, the command does the following:
    shows as `decided at run time`, and a refusal the plan was sure of shows
    as `May be REFUSED at run time`: the plan does not work out which copy
    reads what. A row the plan keeps is never shown that way. A nested
-   stack whose revert is then decided at run time, and which the plan would
-   not read otherwise, is named without a preview.
+   stack whose row is decided at run time is named without a preview: the
+   plan reads neither its state nor its journal.
 4. **Asks for confirmation.** `--force` or `-y` skips the prompt.
 5. **Undoes the segments**, newest first. cdkd saves the state record after
    each operation and removes a segment from the journal once the segment
