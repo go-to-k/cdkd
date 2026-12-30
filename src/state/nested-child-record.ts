@@ -1,4 +1,5 @@
 import type { ResourceState, StackState } from '../types/state.js';
+import { revertedPropertiesOf } from '../deployment/masked-property-fingerprints/spelled-references.js';
 import { carryRedactionMarks } from '../deployment/secret-redaction.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { unsettledPropertiesOf } from './unsettled-properties.js';
@@ -104,6 +105,7 @@ export function recordHoldsUnsentWork(
   return Object.values(state?.resources ?? {}).some(
     (record) =>
       unsettledPropertiesOf(record).size > 0 ||
+      revertedPropertiesOf(record).length > 0 ||
       (record?.resourceType === NESTED_STACK_TYPE && isMarkedChildRow(record))
   );
 }

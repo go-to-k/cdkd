@@ -43,6 +43,8 @@ export class ReplacementRunState {
   ccCreateSegments: readonly RollbackJournalSegment[] | null | undefined;
   /** This stack's and its parents' Number respellings, and the parameters that carry them. */
   numberSpellings: NumberSpellings = NO_NUMBER_SPELLINGS;
+  /** Nested stacks whose update an earlier deploy left unfinished. */
+  unfinishedChildren: ReadonlySet<string> = new Set();
   replacedDeleteSkips = new Map<string, string>();
   /** Old copies an access-key refusal kept: each one is an unaddressed delete (exit 2). */
   refusedOldCopies = 0;
