@@ -1,7 +1,11 @@
-import { EC2Client, DescribeImagesCommand } from '@aws-sdk/client-ec2';
+import { EC2Client, DescribeImagesCommand, type Image } from '@aws-sdk/client-ec2';
 import type { ContextProvider, ContextProviderAwsConfig } from './index.js';
 import { getLogger } from '../../utils/logger.js';
-import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
+import { lookupClientConfig, type LookupCredentials } from './lookup-client.js';
+
+function createdAt(image: Image): number {
+  return Date.parse(image.CreationDate || '1970');
+}
 
 export class AmiContextProvider implements ContextProvider {
   private logger = getLogger().child('AmiContextProvider');
@@ -11,14 +15,14 @@ export class AmiContextProvider implements ContextProvider {
     this.awsConfig = awsConfig;
   }
 
-  async resolve(props: Record<string, unknown>): Promise<string> {
+  async resolve(props: Record<string, unknown>, credentials?: LookupCredentials): Promise<string> {
     const region = (props['region'] as string) || this.awsConfig?.region;
     const owners = props['owners'] as string[] | undefined;
     const filters = props['filters'] as Record<string, string[]> | undefined;
 
     this.logger.debug(`Looking up AMI (region: ${region})`);
 
-    const client = new EC2Client({ ...ambientClientDefaults(), ...(region && { region }) });
+    const client = new EC2Client({ ...lookupClientConfig(props, this.awsConfig, credentials) });
 
     try {
       const ec2Filters = filters
@@ -33,8 +37,8 @@ export class AmiContextProvider implements ContextProvider {
       );
 
       const images = (response.Images ?? [])
-        .filter((img) => img.ImageId && img.CreationDate)
-        .sort((a, b) => (b.CreationDate ?? '').localeCompare(a.CreationDate ?? ''));
+        .filter((img) => img.ImageId !== undefined)
+        .sort((a, b) => createdAt(b) - createdAt(a));
 
       if (images.length === 0) {
         throw new Error('No AMI found matching the specified filters');

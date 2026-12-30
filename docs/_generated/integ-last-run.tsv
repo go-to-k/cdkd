@@ -162,6 +162,7 @@ conditions-and-if	2026-12-27T05:37:03Z	PASS	76	verify.sh	PR 9463 at 501da566c (r
 conditions-update-2	2026-11-29T12:56:15Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 connect-campaigns	2026-12-14T14:10:48Z	PASS	591	verify.sh	Initialized journey and Lambda removed before offboarding, 0 errors, 0 orphans
 connect-instance	2026-12-22T18:23:57Z	PASS	285	verify.sh	PR 8928 at d237a4247, us-east-1; rc ok, orph clean
+context-lookups	2026-12-30T06:56:54Z	PASS	280	verify.sh	rc ok, orph clean
 context-test	2026-11-29T13:02:14Z	PASS	29	standard	rc ok, orph clean; #7208 full sweep
 create-only-resolved-move	2026-12-25T03:47:46Z	PASS	455	verify.sh	PR 9271, its first commit: rc ok, orph clean
 create-only-tags	2026-12-24T10:53:28Z	PASS	308	verify.sh	#9081: rc ok, orph clean

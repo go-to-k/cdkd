@@ -1,7 +1,16 @@
-import { EC2Client, DescribeSecurityGroupsCommand } from '@aws-sdk/client-ec2';
+import { EC2Client, DescribeSecurityGroupsCommand, type SecurityGroup } from '@aws-sdk/client-ec2';
 import type { ContextProvider, ContextProviderAwsConfig } from './index.js';
 import { getLogger } from '../../utils/logger.js';
-import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
+import { lookupClientConfig, type LookupCredentials } from './lookup-client.js';
+
+/** Both families, as in the CDK CLI: `true` makes the construct drop added egress rules. */
+function allowsAllEgress(sg: SecurityGroup): boolean {
+  const all = (sg.IpPermissionsEgress ?? []).filter((perm) => perm.IpProtocol === '-1');
+  return (
+    all.some((perm) => perm.IpRanges?.some((r) => r.CidrIp === '0.0.0.0/0')) &&
+    all.some((perm) => perm.Ipv6Ranges?.some((r) => r.CidrIpv6 === '::/0'))
+  );
+}
 
 export class SecurityGroupContextProvider implements ContextProvider {
   private logger = getLogger().child('SecurityGroupContextProvider');
@@ -11,7 +20,7 @@ export class SecurityGroupContextProvider implements ContextProvider {
     this.awsConfig = awsConfig;
   }
 
-  async resolve(props: Record<string, unknown>): Promise<unknown> {
+  async resolve(props: Record<string, unknown>, credentials?: LookupCredentials): Promise<unknown> {
     const region = (props['region'] as string) || this.awsConfig?.region;
     const securityGroupId = props['securityGroupId'] as string | undefined;
     const securityGroupName = props['securityGroupName'] as string | undefined;
@@ -21,13 +30,16 @@ export class SecurityGroupContextProvider implements ContextProvider {
       `Looking up security group (id: ${securityGroupId}, name: ${securityGroupName}, region: ${region})`
     );
 
-    const client = new EC2Client({ ...ambientClientDefaults(), ...(region && { region }) });
+    if (Boolean(securityGroupId) === Boolean(securityGroupName)) {
+      throw new Error(
+        'Security group lookup: specify exactly one of securityGroupId and securityGroupName'
+      );
+    }
+
+    const client = new EC2Client({ ...lookupClientConfig(props, this.awsConfig, credentials) });
 
     try {
       const filters = [];
-      if (securityGroupId) {
-        filters.push({ Name: 'group-id', Values: [securityGroupId] });
-      }
       if (securityGroupName) {
         filters.push({ Name: 'group-name', Values: [securityGroupName] });
       }
@@ -38,7 +50,7 @@ export class SecurityGroupContextProvider implements ContextProvider {
       const response = await client.send(
         new DescribeSecurityGroupsCommand({
           ...(filters.length > 0 && { Filters: filters }),
-          ...(securityGroupId && !securityGroupName && { GroupIds: [securityGroupId] }),
+          ...(securityGroupId && { GroupIds: [securityGroupId] }),
         })
       );
 
@@ -49,15 +61,19 @@ export class SecurityGroupContextProvider implements ContextProvider {
         );
       }
 
+      if (groups.length > 1) {
+        throw new Error(
+          `Multiple security groups found (name: ${securityGroupName}): ` +
+            `${groups.map((g) => g.GroupId).join(', ')}. Look it up by ID, or pass the VPC it is in`
+        );
+      }
+
       const sg = groups[0]!;
       this.logger.debug(`Resolved security group: ${sg.GroupId}`);
 
       return {
         securityGroupId: sg.GroupId,
-        allowAllOutbound: (sg.IpPermissionsEgress ?? []).some(
-          (perm) =>
-            perm.IpProtocol === '-1' && (perm.IpRanges ?? []).some((r) => r.CidrIp === '0.0.0.0/0')
-        ),
+        allowAllOutbound: allowsAllEgress(sg),
       };
     } finally {
       client.destroy();

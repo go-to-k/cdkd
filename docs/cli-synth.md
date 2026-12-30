@@ -126,7 +126,10 @@ the command reads the assembly and reports on it.
 `cdkd synth` deploys nothing, but it does call AWS:
 
 - Synthesis resolves the account through STS and runs the app's context
-  lookups, unless `--no-lookups` is given.
+  lookups, unless `--no-lookups` is given. The lookups return what the AWS CDK
+  CLI returns. For a stack in another account than your credentials', cdkd
+  assumes the lookup role that `cdk bootstrap` creates there, and fails if it
+  cannot.
 - A template that uses CloudFormation macros is expanded for real, because
   the output is the expanded template.
 

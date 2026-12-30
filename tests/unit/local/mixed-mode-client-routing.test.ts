@@ -354,7 +354,7 @@ const EXEMPT: { file: string; phrase: string; why: string }[] = [
   },
   {
     file: 'src/synthesis/context-providers/ssm-provider.ts',
-    phrase: 'ambientClientDefaults()',
+    phrase: '...lookupClientConfig(props',
     why: "a synth-time context lookup: the TEMPLATE must not depend on one run's routing (cdk.context.json caches it)",
   },
   {
