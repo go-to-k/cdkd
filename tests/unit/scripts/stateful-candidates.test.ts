@@ -56,10 +56,10 @@ import {
   signalsFor,
   staleNotGuardedEntries,
   undispositioned,
-  MAX_UNREVIEWED_BASELINE,
-  UNREVIEWED_BASELINE,
+  KEPT_GUARDED,
+  VERDICTS_FILE,
   loadRegistryPopulation,
-  parseUnreviewedBaseline,
+  parseVerdicts,
   populationViolations,
   registryPopulation,
   validateArgs,
@@ -1067,14 +1067,21 @@ describe('every candidate is dispositioned', () => {
   });
 });
 
-describe('every registry type with a create-only property has a verdict (#8241)', () => {
+describe('every registry type that can be replaced has a verdict (#8241, #9802)', () => {
   // The population the tier-2 derivation above cannot see: tier-1 (SDK
   // provider) types, non-provisionable ones, and every type no signal fires
   // on (#8060 was one: a create-only property AWS added later).
-  const baseline = parseUnreviewedBaseline(readFileSync(UNREVIEWED_BASELINE, 'utf8'));
+  const rows = parseVerdicts(readFileSync(VERDICTS_FILE, 'utf8'));
 
-  it('the committed population, baseline and verdicts agree', () => {
-    expect(populationViolations(population, baseline)).toEqual([]);
+  const violations = (
+    pop: ReadonlyMap<string, readonly string[]> = population,
+    guard: ReadonlySet<string> = STATEFUL_TYPES,
+    free: ReadonlyMap<string, string> = NOT_GUARDED,
+    verdicts = rows
+  ): string => populationViolations(pop, guard, free, verdicts).join('\n');
+
+  it('the committed population and verdicts agree', () => {
+    expect(violations()).toBe('');
   });
 
   it('allows reviewed configuration on both replacement paths and keeps uncertain storage guarded', () => {
@@ -1098,27 +1105,50 @@ describe('every registry type with a create-only property has a verdict (#8241)'
     expect(population.get('AWS::Omics::SequenceStore')).toEqual([]);
   });
 
-  it('the population is every capture type with a create-only path, recomputed independently', () => {
+  it('a data-bearing signal on a FREE row fails until it is reviewed again', () => {
+    const free = rows.find((r) => r.verdict === 'FREE')!.typeName;
+    const guarded = rows.find((r) => r.verdict === 'GUARD')!.typeName;
+    expect(violations(new Map([...population, [free, ['data-store-noun']]]))).toMatch(
+      new RegExp(`signal fires on FREE row\\(s\\).*${free}$`)
+    );
+    expect(violations(new Map([...population, [guarded, ['data-store-noun']]]))).toBe('');
+  });
+
+  it('the population is every type with a create-only path or no update handler, recomputed independently', () => {
+    const handlers = JSON.parse(
+      readFileSync(join(REPO_ROOT, 'tests/fixtures/cfn-registry-handlers.json'), 'utf8')
+    ).types as Record<string, string[]>;
+    const immutable = Object.keys(handlers).filter(
+      (t) => handlers[t]!.length > 0 && !handlers[t]!.includes('update')
+    );
+    expect(immutable).toContain('AWS::Route53::DelegationSet');
     const co = JSON.parse(
       readFileSync(join(REPO_ROOT, 'tests/fixtures/cfn-registry-create-only-paths.json'), 'utf8')
     ).types as Record<string, unknown[]>;
-    const expected = Object.keys(co)
-      .filter((t) => co[t]!.length > 0)
-      .sort();
+    const expected = [
+      ...new Set([...Object.keys(co).filter((t) => co[t]!.length > 0), ...immutable]),
+    ].sort();
     expect([...population.keys()]).toEqual(expected);
   });
 
-  it('check() exits 1 when the baseline disagrees, through the population wiring', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'stateful-baseline-'));
-    const short = join(dir, 'baseline.txt');
-    writeFileSync(short, baseline.slice(1).join('\n') + '\n');
+  it('check() exits 1 when a GUARD row is missing, through the population wiring', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'stateful-verdicts-'));
+    const short = join(dir, 'verdicts.tsv');
+    const [first] = KEPT_GUARDED.keys();
+    writeFileSync(
+      short,
+      readFileSync(VERDICTS_FILE, 'utf8')
+        .split('\n')
+        .filter((line) => line.split('\t')[0] !== first)
+        .join('\n')
+    );
     const before = process.exitCode;
     try {
       process.exitCode = undefined;
       check(REPORT_JSON, short);
       expect(process.exitCode).toBe(1);
       process.exitCode = undefined;
-      check(REPORT_JSON, UNREVIEWED_BASELINE);
+      check(REPORT_JSON, VERDICTS_FILE);
       expect(process.exitCode).toBeUndefined();
     } finally {
       process.exitCode = before;
@@ -1127,23 +1157,13 @@ describe('every registry type with a create-only property has a verdict (#8241)'
 
   it('a NOT_GUARDED reason must name its write-off arm', () => {
     const bare = new Map([...NOT_GUARDED].map(([t, r]) => [t, t === 'AWS::SQS::Queue' ? '' : r]));
-    expect(
-      populationViolations(population, baseline, STATEFUL_TYPES, bare).join('\n')
-    ).toMatch(/name no \(a\)\/\(b\)\/\(c\) write-off arm or are too short: AWS::SQS::Queue/);
+    expect(violations(population, STATEFUL_TYPES, bare)).toMatch(/name no \(a\)\/\(b\)\/\(c\) write-off arm or are too short: AWS::SQS::Queue/);
   });
 
-  it('the ratchet ceiling is the baseline size, so a removal must lower it', () => {
-    expect(baseline.length).toBe(MAX_UNREVIEWED_BASELINE);
-  });
-
-  it('a type new to the capture fails until decided, and the baseline is no way out', () => {
+  it('a type new to the capture fails until reviewed', () => {
     const grown = new Map([...population, ['AWS::Probe::NewStore', []]]);
-    expect(populationViolations(grown, baseline).join('\n')).toMatch(
-      /1 type\(s\) with a create-only property have no verdict.*AWS::Probe::NewStore/
-    );
-    // Baselining it busts the ceiling.
-    expect(populationViolations(grown, [...baseline, 'AWS::Probe::NewStore']).join('\n')).toMatch(
-      /over its ceiling/
+    expect(violations(grown)).toMatch(
+      /1 type\(s\) that can be replaced have no verdict.*AWS::Probe::NewStore/
     );
   });
 
@@ -1154,35 +1174,41 @@ describe('every registry type with a create-only property has a verdict (#8241)'
     expect(population.has(before)).toBe(false);
     co.types[before] = [['Source']];
     const after = registryPopulation(JSON.stringify(co), tl);
-    expect(populationViolations(after, baseline).join('\n')).toContain(before);
+    expect(violations(after)).toContain(before);
   });
 
-  it('a signal-firing type may not sit in the baseline', () => {
-    const signalled = new Map([...population, ['AWS::Probe::ThingVault', ['data-store-noun']]]);
-    expect(
-      populationViolations(signalled, [...baseline.slice(1), 'AWS::Probe::ThingVault']).join('\n')
-    ).toMatch(/fire a data-bearing signal.*AWS::Probe::ThingVault \[data-store-noun\]/);
+  it('a verdict row must be a decided type of the population, once, with its reason', () => {
+    const reason = 'long enough to say what the delete of this type can lose';
+    const v = (typeName: string, why = reason): string =>
+      violations(population, STATEFUL_TYPES, NOT_GUARDED, [
+        ...rows,
+        { typeName, verdict: 'GUARD', reason: why },
+      ]);
+    expect(v('AWS::DynamoDB::Table')).toMatch(/repeats a verdict given elsewhere: AWS::DynamoDB::Table/);
+    expect(v('AWS::SQS::Queue')).toMatch(/repeats a verdict given elsewhere: AWS::SQS::Queue/);
+    expect(v('AWS::Probe::Gone')).toMatch(/outside the population; remove them: AWS::Probe::Gone/);
+    expect(v('AWS::SNS::Topic')).toMatch(/the verdict file repeats: AWS::SNS::Topic/);
+    expect(v('AWS::Probe::Gone', 'stateful')).toMatch(/do not say what a delete can lose/);
+    for (const bad of ['AWS::X::Y', 'AWS::X::Y\tMAYBE\treason', 'AWS::X::Y\tFREE\t', 'A\tFREE\tb\tc']) {
+      expect(() => parseVerdicts(bad), bad).toThrow(/not a TYPE/);
+    }
   });
 
-  it('a decided, unknown or repeated baseline line is stale', () => {
-    const v = (extra: string): string =>
-      populationViolations(population, [...baseline.slice(1), extra], STATEFUL_TYPES, NOT_GUARDED, 1e9).join('\n');
-    expect(v('AWS::DynamoDB::Table')).toMatch(/decided or outside the population/);
-    expect(v('AWS::SQS::Queue')).toMatch(/decided or outside the population/);
-    expect(v('AWS::Probe::Gone')).toMatch(/decided or outside the population/);
-    expect(v(baseline[2]!)).toMatch(/repeats a type/);
-  });
-
-  it('removing a verdict fails: each of STATEFUL_TYPES and NOT_GUARDED is read', () => {
+  it('removing a verdict fails: every source of verdicts is read', () => {
     const victim = 'AWS::Omics::VariantStore';
     const guard = new Set([...STATEFUL_TYPES].filter((t) => t !== victim));
-    expect(populationViolations(population, baseline, guard).join('\n')).toContain(victim);
-    const notGuarded = new Map([...NOT_GUARDED].filter(([t]) => t !== 'AWS::SQS::Queue'));
+    expect(violations(population, guard)).toContain(victim);
+    const free = new Map([...NOT_GUARDED].filter(([t]) => t !== 'AWS::SQS::Queue'));
+    expect(violations(population, STATEFUL_TYPES, free)).toContain('AWS::SQS::Queue');
     expect(
-      populationViolations(population, baseline, STATEFUL_TYPES, notGuarded).join('\n')
-    ).toContain('AWS::SQS::Queue');
-    const both = new Map([...NOT_GUARDED, [victim, 'x']]);
-    expect(populationViolations(population, baseline, STATEFUL_TYPES, both).join('\n')).toMatch(
+      violations(
+        population,
+        STATEFUL_TYPES,
+        NOT_GUARDED,
+        rows.filter((r) => r.typeName !== 'AWS::SNS::Topic')
+      )
+    ).toMatch(/have no verdict.*AWS::SNS::Topic/);
+    expect(violations(population, STATEFUL_TYPES, new Map([...NOT_GUARDED, [victim, 'x']]))).toMatch(
       /in both STATEFUL_TYPES and NOT_GUARDED: AWS::Omics::VariantStore/
     );
   });
@@ -1196,13 +1222,13 @@ describe('every registry type with a create-only property has a verdict (#8241)'
     }
     expect(() =>
       registryPopulation('{"types":{"AWS::X::Y":[["Name"]]}}', '{"types":{"AWS::X::Z":[["Name"]]}}')
-    ).toThrow(/AWS::X::Y has create-only properties but no top-level capture/);
+    ).toThrow(/AWS::X::Y can be replaced but has no top-level capture/);
     for (const bad of ['[]', '[["Name","SnapshotWindow"]]']) {
       expect(() =>
         registryPopulation('{"types":{"AWS::X::Y":[["Name"]]}}', `{"types":{"AWS::X::Y":${bad}}}`)
       ).toThrow(/AWS::X::Y: the top-level capture must list one-segment property paths/);
     }
-    expect(populationViolations(new Map(), [])[0]).toMatch(/below the floor/);
+    expect(violations(new Map())).toMatch(/below the floor/);
   });
 
   it('signals are read from the top-level capture', () => {

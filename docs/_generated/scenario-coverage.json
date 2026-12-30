@@ -4650,6 +4650,11 @@
       "scenarios": []
     },
     {
+      "name": "stateless-replacements",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "stepfunctions",
       "annotated": true,
       "scenarios": []
@@ -6223,6 +6228,7 @@
     "stage-assets",
     "state-bucket-kms",
     "state-destroy-consumer-order",
+    "stateless-replacements",
     "stepfunctions-removal-keep",
     "stepfunctions-s3-definition",
     "stepfunctions-sync-managed-rule",
