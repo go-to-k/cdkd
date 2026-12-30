@@ -352,3 +352,118 @@ describe('a rollback revert carries attempted items (go-to-k/cdkd#5498)', () => 
     expect(state.S.unsettledItems).toEqual(expected);
   });
 });
+
+describe('a rollback revert and what AWS holds beside the template (go-to-k/cdkd#9794)', () => {
+  const bag = (Mode: string, more: Record<string, unknown> = {}, item: Record<string, unknown> = {}) => ({
+    Config: { Mode, List: [{ Id: '1', ...item }], ...more },
+  });
+  const filled = (Mode: string, more: Record<string, unknown> = {}) =>
+    bag(Mode, { Filled: 'aws', ...more }, { Kept: 'k' });
+  const previousState = res({
+    properties: bag('a'),
+    observedProperties: filled('a'),
+    unsettledProperties: ['Config'],
+  });
+  const op = {
+    logicalId: 'S',
+    changeType: 'UPDATE',
+    resourceType: TYPE,
+    physicalId: 'phys',
+    previousState,
+  };
+  const routes = [
+    [
+      'a completed update',
+      (state: Record<string, ResourceState>, ctx: RollbackExecutorContext) =>
+        replayRollback([op as unknown as CompletedOperation], state, 'stack', ctx),
+    ],
+    [
+      'a failed update',
+      (state: Record<string, ResourceState>, ctx: RollbackExecutorContext) =>
+        replayFailedOperations(
+          [{ ...op, attemptedProperties: bag('b', { Added: 'x' }) } as unknown as FailedOperation],
+          state,
+          'stack',
+          ctx
+        ),
+    ],
+  ] as const;
+
+  async function run(route: (typeof routes)[number][1], lands: boolean) {
+    let live = filled('b', { Added: 'x' });
+    const update = vi.fn(async (..._args: unknown[]) => {
+      if (lands) live = filled('a');
+      return {
+        physicalId: 'phys',
+        wasReplaced: false,
+        keptMembers: [{ path: ['Config', 'List', 0, 'Kept'], value: 'k' }],
+      };
+    });
+    // A failed update leaves the values before it on the record.
+    const properties = route === routes[1][1] ? bag('a') : bag('b', { Added: 'x' });
+    const state = { S: res({ properties, unsettledProperties: ['Config'] }) };
+    await route(state, ctxWith(update, { readCurrentState: async () => structuredClone(live) }));
+    expect(update).toHaveBeenCalledOnce();
+    return { previous: update.mock.calls[0]![4], record: state.S };
+  }
+
+  it('a kept value two failed updates ago stays marked over both reverts', async () => {
+    const at = (Mode: string, item: Record<string, unknown> = {}) => bag(Mode, {}, item);
+    const failed = (sent: Record<string, unknown>, before: Partial<ResourceState>) =>
+      ({
+        ...op,
+        previousState: res({ properties: at('a'), observedProperties: at('a'), ...before }),
+        attemptedProperties: sent,
+      }) as unknown as FailedOperation;
+    // The first failed update set `Kept`; the second one does not name it.
+    const older = failed(at('b', { Kept: 'k' }), {});
+    const newer = failed(at('c'), { unsettledProperties: ['Config'] });
+    let live = at('c', { Kept: 'k' });
+    const update = vi.fn(async () => {
+      live = at('a', { Kept: 'k' });
+      return { physicalId: 'phys', wasReplaced: false, keptMembers: [{ path: ['Config', 'List', 0, 'Kept'] }] };
+    });
+    const state = { S: res({ properties: at('a'), observedProperties: at('a'), unsettledProperties: ['Config'] }) };
+    const ctx = ctxWith(update, { readCurrentState: async () => structuredClone(live) });
+    await replayFailedOperations([newer], state, 'stack', ctx);
+    expect(state.S.unsettledProperties).toEqual(['Config']);
+    await replayFailedOperations([older], state, 'stack', ctx);
+    expect(state.S.unsettledProperties).toEqual(['Config']);
+  });
+
+  it.each(routes.flatMap(([name, route]) => [undefined, filled('a')].map((saved) => [name, saved === undefined ? 'no' : 'another', route, saved] as const)))(
+    '%s: a kept value stays marked where the unsettled record has %s baseline value for it',
+    async (_name, _saved, route, saved) => {
+      const before = res({ properties: bag('a'), observedProperties: saved, unsettledProperties: ['Config'] });
+      const shown = bag('a', { Filled: 'aws' }, { Kept: 'failed' });
+      let live = bag('b', { Added: 'x', Filled: 'aws' }, { Kept: 'failed' });
+      const update = vi.fn(async () => {
+        live = shown;
+        return { physicalId: 'phys', wasReplaced: false, keptMembers: [{ path: ['Config', 'List', 0, 'Kept'] }] };
+      });
+      const previous = op.previousState;
+      op.previousState = before;
+      try {
+        const properties = route === routes[1][1] ? bag('a') : bag('b', { Added: 'x' });
+        const state = { S: res({ properties, unsettledProperties: ['Config'] }) };
+        await route(state, ctxWith(update, { readCurrentState: async () => structuredClone(live) }));
+        expect(state.S.unsettledProperties).toEqual(['Config']);
+      } finally {
+        op.previousState = previous;
+      }
+    }
+  );
+
+  it.each(routes)('%s: resets no member only AWS filled in, and settles over a kept one', async (_n, route) => {
+    const { previous, record } = await run(route, true);
+    expect(previous).toMatchObject({ Config: { Mode: 'b', Added: 'x' } });
+    expect(previous).not.toHaveProperty('Config.Filled');
+    expect(record.unsettledProperties).toBeUndefined();
+  });
+
+  it.each(routes)('%s: records the member the revert drops while AWS still shows it', async (_n, route) => {
+    const { record } = await run(route, false);
+    expect(record.unsettledProperties).toEqual(['Config']);
+    expect(record.unsettledItems).toEqual({ 'Config.dropped': ['/Added'] });
+  });
+});

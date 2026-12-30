@@ -196,7 +196,8 @@ export class CloudFrontDistributionProvider implements ResourceProvider {
     previousDistributionConfig: Record<string, unknown>,
     logicalId: string,
     replayingState?: boolean,
-    restoredObserved?: Readonly<Record<string, unknown>>
+    restoredObserved?: Readonly<Record<string, unknown>>,
+    kept?: Parameters<typeof mergeUpdateConfig>[6]
   ): Record<string, unknown> {
     return mergeUpdateConfig.call(
       this,
@@ -205,7 +206,8 @@ export class CloudFrontDistributionProvider implements ResourceProvider {
       previousDistributionConfig,
       logicalId,
       replayingState,
-      restoredObserved
+      restoredObserved,
+      kept
     );
   }
 

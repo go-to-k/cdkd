@@ -63,6 +63,7 @@ import {
   runSwap,
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
+import { keptFields } from '../../kept-list-members.js';
 
 /**
  * Must make no AWS call: a destroy-then-create replacement runs it before deleting the old target
@@ -504,6 +505,7 @@ export async function updateTargetGroup(
       physicalId,
       wasReplaced: false,
       attributes: targetGroupAttributes(tg ?? {}, physicalId),
+      ...keptFields(resourceType, properties),
     };
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;

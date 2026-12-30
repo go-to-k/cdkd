@@ -2169,7 +2169,9 @@ the record names the key unsettled, and the next deploy hands it back in
 `UpdateContext.unsettledProperties` even when the template and the record
 agree. Before the removal step the engine replaces each such key's previous
 value with what AWS holds now (`src/deployment/unsettled-convergence.ts`), so
-the provider's own comparison of the two bags sends only what differs; `Tags`
+the provider's own comparison of the two bags sends only what differs. A member
+that only AWS filled in, which nothing cdkd recorded or sent names, is left out
+of that side (`src/deployment/aws-filled-members.ts`), so it is not reset. `Tags`
 keeps the record's side, because CloudFormation leaves tags it did not record.
 A provider whose `readCurrentState` reports another value than the one its
 update compares, or swallows a failed read, implements `readUnsettled`. One
@@ -2204,6 +2206,11 @@ removes that item and no other.
 
 Checklist when writing or reviewing an `update()`:
 
+- An `update()` that leaves a live value alone returns it as `keptMembers` when
+  `readCurrentState` shows it and it is an undeclared member of a list entry, a
+  whole entry the template no longer has, or a list the template declares as
+  `[]`. Add a row to `src/provisioning/kept-list-members.ts` when it sends
+  nothing for it. Otherwise the property never settles.
 - Classify the API: **merge** (absent = unchanged — most `Update*` /
   `Modify*` calls) vs **full-replace** (the whole config object is replaced,
   or removal is handled by a dedicated `Delete*` call, like the S3 bucket
