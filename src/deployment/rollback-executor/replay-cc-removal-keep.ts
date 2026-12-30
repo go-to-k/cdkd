@@ -20,6 +20,7 @@ import {
   ccWriteOnlyRemovalLedgerOwns,
   ccWriteOnlyRemovalText,
   snapshotWriteOnlyTopLevelKeys,
+  removalKeepsSetting,
   decideCcWriteOnlyRemoval,
   swapKeyDeclared,
 } from '../../provisioning/cc-write-only-removals.js';
@@ -94,6 +95,7 @@ export function classifyCcRemovals(
   secret: string[];
   readbackOmitted: string[];
   unproven: string[];
+  settingsLeft: string[];
   readOnlyProven: Record<string, CcRemovalMeasurement>;
   readOnlyCandidates: string[];
   readOnlyUnchecked: Record<string, CcRemovalMeasurement>;
@@ -102,6 +104,7 @@ export function classifyCcRemovals(
   const secret: string[] = [];
   const readbackOmitted: string[] = [];
   const unproven: string[] = [];
+  const settingsLeft: string[] = [];
   const readOnlyProven: Record<string, CcRemovalMeasurement> = {};
   const readOnlyCandidates: string[] = [];
   const readOnlyUnchecked: Record<string, CcRemovalMeasurement> = {};
@@ -110,6 +113,7 @@ export function classifyCcRemovals(
     secret,
     readbackOmitted,
     unproven,
+    settingsLeft,
     readOnlyProven,
     readOnlyCandidates,
     readOnlyUnchecked,
@@ -176,7 +180,10 @@ export function classifyCcRemovals(
       (sibling, kind) => swapKeyDeclared(restored, sibling, kind),
       (sibling) => !holdsNothing(removedFrom[sibling]) && !restoredHolds(sibling)
     );
-    if (!decision.refused) continue;
+    if (!decision.refused) {
+      if (removalKeepsSetting(resourceType, property)) settingsLeft.push(property);
+      continue;
+    }
     sort(property);
   }
   if (provenance !== undefined) {
@@ -276,6 +283,19 @@ function removalText(
 const WRITE_ONLY_WHY = 'Cloud Control never reads a write-only value back';
 
 const READBACK_OMITTED_WHY = "Cloud Control's read model of this resource never returns it";
+
+function settingLeftWarning(
+  logicalId: string,
+  resourceType: string,
+  property: string,
+  applied: boolean
+): string {
+  return (
+    `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): the restored template does not declare ` +
+    `${safe(property)}, and AWS ${applied ? 'keeps' : 'may keep'} the setting the reverted deploy sent. ` +
+    `Declare ${safe(property)} with the setting you want and deploy again.`
+  );
+}
 
 function unprovenOmissionWarning(
   logicalId: string,
@@ -401,11 +421,15 @@ export function keepRecordedCcRemovals(input: {
     secret,
     readbackOmitted,
     unproven,
+    settingsLeft,
     readOnlyProven,
     readOnlyCandidates,
     readOnlyUnchecked,
   } = input.classified ?? classifyRevert(input);
   const readbackProven: string[] = [];
+  for (const property of settingsLeft) {
+    input.warn(settingLeftWarning(input.logicalId, input.resourceType, property, true));
+  }
   const proof = input.readOnlyProof;
   for (const property of proof?.candidates ?? []) {
     if (!readOnlyCandidates.includes(property)) continue;
@@ -615,6 +639,9 @@ export async function keepLiveCcRemovals(
     options.warn(
       mayKeepWarning(logicalId, resourceType, property, SECRET_WHY, table, omitted(property))
     );
+  }
+  for (const property of classified.settingsLeft) {
+    options.warn(settingLeftWarning(logicalId, resourceType, property, false));
   }
   const warnUnproven = (except: ReadonlySet<string> = new Set()): void => {
     for (const property of classified.unproven) {

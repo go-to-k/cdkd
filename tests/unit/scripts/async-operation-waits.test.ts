@@ -49,6 +49,8 @@ const FROZEN_UNMEASURED: ReadonlySet<string> = new Set([
  */
 const OUT_OF_SCOPE_SEND_SITES: readonly string[] = [
   'src/provisioning/cloud-control/create.ts cloudcontrol:CreateResource',
+  // The delete of a failed multi-location canary, through the same `waitForOperation` poll.
+  'src/provisioning/cloud-control/create.ts cloudcontrol:DeleteResource',
   'src/provisioning/cloud-control/delete.ts cloudcontrol:DeleteResource',
   // go-to-k/cdkd#8707: the restart of an instance a failed update stopped;
   // it polls DescribeInstances to `running` itself (`waitWhile`).

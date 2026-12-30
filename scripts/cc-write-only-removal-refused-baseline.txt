@@ -9,7 +9,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 452
+# Ceiling: 444
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -17,8 +17,7 @@ AWS::APIPortal::PortalPublication Description
 AWS::APIPortal::ProductApiPage DisplayContent
 AWS::AmazonMQ::Broker Configuration DataReplicationPrimaryBrokerArn EngineVersion LdapServerMetadata Users
 AWS::AmazonMQ::Configuration Data
-AWS::Amplify::App AccessToken AutoBranchCreationConfig BasicAuthConfig OauthToken
-AWS::Amplify::Branch BasicAuthConfig
+AWS::Amplify::App AccessToken OauthToken
 AWS::Amplify::Domain CertificateSettings
 AWS::AmplifyGen3::App SourceConfig
 AWS::AmplifyGen3::Environment EnvironmentVariables
@@ -46,14 +45,13 @@ AWS::BedrockAgentCore::PaymentCredentialProvider ProviderConfigurationInput
 AWS::Cassandra::Keyspace ClientSideTimestampsEnabled ReplicationSpecification
 AWS::CloudExtensions::Profile ExtensionDefaults
 AWS::CloudExtensions::ProfileEntry Interfaces Settings
-AWS::CloudFormation::StackSet CallAs OperationPreferences StackInstancesGroup TemplateURL
+AWS::CloudFormation::StackSet CallAs StackInstancesGroup TemplateURL
 AWS::CloudFormation::TypeActivation AutoUpdate ExecutionRoleArn MajorVersion Type VersionBump
 AWS::CloudFront::AnycastIpList IpamCidrConfigs
 AWS::CloudFront::ConnectionFunction AutoPublish
 AWS::CloudFront::DistributionTenant ManagedCertificateRequest OnDomainTakeover
 AWS::CloudFront::TrustStore CaCertificatesBundleSource
 AWS::CloudWatch::Integration Credential
-AWS::Cognito::ManagedLoginBranding ReturnMergedResources
 AWS::Config::ConformancePack TemplateBody TemplateS3Uri TemplateSSMDocumentDetails
 AWS::Config::OrganizationConformancePack TemplateBody TemplateS3Uri
 AWS::Connect::Prompt S3Uri
@@ -153,7 +151,6 @@ AWS::Lex::Bot AutoBuildBotLocales BotFileS3Location BotLocales BotMembers Replic
 AWS::LicenseManager::Grant AllowedOperations Principals Status
 AWS::Lightsail::Database MasterUserPassword RelationalDatabaseParameters RotateMasterUserPassword
 AWS::Lightsail::Instance UserData
-AWS::Location::APIKey ForceUpdate NoExpiry
 AWS::Logs::LogAnomalyDetector AccountId
 AWS::M2::Application Definition
 AWS::MSK::Cluster ZookeeperAccess
@@ -235,7 +232,6 @@ AWS::SecurityAgent::PrivateConnection Certificate
 AWS::SecurityHub::Hub EnableDefaultStandards
 AWS::SecurityLake::DataLake MetaStoreManagerRoleArn
 AWS::ServerlessRepo::Application ReadmeBody
-AWS::ServiceCatalog::ServiceAction AcceptLanguage
 AWS::StepFunctions::StateMachineAlias DeploymentPreference
 AWS::SupportApp::SlackWorkspaceConfiguration VersionId
 AWS::Timestream::ScheduledQuery ClientToken

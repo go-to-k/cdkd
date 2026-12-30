@@ -426,11 +426,11 @@ export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasure
       ),
       S3DestinationConfiguration: refuse(
         'CloudFormation rejected removal of the only destination, while Cloud Control left the stream delivering to S3',
-        'keep S3DestinationConfiguration declared with the intended bucket and role'
+        'keep S3DestinationConfiguration declared with the intended bucket and role, or declare ExtendedS3DestinationConfiguration in its place'
       ),
       ExtendedS3DestinationConfiguration: refuse(
         'CloudFormation rejected removal of the only destination, while Cloud Control left the stream delivering to S3',
-        'keep ExtendedS3DestinationConfiguration declared with the intended bucket and role'
+        'keep ExtendedS3DestinationConfiguration declared with the intended bucket and role, or declare S3DestinationConfiguration in its place'
       ),
       RedshiftDestinationConfiguration: refuse(
         'CloudFormation rejected removal of the only destination, while Cloud Control kept the stream and its previous destination',
@@ -538,15 +538,15 @@ export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasure
     {
       Condition: refuse(
         'EventBridge requires a wildcard principal with Condition, so removing the condition can grant access outside the organization',
-        'keep Condition declared or use a new StatementId with a Statement that limits access to the intended principals'
+        'keep Condition declared, or declare a Statement that limits access to the intended principals in place of Action, Principal and Condition'
       ),
       Action: refuse(
-        'EventBridge requires an action without a Statement, and cdkd cannot verify a switch to Statement',
-        'keep Action without Statement, or use a new StatementId to replace the policy with a Statement'
+        'EventBridge requires an action without a Statement',
+        'keep Action, or declare a Statement in place of Action, Principal and Condition'
       ),
       Principal: refuse(
-        'EventBridge requires a principal without a Statement, and cdkd cannot verify a switch to Statement',
-        'keep Principal without Statement, or use a new StatementId to replace the policy with a Statement'
+        'EventBridge requires a principal without a Statement',
+        'keep Principal, or declare a Statement in place of Action, Principal and Condition'
       ),
     },
   ],

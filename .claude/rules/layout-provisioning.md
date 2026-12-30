@@ -28,12 +28,13 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **attribute-timestamp.ts** - `isoTimestampAttribute(date)`: ISO UTC without `.000`, as CFn; `undefined` if none / invalid. LEAF.
 
-- **auxiliary-failure.ts** - `markAuxiliaryFailure`: a failing AUXILIARY write in a provider's `create()` is anchored to an id no template spells, so the name-collision classifier never credits it ([name-collision-classification.md](name-collision-classification.md), #3826); `isAuxiliaryFailure` is what `withRetry` latches to carry the mark (#3972); `isAuxiliaryMarkOf(link, RETRY_AUXILIARY_OWNER)` tells its mark from a provider's (#3984). LEAF.
+- **auxiliary-failure.ts** - `markAuxiliaryFailure`: a failing AUXILIARY write in `create()` gets an id no template spells, which the name-collision classifier never credits ([name-collision-classification.md](name-collision-classification.md), #3826); `isAuxiliaryFailure` is what `withRetry` latches to carry the mark (#3972); `isAuxiliaryMarkOf(link, RETRY_AUXILIARY_OWNER)` tells its mark from a provider's (#3984). LEAF.
 
-- **created-resource-sink.ts** - `{report,retract}CreatedResource`: the `markCreatedBeforeFailure` proof in an engine-owned AsyncLocalStorage sink, surviving the deadline that drops a late marked error (#5511). `execute.ts` scopes one sink per CREATE / UPDATE and reads it on the failure save for that operation's own unmarked `ResourceTimeoutError` (`settleReportedCreates`, `deployment/deploy-engine/execute/helpers.ts`); one after that save is lost. A retraction falls back to the earlier report; cleared on state write (`clearCreatedReport`); keyed by id + type.
-- **cloud-control/managed-stack-settle.ts** - reads the service's stack after CREATE (EB, #8173): failed = FAILED create; unreadable = kept, warned.
+- **created-resource-sink.ts** - `{report,retract}CreatedResource`: the `markCreatedBeforeFailure` proof in an engine-owned AsyncLocalStorage sink, surviving the deadline that drops a late marked error (#5511). `execute.ts` scopes one sink per CREATE / UPDATE and reads it on the failure save for its own unmarked `ResourceTimeoutError` (`settleReportedCreates`, `deployment/deploy-engine/execute/helpers.ts`); one after that save is lost. A retraction falls back to the earlier report; cleared on state write (`clearCreatedReport`); keyed by id + type.
+- **cloud-control/managed-stack-settle.ts** - the service's stack after CREATE (EB, #8173): failed = FAILED create; unreadable = kept, warned.
 - **cloud-control/failed-create-recovery.ts** - CC CREATE FAILED, no id, AWS acted (#8179): adopts its own.
-- **cloud-control/create-slot.ts** - before a CC CREATE of a type AWS makes one at a time (PCS cluster, #9005): `keyed-line.ts`, then list; no re-send. Also spaces rate-limited creates (HealthLake).
+- **cloud-control/canary-remnant.ts** - deletes a failed multi-location canary, on proof (#9837).
+- **cloud-control/create-slot.ts** - before a CC CREATE AWS makes one at a time (PCS cluster, #9005): `keyed-line.ts`, then list; no re-send. Spaces rate-limited creates (HealthLake).
 
 - **lambda-policy-turn.ts** - one policy change per Lambda at a time.
 - **licensed-name-holder.ts** / **surviving-holders.ts** / **inline-parent-{holders,child-delete}.ts** - Holder a create takes back (#6655) / a delete leaves (#7371) / in a parent's property (#8920).
@@ -43,7 +44,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 - **restore-source-guard.ts** - Refuses restoring from the cluster/DB instance or its auto snapshot/backups pre-delete (#5628); unrecorded ids: `deployment/restore-source-identity.ts`; LEAF.
 
 - **create-only-credential-attributes.ts** - Attributes AWS returns only at create (`AWS::IAM::AccessKey` `SecretAccessKey`, #8832): stored `***` like a `NoEcho` response.
-- **nested-output-credentials.ts** - Which nested `Outputs.<Key>` carry a child credential (#7409): the `secretNamedAttributes` judge (16-char embedded floor) and the read-side heal of an output a row's list omits (no list, or a non-empty one: #3869 lists are indistinguishable from judged ones). `credentialValueJudgeOf` is the same judge over export values, for the exports index's `credential` marker (#7831: `export-index-store.ts`, `import-value.ts`, scrub). Provider-graph free. A LEAF but `secret-physical-id.ts`
+- **nested-output-credentials.ts** - Which nested `Outputs.<Key>` carry a child credential (#7409): the `secretNamedAttributes` judge (16-char embedded floor) and the read-side heal of an output a row's list omits (no list, or a non-empty one: #3869 lists are indistinguishable from judged ones). `credentialValueJudgeOf`: the same for the exports index's `credential` marker (#7831: `export-index-store.ts`, `import-value.ts`, scrub). A LEAF but `secret-physical-id.ts`
 
 - **not-gone.ts** - `markNotGone`: a delete failure not the resource's own not-found; already-deleted classifiers refuse it, retries untouched (#5228). LEAF.
 

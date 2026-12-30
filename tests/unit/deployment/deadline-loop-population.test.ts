@@ -268,6 +268,10 @@ const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: "inMemberTurn checks the deadline when the write's turn comes",
   },
+  'src/provisioning/cloud-control/canary-remnant.ts': {
+    count: 1,
+    reason: "the delete of a failed create's canary, called only under keep-going from create.ts",
+  },
   'src/provisioning/providers/sns-topic-policy-provider.ts': {
     count: 1,
     reason: "inMemberTurn checks the deadline when the write's turn comes",
@@ -333,6 +337,7 @@ const CATCH_SLEEP = /await\s+(?:[\w$]+(?:\(\))?\.)*(\w*[sS]leep\w*|\w*[dD]elay|\
 const CATCH_SLEEP_EXCEPTIONS: Record<string, { count: number; reason: string }> = {
   'src/deployment/retry.ts': { count: 1, reason: "the engine's own retry (stops through its #8836 deadline check)" },
   'src/provisioning/cloud-control/create.ts': { count: 1, reason: "a failed create's remnant delete, which runs on past the deadline" },
+  'src/provisioning/cloud-control/canary-remnant.ts': { count: 1, reason: "a failed create's remnant delete, which runs on past the deadline" },
   'src/provisioning/providers/custom-resource/create-update.ts': { count: 1, reason: 'an interruptible sleep whose own catch rethrows the refusal at the deadline' },
   'src/provisioning/providers/custom-resource/invoke-retry.ts': { count: 1, reason: 'an interruptible sleep whose own catch rethrows the refusal at the deadline' },
   'src/provisioning/providers/agentcore-runtime/wait.ts': { count: 1, reason: 'a status poll backing off a transient read failure (deadlineSleep)' },
@@ -454,7 +459,7 @@ const KEEP_GOING: Record<string, { count: number; reason: string }> = {
   'src/provisioning/providers/frauddetector-detector-provider.ts': { count: 3, reason: "a failed create's cleanup (#2169), and the entities to record and the rule and detector versions a failed update made" },
   'src/provisioning/providers/lambda-alias-provider.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/cloud-control/copied-nested-tags.ts': { count: 1, reason: "a failed create's remnant delete" },
-  'src/provisioning/cloud-control/create.ts': { count: 2, reason: "a failed create's remnant delete and its companions' sweep" },
+  'src/provisioning/cloud-control/create.ts': { count: 3, reason: "a failed create's remnant delete, its companions' sweep and a multi-location canary's delete" },
   'src/provisioning/cloud-control/ec2-instance-restart.ts': { count: 1, reason: 'starts again an instance a failed update stopped' },
   'src/provisioning/providers/acm-certificate/create.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/agentcore-runtime-provider.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },

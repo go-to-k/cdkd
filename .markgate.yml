@@ -511,6 +511,7 @@ gates:
       - "src/deployment/deploy-engine/superseded-retry.ts"
       - "src/deployment/guard-read-retry.ts"
       - "src/provisioning/cloud-control/datasync-secret-move.ts"
+      - "src/provisioning/cloud-control/canary-remnant.ts"
       - "src/provisioning/cloud-control/handler-settle.ts"
       - "src/provisioning/cloud-control/delete-false-not-found.ts"
       - "src/provisioning/cloud-control/customer-profiles-built-in-object-type.ts"

@@ -296,7 +296,8 @@ export class CloudControlProvider implements ResourceProvider {
     logicalId: string,
     mask: MaskerFn,
     properties?: Record<string, unknown>,
-    requestToken?: string
+    requestToken?: string,
+    acceptedAt?: Date
   ): Promise<void> {
     return cleanupFailedCreateRemnant.call(
       this,
@@ -305,7 +306,8 @@ export class CloudControlProvider implements ResourceProvider {
       logicalId,
       mask,
       properties,
-      requestToken
+      requestToken,
+      acceptedAt
     );
   }
 
