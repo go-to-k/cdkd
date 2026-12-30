@@ -27,6 +27,7 @@ import { isTagListKey } from '../../cli/commands/drift/revert-merge.js';
 import { withoutDroppedTags } from '../dropped-tags.js';
 import { neverAppliesUpdate } from '../../provisioning/cloud-control/never-applied-updates.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
+import { withUnsentAsDeclared } from '../unsent-members.js';
 import { sentDesiredOf, sentValueComparator, sentValueUnheld } from '../unsettled-convergence.js';
 import {
   sentNestedTagsOnly,
@@ -165,19 +166,26 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
     // An unsettled key's update starts from the live read, so it may remove entries neither
     // template names.
     const liveStart = unsettledPropertiesOf(prior!);
-    const shows = (key: string): boolean => {
+    const shows = async (key: string): Promise<boolean> => {
       if (liveStart.has(key)) return !sentValueUnheld(cmp, key, current, sentCurrent, readback);
       const only = isTagListKey(key)
         ? sentTagsOnly(key, previous, current, notSentOf(tagsNotSent ?? {}, OWN_TAGS, current[key]))
         : sentNestedTagsOnly(record.resourceType, key, previous, current, (holder, tags) =>
             notSentOf({ sends: tagsNotSent?.sends }, holder, tags)
           );
+      // A change made outside cdkd beside what the write sent says nothing about the write.
+      const sentRead = await withUnsentAsDeclared(readback, {
+        resourceType: record.resourceType,
+        key,
+        before: [previous],
+        after: current,
+      });
       return !sentValueUnheld(
         cmp,
         key,
         only(current),
         only(sentCurrent),
-        only(withoutUntouchedListEntries(record.resourceType, key, readback, previous, current))
+        only(withoutUntouchedListEntries(record.resourceType, key, sentRead, previous, current))
       );
     };
     if (candidates.length > 0) {
@@ -203,14 +211,16 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
             unionWalkObjects: true,
           }
         );
-        if (moved.length > 0 || shows(key)) continue;
+        if (moved.length > 0 || (await shows(key))) continue;
         if (proven) out.proven.push(key);
         // An added string is often AWS's own value under another name (a KMS alias).
         else if (!isAdded(previous, key) || Array.isArray(current[key])) out.possible.push(key);
       }
     }
     const proven = new Set(out.proven);
-    out.unshown.push(...changed.filter((key) => !proven.has(key) && !shows(key)));
+    for (const key of changed) {
+      if (!proven.has(key) && !(await shows(key))) out.unshown.push(key);
+    }
     return out;
   } catch {
     return { proven: [], possible: [], unshown: changed };

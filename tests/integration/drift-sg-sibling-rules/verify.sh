@@ -572,6 +572,42 @@ revert_identity_verify "${REVERT_DIR}/revert-ids-6e-before" "${REVERT_DIR}/rever
 expect_ports "SgE ingress (after the 6e revert)" "$(ports "${GROUP_E}" IpPermissions)" "6379 6380"
 assert_drift_clean "the phase 6e revert" CDKD_TEST_UPDATE=nofrom,group-e
 
+echo "==> Phase 6f: a declared SgA rule opened by hand is still drift after a deploy that adds another rule (go-to-k/cdkd#9714)"
+https_cidrs() {
+  aws ec2 describe-security-groups --group-ids "${GROUP_A}" --region "${REGION}" \
+    --query 'SecurityGroups[0].IpPermissions[?FromPort==`443`].IpRanges[].CidrIp' --output text | tr '\t' '\n' | sort | paste -sd' ' -
+}
+expect_https() { # usage: expect_https <label> <want CIDRs>
+  local got
+  got="$(https_cidrs)"
+  [ "${got}" = "$2" ] || { echo "FAIL: $1: SgA's 443 ingress is open to '${got}', want '$2' (#9714)" >&2; exit 1; }
+  echo "    OK: $1: '${got}'"
+}
+expect_https "before" "10.0.0.0/16"
+aws ec2 revoke-security-group-ingress --group-id "${GROUP_A}" --region "${REGION}" \
+  --ip-permissions 'IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=10.0.0.0/16}]' >/dev/null
+aws ec2 authorize-security-group-ingress --group-id "${GROUP_A}" --region "${REGION}" \
+  --ip-permissions 'IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=198.51.100.0/24}]' >/dev/null
+expect_https "opened by hand" "198.51.100.0/24"
+CDKD_TEST_UPDATE=nofrom,group-e,inline node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes | withhold
+expect_ports "SgA ingress (after the 6f deploy)" "$(ports "${GROUP_A}" IpPermissions)" "443 8443"
+expect_https "the deploy sent its own rule only" "198.51.100.0/24"
+DRIFT_6F="$(revert_drift_json CDKD_TEST_UPDATE=nofrom,group-e,inline)" || exit 1
+expect_group_drift "drift still reports SgA's opened rule" "${DRIFT_6F}" "${SG_A_LID}" SecurityGroupIngress ""
+BASE_6F="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
+  | jq -c --arg l "${SG_A_LID}" '[.resources[$l].observedProperties.SecurityGroupIngress[] | [.FromPort, .CidrIp]] | sort')"
+[ "${BASE_6F}" = '[[443,"10.0.0.0/16"],[8443,"10.2.0.0/16"]]' ] \
+  || { echo "FAIL: Phase 6f: SgA's baseline holds ${BASE_6F} (#9714)" >&2; exit 1; }
+revert_identity_snapshot "${REVERT_DIR}/revert-ids-6f-before" "${STACK}" "${SG_A_LID}" || exit 1
+REVERT_6F_RC=0
+run_revert CDKD_TEST_UPDATE=nofrom,group-e,inline >"${REVERT_DIR}/revert-6f.log" 2>&1 || REVERT_6F_RC=$?
+sed 's/^/    | /' "${REVERT_DIR}/revert-6f.log" | withhold
+revert_identity_verify "${REVERT_DIR}/revert-ids-6f-before" "${REVERT_DIR}/revert-ids-6f-after" 1 "${REVERT_DIR}/revert-6f.log" || exit 1
+[ "${REVERT_6F_RC}" -eq 0 ] || { echo "FAIL: Phase 6f: cdkd drift --revert exited ${REVERT_6F_RC}, want 0" >&2; exit 1; }
+expect_https "after the revert" "10.0.0.0/16"
+assert_drift_clean "the phase 6f revert" CDKD_TEST_UPDATE=nofrom,group-e,inline
+
 echo "==> Phase 7: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "security group ${GROUP_A} leaked" aws ec2 describe-security-groups --group-ids "${GROUP_A}"

@@ -18,13 +18,16 @@ import { keysReadDifferently, unsentKeys, withLeftOutKeys } from '../unsent-base
 import type { TagSend } from '../../provisioning/tag-sends.js';
 import { withoutUnreadAt } from '../../provisioning/unread-keys.js';
 import { changedTagKeys, withUnsentTags } from '../unsent-tags.js';
+import { changedMemberKeys, withSecretsResolved, withUnsentMembers } from '../unsent-members.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
+import type { RecordedSecretValues } from '../secret-redaction/pairs.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 
 export async function installExpectedBaseline(
   deps: {
     logger: Pick<Logger, 'debug'> & Partial<Pick<Logger, 'warn'>>;
     providerRegistry: ProviderRegistry;
+    printingSecretsFor?: (logicalId: string) => RecordedSecretValues | undefined;
   },
   logicalId: string,
   target: ResourceState,
@@ -49,15 +52,10 @@ export async function installExpectedBaseline(
   const readContext = buildReadCurrentStateContext({ resources: stateResources }, logicalId);
   const unsentSince = (since: ResourceState): Set<string> =>
     unsentKeys(target.resourceType, since.properties, target.properties);
-  const install = (
-    held: Record<string, unknown>,
-    since: ResourceState | undefined,
-    keys: ReadonlySet<string> | undefined,
-    last: boolean
-  ): Promise<ExpectedBaseline> => {
+  // An older snapshot may hold a member with a sibling's secret.
+  const recordedOf = (since: ResourceState | undefined): Record<string, unknown> | undefined => {
     const recorded = since?.observedProperties;
-    // An older snapshot may hold a member with a sibling's secret.
-    const earlier =
+    return (
       recorded &&
       withoutRedactedSiblingMembers(
         target.resourceType,
@@ -66,7 +64,16 @@ export async function installExpectedBaseline(
         target.properties,
         readContext.siblings,
         { previous: recorded, context: { ...readContext, afterOwnWrite: true } }
-      );
+      )
+    );
+  };
+  const install = (
+    held: Record<string, unknown>,
+    since: ResourceState | undefined,
+    keys: ReadonlySet<string> | undefined,
+    last: boolean
+  ): Promise<ExpectedBaseline> => {
+    const earlier = recordedOf(since);
     const resent = unsettledPropertiesOf(since);
     const { unsettledProperties: _resent, ...settledSince } = since ?? {};
     return baselineHoldingExpected({
@@ -87,6 +94,8 @@ export async function installExpectedBaseline(
       }),
     });
   };
+  const unsentNow =
+    prior && withLeftOutKeys(unsentSince(prior), leftOut, prior.properties, target.properties);
   /** The tags no write since `since` sent, in a property one of them changed. */
   const installTags = (
     into: ExpectedBaseline,
@@ -122,12 +131,57 @@ export async function installExpectedBaseline(
       into.memberSeeded = (into.memberSeeded ?? []).filter((name) => name !== key);
     }
   };
-  const unsentNow =
-    prior && withLeftOutKeys(unsentSince(prior), leftOut, prior.properties, target.properties);
+  /** The same for every other member. `before` starts with what the last write started from. */
+  const installMembers = async (
+    into: ExpectedBaseline,
+    since: ResourceState | undefined,
+    before: readonly (Record<string, unknown> | undefined)[],
+    unknown: readonly string[] = []
+  ): Promise<void> => {
+    const bags = before.filter((bag) => bag !== undefined);
+    if (since === undefined || bags.length < before.length) return;
+    const skipped = keysNeverSeeded(target, read);
+    // A key no write since `since` sent is decided as a whole. One can differ here where only the
+    // spelling of its secret does.
+    const isWhole = (key: string): boolean =>
+      unsentNow?.has(key) === true &&
+      bags.every((bag) => deepEqualJsonValue(bag[key], bags[0]![key]));
+    // A record holds a secret by its reference. Where nothing else differs, the save keeps the
+    // earlier baseline.
+    const secrets = deps.printingSecretsFor?.(logicalId);
+    const isUnchanged = (key: string): boolean =>
+      bags.every((bag) =>
+        deepEqualJsonValue(withSecretsResolved(bag[key], secrets), target.properties[key])
+      );
+    const keys = changedMemberKeys(bags, target.properties).filter(
+      (key) => !skipped.has(key) && !isWhole(key) && !isUnchanged(key)
+    );
+    if (keys.length === 0) return;
+    const held = recordedOf(since);
+    const resent = unsettledPropertiesOf(since);
+    const { baseline, kept } = await withUnsentMembers(into.baseline, {
+      logicalId,
+      record: target,
+      provider,
+      readContext: withKeptSiblings(readContext, keptInAws),
+      read,
+      keys,
+      before: bags,
+      earlierOf: (key) =>
+        since.provisionedBy === target.provisionedBy && !resent.has(key) && !unknown.includes(key)
+          ? withoutUnreadAt(held, since, key, read, [target.properties])
+          : undefined,
+    });
+    if (kept.length === 0) return;
+    into.baseline = baseline;
+    into.seeded = [...new Set([...into.seeded, ...kept])].sort();
+    into.memberSeeded = (into.memberSeeded ?? []).filter((name) => !kept.includes(name));
+  };
   let expected: ExpectedBaseline;
   if (journaled === undefined || prior?.observedProperties !== undefined) {
     expected = await install(read, prior, unsentNow, true);
     installTags(expected, prior, [prior?.properties], true);
+    await installMembers(expected, prior, [prior?.properties]);
   } else {
     const compared = unsentNow ?? new Set(Object.keys({ ...target.properties, ...read }));
     const unsentByAll = new Set(
@@ -152,6 +206,7 @@ export async function installExpectedBaseline(
     const { record, later, mayRepeat } = journaled;
     const before = [prior?.properties, record.properties, ...later];
     installTags(expected, record, before, true, mayRepeat);
+    await installMembers(expected, record, before, mayRepeat);
   }
   const baseline = expected.baseline;
   const seeded = expected.seeded.length > 0;

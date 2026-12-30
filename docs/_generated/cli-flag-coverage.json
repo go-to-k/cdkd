@@ -5339,6 +5339,7 @@
     "--metric-name",
     "--metric-transformations",
     "--metrics",
+    "--metrics-configuration",
     "--mfa-configuration",
     "--microsoft-sql-server-settings",
     "--migrate-from-cloudformation",
