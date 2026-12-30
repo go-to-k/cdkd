@@ -893,7 +893,8 @@ describe("the automatic rollback's step saves (#9446)", () => {
 
   it('saves the evidence before the state, on its own journaled segment by timestamp', async () => {
     expect(await run(7)).toEqual(['evidence@7/run-1', 'state']);
-    expect(await run(undefined)).toEqual(['state']);
+    // No segment to hold the re-create's link: no state save records its copy (#9741).
+    expect(await run(undefined)).toEqual([]);
   });
 
   it('saves no evidence once another process took the record', async () => {
