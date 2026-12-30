@@ -150,9 +150,10 @@ const leftLiveByHost = new WeakMap<object, LeftLiveReaders>();
 
 const runStartByHost = new WeakMap<object, number>();
 
-export function leftLiveReadersOf(host: object): LeftLiveReaders {
+export function leftLiveReadersOf(host: object, start = true): LeftLiveReaders {
   let leftLive = leftLiveByHost.get(host);
   if (leftLive === undefined) {
+    if (!start) return [];
     leftLiveByHost.set(host, (leftLive = []));
     runStartByHost.set(host, Date.now());
   }

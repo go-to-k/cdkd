@@ -5,8 +5,11 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
 import type { ResourceState } from '../../types/state.js';
-import type { LeftLiveReaderCopy } from '../../types/rollback-journal.js';
+import type { LeftLiveRead, LeftLiveReaderCopy } from '../../types/rollback-journal.js';
 import { mergedLeftLiveCopies } from '../../types/rollback-journal-left-live-reads.js';
+import { restoredFingerprint } from '../../state/newer-ids.js';
+import { isCopy } from './moved-id-readers.js';
+import { leftLiveReadersOf } from './replay-moved-id-cleanup.js';
 import { newerLeftLiveCopies } from './left-live-reads.js';
 import { classifyRollbackOp, deepEqual } from './plan.js';
 import { stringDependencies } from './replay-completed-settle.js';
@@ -73,11 +76,32 @@ const ACT: Readonly<Record<RollbackActionKind | FailedOpActionKind, Act>> = {
   'skip-failed-type-change': 'none',
 };
 
+/** The verdicts that undo what this segment's deploy did to a record: its own action on it. */
+const UNDOING: ReadonlySet<string> = new Set([
+  'revert',
+  'reverse-replacement',
+  'reverse-replacement-readopt',
+  'delete',
+  'delete-with-final-snapshot',
+]);
+
+/** A copy of a logical id state or the journal knows beside its record. */
+export interface ListedCopy {
+  readonly logicalId: string;
+  readonly state: {
+    readonly physicalId?: unknown;
+    readonly resourceType?: unknown;
+    readonly properties?: unknown;
+  };
+}
+
 export interface NewerReaderHit {
   /** The record a newer segment's deploy wrote. */
   reader: string;
   /** The id this segment's rollback acts on, which `reader` reaches. */
   target: string;
+  /** Set when `reader` reaches `target` only through what it reads. */
+  through?: true;
   /** Set when `reader` is a copy a newer segment's rollback left in AWS and state names nowhere. */
   copy?: { physicalId: string; resourceType: string };
 }
@@ -101,6 +125,8 @@ export function newerReaderHit(args: {
   orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
   /** The copies a policy left live that this segment must not change the reads of (`copiesBeside`). */
   leftLive?: readonly LeftLiveReaderCopy[];
+  /** Every other copy of a logical id state or the journal knows (`copiesBeside`). */
+  listedCopies?: readonly ListedCopy[];
 }): NewerReaderHit | undefined {
   const { stateResources } = args;
   const leftLive = args.leftLive ?? [];
@@ -130,6 +156,71 @@ export function newerReaderHit(args: {
         )
       );
     });
+  // A record exactly as this segment's deploy left it, which this replay's own action undoes, reads
+  // nothing a newer deploy made while no other copy of its id is live (#9767). A skip (as of a copy
+  // a newer op left in the record, held), a failed op, or a held copy proves nothing, as ids recur; a
+  // copy is the same one only by id, type and properties. Where the run holds the act back, the
+  // record stays as this segment's deploy left it, as a rollback of that deploy alone leaves it.
+  const undoes = (op: CompletedOperation): boolean => UNDOING.has(verdictOf(op));
+  const same = (row: ListedCopy, rec: ResourceState | undefined): boolean =>
+    rec !== undefined &&
+    row.state.physicalId === rec.physicalId &&
+    row.state.resourceType === rec.resourceType &&
+    deepEqual(row.state.properties, rec.properties);
+  // This segment's own ops whose result the record is, by id, type and properties.
+  const oursOf = (id: string, record: ResourceState): CompletedOperation[] =>
+    args.operations.filter(
+      (op) =>
+        op.logicalId === id &&
+        op.physicalId === record.physicalId &&
+        op.resourceType === record.resourceType &&
+        op.properties !== undefined &&
+        deepEqual(record.properties, op.properties)
+    );
+  // A record no newer deploy wrote, or one as this segment's deploy wrote it, settled either way (a
+  // copy a newer op left is a newer id's).
+  const provenIds = new Map<string, boolean>();
+  const proven = (id: string): boolean => {
+    const known = provenIds.get(id);
+    if (known !== undefined) return known;
+    const record = stateResources[id];
+    const result =
+      record !== undefined &&
+      typeof record.physicalId === 'string' &&
+      restoredFingerprint(record) !== undefined &&
+      !args.failedOperations.some((op) => op.logicalId === id) &&
+      (!args.newerIds.has(id) || oursOf(id, record).length > 0);
+    provenIds.set(id, result);
+    return result;
+  };
+  const forwardResult = (id: string): boolean => {
+    const record = stateResources[id];
+    const pid = record?.physicalId;
+    if (
+      record === undefined ||
+      typeof pid !== 'string' ||
+      restoredFingerprint(record) === undefined
+    ) {
+      return false;
+    }
+    if (args.failedOperations.some((op) => op.logicalId === id)) return false;
+    if ([...(args.orphanedReaders?.values() ?? [])].some((held) => held.has(id))) return false;
+    const ours = oursOf(id, record);
+    const run = operations.filter((op) => op.logicalId === id);
+    if (ours.length === 0 || !run.every(undoes)) {
+      return false;
+    }
+    // The old copy the reversal takes back, never a held one.
+    const taken = ours.flatMap((op) => {
+      const old = op.previousState;
+      return typeof old?.physicalId === 'string' && view.heldCopy?.(id, old.physicalId) !== true
+        ? [old]
+        : [];
+    });
+    return !(args.listedCopies ?? []).some(
+      (row) => row.logicalId === id && !same(row, record) && !taken.some((old) => same(row, old))
+    );
+  };
   const acting = new Map<string, Exclude<Act, 'none'>>();
   // What a copy outside state may read: any act that sends AWS a call (a policy restore sends none).
   const sending = new Set<string>();
@@ -181,25 +272,33 @@ export function newerReaderHit(args: {
   };
   // Only through records a newer deploy wrote and this segment leaves: any other record is the
   // older deploy's, whose own dependencies this segment's ordering already serves.
-  const unowned = new Set(
-    [...args.newerIds].filter(
-      (id) => Object.hasOwn(stateResources, id) && !heldForOrphan(id) && !owned(id)
-    )
+  const walked = [...args.newerIds].filter(
+    (id) => Object.hasOwn(stateResources, id) && !heldForOrphan(id) && !owned(id)
   );
-  const reachedFrom = new Map<string, string>();
-  const queue: string[] = [];
-  for (const id of [...unowned].sort()) {
-    reachedFrom.set(id, id);
-    queue.push(id);
+  // Main's verdict: a record refuses where it depends on an id this segment acts on. Exempting a
+  // forward record (#9767) overrides that verdict for the whole segment, as main's refusal anywhere
+  // kept every read of it safe: so an override needs every record walked to read nothing, through
+  // any records, that is acted on here and not proven as this segment's deploy left it.
+  const depsOf = (id: string): string[] => stringDependencies(stateResources[id]?.dependencies);
+  const ids = walked.sort();
+  const direct = (id: string) => depsOf(id).find((dep) => dep !== id && acting.has(dep));
+  if (ids.every((id) => direct(id) === undefined)) return undefined;
+  for (const id of ids) {
+    const target = direct(id);
+    if (target !== undefined && !forwardResult(id)) return { reader: id, target };
   }
-  while (queue.length > 0) {
-    const id = queue.shift()!;
-    const reader = reachedFrom.get(id)!;
-    for (const dep of stringDependencies(stateResources[id]?.dependencies)) {
-      if (dep !== reader && acting.has(dep)) return { reader, target: dep };
-      if (!unowned.has(dep) || reachedFrom.has(dep)) continue;
-      reachedFrom.set(dep, reader);
-      queue.push(dep);
+  for (const id of ids) {
+    const seen = new Set([id]);
+    const stack = [id];
+    while (stack.length > 0) {
+      for (const dep of depsOf(stack.pop()!)) {
+        if (seen.has(dep)) continue;
+        seen.add(dep);
+        if (acting.has(dep) && !proven(dep)) {
+          return { reader: id, target: dep, ...(!depsOf(id).includes(dep) && { through: true }) };
+        }
+        stack.push(dep);
+      }
     }
   }
   return undefined;
@@ -208,15 +307,48 @@ export function newerReaderHit(args: {
 /**
  * The copies a policy left live that `segment`'s rollback must not change the reads of: those the
  * journal holds on it or a newer segment, those this run saved as a newer one left (`host`'s), and
- * `kept`, the ones a plan predicts newer segments leave.
+ * `kept`, the ones a plan predicts newer segments leave. `listedCopies`: every copy beside the
+ * records, `listed` with the rows this run listed and the copies it and the journal left live.
  */
 export function copiesBeside(
-  host: object | undefined,
-  journal: Parameters<typeof newerLeftLiveCopies>[1],
+  host: { readonly supersededResources?: readonly ListedCopy[] | undefined } | undefined,
+  journal:
+    | {
+        readonly segments: readonly {
+          readonly timestamp: number;
+          readonly runId?: string | undefined;
+          readonly leftLiveCopies?: readonly LeftLiveReaderCopy[] | undefined;
+          readonly leftLiveReads?: readonly LeftLiveRead[] | undefined;
+        }[];
+      }
+    | undefined,
   segment: { readonly timestamp: number; readonly runId?: string | undefined },
-  kept: readonly LeftLiveReaderCopy[] = []
-): { leftLive: LeftLiveReaderCopy[] } {
-  return { leftLive: [...newerLeftLiveCopies(host, journal, segment), ...kept] };
+  kept: readonly LeftLiveReaderCopy[] = [],
+  /** The rows and orphans state lists, and the orphans this run made. */
+  listed: readonly ListedCopy[] = []
+): { leftLive: LeftLiveReaderCopy[]; listedCopies: ListedCopy[] } {
+  const row = (c: LeftLiveReaderCopy): ListedCopy => ({
+    logicalId: c.logicalId,
+    state: { physicalId: c.physicalId, resourceType: c.resourceType },
+  });
+  const segments = journal?.segments ?? [];
+  return {
+    leftLive: [...newerLeftLiveCopies(host, journal, segment), ...kept],
+    listedCopies: [
+      ...listed,
+      ...(host?.supersededResources ?? []),
+      ...segments.flatMap((s) => (s.leftLiveCopies ?? []).map(row)),
+      ...segments.flatMap((s) =>
+        (s.leftLiveReads ?? []).flatMap((read) => (read.leftBy ?? []).map(row))
+      ),
+      ...kept.map(row),
+      ...(host === undefined
+        ? []
+        : leftLiveReadersOf(host, false)
+            .filter((reader) => isCopy(reader))
+            .map((reader) => ({ logicalId: reader.logicalId, state: reader.record }))),
+    ],
+  };
 }
 
 /** As a pop carries them: `segment`'s copies onto the next older of `segments`, for its checks. */
@@ -295,7 +427,7 @@ export function newerReaderRefusal(
 ): CdkdError {
   const reader =
     hit.copy === undefined
-      ? safeMsg`${shownLogicalId(hit.reader)}, which a newer deploy wrote and its rollback left in state, depends on ${shownLogicalId(hit.target)}, which this segment's rollback would change while that newer resource may still read what the newer deploy left. `
+      ? safeMsg`${shownLogicalId(hit.reader)}, which a newer deploy wrote and its rollback left in state, depends on ${shownLogicalId(hit.target)}${hit.through === true ? ' through what it reads' : ''}, which this segment's rollback would change while that newer resource may still read what the newer deploy left. `
       : safeMsg`the copy of ${shownLogicalId(hit.reader)} at ${displayPhysicalId(hit.copy.resourceType, hit.copy.physicalId)}, which a newer segment's rollback left in AWS and cdkd no longer manages, reads ${shownLogicalId(hit.target)}, which this segment's rollback would change. `;
   return markNonRetryable(
     new CdkdError(

@@ -427,6 +427,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       inSegmentScope,
       planStateView,
       listedCopies: supersededResourcesOf(baseState),
+      listedOrphans: baseState.orphans ?? [],
       providerRegistry,
       region,
       setup,
@@ -739,7 +740,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     orphanLogicalIds,
                     moves: revisionMoves,
                     orphanedReaders: orphaned,
-                    ...copiesBeside(supersededHost, journal, segment),
+                    ...copiesBeside(supersededHost, journal, segment, [], kept.listed()),
                   });
                   if (newerHit !== undefined) {
                     newerRefusal = newerReaderRefusal(

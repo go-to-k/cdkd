@@ -67,6 +67,7 @@ import {
   newerReaderRefusal,
   copiesBeside,
   newerRetainedCreates,
+  type ListedCopy,
 } from '../../../deployment/rollback-executor/newer-readers-preflight.js';
 import {
   leftNewCopies,
@@ -88,6 +89,8 @@ export interface RollbackPlanPreviewContext {
   planStateView: Record<string, ResourceState>;
   /** The record's `supersededResources`: a listed copy reading a new copy holds its reversal. */
   listedCopies?: readonly SupersededResourceRecord[];
+  /** State's orphans: with `listedCopies`, the copies the run's pre-flight reads beside the records. */
+  listedOrphans?: readonly ListedCopy[];
   providerRegistry: ProviderRegistry;
   region: string;
   setup: StateSetup;
@@ -165,7 +168,10 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
         orphanLogicalIds,
         moves,
         orphanedReaders,
-        ...copiesBeside(undefined, journal, segment, kept),
+        ...copiesBeside(undefined, journal, segment, kept, [
+          ...listedRows,
+          ...(ctx.listedOrphans ?? []),
+        ]),
       });
     // Only the message and this check take the ones in doubt: an older segment decides them anew.
     const sureHit = hitBy(newerIds);
@@ -574,7 +580,14 @@ export async function previewNestedChildRevert(
           newerIds: ids,
           orphanLogicalIds: new Set(),
           moves: revisionMoves,
-          ...copiesBeside(undefined, journal ?? undefined, segments[s]!, kept),
+          ...copiesBeside(undefined, journal ?? undefined, segments[s]!, kept, [
+            ...childListed(
+              childState.state.supersededResources,
+              revisionMoves,
+              childState.state.resources
+            ),
+            ...(childState.state.orphans ?? []),
+          ]),
         });
       const newerIds = newerJournalIds(journal?.segments ?? [], segments[s]!, view, (newer) =>
         planned.get(newer.timestamp)

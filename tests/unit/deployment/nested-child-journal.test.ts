@@ -484,6 +484,63 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     expect(replayRollback).toHaveBeenCalledTimes(1);
   });
 
+  describe("a newer child segment's record exactly as this segment's deploy left it (go-to-k/cdkd#9767)", () => {
+    const queue = 'AWS::SQS::Queue';
+    const t = (props: Record<string, unknown>) => ({
+      physicalId: 't-1',
+      resourceType: queue,
+      properties: props,
+      dependencies: ['A'],
+    });
+    const run = async (superseded: unknown[] = []) => {
+      const h = harness({
+        state: {
+          ...childState({
+            A: { physicalId: 'a-1', resourceType: queue, properties: {}, dependencies: [] },
+            T: t({ DelaySeconds: 1 }),
+          }),
+          supersededResources: superseded,
+        } as StackState,
+        segments: [
+          seg('run-1', [], {
+            operations: [
+              { logicalId: 'A', changeType: 'CREATE', resourceType: queue, physicalId: 'a-1' },
+              {
+                logicalId: 'T',
+                changeType: 'UPDATE',
+                resourceType: queue,
+                physicalId: 't-1',
+                properties: { DelaySeconds: 1 },
+                previousState: { ...t({ DelaySeconds: 0 }), physicalId: 't-0' },
+                wasReplaced: true,
+              },
+            ],
+          } as Partial<RollbackJournalSegment>),
+          seg('run-0', ['T']),
+        ],
+      });
+      vi.mocked(replayRollback).mockClear();
+      return { h, done: h.run('run-1') };
+    };
+
+    it('replays the segment, whose own reversal undoes the record', async () => {
+      const { done } = await run();
+      await done;
+      expect(replayRollback).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses it while the child state lists another copy of the id', async () => {
+      const { h, done } = await run([
+        { logicalId: 'T', supersededAt: 1, state: { ...t({ DelaySeconds: 1 }), physicalId: 't-9' } },
+      ]);
+      await expect(done).rejects.toThrow(/failed to revert/);
+      expect(replayRollback).not.toHaveBeenCalled();
+      expect(h.logger.error.mock.calls.map((c) => String(c[0]))).toContainEqual(
+        expect.stringContaining('Not rolling back this journal segment: T, which a newer deploy wrote')
+      );
+    });
+  });
+
   it("replays under the CHILD's own create-token ledger (go-to-k/cdkd#4438)", async () => {
     const h = harness({ segments: [seg('run-1', ['Q'])] });
     let reserved: Promise<unknown> | undefined;
