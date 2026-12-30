@@ -32,7 +32,7 @@ import { readConfigString } from '../../config-shape.js';
 import { unassumedRolesOf } from './unassumed-roles.js';
 import { markLateRoleRefusal } from '../../../deployment/retryable-errors/late-role-refusal.js';
 import { withKeptServiceRemovals, type ServiceRemovedReferents } from './service-removal-keep.js';
-import { resetRemovedDeploymentAlarms } from './convert-service.js';
+import { resetRemovedDeploymentAlarms, resetRemovedRolloutMembers } from './convert-service.js';
 import { sameServiceRole } from './service-readback.js';
 import {
   recordedServiceNames,
@@ -451,7 +451,7 @@ async function updateServiceInPlace(
     previousProperties,
     replay
   );
-  const deploymentConfigurationInput = desiredFromAwsReadback
+  const alarmsReset = desiredFromAwsReadback
     ? resolvedDeploymentConfiguration
     : resetRemovedDeploymentAlarms(
         resolvedDeploymentConfiguration,
@@ -459,6 +459,11 @@ async function updateServiceInPlace(
         previousProperties,
         replay
       );
+  // Only the ECS controller takes the rollout members.
+  const deploymentConfigurationInput =
+    desiredFromAwsReadback || !isEcsController
+      ? alarmsReset
+      : resetRemovedRolloutMembers(alarmsReset, properties, previousProperties, replay);
 
   try {
     const sendUpdate = (forceNewDeployment: boolean | undefined) =>

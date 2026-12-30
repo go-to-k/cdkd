@@ -20,10 +20,14 @@ the #1473 silent-drop fix.
 
 - `desiredCount: 0` — no task ever launches; the run costs a few minutes of
   an idle internal ALB.
-- No UPDATE phase for the blue/green service: the UpdateService forward of
-  the same block is pinned by unit tests (`ecs-provider.test.ts`, issue
-  #1473); the create-side real-AWS reach plus clean teardown is what a
-  fixture uniquely adds (decision recorded on issue #1480).
+- An UPDATE that keeps blue/green is not run here: the UpdateService forward
+  of the same block is pinned by unit tests (`ecs-provider.test.ts`, issue
+  #1473).
+- go-to-k/cdkd#9756 phases (`CDKD_TEST_9756=rolling`): phase 1d drops the
+  strategy, bake time, lifecycle hook and the blue side, as ECS shifts
+  production to green on create (asserted
+  `ROLLING`, bake time 0, no hooks, as CloudFormation leaves it). Phase 1e
+  adds a hook with the AWS CLI and asserts `drift --revert` clears it.
 - go-to-k/cdkd#7538 phases (`CDKD_TEST_7538`): two rolling services attached
   to their own target group and Cloud Map service. Phase 1b drops
   `KeepSvc7538`'s `LoadBalancers` / `ServiceRegistries` (asserted still

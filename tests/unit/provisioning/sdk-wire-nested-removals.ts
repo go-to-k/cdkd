@@ -623,7 +623,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::ECS::Service': {
     'CapacityProviderStrategy.*': '#7711',
-    'DeploymentConfiguration': '#7685',
+    'DeploymentConfiguration': '#9756',
     'DeploymentConfiguration.Alarms': '#7683',
     'DeploymentConfiguration.CanaryConfiguration': '#7683',
     'DeploymentConfiguration.DeploymentCircuitBreaker': '#7683',

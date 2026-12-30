@@ -2533,10 +2533,12 @@ Checklist when writing or reviewing an `update()`:
   end state on a real resource UPDATE, so the retained value is CFn's
   behavior too and normalizing it away would DIVERGE. (The END STATE is what
   was measured; that CFn's handler submits the same partial to
-  `UpdateService` is the inference.) The same run settled the whole-block
-  removal the #1160 audit had left open for this field: CFn issued a real
-  UPDATE and did NOT reset the configuration, so passing `undefined` is
-  right and adding a reset would have been the divergence.
+  `UpdateService` is the inference.) **The answer is per MEMBER, not per
+  block**: CloudFormation resets a removed `Strategy`, `BakeTimeInMinutes`,
+  `LifecycleHooks` or `Alarms`, also when the whole block goes, while the
+  percentages, the breaker and `EarlySuccessCriteria` stay (issue #9756).
+  `ecs-deployment-configuration-removals-9756.test.ts` holds every member's
+  verdict.
   **One level DOWN the answer flips, and the flip is the part worth
   remembering.** A kept `DeploymentCircuitBreaker` missing `Rollback` has the
   nested struct REPLACED, not merged — the SDK ACCEPTS it and a live
@@ -2671,9 +2673,7 @@ Checklist when writing or reviewing an `update()`:
     only those two, and only while BOTH template sides still declare the
     `DeploymentCircuitBreaker` block — are routed through
     `clearOnUpdateRemoval` in `ECSProvider.resolveDeploymentConfiguration`, so
-    a declared-then-dropped member is now sent as its AWS default. Everything
-    else in the property still ships as the verbatim pass-through the parity
-    rows measured.
+    a declared-then-dropped member is now sent as its AWS default.
 
   The `LifecycleHooks` ARRAY is replaced WHOLESALE, so a per-element drop is a
   non-issue. Three things generalize:
