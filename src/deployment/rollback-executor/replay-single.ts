@@ -3,6 +3,7 @@ import { carriedCopyVouched, heldByAnother, type ReplayMoves } from './plan/clas
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { linkFroms, noteLinkSkip } from './recreated-copy-vouch.js';
+import { physicalIdIsIdentity } from '../recorded-identity-attributes.js';
 import { ownRecord } from './replay-failed-checks.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
@@ -321,7 +322,10 @@ function recreatedSkipCause(
   current: ResourceState,
   stateResources: Record<string, ResourceState>
 ): string | undefined {
-  if (moves?.carriedCopy?.(op.logicalId, current.physicalId) === true) {
+  if (
+    moves?.carriedCopy?.(op.logicalId, current.physicalId) === true &&
+    !physicalIdIsIdentity(current.resourceType, current.physicalId, current.provisionedBy ?? 'sdk')
+  ) {
     if (heldByAnother(stateResources, op.logicalId, current)) {
       return 'another resource of the stack records the same id';
     }

@@ -313,7 +313,7 @@ describe('late re-creates and the sweep-only replay: interrupts, events, unmatch
 });
 
 describe('a re-run after a Ctrl-C between a late re-create and its sweep (#7725 final review)', () => {
-  it('a late copy whose producer an earlier run re-created, with no identity to vouch for it, is left as it is (#9741)', async () => {
+  it('a late copy whose old record reads its producer by ARN is read as re-created, and its readers still move', async () => {
     const { replayFailedOperations } = await import('../../../src/deployment/rollback-executor.js');
     const ARN = (id: string): string => `arn:aws:ec2:us-east-1:123456789012:association/${id}`;
     const P_RE = 'rtbassoc-p-re-000000001';
@@ -353,12 +353,10 @@ describe('a re-run after a Ctrl-C between a late re-create and its sweep (#7725 
       },
     });
     expect(result.failures).toBe(0);
-    // The earlier run's link for P has no identity to read, so its reversal is skipped and the
-    // journal kept: nothing is created, updated or moved.
-    expect(result.skipped).toBe(1);
+    // C is read as already re-created: nothing created, no mismatch warning.
     expect(create).not.toHaveBeenCalled();
-    expect(update).not.toHaveBeenCalled();
     expect(state['C']!.physicalId).toBe(C_RE);
-    expect(state['R']!.properties).toEqual({ Ref: C_OLD });
+    // Its move is rebuilt, so the sweep moves R onto it.
+    expect(state['R']!.properties).toEqual({ Ref: C_RE });
   });
 });

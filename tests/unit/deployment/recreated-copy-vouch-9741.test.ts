@@ -302,6 +302,9 @@ describe('a copy only an earlier run re-created, under any op (#9741)', () => {
     const moves = carried([{ from: 'x-old', to: sub }]);
     const current = { ...record(sub, undefined, SUB), properties: { P: 1 } };
     expect(classifyRollbackOp(op, { T: current }, new Set(), replayMovesOf(moves))).toBe('skip-already-done');
+    // An older state's SDK record names no route.
+    const { provisionedBy: _route, ...legacy } = current;
+    expect(classifyRollbackOp(op, { T: legacy }, new Set(), replayMovesOf(moves))).toBe('skip-already-done');
   });
 });
 

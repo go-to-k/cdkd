@@ -424,7 +424,7 @@ export function classifyRollbackOp(
     LEAVES_COPY.has(action) ||
     !hasAddressablePhysicalId(current) ||
     moves.carriedCopy?.(op.logicalId, current.physicalId) !== true ||
-    physicalIdIsIdentity(current.resourceType, current.physicalId, current.provisionedBy)
+    physicalIdIsIdentity(current.resourceType, current.physicalId, current.provisionedBy ?? 'sdk')
   ) {
     return action;
   }
