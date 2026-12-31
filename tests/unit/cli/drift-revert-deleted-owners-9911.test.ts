@@ -91,10 +91,14 @@ it.each([
   const row = { ...deleted, resourceType: target.resourceType };
   const source = report('S', { Target: target, Parent: parent }, [row]);
   expect(deletedResourceIds([source])[0]!.ids).toEqual([physicalId]);
+  const captured = { ...parent, observedProperties: { ...parent.attributes } };
+  expect(deletedResourceIds([report('S', { Target: target, Parent: captured }, [row])])[0]!.ids).toEqual([physicalId]);
   const both = report('S', source.state.resources, [row, { ...deleted, logicalId: 'Parent', resourceType: parent.resourceType }]);
   expect(deletedResourceIds([both])[0]!.ids).toContain(id);
-  const echo = { ...parent, properties: { Copy: id } };
+  const echo = { ...captured, properties: { Copy: id } };
   expect(deletedResourceIds([report('S', { Target: target, Parent: echo }, [row])])[0]!.ids).toContain(id);
+  const accepted = { ...parent, observedProperties: { ...parent.attributes, Copy: id } };
+  expect(deletedResourceIds([report('S', { Target: target, Parent: accepted }, [row])])[0]!.ids).toContain(id);
 });
 
 it('a URL cannot shield a deleted function by forwarding its qualified ARN under the same key', () => {

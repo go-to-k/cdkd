@@ -2,6 +2,7 @@ import { writerStackLabel, type WriterRecord } from '../../../deployment/cross-s
 import { isOwnArnAttribute } from '../../../deployment/intrinsic-resolver/getatt-refusals.js';
 import { COMPOSITE_ID_SEPARATOR } from '../../../provisioning/composite-id.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
+import { READ_ONLY_PATHS_SNAPSHOT } from '../../../provisioning/read-only-snapshot.generated.js';
 import { injectiveKey } from '../../../state/record-keys.js';
 import { hasOwnKey, ownValue } from '../../../utils/own-keys.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -38,7 +39,12 @@ function indexOwner(record: WriterRecord, live: Set<string>): void {
   if (isCustomResourceType(type)) return;
   const typeName = type.split('::').pop()!.toLowerCase();
   const inputs = stringLeaves(record.properties, new Set());
-  stringLeaves(record.observedProperties, inputs);
+  // Cloud Control also reads back output-only fields. Only writable observations can echo inputs.
+  const readOnly = READ_ONLY_PATHS_SNAPSHOT.get(type);
+  for (const [name, value] of Object.entries(record.observedProperties ?? {})) {
+    if (readOnly?.some((path) => path.length === 1 && path[0] === name)) continue;
+    stringLeaves(value, inputs);
+  }
   const id = record.physicalId;
   if (typeof id === 'string' && id && (!id.startsWith('arn:') || !inputs.has(id))) {
     // A child such as a queue policy can use its parent's id as its own.
@@ -49,7 +55,7 @@ function indexOwner(record: WriterRecord, live: Set<string>): void {
   }
   for (const [name, value] of Object.entries(record.attributes ?? {})) {
     if (typeof value !== 'string' || !value) continue;
-    // A parent exposes Id or a qualified ID. Its child can report either as PromptId, for example.
+    // Prompt.Id appears as PromptVersion.PromptId. Guardrail already uses GuardrailId.
     const key = name.toLowerCase();
     if ((key === 'id' || key === typeName + 'id') && !inputs.has(value)) {
       live.add(injectiveKey('identity', typeName + 'id', value));
