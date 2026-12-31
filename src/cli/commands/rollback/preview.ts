@@ -730,7 +730,8 @@ async function previewChildPass(
         segments[s]!,
         planned,
         failed.replay,
-        view
+        view,
+        segments
       );
       const newerHit =
         sureHit ??
