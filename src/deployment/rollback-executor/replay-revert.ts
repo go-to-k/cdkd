@@ -4,6 +4,7 @@ import { markRevertedOutputs } from './reverted-outputs.js';
 import { readoptVerdict } from './plan/new-copy-readers.js';
 import { holdRetainedNewKey, keepRemedy, recordKeep } from './readopt-keep.js';
 import { repointBeforeNewCopyDelete } from './readopt-repoint.js';
+import { releaseReadoptedNewCopy } from './readopt-release.js';
 import { getStackRecords, withReadoptedRecord } from '../stack-records-scope.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -284,13 +285,26 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       current.resourceType ?? op.resourceType,
       current.physicalId
     );
-    const held = verifiable ? recordKeep(readers, op.logicalId, current, recorded) : undefined;
-    logger.warn(
-      safeMsg`  Rollback: re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} and keeping its new resource ` +
-        safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): ` +
-        safeMsg`${settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${settled.length === 1 ? 'uses' : 'use'} it. ` +
-        safeMsg`${asIsMessage(keepRemedy(held, verifiable, current))}`
-    );
+    const entry = verifiable ? recordKeep(readers, op.logicalId, current, recorded) : undefined;
+    const held = entry?.heldForCredentialReaders;
+    const usedBy = safeMsg`${settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${settled.length === 1 ? 'uses' : 'use'} it`;
+    const report = (why: string): void => {
+      logger.warn(
+        safeMsg`  Rollback: re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} and keeping its new resource ` +
+          safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): ` +
+          safeMsg`${asIsMessage(why)}. ` +
+          safeMsg`${asIsMessage(keepRemedy(held, verifiable, current))}`
+      );
+      result.warnings++;
+    };
+    const untilCleanup =
+      entry !== undefined &&
+      held === undefined &&
+      readers.keptUntilCleanup?.({
+        release: () => releaseReadoptedNewCopy(s, current, entry, report),
+        keep: report,
+      }) === true;
+    if (!untilCleanup) report(usedBy);
     if (!verifiable) {
       // Unlisted, the kept copy reads what no record shows.
       noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current, 'unrecorded');
@@ -298,7 +312,6 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
         `The new resource (${displayPhysicalId(current.resourceType, current.physicalId)}) was kept: ` +
         `${UNVERIFIED_COPY_REMEDY}.`;
     }
-    result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {
     s.moves?.noteKnown?.(current.physicalId);
     noteLeftLiveCopy(s.movedIdCleanups, op.logicalId, current, 'policy');

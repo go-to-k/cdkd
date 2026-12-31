@@ -3999,6 +3999,11 @@
       "scenarios": []
     },
     {
+      "name": "rollback-autodelete-bucket-rename",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-command",
       "annotated": false,
       "scenarios": []
@@ -6214,6 +6219,7 @@
     "retain-orphan-secret",
     "role-arn-default-region",
     "rollback-attribute-only-revert",
+    "rollback-autodelete-bucket-rename",
     "rollback-command",
     "rollback-deferred-old-gone",
     "rollback-delete-first-failed-reader",

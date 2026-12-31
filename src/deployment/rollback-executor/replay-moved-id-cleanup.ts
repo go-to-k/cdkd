@@ -117,6 +117,8 @@ export interface MovedIdCleanupQueue {
   /** The records the replay over this queue keeps: a copy one of them names is recorded. */
   records?: Record<string, ResourceState> | undefined;
   readonly listedCopies: (() => readonly SupersededResourceRecord[]) | undefined;
+  /** A listed copy the replay deletes once the cleanup frees it (kept-until-cleanup.ts). */
+  awaitsCleanup?: ((row: SupersededResourceRecord) => boolean) | undefined;
   readonly onSuperseded: ((entry: SupersededResourceRecord) => void) | undefined;
   readonly onSupersededSettled: ((entry: SupersededResourceRecord) => unknown) | undefined;
   /** The entries the run's saves list for `state`'s resource, loaded ones included. */
@@ -830,7 +832,7 @@ export async function runCleanupEntries(
         logicalId,
         sent,
         stateResources,
-        listed,
+        listed.filter((row) => queue.awaitsCleanup?.(row) !== true),
         holding.filter((r) => r.waiting === undefined),
         aliases,
         since
