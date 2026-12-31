@@ -415,6 +415,16 @@ describe('an in-place revert on a copy an earlier run re-created under the same 
     expect(record?.unsettledProperties ?? [], 'the record claims the forward values').toContain('DisplayName');
   }, 60_000);
 
+  it('a re-create under a new id in this run: a kill after its revert lands leaves the sent keys unsettled in state', async () => {
+    const h = harness({ world: world(), createAnswers: D2 });
+    h.armUpdate({ id: D2, killAfter: true });
+    await h.run().catch(() => undefined);
+    expect(h.updates.filter((u) => u.physicalId === D2).length).toBe(1);
+    const record = h.saved().resources['T'];
+    expect(record?.physicalId).toBe(D2);
+    expect(record?.unsettledProperties ?? [], 'the record claims the forward values').toContain('DisplayName');
+  }, 60_000);
+
   it('the plan shows what the run does: the reverted copy keeps its identity, so the older CREATE deletes it', async () => {
     const h = harness({ world: world(), createAnswers: D, killAfterPop: 1 });
     await h.run();

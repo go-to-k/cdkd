@@ -1,4 +1,8 @@
-import { carriedCopyAt, takeLinkSkips } from './rollback-executor/recreated-copy-vouch.js';
+import {
+  carriedCopyAt,
+  recreatedCopyAt,
+  takeLinkSkips,
+} from './rollback-executor/recreated-copy-vouch.js';
 import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
@@ -775,8 +779,11 @@ async function revertNestedChildScoped(args: {
         failures++;
         break;
       }
-      reverts = new RevertWriteMarks(split.replay, stateResources, (l, id) =>
-        carriedCopyAt(revisionMoves, l, id)
+      reverts = new RevertWriteMarks(
+        split.replay,
+        stateResources,
+        (l, id) => carriedCopyAt(revisionMoves, l, id),
+        (l, id) => recreatedCopyAt(revisionMoves, l, id)
       );
       const result = await withNestedStackContext(childCtx, () =>
         withSkipPrefix(skipPrefix, () =>

@@ -734,6 +734,15 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       await identityRead();
       sends++;
     });
+  // The put-back's read refusing leaves the revert landed, but the copy is no longer ours.
+  let putBackSkipped = false;
+  const putBackRead =
+    countedRead &&
+    (() =>
+      countedRead().catch((error: unknown) => {
+        putBackSkipped ||= crossRunIdentitySkipped(error);
+        throw error;
+      }));
   // Before the unsettled mark is saved too: a skip that sent nothing leaves nothing to resend.
   if (identityRead !== undefined && (await skipUnlessCrossRunIdentity(s, current.physicalId))) {
     // The segment's saves mark every revert's keys until it settles: not this one's.
@@ -826,7 +835,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
           secrets,
           mask,
           inScope: inOriginalPrefix,
-          beforeSend: countedRead,
+          beforeSend: putBackRead,
         }),
       }),
       secrets,
@@ -896,10 +905,12 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     logger.warn(
       mask(`  Rollback: ${safe(op.logicalId)} restored, ${updatePartialMessage(rollbackPartial)}`)
     );
-  } else {
+  } else if (!putBackSkipped) {
     logger.info(`  Rollback: ${safe(op.logicalId)} restored ${revertedHow(op)}`);
   }
   await afterOp?.(op.logicalId);
+  // The skip is the op's recorded outcome.
+  if (putBackSkipped) return;
   ctx.recordEvent?.({
     eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
     stackName,

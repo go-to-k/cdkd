@@ -28,7 +28,9 @@ export class RevertWriteMarks {
   constructor(
     ops: readonly CompletedOperation[],
     resources: Record<string, ResourceState>,
-    carried: (logicalId: string, physicalId: string) => boolean = () => false
+    carried: (logicalId: string, physicalId: string) => boolean = () => false,
+    /** Whether a re-create, of this run or an earlier one, made the copy at the id. */
+    recreated: (logicalId: string, physicalId: string) => boolean = carried
   ) {
     this.carried = carried;
     for (const op of ops) {
@@ -36,13 +38,13 @@ export class RevertWriteMarks {
       const record = Object.hasOwn(resources, op.logicalId) ? resources[op.logicalId] : undefined;
       const previous = op.previousState;
       if (record === undefined || previous === undefined) continue;
-      // An in-place revert writes to the record's id, even one an earlier run's re-create moved it
-      // to (#9445), never to a copy it does not own (a stale update); a replacing one writes nowhere
+      // An in-place revert writes to the record's id, even one a re-create moved it to (#9435,
+      // #9445), never to a copy it does not own (a stale update); a replacing one writes nowhere
       // under a differing id, and no reversal writes the old copy's values to a new one under the id.
       const moved = record.physicalId !== previous.physicalId;
       const twoCopies =
         moved || record.resourceType !== previous.resourceType || oldAndNewCopyDiffer(op);
-      if (isReplacementOp(op) ? twoCopies : moved && !carried(op.logicalId, record.physicalId)) {
+      if (isReplacementOp(op) ? twoCopies : moved && !recreated(op.logicalId, record.physicalId)) {
         continue;
       }
       const now = record.properties ?? {};

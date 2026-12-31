@@ -68,4 +68,9 @@ describe('an in-place update whose record names another copy (#9445)', () => {
     marks.admit('Role');
     expect(marks.overlay(moved)['Role']?.unsettledProperties).toEqual(['MaxSessionDuration']);
   });
+
+  it("marks a copy this run's re-create moved it to from the start (#9435)", () => {
+    const marks = new RevertWriteMarks([op], moved, () => false, (_l, id) => id === 'role-b');
+    expect(marks.overlay(moved)['Role']?.unsettledProperties).toEqual(['MaxSessionDuration']);
+  });
 });
