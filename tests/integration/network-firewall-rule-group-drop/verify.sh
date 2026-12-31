@@ -111,8 +111,9 @@ note_sent_again() { # logical id, output
     SENT_AGAIN=$((SENT_AGAIN + 1))
     return 0
   fi
-  # AWS's handler sometimes waits for the release itself.
-  echo "    AWS took the delete of $1 at the first send"
+  # AWS's handler sometimes waits for the release itself, for minutes: then one delete ends well.
+  [ "$(grep -cF "DELETE $1: SUCCESS" <<<"$2")" = 1 ] || fail "the delete of $1 neither was sent again nor succeeded: $2"
+  echo "    AWS waited itself: $(grep -F "DELETE $1: SUCCESS" <<<"$2")"
 }
 
 unset CDKD_TEST_UPDATE
@@ -132,7 +133,7 @@ echo "==> A later failure rolls back an added rule group and its reference"
 if out="$(CDKD_TEST_UPDATE=later-fails deploy --verbose 2>&1)"; then fail "the refused parameter deployed"; fi
 grep -qF 'Failed to create resource Refused' <<<"${out}" || fail "the parameter was not what failed: ${out}"
 note_sent_again Three "${out}"
-[ "${SENT_AGAIN}" -gt 0 ] || fail "premise: AWS refused neither delete, so nothing was tested"
+[ "${SENT_AGAIN}" -gt 0 ] || echo "WARN: AWS refused neither delete, so this run did not reach the re-send" >&2
 assert_group_gone Three
 assert_references "One"
 state Three >/dev/null && fail "the state still records Three"
