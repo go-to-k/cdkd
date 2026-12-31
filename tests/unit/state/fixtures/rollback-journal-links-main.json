@@ -1,0 +1,38 @@
+{
+  "journal": "{\n  \"journalVersion\": 1,\n  \"stackName\": \"S\",\n  \"region\": \"us-east-1\",\n  \"segments\": [\n    {\n      \"runId\": \"run-2\",\n      \"timestamp\": 2,\n      \"reason\": \"no-rollback-failure\",\n      \"initialDeploy\": false,\n      \"operations\": [],\n      \"recreatedCopies\": {\n        \"U\": {\n          \"topic-u\": \"topic-u2\"\n        }\n      },\n      \"recreatedLinks\": {\n        \"U\": [\n          {\n            \"from\": \"topic-u\",\n            \"to\": \"topic-u2\",\n            \"identity\": \"AROAEXAMPLE1\",\n            \"replacedIdentity\": \"AROAEXAMPLE0\"\n          }\n        ]\n      }\n    }\n  ]\n}",
+  "parsedLinks": {
+    "U": [
+      {
+        "from": "topic-u",
+        "to": "topic-u2",
+        "identity": "AROAEXAMPLE1",
+        "replacedIdentity": "AROAEXAMPLE0"
+      }
+    ]
+  },
+  "afterEvidence": {
+    "recreatedCopies": {
+      "U": {
+        "topic-u": "topic-u9"
+      }
+    },
+    "recreatedLinks": {
+      "U": [
+        {
+          "from": "topic-u",
+          "to": "topic-u2",
+          "identity": "AROAEXAMPLE1",
+          "replacedIdentity": "AROAEXAMPLE0"
+        }
+      ]
+    }
+  },
+  "afterPop": {
+    "recreatedCopies": {
+      "U": {
+        "topic-u": "topic-u9"
+      }
+    },
+    "recreatedLinks": null
+  }
+}

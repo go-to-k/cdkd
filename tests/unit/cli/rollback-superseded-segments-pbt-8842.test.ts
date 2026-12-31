@@ -339,13 +339,18 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
           dispose: () => undefined,
         }));
         const info = vi.mocked(getLogger().info);
-        for (let run = 0; run < 10 && journal.segments.length > 0; run++) {
+        const warn = vi.mocked(getLogger().warn);
+        // A copy only an earlier run re-created under a reusable name is left, journal kept (#9741).
+        let leftAcrossRuns = false;
+        for (let run = 0; run < 10 && journal.segments.length > 0 && !leftAcrossRuns; run++) {
           info.mockClear();
+          warn.mockClear();
           const before = Object.entries(saved.resources);
           await rollbackCommand('S', { statePrefix: 'cdkd', verbose: false, force: true } as never).catch(
             () => undefined
           );
           const lines = info.mock.calls.map((c) => String(c[0]));
+          leftAcrossRuns = warn.mock.calls.some((c) => String(c[0]).includes('(ids are reused)'));
           expect(lines.some((l) => l.includes('Segment 1/')), 'the plan was printed').toBe(true);
           const onlySkipped = (id: string): boolean => {
             const rows = lines.filter((l) => /^ +- /.test(l) && l.includes(` ${id} (`));
@@ -365,13 +370,16 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
             expect(entries.filter((e) => held.has(e.state.physicalId))).toEqual([]);
           }
         }
-        expect(journal.segments).toEqual([]);
+        if (!leftAcrossRuns) expect(journal.segments).toEqual([]);
         // A re-create's evidence is saved before the state save that records its copy (#9446).
         expect(evidenceAfterState, 'evidence saved after the state that records its copy').toEqual([]);
         expect(untracked, 'live copies a save left out').toEqual([]);
         if (deleted) expect([...world.live.keys()], 'live under a deleted record').toEqual([]);
-        expect(recordedNames(saved)).toEqual(originalNames(plan));
-        expectNoStaleEntry(world, saved);
+        // Left for `cdkd deploy` (#9741): the records stay where the earlier run's re-create put them.
+        if (!leftAcrossRuns) {
+          expect(recordedNames(saved)).toEqual(originalNames(plan));
+          expectNoStaleEntry(world, saved);
+        }
       }),
       {
         seed: SEED,

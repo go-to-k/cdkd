@@ -197,6 +197,7 @@ function wire(): void {
     listStacks: vi.fn().mockResolvedValue([{ stackName: STACK, region: REGION }]),
     listRawKeys: vi.fn().mockResolvedValue([]),
     getState: vi.fn(async () => readAtKeyRegion(structuredClone(world.state), REGION)),
+    addRollbackJournalEvidence: vi.fn(async () => undefined),
     loadRollbackJournal: vi.fn(async () =>
       (
       world.segments.length === 0

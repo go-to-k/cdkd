@@ -93,7 +93,7 @@ describe('a copy a newer segment left in the record is no older op\u2019s (#9446
     // an earlier rollback re-created A as B.
     loadSegmentMoves(moves, seg([create('a')], { recreatedCopies: { R: { a: 'b' } }, heldCopies: { R: ['b'] } }));
     const view = replayMovesOf(moves);
-    expect(view.recreatedFrom!('R', 'a', 'b')).toBe(false);
+    expect(view.recreatedFrom!('R', 'a', rec('b'))).toBe(false);
     expect(view.heldCopy!('R', 'b')).toBe(true);
     expect(classifyRollbackOp(withRecreatedId(create('a'), state, view), state, new Set(), view)).toBe(
       'skip-mismatch'
@@ -264,7 +264,9 @@ describe('a copy a newer segment left in the record is no older op\u2019s (#9446
     loadNewerSegmentMoves(moves, [older, newer], [older], { R: rec('c') });
     loadSegmentMoves(moves, older);
     const view = replayMovesOf(moves);
-    expect(view.recreatedFrom!('R', 'a', 'b')).toBe(true);
+    // Loaded, but an older cdkd's link has no identity, so it never vouches (#9741).
+    expect(view.linkNames!('R', 'a', 'b')).toBe(true);
+    expect(view.recreatedFrom!('R', 'a', rec('b'))).toBe(false);
     expect(view.heldCopy!('R', 'c')).toBe(true);
   });
 });
@@ -442,19 +444,33 @@ describe("the automatic rollback's pop marks what its replay left (#9446)", () =
 });
 
 describe('the plan reads what the run reads (#9446)', () => {
-  const plan = async (extra: Record<string, unknown>): Promise<string> => {
+  const role = (physicalId: string, roleId = 'AROAEXAMPLE1'): ResourceState => ({
+    ...rec(physicalId),
+    resourceType: 'AWS::IAM::Role',
+    attributes: { RoleId: roleId },
+  });
+  const plan = async (
+    extra: Record<string, unknown>,
+    record: ResourceState = rec('b')
+  ): Promise<string> => {
     const info: string[] = [];
     await printRollbackPlanSegments({
       journal: {
         journalVersion: 1,
         stackName: 'S',
         region: 'us-east-1',
-        segments: [{ ...seg([create('a')], extra), reason: 'no-rollback-failure', initialDeploy: false }],
+        segments: [
+          {
+            ...seg([{ ...create('a'), resourceType: record.resourceType }], extra),
+            reason: 'no-rollback-failure',
+            initialDeploy: false,
+          },
+        ],
       },
       logger: { info: (m: unknown) => info.push(String(m)), warn: vi.fn(), debug: vi.fn() },
       options: {},
       inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
-      planStateView: { R: rec('b') },
+      planStateView: { R: record },
       providerRegistry: {},
       region: 'us-east-1',
       setup: { stateBackend: {} },
@@ -465,7 +481,19 @@ describe('the plan reads what the run reads (#9446)', () => {
   };
 
   it("a segment's saved re-create is a delete in the plan, and a held mark a skip", async () => {
-    expect(await plan({ recreatedCopies: { R: { a: 'b' } } })).not.toContain('physical id changed');
+    const linked = {
+      recreatedCopies: { R: { a: 'b' } },
+      recreatedLinks: { R: [{ from: 'a', to: 'b', identity: 'AROAEXAMPLE1' }] },
+    };
+    // #9741: the record carries the link's identity, which the provider's delete compares.
+    expect(await plan(linked, role('b'))).not.toContain('physical id changed');
+    // A record that carries another identity, or none, the run skips.
+    expect(await plan(linked, role('b', 'AROAEXAMPLE2'))).toContain('physical id changed');
+    expect(await plan(linked, { ...role('b'), attributes: {} })).toContain('physical id changed');
+    expect(await plan(linked, { ...role('b'), properties: { Other: 'x' } })).toContain('physical id changed');
+    // A link with no identity (an older cdkd's), or of a type with none, the run skips.
+    expect(await plan({ recreatedCopies: { R: { a: 'b' } } }, role('b'))).toContain('physical id changed');
+    expect(await plan(linked)).toContain('physical id changed');
     expect(await plan({})).toContain('physical id changed');
     expect(await plan({ recreatedCopies: { R: { a: 'b' } }, heldCopies: { R: ['b'] } })).toContain(
       'physical id changed'
@@ -725,27 +753,50 @@ describe("the plan's delete-first read leaves the run's marks alone (#9446)", ()
 
 describe('saveRecreatedCopies (#9446)', () => {
   it('saves only real, parseable links, once per change, and retries after a failure', async () => {
+    // An id the journal cannot hold is never dropped silently: the save reports it unsaved (#9741).
+    const unsafe: RevisionMoves = new Map();
+    replayMovesOf(unsafe).noteOwned!('R', '__proto__', '__proto__');
+    const refused = vi.fn();
+    const unsafeSave = vi.fn(async () => undefined);
+    expect(await saveRecreatedCopies(unsafe, unsafeSave, refused)).toBe(false);
+    expect(unsafeSave).not.toHaveBeenCalled();
+    expect(refused).toHaveBeenCalledTimes(1);
+
     const moves: RevisionMoves = new Map();
     const view = replayMovesOf(moves);
-    view.noteOwned!('R', '__proto__', '__proto__');
     view.noteOwned!('R', 'same', 'same');
-    const save = vi.fn(async (_recreated: Record<string, Record<string, string>>) => undefined);
+    const save = vi.fn(
+      async (_evidence: { recreatedCopies: Record<string, Record<string, string>> }) => undefined
+    );
     const onError = vi.fn();
     await saveRecreatedCopies(moves, save, onError);
-    expect(save).not.toHaveBeenCalled();
+    // A same-id re-create saves its link: a re-run must still skip that copy (#9741).
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenLastCalledWith({
+      recreatedCopies: {},
+      recreatedLinks: { R: [{ from: 'same', to: 'same' }] },
+    });
     view.noteOwned!('R', 'a', 'b');
     save.mockRejectedValueOnce(new Error('denied'));
     await saveRecreatedCopies(moves, save, onError);
     expect(onError).toHaveBeenCalledTimes(1);
     await saveRecreatedCopies(moves, save, onError);
     await saveRecreatedCopies(moves, save, onError);
-    expect(save).toHaveBeenCalledTimes(2);
-    expect(save).toHaveBeenLastCalledWith({ R: { a: 'b' } });
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(save).toHaveBeenLastCalledWith({
+      recreatedCopies: { R: { a: 'b' } },
+      recreatedLinks: {
+        R: [
+          { from: 'same', to: 'same' },
+          { from: 'a', to: 'b' },
+        ],
+      },
+    });
     const journal = {
       journalVersion: 1,
       stackName: 'S',
       region: 'us-east-1',
-      segments: [{ ...seg([]), reason: 'interrupted', initialDeploy: false, recreatedCopies: save.mock.lastCall![0] }],
+      segments: [{ ...seg([]), reason: 'interrupted', initialDeploy: false, ...save.mock.lastCall![0] }],
     };
     expect(() => parseRollbackJournal(JSON.stringify(journal), 'S')).not.toThrow();
   });
@@ -754,8 +805,8 @@ describe('saveRecreatedCopies (#9446)', () => {
     const moves: RevisionMoves = new Map();
     const view = replayMovesOf(moves);
     const order: string[] = [];
-    const save = vi.fn(async (recreated: Record<string, Record<string, string>>) => {
-      order.push(`start ${Object.keys(recreated['R']!).length}`);
+    const save = vi.fn(async (evidence: { recreatedCopies: Record<string, Record<string, string>> }) => {
+      order.push(`start ${Object.keys(evidence.recreatedCopies['R']!).length}`);
       await new Promise((resolve) => setTimeout(resolve, 5));
       order.push('end');
     });
@@ -842,7 +893,8 @@ describe("the automatic rollback's step saves (#9446)", () => {
 
   it('saves the evidence before the state, on its own journaled segment by timestamp', async () => {
     expect(await run(7)).toEqual(['evidence@7/run-1', 'state']);
-    expect(await run(undefined)).toEqual(['state']);
+    // No segment to hold the re-create's link: no state save records its copy (#9741).
+    expect(await run(undefined)).toEqual([]);
   });
 
   it('saves no evidence once another process took the record', async () => {

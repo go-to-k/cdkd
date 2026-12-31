@@ -270,7 +270,9 @@ const ROLLBACK_ORDER = [
   'first-deploy-record.ts',
   'superseded-segments.ts',
   'ledger-hold.ts',
+  'replay-journal-load.ts',
   'replay.ts',
+  'held-state-save.ts',
   'deferred-readers.ts',
   'preview.ts',
   'preview-holds.ts',
@@ -5550,6 +5552,12 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
   });
 
   const NUL_JOINS_THAT_ARE_NOT_RECORD_KEYS: ReadonlyArray<readonly [string, number, string]> = [
+    [
+      'src/deployment/rollback-executor/recreated-copy-vouch.ts',
+      1,
+      'the cross-run vouch key `<logicalId>\\0<physicalId>` (go-to-k/cdkd#9741): a process-local, ' +
+        'in-memory map cleared at each run start, never a state record key; a logical id holds no NUL',
+    ],
     [
       'src/provisioning/providers/s3-vectors/logging.ts',
       1,

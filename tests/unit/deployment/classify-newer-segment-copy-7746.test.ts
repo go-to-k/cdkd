@@ -21,7 +21,7 @@ function replayMoves(map: Map<string, ReadonlyMap<string, string>>): ReplayMoves
     withMoves: (record) => withMovedDependencyValues(record, record.properties, map),
     // A move of the op's own logical id stands for its re-create in this run.
     ownedTo: (logicalId, id) => map.get(logicalId)?.get(id),
-    recreatedFrom: (logicalId, from, copy) => map.get(logicalId)?.get(from) === copy,
+    recreatedFrom: (logicalId, from, record) => map.get(logicalId)?.get(from) === record.physicalId,
   };
 }
 

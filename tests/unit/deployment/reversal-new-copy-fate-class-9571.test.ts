@@ -27,6 +27,21 @@ import {
   type Scenario,
 } from './_listed-copy-readers-driver.js';
 
+// The re-run tells the copy the first run re-created by the identity its record carries (#9741).
+vi.mock('../../../src/deployment/recorded-identity-attributes.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/deployment/recorded-identity-attributes.js')>();
+  const extra = {
+    'AWS::SNS::Topic': 'test',
+    'Custom::Unlistable': 'test',
+  };
+  return {
+    ...actual,
+    SURVIVOR_IDENTITY_ATTRIBUTES: { ...actual.SURVIVOR_IDENTITY_ATTRIBUTES, ...extra },
+    DELETE_IDENTITY_ATTRIBUTES: { ...actual.DELETE_IDENTITY_ATTRIBUTES, ...extra },
+    CREATE_RESPONSE_IDENTITY: { ...actual.CREATE_RESPONSE_IDENTITY, ...extra },
+  };
+});
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
   return { ...actual, withRetry: vi.fn((fn: () => Promise<unknown>) => fn()) };
@@ -64,18 +79,20 @@ vi.mock('../../../src/deployment/old-copy-mismatch.js', async (importOriginal) =
   };
 });
 
-/** What a journal driver saves of a run's moves and a re-run loads back (`recreatedCopies`). */
-async function journaledMoves(moves: ReadonlyMap<string, ReadonlyMap<string, string>>): Promise<RevisionMoves> {
-  let saved: Record<string, Record<string, string>> = {};
+/** What a journal driver saves of a run's moves and a re-run loads back. */
+async function journaledMoves(
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>
+): Promise<RevisionMoves> {
+  let saved: Parameters<Parameters<typeof saveRecreatedCopies>[1]>[0] | undefined;
   await saveRecreatedCopies(
     moves,
-    async (recreated) => {
-      saved = recreated;
+    async (evidence) => {
+      saved = evidence;
     },
     () => undefined
   );
   const loaded: RevisionMoves = new Map();
-  addRecreatedCopies(loaded, saved);
+  addRecreatedCopies(loaded, saved?.recreatedCopies, saved?.recreatedLinks);
   return loaded;
 }
 

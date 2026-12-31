@@ -1,3 +1,4 @@
+import { hasRunLinks } from '../../rollback-executor/recreated-copy-vouch.js';
 import { crossStackReadsForPartialSave } from '../../deploy-engine.js';
 import { supersededAfterRollback, withoutSuperseded } from '../../superseded-resources.js';
 import {
@@ -111,9 +112,14 @@ export function rollbackStepSaves(
   let declined = false;
   let readsUnsaved = false;
   let last: RollbackProgress | undefined;
-  // No segment to note what it left live on: an older segment's re-run would not know it.
+  // No segment to note what it left live on, or which copies it re-created: an older segment's
+  // re-run would not know it (#9741). With no older segment, nothing reads the links.
   const declineUnjournaled = (progress: RollbackProgress): void => {
-    if (evidence === undefined && (progress.leftLiveReads?.() ?? []).length > 0) {
+    if (
+      evidence === undefined &&
+      ((progress.leftLiveReads?.() ?? []).length > 0 ||
+        (!noOlderSegment && hasRunLinks(progress.revisionMoves)))
+    ) {
       declined = true;
       readsUnsaved = true;
     }
@@ -126,7 +132,12 @@ export function rollbackStepSaves(
       saveRecreatedCopies: async (progress) => {
         if (declined) return;
         evidence.saver.replaying(progress.revisionMoves, evidence.at);
-        await evidence.saver.save();
+        // Unsaved re-create links: no later state save, and the journal is kept for a re-run.
+        if (!(await evidence.saver.save())) {
+          declined = true;
+          readsUnsaved = true;
+          return;
+        }
         // Unsaved, no later step save may drop the record that is the only other note of it.
         // No segment older than this attempt's to hold them: no write for them (the pop drops all).
         const copies = noOlderSegment ? [] : (progress.leftLiveCopies?.(false) ?? []);

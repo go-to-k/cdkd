@@ -2,13 +2,14 @@
  * Class closure for go-to-k/cdkd#9446 (with #7725, #7726, #9435): a rolled-back CREATE or
  * replacement takes a record on another physical id for its own copy only on evidence that a
  * reversal which RAN re-created that copy from the op's id, for the same logical id, in this run
- * (`noteOwned` / `noteRecreated`) or in an earlier one the journal records (`recreatedCopies`,
- * chained). A re-point move (a held reversal notes one), equal properties, or a re-create for
+ * (`noteOwned` / `noteRecreated`) or in an earlier one the journal records (`recreatedLinks`,
+ * chained) whose identity the record carries (#9741). A link with no identity, a stale one,
+ * or a record with no identity is none; so is a re-point move (a held reversal notes one), equal properties, or a re-create for
  * another logical id, from another id or of another copy is none. Walks CREATE and replacement ops
  * against records on the op's id, its previous id and a third copy, over every evidence mode,
  * property bag, deletion policy and retain flag, through the real `replayMovesOf` view.
  */
-import { describe, it, expect } from 'vite-plus/test';
+import { beforeAll, describe, it, expect } from 'vite-plus/test';
 import { classifyRollbackOp } from '../../../src/deployment/rollback-executor/plan.js';
 import { withRecreatedId } from '../../../src/deployment/rollback-executor/plan/classify.js';
 import {
@@ -23,8 +24,10 @@ import type {
 } from '../../../src/deployment/rollback-executor/types.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
-const TYPE = 'AWS::SNS::Topic';
-const arn = (name: string) => `arn:aws:sns:us-east-1:123456789012:${name}`;
+const TYPE = 'AWS::IAM::Role';
+const arn = (name: string) => `role-${name}`;
+const IDENTITY = 'AROAEXAMPLE1';
+const MID_IDENTITY = 'AROAEXAMPLEM';
 const OP_ID = arn('op');
 const PREV_ID = arn('prev');
 const THIRD_ID = arn('third');
@@ -56,6 +59,10 @@ type Mode =
   | 'owned'
   | 'carried'
   | 'chained'
+  | 'carried-legacy'
+  | 'carried-stale'
+  | 'carried-unread'
+  | 'chain-broken'
   | 'other-logical'
   | 'other-copy'
   | 'held';
@@ -65,6 +72,10 @@ const MODES: readonly Mode[] = [
   'owned',
   'carried',
   'chained',
+  'carried-legacy',
+  'carried-stale',
+  'carried-unread',
+  'chain-broken',
   'other-logical',
   'other-copy',
   'held',
@@ -112,9 +123,31 @@ function opOf(shape: Shape, retained: boolean): CompletedOperation {
   };
 }
 
-function viewOf(mode: Mode, from: string, recordId: string) {
+async function viewOf(
+  mode: Mode,
+  from: string,
+  recordId: string,
+  op: CompletedOperation,
+  state: Record<string, ResourceState>
+) {
   const moves: RevisionMoves = new Map();
   const view = replayMovesOf(moves);
+  const carry = (to: string, identity?: string, replacedIdentity?: string): void =>
+    addRecreatedCopies(
+      moves,
+      { T: { [from]: to } },
+      {
+        T: [
+          {
+            from,
+            to,
+            ...(identity !== undefined && { identity }),
+            ...(replacedIdentity !== undefined && { replacedIdentity }),
+          },
+        ],
+      }
+    );
+  const answer = mode === 'carried-stale' ? 'AROAEXAMPLE2' : IDENTITY;
   switch (mode) {
     case 'repoint':
       moves.set('T', new Map([[OP_ID, recordId], [PREV_ID, recordId]]));
@@ -123,11 +156,26 @@ function viewOf(mode: Mode, from: string, recordId: string) {
       view.noteOwned!('T', from, recordId);
       break;
     case 'carried':
+    case 'carried-stale':
+    case 'carried-unread':
+      carry(recordId, IDENTITY);
+      break;
+    case 'carried-legacy':
       addRecreatedCopies(moves, { T: { [from]: recordId } });
       break;
     case 'chained':
-      addRecreatedCopies(moves, { T: { [from]: MID_ID } });
-      view.noteOwned!('T', MID_ID, recordId);
+    case 'chain-broken':
+      carry(MID_ID, MID_IDENTITY);
+      addRecreatedCopies(moves, undefined, {
+        T: [
+          {
+            from: MID_ID,
+            to: recordId,
+            identity: IDENTITY,
+            replacedIdentity: mode === 'chained' ? MID_IDENTITY : 'AROAEXAMPLE3',
+          },
+        ],
+      });
       break;
     case 'other-logical':
       view.noteOwned!('X', from, recordId);
@@ -144,6 +192,12 @@ function viewOf(mode: Mode, from: string, recordId: string) {
     default:
       break;
   }
+  // The identity the record carries; `carried-unread`: none.
+  state['T'] = {
+    ...state['T']!,
+    attributes: mode === 'carried-unread' ? {} : { RoleId: answer },
+  };
+  void op;
   return view;
 }
 
@@ -158,7 +212,7 @@ interface Case {
   action: RollbackActionKind;
 }
 
-function* cases(): Generator<Case> {
+async function* cases(): AsyncGenerator<Case> {
   for (const shape of SHAPES) {
     for (const recordId of [OP_ID, PREV_ID, THIRD_ID]) {
       for (const mode of MODES) {
@@ -169,7 +223,7 @@ function* cases(): Generator<Case> {
                 if (shape === 'create' && (retained || from === PREV_ID)) continue;
                 const current = rec(recordId, props, policy);
                 const state = { T: current };
-                const view = viewOf(mode, from, recordId);
+                const view = await viewOf(mode, from, recordId, opOf(shape, retained), state);
                 const op = withRecreatedId(opOf(shape, retained), state, view);
                 yield {
                   label: `${shape} record=${recordId} mode=${mode} from=${from} props=${String(props['DisplayName'])} policy=${policy ?? '-'} retained=${retained}`,
@@ -189,7 +243,10 @@ function* cases(): Generator<Case> {
   }
 }
 
-const all = [...cases()];
+const all: Case[] = [];
+beforeAll(async () => {
+  for await (const c of cases()) all.push(c);
+});
 const count = (pred: (c: Case) => boolean): number => all.filter(pred).length;
 const evidenced = (c: Case): boolean => EVIDENCE.has(c.mode);
 const held = (c: Case): boolean => c.mode === 'held';
@@ -252,13 +309,24 @@ describe('a CREATE or replacement takes another copy for its own only on re-crea
           count((c) => c.mode === mode && third(c) && c.shape === shape && c.action === 'reverse-replacement'),
           `${mode} ${shape} reverse`
         ).toBeGreaterThanOrEqual(1);
-        expect(
-          count((c) => c.mode === mode && third(c) && c.shape === shape && c.action === 'skip-already-done'),
-          `${mode} ${shape} done`
-        ).toBeGreaterThanOrEqual(1);
+        // An earlier run's copy is never taken as already done: nothing would check AWS (#9741).
+        const done = count(
+          (c) => c.mode === mode && third(c) && c.shape === shape && c.action === 'skip-already-done'
+        );
+        if (mode === 'owned') expect(done, `${mode} ${shape} done`).toBeGreaterThanOrEqual(1);
+        else expect(done, `${mode} ${shape} done`).toBe(0);
       }
     }
-    for (const mode of ['none', 'repoint', 'other-logical', 'other-copy'] as const) {
+    for (const mode of [
+      'none',
+      'repoint',
+      'carried-legacy',
+      'carried-stale',
+      'carried-unread',
+      'chain-broken',
+      'other-logical',
+      'other-copy',
+    ] as const) {
       for (const shape of SHAPES) {
         expect(
           count((c) => c.mode === mode && third(c) && c.shape === shape && c.action === 'skip-mismatch'),

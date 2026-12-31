@@ -141,6 +141,7 @@ function install(
     listStacks: vi.fn().mockResolvedValue([{ stackName: stack, region: REGION }]),
     listRawKeys: vi.fn().mockResolvedValue([]),
     getState: vi.fn().mockResolvedValue(readAtKeyRegion(record, REGION)),
+    addRollbackJournalEvidence: vi.fn(async () => undefined),
     loadRollbackJournal: vi.fn(async (name: string) =>
       name === stack ? { journalVersion: 1, stackName: stack, region: REGION, segments } : null
     ),

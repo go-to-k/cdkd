@@ -186,11 +186,11 @@ const SITES: Record<string, Site> = {
   ['src/cli/commands/rollback/replay.ts#runRollbackReplayScoped#<ref>']: {
     kind: 'carry',
     why: 'hands the local `saveState` closure above (classified) to the replay as its afterOp, and calls it before the first and after the last step (the failed-op passes share one option set with the completed replay, go-to-k/cdkd#7725)',
-    count: 4,
+    count: 3,
   },
-  ['src/cli/commands/rollback/replay.ts#saveLanded#<ref>']: {
+  ['src/cli/commands/rollback/replay.ts#write#<ref>']: {
     kind: 'carry',
-    why: 'calls the local `saveState` closure above (classified) for the marker save, the revert gate and the settle before a pop',
+    why: 'the `heldStateSave` write: calls the local `saveState` closure above (classified) for the marker save, the revert gate, each step and the settle before a pop, once the re-create links are durable (go-to-k/cdkd#9741)',
     count: 1,
   },
   ['src/cli/commands/rollback/deferred-readers.ts#failedOpsSetter#ops']: { kind: 'carry', why: JOURNAL_EDIT, count: 2 },
@@ -256,25 +256,11 @@ const SITES: Record<string, Site> = {
     count: 1,
   },
 
-  [`${JOURNAL}#appendRollbackJournalSegment#JSON.stringify(journal, null, 2)`]: {
+  [`${JOURNAL}#putJournal#JSON.stringify(journal, null, 2)`]: {
     kind: 'carry',
-    why: 'appends the segment its caller built (classified above) to the loaded journal',
+    why: `every journal write: appends the segment its caller built (classified above), ${JOURNAL_EDIT}, or adds physical ids of re-created and held copies to one`,
     count: 1,
   },
-  [`${JOURNAL}#setRollbackJournalFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  [`${JOURNAL}#dropRollbackJournalFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  [`${JOURNAL}#rewriteRollbackJournalFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  [`${JOURNAL}#rewriteRollbackJournalOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  [`${JOURNAL}#reduceRollbackJournalToFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  [`${JOURNAL}#popRollbackJournalSegment#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  [`${JOURNAL}#markRollbackJournalSuperseded#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  [`${JOURNAL}#addRollbackJournalEvidence#JSON.stringify(journal, null, 2)`]: {
-    kind: 'carry',
-    why: 'adds physical ids of re-created and held copies to a segment appendRollbackJournalSegment already wrote redacted',
-    count: 1,
-  },
-  [`${JOURNAL}#markRollbackJournalImported#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
-  [`${JOURNAL}#dropRollbackJournalSegments#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   ['src/state/s3-state-backend/sidecars.ts#saveCreateTokenLedger#JSON.stringify(ledger, null, 2)']: {
     kind: 'no-record',
     why: 'the create-token ledger: logical ids, client tokens and a nonce',
