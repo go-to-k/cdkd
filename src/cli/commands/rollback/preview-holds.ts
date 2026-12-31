@@ -52,6 +52,8 @@ function plannedMoveReaches(
   return withRevisionReaderProperties(op as CompletedOperation, moves) !== op;
 }
 import { isCustomResourceType } from '../../../deployment/export-change-guard.js';
+import { canRecordSuperseded } from '../../../deployment/superseded-resources.js';
+import { rollbackRetainsNewResource } from '../../../deployment/rollback-executor/messages.js';
 
 export interface PlannedReader {
   logicalId: string;
@@ -284,6 +286,8 @@ export function predictHolds(args: {
   const unrestored: Map<string, UnrestoredKind> = orphanedReplacements(ops, view, orphanLogicalIds);
   const runtimeIds = new Set<string>();
   const kept = new Set<string>();
+  // Ops the run fails, whose records keep naming what they read (replay-scope.ts `blocking`).
+  const failing = new Set<string>();
   const out = new Map<RollbackPlanItem, PlannedHold>();
   const attempts = args.failedOps.flatMap((f) => attemptReadsReader(f) ?? []);
   const readersOf = (op: CompletedOperation): NewCopyReaders | 'runtime' => {
@@ -368,8 +372,17 @@ export function predictHolds(args: {
         else {
           const order = reversalOrder(op, current, readers, blockers.get(op));
           const verdict = reversalVerdict(readers, current, order.deletedFirst);
-          hold =
-            verdict.kind === 'proceed'
+          // A row the run fails still reads the new copy: refused before a delete-first or an
+          // unrecordable keep (delete-first-readers.ts `refuseRemovingFailedReadersCopy`).
+          const refused =
+            !rollbackRetainsNewResource(current) &&
+            (order.deletedFirst || !canRecordSuperseded(current, {})) &&
+            [...failing].some(
+              (id) => id !== op.logicalId && view[id]?.dependencies?.includes(op.logicalId) === true
+            );
+          hold = refused
+            ? 'in-use'
+            : verdict.kind === 'proceed'
               ? verdict.keptListed
                 ? // The run asks again after its re-create (replay-reverse-replacement/finish.ts).
                   'runtime'
@@ -392,6 +405,7 @@ export function predictHolds(args: {
     if (hold !== undefined) out.set(item, hold);
     // replay-completed.ts: a kept created resource and a held reversal both keep what they read.
     if (hold === 'held') kept.add(op.logicalId);
+    if (hold === 'in-use' || action.startsWith('refuse-')) failing.add(op.logicalId);
     if (hold === undefined || hold === 'kept-listed' || hold === 'runtime') {
       if (op.changeType === 'CREATE' && action.startsWith('delete')) delete view[op.logicalId];
       else if (

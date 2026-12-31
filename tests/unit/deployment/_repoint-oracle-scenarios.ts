@@ -23,7 +23,14 @@ export interface StackSpec {
   x?: { seg: number; mode: XMode; recreateOld: boolean };
   g?: { seg: number; already: boolean };
   /** C: a copy only an earlier run re-created (#9741), its link vouched by the identity or not. */
-  c?: { seg: number; vouched: boolean; act: 'create' | 'update' | 'revert'; reader: boolean };
+  c?: {
+    seg: number;
+    vouched: boolean;
+    act: 'create' | 'update' | 'revert';
+    reader: boolean;
+    /** C's copy reads X: a reversal of X re-points it, an update on the carried copy (#9445). */
+    readsX?: boolean;
+  };
   a?: { seg: number };
   b?: { seg: number; dep: 'A' | 'X' | 'none' };
   r?: {
@@ -91,6 +98,7 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
         vouched: fc.boolean(),
         act: fc.constantFrom<'create' | 'update' | 'revert'>('create', 'update', 'revert'),
         reader: fc.boolean(),
+        readsX: fc.boolean(),
       })
     ),
     a: opt(fc.record({ seg: seg(nSeg) })),
@@ -314,6 +322,13 @@ function buildStack(
     });
     const copy = `${lower('C')}-copy-1`;
     resources[C] = role(copy, 'new', 'AROACOPYONE');
+    if (spec.c.readsX === true && oldIdOf.X !== undefined) {
+      resources[C] = {
+        ...resources[C]!,
+        properties: { Description: 'new', Ref: oldIdOf.X },
+        dependencies: [id('X')],
+      };
+    }
     const last = segments.length - 1;
     const carried = segments[last]!;
     carried.recreatedCopies = { ...carried.recreatedCopies, [C]: { [`${lower('C')}-0`]: copy } };

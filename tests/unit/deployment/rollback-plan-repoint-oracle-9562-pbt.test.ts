@@ -541,17 +541,40 @@ async function findings(s: Scenario): Promise<string[]> {
     const linkSkipped = printed.errors.flatMap((l) => {
       const m =
         /Skipping (\S+) — its record holds .*which a run of this rollback re-created from this resource, but/.exec(l) ??
-        /skipping (\S+): AWS no longer answers the identity of the copy an earlier run/.exec(l);
+        /Skipping (\S+) at .*: AWS no longer answers the identity of the copy an earlier run/.exec(l);
       return m ? [m[1]!] : [];
     });
+    const stopLine = (id: string) =>
+      new RegExp(`^ *(STOPS here|May stop here at run time): (if )?the run skips (\\S+, )*${id}\\b`);
+    // A child the plan says it does not preview has no rows to stop after.
+    const unpreviewed = (id: string) => {
+      const depth = /^K*/.exec(id)![0].length;
+      const stack = ['S', 'Child', ...Array.from({ length: depth - 1 }, (_, i) => `${'K'.repeat(i + 1)}Child`)]
+        .slice(0, depth + 1)
+        .join('~');
+      return stacksUp(stack).some((up) =>
+        printed.plan.some((l) => l.includes(`(nested stack ${up}: its revert is decided at run time, so the plan does not preview it)`))
+      );
+    };
+    for (const id of new Set(linkSkipped)) {
+      if (!unpreviewed(id) && !printed.plan.some((l) => stopLine(id).test(l))) {
+        found.push(`unplanned-link-stop ${id}`);
+      }
+    }
     // Only the stack's older segments: the rest of a parent's segment still replays after a child stops.
     // The last such line: an earlier one naming the same id may be a stop the run did not take.
     const stopAt = printed.plan.findLastIndex(
       (l) =>
-        linkSkipped.some((id) => new RegExp(`^ *(STOPS here|May stop here at run time): (if )?the run skips (\\S+, )*${id}\\b`).test(l))
+        linkSkipped.some((id) => stopLine(id).test(l))
     );
     const topSegment = (i: number) => printed.plan.slice(0, i + 1).filter((l) => /^ {2}Segment \d/.test(l)).length;
-    const unreached = (i: number) => linkSkipped.length > 0 && stopAt >= 0 && topSegment(i) > topSegment(stopAt);
+    // Within the stopped stack's block, its older segments the run never replays come after the stop too.
+    const unreached = (i: number) =>
+      linkSkipped.length > 0 &&
+      stopAt >= 0 &&
+      (topSegment(i) > topSegment(stopAt) ||
+        (i > stopAt && topSegment(i) === topSegment(stopAt) && blocks[stopAt]!.stack !== 'S' &&
+          stacksUp(blocks[i]!.stack).includes(blocks[stopAt]!.stack)));
     for (const [i, l] of printed.plan.entries()) {
       const m = newerRefusal.exec(l);
       const at = m && `${blocks[i]!.stack}|${blocks[i]!.runId}|${m[1]}`;
@@ -657,6 +680,7 @@ function classOf(f: string): string {
  * `PROBE_SPEC=<file> PROBE_OUT=<file>` dumps one spec's plan, run log and journals instead.
  */
 const SHAPES: Array<[string, string]> = [
+  ['a child the run stops in replays none of its older segments: their refusals are not the run\'s', '{"stack":{"nSeg":3,"g":{"seg":1,"already":false},"c":{"seg":0,"vouched":false,"act":"create","reader":false,"readsX":true},"a":{"seg":1},"r":{"target":"G","custom":true,"place":"failed","seg":0,"moves":"fresh","accepted":false},"o":{"target":"G"},"held":true,"f":{"seg":2,"recovered":false,"different":true},"su":{"older":0,"newer":1,"drift":true},"rows":[{"mode":"revert","reads":"none"},{"mode":"revert","reads":"X"},{"mode":"revert","reads":"none"}],"child":{"nSeg":3,"x":{"seg":1,"mode":"create-first","recreateOld":false},"c":{"seg":2,"vouched":false,"act":"create","reader":false,"readsX":true},"a":{"seg":0},"r":{"target":"A","custom":false,"place":"outside","seg":0,"moves":"fresh","accepted":false},"ru":{"seg":1},"held":false,"own":false,"rows":[null,null,null]}},"revertFailed":false,"sharedRun":true}'],
   [
     "past a nested refusal main's walk stops at, a later parent segment previews the child as main does",
     '{"stack":{"nSeg":3,"x":{"seg":0,"mode":"create-first","recreateOld":true},"g":{"seg":1,"already":true},"c":{"seg":0,"vouched":false,"act":"update","reader":true},"b":{"seg":0,"dep":"X"},"r":{"target":"A","custom":true,"place":"outside","seg":1,"moves":"fresh","accepted":true},"ru":{"seg":2},"o":{"target":"G"},"held":true,"f":{"seg":2,"recovered":true,"different":false},"su":{"older":0,"newer":0,"drift":false},"prevDeps":{"seg":2,"reader":"B","to":"remove"},"rows":[{"mode":"revert","reads":"X"},{"mode":"revert","reads":"G"},{"mode":"revert","reads":"X"}],"child":{"nSeg":3,"x":{"seg":1,"mode":"delete-first","recreateOld":false},"b":{"seg":1,"dep":"X"},"r":{"target":"X","custom":false,"place":"created-other","seg":2,"moves":"fresh","accepted":false},"held":false,"own":false,"rows":[null,{"mode":"skip","reads":"G"},{"mode":"skip","reads":"X"}],"child":{"nSeg":2,"held":false,"own":false,"rows":[null,null]}}},"revertFailed":false,"sharedRun":true}',
@@ -716,6 +740,14 @@ const SHAPES: Array<[string, string]> = [
   [
     "a failed update AWS accepted, never reverted, holds the delete of an older segment's created reader of its target",
     '{"stack":{"nSeg":3,"a":{"seg":0},"b":{"seg":0,"dep":"A"},"r":{"target":"A","custom":false,"place":"failed","seg":2,"moves":"fresh","accepted":true},"held":false,"rows":[null,null,null]},"revertFailed":false}',
+  ],
+  [
+    "a re-point of a reader on a copy only an earlier run re-created skips it like any op: the run may stop there",
+    '{"stack":{"nSeg":2,"x":{"seg":1,"mode":"create-first","recreateOld":false},"c":{"seg":0,"vouched":false,"act":"update","reader":false,"readsX":true},"held":false,"rows":[null,null]},"revertFailed":false,"sharedRun":false}',
+  ],
+  [
+    "a refused update on a copy only an earlier run re-created still reads the new copy a delete-first reversal would delete",
+    '{"stack":{"nSeg":3,"x":{"seg":2,"mode":"delete-first","recreateOld":false},"c":{"seg":2,"vouched":false,"act":"revert","reader":false,"readsX":true},"held":false,"rows":[null,null,null]},"revertFailed":false,"sharedRun":false}',
   ],
 ];
 

@@ -18,16 +18,16 @@ import { physicalIdIsIdentity } from '../recorded-identity-attributes.js';
 const CROSS_RUN_IDENTITY_SKIP_CAUSE =
   'AWS no longer answers the identity of the copy an earlier run of this rollback re-created (ids are reused)';
 
-/**
- * Only an earlier run's link allows this step on `physicalId` (#9741, #9445): read the identity AWS
- * answers for it now, and skip, keeping the journal, unless it is the one the link vouched on.
- * Call it right before the step's first send.
- */
 /** Whether a step on `physicalId` reads AWS for an identity an earlier run's link vouched on. */
 export function readsCrossRunIdentity(logicalId: string, physicalId: string): boolean {
   return crossRunIdentities(logicalId, physicalId) !== undefined;
 }
 
+/**
+ * Only an earlier run's link allows this step on `physicalId` (#9741, #9445): read the identity AWS
+ * answers for it now, and skip, keeping the journal, unless it is the one the link vouched on.
+ * Call it right before the step's first send.
+ */
 export async function skipUnlessCrossRunIdentity(
   s: Pick<ReplayOpScope, 'op' | 'ctx' | 'secrets' | 'logger'> &
     Parameters<typeof recordRollbackSkip>[0],

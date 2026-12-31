@@ -1,12 +1,17 @@
 import type { RollbackPlanItem } from '../../../deployment/rollback-executor.js';
 import { readsCrossRunIdentity } from '../../../deployment/rollback-executor/cross-run-identity-skip.js';
 import {
-  IDENTITY_READ_ACTS,
+  classifyRollbackOp,
+  CROSS_RUN_READ_ACTS,
   type ReplayMoves,
 } from '../../../deployment/rollback-executor/plan/classify.js';
+import { readerRepointOp } from '../../../deployment/rollback-executor/reader-repoint-op.js';
 import { skipKeepsLinkedCopy } from '../../../deployment/rollback-executor/replay-single.js';
 import type { ResourceState } from '../../../types/state.js';
+import type { PlannedHold, PlannedReader } from './preview-holds.js';
+import { keeps } from './preview-repoints.js';
 import { safe } from './render.js';
+import { clearCrossRunVouches } from '../../../deployment/rollback-executor/recreated-copy-vouch.js';
 
 type Stop = 'sure' | 'may';
 
@@ -17,20 +22,44 @@ export interface LinkStops {
   may: RollbackPlanItem[];
 }
 
+/** A row the run keeps sends nothing, so it reads no identity either. */
 export function linkStopItems(
   plan: readonly RollbackPlanItem[],
   view: Record<string, ResourceState>,
-  moves: ReplayMoves
+  moves: ReplayMoves,
+  held: ReadonlyMap<RollbackPlanItem, PlannedHold>
 ): LinkStops {
   return {
     sure: plan.filter((item) => skipKeepsLinkedCopy(item.action, item.op, view, moves)),
     may: plan.filter(
       (item) =>
-        (item.action === 'reverse-replacement' || IDENTITY_READ_ACTS.has(item.action)) &&
+        !keeps(held.get(item)) &&
+        CROSS_RUN_READ_ACTS.has(item.action) &&
         Object.hasOwn(view, item.op.logicalId) &&
         readsCrossRunIdentity(item.op.logicalId, view[item.op.logicalId]!.physicalId)
     ),
   };
+}
+
+/** The update a re-point sends a reader is classified, and may stop, as any op (replay-completed.ts). */
+export function addReaderStops(
+  stops: LinkStops,
+  readers: readonly PlannedReader[],
+  view: Record<string, ResourceState>,
+  moves: ReplayMoves,
+  orphanLogicalIds: Set<string>
+): void {
+  for (const { logicalId: id } of readers) {
+    if (!Object.hasOwn(view, id) || stops.may.some((item) => item.op.logicalId === id)) continue;
+    const op = readerRepointOp(id, { ...view[id]!, properties: moves.withMoves(view[id]!) });
+    const action = classifyRollbackOp(op, view, orphanLogicalIds, moves);
+    if (
+      skipKeepsLinkedCopy(action, op, view, moves) ||
+      (CROSS_RUN_READ_ACTS.has(action) && readsCrossRunIdentity(id, view[id]!.physicalId))
+    ) {
+      stops.may.push({ action, op } as RollbackPlanItem);
+    }
+  }
 }
 
 function linkStopLine(ids: string, sure: boolean): string {
@@ -88,4 +117,10 @@ export function takeChildStop(stackName?: string): Stop | undefined {
     stop = stronger(stop, s);
   }
   return stop;
+}
+
+/** At each plan pass: no child's stop carries over, and the vouches start empty, as the run's do. */
+export function resetStops(): void {
+  takeChildStop();
+  clearCrossRunVouches();
 }

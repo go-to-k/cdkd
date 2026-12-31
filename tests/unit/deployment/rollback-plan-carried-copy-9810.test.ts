@@ -151,6 +151,143 @@ describe('an in-place revert on a copy only an earlier run re-created (#9445)', 
   });
 });
 
+describe('a re-point of a reader on a copy only an earlier run re-created', () => {
+  /** R reads C; a newer segment's revert of R vouches on R's copy, an older one reverses C. */
+  const reversal = (readsC: boolean): Journal => {
+    const deps = readsC ? ['C'] : [];
+    return {
+      segments: [
+        { ops: [topicUpdate('O')] },
+        {
+          ops: [
+            {
+              logicalId: 'C',
+              changeType: 'UPDATE',
+              resourceType: 'AWS::IAM::Role',
+              provisionedBy: 'sdk',
+              physicalId: 'c-new',
+              wasReplaced: true,
+              properties: { Description: 'new' },
+              previousState: role('c-old', 'old', 'AROAOLD'),
+            } as unknown as CompletedOperation,
+          ],
+          extra: {
+            recreatedCopies: { C: { 'c-new': 'c-copy-1' } },
+            recreatedLinks: { C: [{ from: 'c-new', to: 'c-copy-1', identity: 'AROACOPYONE' }] },
+          },
+        },
+        {
+          ops: [
+            {
+              logicalId: 'R',
+              changeType: 'UPDATE',
+              resourceType: 'AWS::IAM::Role',
+              provisionedBy: 'sdk',
+              physicalId: 'r-0',
+              properties: { Description: 'new' },
+              previousState: { ...role('r-0', 'old', 'AROARORIGINAL'), dependencies: deps },
+            } as unknown as CompletedOperation,
+          ],
+          extra: {
+            recreatedCopies: { R: { 'r-0': 'r-copy-1' } },
+            recreatedLinks: { R: [{ from: 'r-0', to: 'r-copy-1', identity: 'AROARCOPYONE' }] },
+          },
+        },
+      ],
+      state: {
+        C: role('c-copy-1', 'new', 'AROACOPYONE'),
+        O: topic('O-1', 'new'),
+        R: { ...role('r-copy-1', 'new', 'AROARCOPYONE'), dependencies: deps },
+      },
+    };
+  };
+
+  it('the update its re-point sends reads its identity first, so the run may stop there', async () => {
+    const shown = await planText(reversal(true));
+    expect(segmentOf(shown, 2)).toMatch(/^ *May stop here at run time: if the run skips C, R /m);
+  });
+
+  it('a copy no re-point reaches adds no stop', async () => {
+    const shown = await planText(reversal(false));
+    expect(segmentOf(shown, 2)).toMatch(/^ *May stop here at run time: if the run skips C on /m);
+  });
+});
+
+describe('a vouch an older segment notes', () => {
+  it('is not the newer segment\'s: the run has not read it yet, so no stop there', async () => {
+    const update = (physicalId: string, from: ResourceState): CompletedOperation =>
+      ({
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::IAM::Role',
+        provisionedBy: 'sdk',
+        physicalId,
+        properties: { Description: 'new' },
+        previousState: from,
+      }) as unknown as CompletedOperation;
+    const shown = await planText({
+      segments: [
+        {
+          ops: [update('r-0', role('r-0', 'old', 'AROARORIGINAL'))],
+          extra: {
+            recreatedCopies: { R: { 'r-0': 'r-copy-1' } },
+            recreatedLinks: { R: [{ from: 'r-0', to: 'r-copy-1', identity: 'AROARCOPYONE' }] },
+          },
+        },
+        { ops: [update('r-copy-1', role('r-copy-1', 'mid', 'AROARCOPYONE'))] },
+      ],
+      state: { R: role('r-copy-1', 'new', 'AROARCOPYONE') },
+    });
+    expect(segmentOf(shown, 2)).toMatch(/^\s*- revert\s+R \(/m);
+    expect(segmentOf(shown, 2)).not.toMatch(/May stop here/);
+    expect(segmentOf(shown, 1)).toMatch(/^ *May stop here at run time: if the run skips R /m);
+  });
+});
+
+describe('a reversal whose new copy a refused row still reads', () => {
+  const journal = (deleteFirst: boolean): Journal => ({
+    segments: [
+      { ops: [topicUpdate('O')] },
+      {
+        ops: [
+          {
+            logicalId: 'X',
+            changeType: 'UPDATE',
+            resourceType: 'AWS::SNS::Topic',
+            provisionedBy: 'sdk',
+            physicalId: 'x-new',
+            wasReplaced: true,
+            ...(deleteFirst && { oldDeletedBeforeCreate: true }),
+            properties: { Tag: 'new' },
+            previousState: topic('x-old', 'old'),
+          } as unknown as CompletedOperation,
+          {
+            logicalId: 'C',
+            changeType: 'UPDATE',
+            resourceType: 'AWS::IAM::Role',
+            provisionedBy: 'sdk',
+            physicalId: 'c-0',
+            properties: { Description: 'new' },
+            previousState: { ...role('c-0', 'old', 'AROAORIGINAL'), dependencies: ['X'] },
+          } as unknown as CompletedOperation,
+        ],
+        extra: { recreatedCopies: { C: { 'c-0': 'c-copy-1' } } },
+      },
+    ],
+    state: {
+      C: { ...role('c-copy-1', 'new', 'AROACOPYONE'), dependencies: ['X'] },
+      O: topic('O-1', 'new'),
+      X: topic('x-new', 'new'),
+    },
+  });
+
+  it('deleted first: the run refuses the reversal', async () => {
+    const shown = segmentOf(await planText(journal(true)), 2);
+    expect(shown).toMatch(/^\s*- \(REFUSED\) C \(/m);
+    expect(shown).toMatch(/^\s*- \(REFUSED\) X \(.*still uses its new copy/m);
+  });
+});
+
 describe('a re-adoption of a kept old copy', () => {
   it('reads no identity: the plan shows no stop', async () => {
     const shown = await planText({

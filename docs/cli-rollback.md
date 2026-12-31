@@ -79,7 +79,7 @@ cdkd rollback replays it, newest first
 | --- | --- |
 | Created a resource | Deletes it |
 | Updated a resource | Restores its previous properties, `DeletionPolicy` and `UpdateReplacePolicy` |
-| Changed only a resource's `DeletionPolicy` / `UpdateReplacePolicy` | Restores the previous policies in state, with no AWS call |
+| Changed only a resource's `DeletionPolicy` / `UpdateReplacePolicy` | Restores the previous policies in state, with no AWS write |
 | Replaced a resource | Adopts the old one again, or re-creates it if it was deleted, then deletes the new one |
 | Deleted a resource | Does nothing |
 | Failed on a resource | Leaves that resource as it is |

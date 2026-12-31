@@ -358,7 +358,7 @@ export function actionLabel(
       }
       return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)})${rep}${movedIdNote(op.resourceType)}`;
     case 'restore-policies':
-      return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) [DeletionPolicy / UpdateReplacePolicy only, in state; no AWS call]`;
+      return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) [DeletionPolicy / UpdateReplacePolicy only, in state; no AWS write]`;
     case 'reverse-replacement':
       if (op.oldResourceMaySurvive !== undefined) {
         return (
