@@ -388,6 +388,13 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
   if (o['nothingSent'] !== undefined && o['nothingSent'] !== true) {
     fail('nothingSent', o['nothingSent'], 'true when present');
   }
+  const masked: unknown = o['maskedValuesLeft'];
+  if (
+    masked !== undefined &&
+    !(Array.isArray(masked) && masked.every((name) => typeof name === 'string' && name !== ''))
+  ) {
+    fail('maskedValuesLeft', masked, 'an array of non-empty strings when present');
+  }
   if (o['copyDeleted'] !== undefined && o['copyDeleted'] !== true) {
     fail('copyDeleted', o['copyDeleted'], 'true when present');
   }

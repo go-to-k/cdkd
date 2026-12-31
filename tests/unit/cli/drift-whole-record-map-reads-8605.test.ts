@@ -75,8 +75,8 @@ const PINNED: Readonly<Record<string, { count: number; why: string }>> = {
     why: 'the stack-records scope a provider update consults for this stack\'s own live records',
   },
   'src/cli/commands/drift/revert-apply.ts#applyRevertUpdateInScope#report.state.resources': {
-    count: 1,
-    why: 'an RDS member\'s cluster in the same stack, which the member\'s revert can move as well, and whose row is then checked; no other stack\'s record is judged',
+    count: 2,
+    why: 'whether a same-stack dependency of the reverted record answers a masked value, by its recorded edges; and an RDS member\'s cluster in the same stack, which the member\'s revert can move as well, and whose row is then checked; no other stack\'s record is judged',
   },
   'src/cli/commands/drift/revert-deleted-refs.ts#deletedResourceIds#report.state.resources': {
     count: 2,

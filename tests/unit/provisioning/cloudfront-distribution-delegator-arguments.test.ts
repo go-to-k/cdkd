@@ -95,6 +95,7 @@ const CASES: ReadonlyArray<readonly [string, string, string, number]> = [
   ['read-state', 'getAttribute', 'getAttribute', 3],
   ['read-state', 'canonicalizeDriftProperties', 'canonicalizeDriftProperties', 2],
   ['read-state', 'canonicalizeUnsettledProperties', 'canonicalizeUnsettledProperties', 2],
+  ['read-state', 'getMirroredMembers', 'getMirroredMembers', 2],
   ['read-state', 'getDriftUnorderedPaths', 'getDriftUnorderedPaths', 1],
   ['read-state', 'import', 'importImpl', 1],
   ['read-state', 'readCurrentState', 'readCurrentState', 4],

@@ -305,7 +305,7 @@ describe('only a confirmed removal stamps the new copy deleted (#9651)', () => {
           ...segmentCleanupOptions(true, {}),
           afterOp: async () => undefined,
           recordReversal: async (o, fact) => {
-            facts.push(fact);
+            facts.push(fact!);
             o.reversal = fact;
             return true;
           },

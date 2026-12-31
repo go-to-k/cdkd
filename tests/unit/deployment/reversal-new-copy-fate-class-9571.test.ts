@@ -529,7 +529,7 @@ describe('a same-id custom resource Type change the old handler adopts (#9571)',
       onSupersededSettled: () => true,
       afterOp: async () => undefined,
       recordReversal: async (op, f) => {
-        if (op.logicalId === 'T') stamps.push(f);
+        if (op.logicalId === 'T') stamps.push(f!);
         op.reversal = f;
         return true;
       },
@@ -598,7 +598,7 @@ describe('a same-id custom resource Type change the old handler adopts (#9571)',
       onSupersededSettled: () => true,
       afterOp: async () => undefined,
       recordReversal: async (op, f) => {
-        if (op.logicalId === 'T') stamps.push(f);
+        if (op.logicalId === 'T') stamps.push(f!);
         return true;
       },
     });

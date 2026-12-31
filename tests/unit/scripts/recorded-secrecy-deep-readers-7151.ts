@@ -20,6 +20,10 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/rollback-executor/masked-values-left.ts#replacedByPlainValue#holdsMaskLeaf(value)': {
+    count: 1,
+    why: 'the leaf a deploy sent where the record before it held a NoEcho mask: a literal *** only loses the mark that sends it again',
+  },
   'src/deployment/rollback-executor/replay-props.ts#withUnsentReferences#valueMentionsDynamicReference(value)': {
     count: 1,
     why: 'the restored template value: a hit only picks which version the previous side of a revert is compared at, never a redaction decision (go-to-k/cdkd#9674)',
@@ -84,7 +88,7 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'a member spelled as a reference is left as read, for the redaction that follows (go-to-k/cdkd#9714)',
   },
-  'src/deployment/unsent-members.ts#withNewerUnsentMembers#mentionsMask(memberOf(bag, key))': {
+  'src/deployment/unsent-members.ts#newerMembersOf#mentionsMask(memberOf(bag, key))': {
     count: 1,
     why: 'two redacted baselines are not mixed inside a property that holds a mask in either; a wrong yes keeps the older one whole (go-to-k/cdkd#9714)',
   },

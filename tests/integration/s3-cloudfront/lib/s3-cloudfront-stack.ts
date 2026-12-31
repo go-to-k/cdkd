@@ -154,7 +154,11 @@ export class S3CloudFrontStack extends cdk.Stack {
             },
           },
         ],
-        customErrorResponses: [{ errorCode: 404, responseCode: 200, responsePagePath: '/e.html' }],
+        customErrorResponses: [
+          { errorCode: 404, responseCode: 200, responsePagePath: '/e.html' },
+          // UpdateDistribution refuses this one unless cdkd fills the other two members (#9844).
+          { errorCode: 403, errorCachingMinTtl: 6 },
+        ],
         restrictions: {
           geoRestriction: isUpdate
             ? { restrictionType: 'whitelist' }

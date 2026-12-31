@@ -17,6 +17,11 @@ import { RETRYABLE_ERROR_MESSAGE_PATTERNS } from '../retryable-errors/patterns.j
 import { DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS } from '../retryable-errors/dependent-release.js';
 import type { CompletedOperation, RollbackExecutorContext, RollbackReplayResult } from './types.js';
 
+export const REVERSAL_ACTIONS: ReadonlySet<string> = new Set([
+  'reverse-replacement',
+  'reverse-replacement-readopt',
+]);
+
 export interface LateFailedOpsRun {
   interrupted: boolean;
   movedUpstreams: readonly string[];

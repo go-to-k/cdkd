@@ -730,6 +730,12 @@ export async function doDeployWithPrefetch(
     ) {
       newState.nestedSsmNamesChecked = true;
     }
+    // A row that was not sent did not take its new tags.
+    for (const id of engine.noEchoRun.updatesNotSent) {
+      if (expectedChildTags.has(id)) {
+        expectedChildTags.set(id, currentState.nestedStackTags?.[id]);
+      }
+    }
     recordNestedStackTags(newState, expectedChildTags);
     stampSupersededJournalSegments(newState, engine.journalSegmentsAtStart);
 

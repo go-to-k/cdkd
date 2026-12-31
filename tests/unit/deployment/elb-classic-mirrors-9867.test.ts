@@ -1,0 +1,429 @@
+/**
+ * go-to-k/cdkd#9867: a Classic ELB reads a policy back at properties the deploy did not send, so
+ * the baseline kept there reported cdkd's own write as drift.
+ *
+ * Generated: two templates, an outside change between them, and each route that stores a baseline.
+ * `cdkd drift` reports a property exactly where AWS then differs from the template.
+ */
+import { describe, expect, it } from 'vite-plus/test';
+import { deploySentKeys } from '../../../src/cli/commands/drift/revert-deploy-sent.js';
+import { recordMirrorSources } from '../../../src/cli/commands/drift/baseline-keys.js';
+import {
+  type Bag, type Live, DEFAULT, ELB, PP, app, apply, attach, baselineOf, converge, defined, deploy, detach, driftOf, http, https,
+  providerOf, read, record, recordOf, rollBack, ssl, sticky, wantedAt,
+} from './_classic-elb-9867.js';
+
+const port80 = (...policies: Bag[]): Bag => ({ Listeners: [http()], ...(policies.length > 0 && { Policies: policies }) });
+const OLD_TLS = 'ELBSecurityPolicy-2015-05';
+/** Another predefined policy, named like its reference as ELB's default is. */
+function swapSsl(live: Live): void {
+  live.policies.set(OLD_TLS, { type: 'SSLNegotiationPolicyType', value: OLD_TLS });
+  attach(live, '443', OLD_TLS);
+}
+const sentKeysOf = async (state: ReturnType<typeof record>, now: Bag): Promise<string[]> => {
+  const changes = [{ path: 'Listeners', stateValue: baselineOf(state)['Listeners'], awsValue: now['Listeners'] }];
+  const outcome = { kind: 'drifted', logicalId: 'Lb', resourceType: 'x', changes, awsProperties: now, maskedPaths: new Set(), uncertifiedPaths: [] };
+  return deploySentKeys(recordOf(state), outcome as never, providerOf(now) as never);
+};
+const start = (template: Bag): { live: Live; state: ReturnType<typeof record> } => {
+  const live = apply(undefined, {}, template);
+  return { live, state: record(template, read(live)) };
+};
+
+const CHANGES: Record<string, [Bag, Bag]> = {
+  added: [port80(PP), port80(PP, sticky('st', ['80']))],
+  renamed: [port80(PP, sticky('st', ['80'])), port80(PP, sticky('st2', ['80']))],
+  removed: [port80(PP, sticky('st', ['80'])), port80(PP)],
+  'Policies removed': [port80(PP, sticky('st', ['80'])), port80()],
+  'attribute only': [port80(sticky('st', ['80'])), port80(sticky('st', ['80'], '90'))],
+  'app cookie renamed': [port80(app('a', ['80'])), port80(app('a2', ['80']))],
+  'ports moved': [
+    { Listeners: [http(), http('8081')], Policies: [sticky('st', ['80']), app('a', ['8081'])] },
+    { Listeners: [http(), http('8081')], Policies: [sticky('st', ['8081']), app('a', ['80'])] },
+  ],
+  'listener added with it': [port80(sticky('st', ['80'])), { Listeners: [http(), http('8081')], Policies: [sticky('st2', ['80', '8081'])] }],
+  'listener removed with it': [
+    { Listeners: [http(), http('8081')], Policies: [sticky('st', ['80', '8081'])] }, port80(sticky('st2', ['80'])),
+  ],
+  'beside a declared cookie policy': [
+    { ...port80(PP), LBCookieStickinessPolicy: [{ PolicyName: 'ck', CookieExpirationPeriod: '30' }] },
+    { ...port80(PP, sticky('st', ['80'])), LBCookieStickinessPolicy: [{ PolicyName: 'ck', CookieExpirationPeriod: '30' }] },
+  ],
+  'beside a changed cookie policy': [
+    { ...port80(PP), LBCookieStickinessPolicy: [{ PolicyName: 'ck', CookieExpirationPeriod: '30' }] },
+    { ...port80(PP, sticky('st', ['80'])), LBCookieStickinessPolicy: [{ PolicyName: 'ck', CookieExpirationPeriod: '40' }] },
+  ],
+  'listener attaches a cookie policy': [
+    { ...port80(), LBCookieStickinessPolicy: [{ PolicyName: 'ck', CookieExpirationPeriod: '30' }] },
+    { Listeners: [http('80', ['ck'])], LBCookieStickinessPolicy: [{ PolicyName: 'ck', CookieExpirationPeriod: '30' }] },
+  ],
+  'first TLS listener': [port80(PP), { Listeners: [http(), https()], Policies: [PP] }],
+  'SSL policy attached': [{ Listeners: [https()], Policies: [PP] }, { Listeners: [https()], Policies: [PP, ssl('ssl', ['443'])] }],
+  'SSL policy removed': [
+    { Listeners: [https()], Policies: [ssl('ssl', ['443']), sticky('st', ['443'])] },
+    { Listeners: [https()], Policies: [sticky('st', ['443'])] },
+  ],
+  'one of two renamed': [
+    { Listeners: [https()], Policies: [ssl('ssl', ['443']), sticky('st', ['443'])] },
+    { Listeners: [https()], Policies: [ssl('ssl2', ['443']), sticky('st', ['443'])] },
+  ],
+};
+const ALL = Object.entries(CHANGES).map(([name, [before, after]]) => [name, before, after] as const);
+
+describe('the baseline follows what the write moved at another property', () => {
+  it.each(ALL)('%s', async (_name, before, after) => {
+    const { live, state } = start(before);
+    const moved = apply(live, before, after);
+    const now = read(moved);
+    expect(await driftOf(await deploy(state, after, now), now)).toEqual([]);
+    expect(await driftOf(await converge(state, after, after, now), now)).toEqual([]);
+    expect(await driftOf(await converge(state, after, after, now, true), now)).toEqual([]);
+    const back = read(apply(moved, after, before));
+    expect(await driftOf(await rollBack(state, after, back), back)).toEqual([]);
+    expect(await driftOf(await rollBack(state, after, back, now), back)).toEqual([]);
+    // Unread, the restored record holds what the deploy's snapshot had.
+    expect(await driftOf(await rollBack(state, after, undefined, now), back)).toEqual([]);
+  });
+
+  /** What an earlier cdkd stored: the earlier value at each property it did not send. */
+  it.each(ALL)('reads right against a baseline an earlier cdkd kept: %s', async (name, before, after) => {
+    const { live, state } = start(before);
+    const now = read(apply(live, before, after));
+    const stale = { ...now };
+    for (const key of Object.keys(after)) {
+      if (JSON.stringify(before[key]) === JSON.stringify(after[key])) stale[key] = baselineOf(state)[key];
+    }
+    expect(await driftOf(record(after, stale), now)).toEqual([]);
+    const next = { ...after, HealthCheck: { Target: 'TCP:80' } };
+    const healed = await deploy(record(after, stale), next, now);
+    expect(new Set((baselineOf(healed)['Listeners'] as Bag[]).flatMap((one) => one['PolicyNames'])), name).toEqual(
+      new Set((now['Listeners'] as Bag[]).flatMap((one) => one['PolicyNames']))
+    );
+  });
+});
+
+describe('a change made outside cdkd stays reported', () => {
+  const [before, after] = [port80(PP, sticky('st', ['80'])), port80({ ...PP, Attributes: [{ Name: 'ProxyProtocol', Value: 'false' }] }, sticky('st', ['80']))];
+
+  it.each(['detached', 'deleted', 'replaced'] as const)('%s, after a deploy of another policy, and it can be reverted', async (how) => {
+    const { live, state } = start(before);
+    if (how === 'replaced') {
+      live.policies.set('x', { type: live.policies.get('st')!.type, value: '5' });
+      attach(live, '80', 'x');
+    } else {
+      if (how === 'deleted') live.policies.delete('st');
+      detach(live, '80', 'st');
+    }
+    const now = read(apply(live, before, after));
+    const next = await deploy(state, after, now);
+    expect(await driftOf(next, now)).toContain('Listeners');
+    if (how === 'deleted') expect(await driftOf(next, now)).toContain('LBCookieStickinessPolicy');
+    // `--revert` refuses a key where AWS holds what the template attaches.
+    expect(await sentKeysOf(next, now)).toEqual([]);
+  });
+
+  it.each(['none', 'deploy', 'fail', 'kill', 'roll back', 'roll back a snapshot'])('the SSL policy replaced by another predefined one (%s)', async (route) => {
+    const pp = { ...PP, Attributes: [{ Name: 'ProxyProtocol', Value: 'false' }] };
+    const [first, second] = [{ Listeners: [https()], Policies: [PP] }, { Listeners: [https()], Policies: [pp] }];
+    const { live, state } = start(first);
+    const forward = apply(live, first, second);
+    swapSsl(live);
+    swapSsl(forward);
+    const now = read(route === 'none' ? live : route.startsWith('roll') ? apply(forward, second, first) : apply(live, first, second));
+    const next =
+      route === 'none' ? state
+      : route === 'deploy' ? await deploy(state, second, now)
+      : route.startsWith('roll') ? await rollBack(state, second, now, route === 'roll back' ? undefined : read(apply(start(first).live, first, second)))
+      : await converge(state, second, second, now, route === 'kill');
+    expect(await driftOf(next, now)).toContain('Listeners');
+    expect(await sentKeysOf(next, now)).toEqual([]);
+  });
+
+  it('the policy detached under a name an earlier cdkd left', async () => {
+    const own = port80(sticky('st', ['80']));
+    const { live } = start(own);
+    const stale = { ...read(live), Listeners: [{ ...http('80', ['old']), InstanceProtocol: 'HTTP' }] };
+    detach(live, '80', 'st');
+    const now = read(live);
+    expect(await driftOf(record(own, stale), now)).toEqual(['Listeners']);
+    expect(await driftOf(await deploy(record(own, stale), { ...own, HealthCheck: { Target: 'TCP:80' } }, now), now)).toEqual(['Listeners']);
+  });
+
+  it.each([undefined, 'fail'])('the settings of the first cookie policy a deploy added (%s)', async (route) => {
+    const [first, second] = [port80(), port80(sticky('st', ['80']))];
+    const { live, state } = start(first);
+    const at = apply(live, first, second);
+    const next = route === undefined ? await deploy(state, second, read(at)) : await converge(state, second, second, read(at));
+    expect(await driftOf(next, read(at))).toEqual([]);
+    at.policies.get('st')!.value = '90';
+    expect(await driftOf(next, read(at))).toEqual(['LBCookieStickinessPolicy']);
+  });
+
+  it('a cookie policy of a record without a baseline', async () => {
+    for (const [own, key] of [[port80(sticky('st', [])), 'LBCookieStickinessPolicy'], [port80(app('a', [])), 'AppCookieStickinessPolicy']] as const) {
+      for (const ports of [undefined, []]) {
+        const given = port80({ ...(own['Policies'] as Bag[])[0]!, ...(ports && { InstancePorts: ports }) });
+        const { live } = start(given);
+        expect(await driftOf(record(given, given), read(live))).toEqual([]);
+        const name = [...live.policies.keys()][0]!;
+        live.policies.get(name)!.value = '90';
+        expect(await driftOf(record(given, given), read(live))).toEqual([key]);
+        live.policies.delete(name);
+        expect(await driftOf(record(given, given), read(live))).toEqual([key]);
+      }
+    }
+  });
+
+  const secretApp = (name: string, value: string): Bag => port80(app(name, ['80'], value));
+
+  it('a session cookie policy has no setting, and one set outside cdkd is reported', async () => {
+    const own = { Listeners: [http('80', ['session'])], LBCookieStickinessPolicy: [{ PolicyName: 'session' }] };
+    const now = (more: Bag): Bag => ({ Listeners: [http('80', ['session'])], Policies: [], LBCookieStickinessPolicy: [{ PolicyName: 'session', ...more }] });
+    expect(await driftOf(record(own, now({})), now({}))).toEqual([]);
+    expect(await driftOf(record(own, now({})), now({ CookieExpirationPeriod: '60' }))).toEqual(['LBCookieStickinessPolicy']);
+  });
+
+  it('a mask gives way to the setting the template has now', async () => {
+    const masked = { ...read(apply(undefined, {}, secretApp('a', 'old'))), AppCookieStickinessPolicy: [{ PolicyName: 'a', CookieName: '***' }] };
+    const now = read(apply(undefined, {}, secretApp('a', 'plain')));
+    const next = await deploy(record(secretApp('a', '***'), masked), secretApp('a', 'plain'), now);
+    expect(baselineOf(next)['AppCookieStickinessPolicy']).toEqual(now['AppCookieStickinessPolicy']);
+  });
+
+  it('a setting changed outside cdkd and accepted stays accepted', async () => {
+    const own = port80(sticky('st', ['80']));
+    const { live } = start(own);
+    live.policies.get('st')!.value = '7';
+    const now = read(live);
+    expect(await driftOf(await deploy(record(own, now), { ...own, HealthCheck: { Target: 'TCP:80' } }, now), now)).toEqual([]);
+  });
+
+  it('a policy detached outside cdkd and accepted by an earlier cdkd stays accepted', async () => {
+    const own = port80(sticky('st', ['80']));
+    const { live, state } = start(own);
+    detach(live, '80', 'st');
+    // It stored no empty list.
+    expect(await driftOf(record(own, { ...baselineOf(state), Listeners: [http()] }), read(live))).toEqual([]);
+  });
+
+  it('a policy an earlier cdkd accepted by name is reported when it goes beside another accepted one', async () => {
+    const { live, state } = start({ Listeners: [https()] });
+    swapSsl(live);
+    live.policies.set('x', { type: 'AppCookieStickinessPolicyType', value: 'c' });
+    attach(live, '443', 'x');
+    const accepted = { ...read(live), AppCookieStickinessPolicy: baselineOf(state)['AppCookieStickinessPolicy'] };
+    live.policies.delete('x');
+    detach(live, '443', 'x');
+    expect(await driftOf(record({ Listeners: [https()] }, accepted), read(live))).toEqual(['Listeners']);
+  });
+
+  it.each([['c', true], ['***', false]])('a setting is compared unless the baseline hides one (%s)', async (name, isCompared) => {
+    const own = port80(sticky('st', ['80']));
+    const { live, state } = start(own);
+    live.policies.set('x', { type: 'AppCookieStickinessPolicyType', value: 'c' });
+    Object.assign(recordOf(state), { undeclaredWrittenKeys: ['LBCookieStickinessPolicy', 'AppCookieStickinessPolicy'] });
+    baselineOf(state)['AppCookieStickinessPolicy'] = [{ PolicyName: 'x', CookieName: name }];
+    live.policies.get('st')!.value = '90';
+    expect((await driftOf(state, read(live))).includes('LBCookieStickinessPolicy')).toBe(isCompared);
+  });
+
+  it('an accepted swap is reported again when its policy goes too', async () => {
+    const own = port80(sticky('a', ['80']), sticky('b', []));
+    const { live } = start(own);
+    attach(live, '80', 'b');
+    const state = record(own, read(live));
+    expect(await driftOf(state, read(live))).toEqual([]);
+    detach(live, '80', 'b');
+    expect(await driftOf(state, read(live))).toEqual(['Listeners']);
+  });
+
+  it('an accepted name takes its policy with it', () => {
+    const { live } = start({ Listeners: [http(), https()] });
+    const before = read(live);
+    live.policies.set('x', { type: 'AppCookieStickinessPolicyType', value: 'mycookie' });
+    attach(live, '80', 'x');
+    swapSsl(live);
+    const now = read(live);
+    const accepted: Bag = { ...before, Listeners: now['Listeners'] };
+    recordMirrorSources(ELB, accepted, ['Listeners'], now);
+    expect(accepted['AppCookieStickinessPolicy']).toEqual(now['AppCookieStickinessPolicy']);
+    expect((accepted['Policies'] as Bag[]).at(-1)).toEqual((now['Policies'] as Bag[]).at(-1));
+  });
+
+  it.each(['detached', 'attached'])('a policy of the template %s outside cdkd and accepted stays accepted', async (how) => {
+    const own = port80(sticky('st', how === 'detached' ? ['80'] : []));
+    const { live } = start(own);
+    if (how === 'detached') detach(live, '80', 'st');
+    else attach(live, '80', 'st');
+    const now = read(live);
+    expect(await driftOf(record(own, now), now)).toEqual([]);
+    expect(await driftOf(await deploy(record(own, now), { ...own, HealthCheck: { Target: 'TCP:80' } }, now), now)).toEqual([]);
+  });
+
+  it.each(['no baseline', 'deploy'])('the reference of an SSL policy changed outside cdkd (%s)', async (route) => {
+    const own = { Listeners: [https()], Policies: [ssl('ssl', ['443'])] };
+    const { live, state } = start(own);
+    live.policies.get('ssl')!.value = OLD_TLS;
+    const now = read(live);
+    const next = route === 'deploy' ? await deploy(state, { ...own, HealthCheck: { Target: 'TCP:80' } }, now) : record(own, own);
+    expect(await driftOf(next, now)).toEqual(['Policies']);
+  });
+
+  it('a listener of protocol SSL takes the default as HTTPS does', async () => {
+    const at = { ...https(), Protocol: 'SSL', InstanceProtocol: 'TCP' };
+    const [first, second] = [{ Listeners: [at], Policies: [ssl('ssl', ['443']), PP] }, { Listeners: [at], Policies: [PP] }];
+    const { live, state } = start(first);
+    const now = read(apply(live, first, second));
+    expect(await driftOf(await deploy(state, second, now), now)).toEqual([]);
+  });
+
+  it('a write AWS does not show yet stays in the baseline', async () => {
+    const [first, second] = [port80(sticky('st', ['80'])), port80(sticky('st2', ['80']))];
+    const { live, state } = start(first);
+    const now = apply(live, first, second);
+    now.policies.delete('st2');
+    detach(now, '80', 'st2');
+    expect(await driftOf(await deploy(state, second, read(now)), read(now))).toEqual(['LBCookieStickinessPolicy', 'Listeners']);
+  });
+
+  it.each([undefined, 'fail', 'kill'])('a policy AWS re-created without its listener (%s)', async (route) => {
+    const [first, second] = [
+      { Listeners: [http('80', [])], Policies: [sticky('st', ['80'])], LBCookieStickinessPolicy: [{ PolicyName: 'ck', CookieExpirationPeriod: '31' }] },
+      { Listeners: [http('80', [])], Policies: [sticky('st', ['80'], '90')] },
+    ];
+    const { live, state } = start(first);
+    live.policies.delete('st');
+    detach(live, '80', 'st');
+    const now = read(apply(live, first, second));
+    const next = route === undefined ? await deploy(state, second, now) : await converge(state, second, second, now, route === 'kill');
+    expect(await driftOf(next, now)).toEqual(['Listeners']);
+  });
+
+  it('the name of a policy accepted from AWS stays with its policy', async () => {
+    const { live, state } = start(port80());
+    live.policies.set('x', { type: 'LBCookieStickinessPolicyType', value: '5' });
+    attach(live, '80', 'x');
+    const held = read(live);
+    const accepted: Bag = { ...baselineOf(state), Listeners: held['Listeners'] };
+    recordMirrorSources(recordOf(state).resourceType, accepted, ['Listeners'], held);
+    expect(accepted['LBCookieStickinessPolicy']).toEqual([{ PolicyName: 'x', CookieExpirationPeriod: '5' }]);
+    expect(await driftOf(record(port80(), accepted), held)).toEqual([]);
+    live.policies.delete('x');
+    detach(live, '80', 'x');
+    expect(await driftOf(record(port80(), accepted), read(live))).toEqual(['LBCookieStickinessPolicy', 'Listeners']);
+  });
+});
+
+let seed = Number(process.env['CDKD_PBT_SEED'] ?? 22);
+const pick = (count: number): number => (seed = (seed * 48271) % 2147483647) % count;
+const some = (percent: number): boolean => pick(100) < percent;
+
+function template(): Bag {
+  const ports = ['80', ...(some(50) ? ['8081'] : []), ...(some(50) ? ['443'] : [])];
+  const free = (): string[] => ports.filter(() => some(50));
+  const cookies = some(40) ? [{ PolicyName: 'ck', CookieExpirationPeriod: String(30 + pick(2)) }] : undefined;
+  const policies: Bag[] = [];
+  const taken = free();
+  if (some(60)) policies.push(sticky(some(50) ? 'st' : 'st2', taken, some(50) ? '60' : '90'));
+  if (some(40)) policies.push(app(some(50) ? 'a' : 'a2', free()));
+  if (ports.includes('443') && some(60)) policies.push(ssl(some(50) ? 'ssl' : 'ssl2', ['443']));
+  if (some(50)) policies.push(PP);
+  const own = cookies && !(taken.includes('80') && policies.some((one) => String(one['PolicyName']).startsWith('st'))) && some(60);
+  return {
+    Listeners: ports.map((port) => (port === '443' ? https() : http(port, port === '80' ? (own ? ['ck'] : some(30) ? [] : undefined) : undefined))),
+    ...(policies.length > 0 && { Policies: policies }),
+    ...(cookies && { LBCookieStickinessPolicy: cookies }),
+  };
+}
+
+const OUTSIDE = ['nothing', 'attach', 'detach', 'delete', 'edit', 'swap'] as const;
+function changeOutside(live: Live, how: (typeof OUTSIDE)[number]): void {
+  const ports = [...live.listeners.keys()];
+  const port = ports[pick(ports.length)]!;
+  const cookies = [...live.policies].filter(([, one]) => one.type.includes('Cookie')).map(([name]) => name);
+  const name = cookies[pick(Math.max(cookies.length, 1))];
+  if (how === 'attach') {
+    live.policies.set('x', { type: 'LBCookieStickinessPolicyType', value: '5' });
+    attach(live, port, 'x');
+  } else if (how === 'detach') {
+    const at = ports.find((one) => live.listeners.get(one)!.names.length > 0) ?? port;
+    detach(live, at, live.listeners.get(at)!.names[0] ?? '');
+  }
+  else if (how === 'delete' && name !== undefined) {
+    live.policies.delete(name);
+    for (const one of ports) detach(live, one, name);
+  } else if (how === 'edit' && name !== undefined) live.policies.get(name)!.value = '7';
+  else if (how === 'swap' && ports.includes('443')) swapSsl(live);
+}
+
+/** The properties where AWS differs from the template, as `cdkd drift` compares them. */
+function differs(live: Live, own: Bag, known: Bag, isKnown: (port: string) => boolean = () => true): string[] {
+  const out: string[] = [];
+  const same = (a: unknown[], b: unknown[]): boolean => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+  const wanted = defined(own);
+  const isOff = [...live.listeners].filter(([port]) => isKnown(port)).some(([port, one]) => {
+    const expected = [...wantedAt(own, port)];
+    if (one.protocol === 'HTTPS' && !expected.some((name) => wanted.get(name)?.type.startsWith('SSL'))) expected.push(DEFAULT);
+    return !same(one.names, expected);
+  });
+  if (isOff) out.push('Listeners');
+  for (const [key, type] of [['LBCookieStickinessPolicy', 'LBCookie'], ['AppCookieStickinessPolicy', 'AppCookie']] as const) {
+    const of = (all: Live['policies']): string[] => [...all].filter(([, one]) => one.type.startsWith(type)).map(([name, one]) => `${name}=${one.value}`);
+    // An undeclared key captured empty is not compared.
+    if (own[key] === undefined && (known[key] as unknown[]).length === 0) continue;
+    if (!same(of(live.policies), of(wanted))) out.push(key);
+  }
+  const others = (all: Live['policies']): string[] =>
+    [...all].filter(([name, one]) => !one.type.includes('Cookie') && name !== DEFAULT).map(([name, one]) => `${name}=${one.value}`);
+  if ((known['Policies'] !== undefined) && !same(others(live.policies), others(wanted))) out.push('Policies');
+  return out;
+}
+
+describe('any two templates, any outside change, any route', () => {
+  it('reports exactly where AWS differs from the template', async () => {
+    const seen = new Map<string, number>();
+    for (let i = 0; i < 600; i++) {
+      const [first, second, third] = [template(), template(), template()];
+      const how = OUTSIDE[pick(OUTSIDE.length)]!;
+      const route = ['deploy', 'fail', 'kill', 'fail then update', 'roll back', 'roll back a snapshot'][pick(6)]!;
+      const { live, state } = start(first);
+      const isBack = route.startsWith('roll');
+      const isMore = route === 'fail then update';
+      let now: Live;
+      if (isBack || isMore) {
+        now = apply(live, first, second);
+        const snapshot = read(now);
+        changeOutside(now, how);
+        const last = isBack ? first : third;
+        now = apply(now, second, last);
+        const next = isBack
+          ? await rollBack(state, second, read(now), route === 'roll back' ? undefined : snapshot)
+          : await converge(state, second, third, read(now));
+        await check(next, now, last);
+      } else {
+        changeOutside(live, how);
+        now = apply(live, first, second);
+        await check(route === 'deploy' ? await deploy(state, second, read(now)) : await converge(state, second, second, read(now), route === 'kill'), now, second);
+      }
+      async function check(next: ReturnType<typeof record>, at: Live, own: Bag): Promise<void> {
+        const reported = (await driftOf(next, read(at)));
+        const off = differs(at, own, baselineOf(next));
+        const text = JSON.stringify({ i, how, route, first, second, third, live: read(at), baseline: baselineOf(next) }, null, 1);
+        expect(off, text).toEqual(expect.arrayContaining(reported));
+        // A cookie policy's own settings are compared again where the deploy left their property alone.
+        const isLeftAlone = (key: string): boolean =>
+          key === 'Listeners' || 
+          (route === 'deploy' &&
+            JSON.stringify(first[key]) === JSON.stringify(own[key]));
+        // No baseline says what AWS held at a listener that only an unfinished deploy added.
+        const isKnown = (port: string): boolean => !isMore || (first['Listeners'] as Bag[]).some((one) => one['LoadBalancerPort'] === port);
+        const must = differs(at, own, baselineOf(next), isKnown).filter(isLeftAlone);
+        expect(reported, text).toEqual(expect.arrayContaining(must));
+        const key = `${how} ${reported.length > 0 ? 'reported' : 'clean'}`;
+        seen.set(key, (seen.get(key) ?? 0) + 1);
+      }
+    }
+    expect(seen.get('nothing reported')).toBeUndefined();
+    for (const how of OUTSIDE.slice(1)) expect(seen.get(`${how} reported`), how).toBeGreaterThan(0);
+  });
+});

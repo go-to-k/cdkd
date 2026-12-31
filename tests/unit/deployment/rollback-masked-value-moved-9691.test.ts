@@ -170,6 +170,13 @@ describe('replaying it', () => {
     expect([desired, before]).toEqual([live, live]);
     expect(result.failures).toBe(0);
     expect(JSON.stringify(state)).not.toContain('live-value-9691');
+    expect(state.R.unsettledProperties).toEqual(['Data']);
     expect(classifyRollbackOp(op, state, new Set())).toBe('skip-already-done');
+    // A mark this revert did not leave is work the re-run still has.
+    state.R.unsettledProperties = ['Data', 'Name'];
+    expect(classifyRollbackOp(op, state, new Set())).toBe('revert');
+    state.R.unsettledProperties = ['Data'];
+    const { maskedValuesLeft: _left, ...unstamped } = op as typeof op & { maskedValuesLeft?: string[] };
+    expect(classifyRollbackOp(unstamped, state, new Set())).toBe('revert');
   });
 });

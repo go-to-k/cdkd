@@ -106,7 +106,7 @@ export async function provisionUpdate(
     conditions,
     servesHeldOutputs,
   });
-  const updateWithHeldOutputs = () =>
+  const startOver = () =>
     provisionUpdate(
       engine,
       logicalId,
@@ -125,7 +125,7 @@ export async function provisionUpdate(
     resolved = await heldOutputs.resolve();
   } catch (error) {
     // A function over the mask can fail where the value would not: `Fn::Select` past a split.
-    if (await heldOutputs.needed()) return updateWithHeldOutputs();
+    if (await heldOutputs.needed()) return startOver();
     throw error;
   }
   await awaitPendingLambdaFunctionsReferencedBy(
@@ -207,15 +207,15 @@ export async function provisionUpdate(
   ) {
     await readOnce();
   }
-  const unchangedApartFromHeal =
+  const nothingElseToSend =
     !typeChanged &&
     lostChild === undefined &&
     recreateDirectionFor(engine.options, stackName, logicalId) === undefined &&
-    recordMatchesDesired &&
     unsettledNames.size === 0 &&
     !engine.replacementRun.resentUpdates.has(logicalId);
   const mayTakeNoChangeSkip =
-    unchangedApartFromHeal &&
+    nothingElseToSend &&
+    recordMatchesDesired &&
     change.nestedChildHeal !== true &&
     change.nestedStackTagsChanged !== true &&
     !(change.providerReplacement !== undefined && change.propertyChanges?.length === 0);
@@ -223,12 +223,13 @@ export async function provisionUpdate(
   const readsRedacted = (context.redactedAttributeReads?.length ?? 0) > 0;
   const healRowReadsRedacted =
     change.nestedChildHeal === true &&
-    unchangedApartFromHeal &&
+    nothingElseToSend &&
+    // Text around a mask never equals the recorded mask; the diff compares it by fingerprint.
+    (recordMatchesDesired || change.propertyChanges?.length === 0) &&
     !suppliesFreshMaskOnlyValue &&
     readsRedacted;
   if (healRowReadsRedacted) {
-    if (change.nestedChildUnfinished && (await heldOutputs.needed()))
-      return updateWithHeldOutputs();
+    if (change.nestedChildUnfinished && (await heldOutputs.needed())) return startOver();
     engine.logger.warn(healRowSkippedWarning(change, stackName));
     engine.options.onNestedStackLeftBehind?.();
   }
@@ -331,8 +332,7 @@ export async function provisionUpdate(
   // Its own NoEcho values are compared with AWS below: until then it may not be sent at all.
   const maySkipBelow = heldOutputs.readsMask() && mayTakeNoChangeSkip;
   if (!maySkipBelow) {
-    if (await heldOutputs.needed()) return updateWithHeldOutputs();
-    // Never send the mask; must stay AFTER the no-change skip.
+    if (await heldOutputs.needed()) return startOver();
     refuseUpdateRedactedReads(engine, stackName, logicalId, change, resolved, compared);
   }
 
@@ -627,7 +627,7 @@ export async function provisionUpdate(
         verdict === 'differs' && provenChangedAt(pc.path, read) && !(await rotatedOnly(pc.path));
       if (provenMoved && maySkipBelow) {
         // Before the approval: the second pass asks for it.
-        if (await heldOutputs.needed()) return updateWithHeldOutputs();
+        if (await heldOutputs.needed()) return startOver();
         refuseUpdateRedactedReads(engine, stackName, logicalId, change, resolved, compared);
       }
       if (verdict === 'held') {
@@ -805,7 +805,7 @@ export async function provisionUpdate(
   }
 
   if (maySkipBelow) {
-    if (await heldOutputs.needed()) return updateWithHeldOutputs();
+    if (await heldOutputs.needed()) return startOver();
     refuseUpdateRedactedReads(engine, stackName, logicalId, change, resolved, compared);
   }
   if (unread !== undefined) throw unread.error;

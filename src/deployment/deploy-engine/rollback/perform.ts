@@ -65,6 +65,7 @@ import {
   journalCopyDeletedStamp,
   journalReversalStamp,
 } from '../../rollback-executor/reversal-stamp.js';
+import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import type { RollbackDeps } from './deps.js';
 import { replayPrintingBag } from './printing-bag.js';
 import type { UnsettledRevertHooks } from './unsettled-revert.js';
@@ -196,6 +197,10 @@ async function performRollbackBody(
       { orphans: mintedOrphans },
     ]),
     liveRecordsInMemory: true as const,
+    // Read before any revert replaces a record.
+    ...([...completedOperations, ...failedOperations].some(
+      (op) => op.changeType === 'UPDATE' && holdsMaskLeaf(op.previousState?.properties)
+    ) && { forwardRecords: deps.savedRecords?.(stackName) }),
     ownsEveryAttempt: (logicalId: string) => noEarlierAttempt(logicalId, deps.ccCreateSegments),
     sentReferences: (logicalId: string) => {
       const sent = deps.secretsRun().perResourceSpelledFingerprints.get(logicalId);

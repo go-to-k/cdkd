@@ -2,10 +2,16 @@
 import { siblingMovedValueReader } from '../analyzer/diff-calculator/sibling-moved-attrs.js';
 import { readsAcrossStacks } from '../analyzer/read-provenance-promotion.js';
 import { TemplateParser } from '../analyzer/template-parser.js';
+import { withoutUnmeasuredMoves } from '../analyzer/diff-calculator/unmeasured-moves.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState, StackState } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { injectiveKey } from '../state/record-keys.js';
+import {
+  unsettledPropertiesOf,
+  withoutUnsettledProperties,
+  withUnsettledProperties,
+} from '../state/unsettled-properties.js';
 import type { ChildTemplateLoader } from './masked-property-fingerprints.js';
 import { revertedPropertiesOf } from './masked-property-fingerprints/spelled-references.js';
 import { nestedChildStackName } from './nested-child-journal.js';
@@ -38,6 +44,8 @@ export interface MaskedReadScope {
   unfinished?: ReadonlySet<string> | undefined;
   /** Whether a node of a nested stack reads a value of another stack that this run does not hold. */
   lacksImport?: ((node: unknown) => Promise<boolean>) | undefined;
+  /** The same for a node of this stack; undefined: a read failed, which the deploy reports. */
+  lacksOwnImport?: ((node: unknown) => Promise<boolean | undefined>) | undefined;
 }
 
 /** Whether a planned resource reads a masked attribute that nothing the plan sends gives again. */
@@ -78,6 +86,10 @@ export async function runStacksForMaskedReads(
     settled?: (logicalId: string, row: PropertyChange) => Promise<boolean | undefined>;
     /** A property that a rollback marked and no run of this deploy gives the value of. */
     onUnsendable?: (logicalId: string, path: string, note: string) => void;
+    /** From {@link heldBackMarks}. */
+    heldBack?: ReadonlyMap<string, ReadonlySet<string>>;
+    /** A property that a run with the other stack can still send: its marks stay. */
+    onHeldBack?: (logicalId: string, note: string) => void;
   }
 ): Promise<string[]> {
   const states = new Map<string, ReturnType<MaskedReadScope['stateOf']>>();
@@ -100,8 +112,26 @@ export async function runStacksForMaskedReads(
   });
   const added = new Set<string>();
   const lacking = new Map<string, Set<string>>();
-  for (const change of changes.values()) await sendReverted(change, changes, scope, given);
-  if (!Object.values(resources).some(({ attributes }) => holdsMaskLeaf(attributes))) return [];
+  const notes: Array<readonly [ResourceChange, string]> = [];
+  for (const change of changes.values()) {
+    for (const note of await sendReverted(change, changes, scope, given))
+      notes.push([change, note]);
+  }
+  const noteHeldBack = (): void => {
+    if (notes.length === 0) return;
+    // The plan checks leave a row out whose only moves no audit settled.
+    const settled = withoutUnmeasuredMoves(changes);
+    for (const [{ logicalId, onlyIfReadMoves }, note] of notes) {
+      // Any other planned update of it is refused, naming the value that the run lacks.
+      if (settled.get(logicalId)!.changeType === 'NO_CHANGE' || onlyIfReadMoves === true) {
+        given.onHeldBack?.(logicalId, note);
+      }
+    }
+  };
+  if (!Object.values(resources).some(({ attributes }) => holdsMaskLeaf(attributes))) {
+    noteHeldBack();
+    return [];
+  }
   const { moves, spread } = await mayBeSent(changes, scope, given);
   for (const { logicalId, changeType } of changes.values()) {
     const recreates = changeType === 'NO_CHANGE' && given.recreated?.has(logicalId) === true;
@@ -152,6 +182,7 @@ export async function runStacksForMaskedReads(
       change.onlyIfReadMoves = true;
     }
   }
+  noteHeldBack();
   for (const row of added) {
     const outputs = lacking.get(row);
     if (outputs !== undefined) changes.get(row)!.nestedOutputsLacking = outputs;
@@ -230,32 +261,42 @@ async function mayBeSent(
   return { moves, spread };
 }
 
-/** Plans an update of a resource that a rollback left with a value it could not put back. */
+/**
+ * Plans an update of a resource that a rollback left with a value it could not put back. Returns
+ * what to say of the properties that only a run with another stack can send: their marks stay.
+ */
 async function sendReverted(
   change: ResourceChange,
   changes: ReadonlyMap<string, ResourceChange>,
   scope: MaskedReadScope,
-  {
-    conditions,
-    onUnsendable,
-  }: {
-    conditions: Conditions;
-    onUnsendable?: (logicalId: string, path: string, note: string) => void;
-  }
-): Promise<void> {
+  given: Pick<
+    Parameters<typeof runStacksForMaskedReads>[2],
+    'conditions' | 'heldBack' | 'onUnsendable'
+  >
+): Promise<string[]> {
+  const { conditions, heldBack, onUnsendable } = given;
   const { logicalId, changeType } = change;
   const record = scope.resources[logicalId];
   const declared = scope.template.Resources?.[logicalId]?.Properties;
-  if ((changeType !== 'NO_CHANGE' && changeType !== 'UPDATE') || declared === undefined) return;
+  if ((changeType !== 'NO_CHANGE' && changeType !== 'UPDATE') || declared === undefined) return [];
   const reverted = revertedPropertiesOf(record);
-  if (reverted.length === 0) return;
+  const left = new Set([...reverted, ...(heldBack?.get(logicalId) ?? [])]);
+  if (left.size === 0) return [];
   // The send resolves every property, so one value it cannot have refuses the deploy.
-  const taken = Object.fromEntries(
-    Object.entries(declared).map(([key, value]) => [key, withoutOtherBranches(value, conditions)])
-  );
-  const maskedElsewhere = Object.entries(taken).some(([key, value]) =>
-    readsMaskAcrossStacks(value, record?.properties[key])
-  );
+  const taken = takenProperties(declared, conditions);
+  const elsewhere = readsMaskElsewhere(taken, record);
+  // One verdict per deploy: a second read could fail or answer otherwise.
+  const lacksOther =
+    heldBack?.has(logicalId) === true ||
+    (elsewhere &&
+      scope.lacksOwnImport !== undefined &&
+      (await scope.lacksOwnImport(taken)) !== false);
+  if (lacksOther) {
+    return [...left]
+      .filter((path) => declared[path] !== undefined)
+      .map((path) => heldBackNote(logicalId, path));
+  }
+  const maskedElsewhere = elsewhere && scope.lacksOwnImport === undefined;
   const reads = maskedReads(taken, scope.resources, conditions);
   const lacking = new Map<string, string>();
   for (const [row, attribute] of maskedElsewhere ? [] : reads) {
@@ -302,6 +343,66 @@ async function sendReverted(
     }
     change.propertyChanges = rows;
   }
+  return [];
+}
+
+/** What sends each property of a resource: the send resolves all of them. */
+function takenProperties(
+  declared: Readonly<Record<string, unknown>>,
+  conditions: Conditions
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(declared).map(([key, value]) => [key, withoutOtherBranches(value, conditions)])
+  );
+}
+
+const readsMaskElsewhere = (
+  taken: Readonly<Record<string, unknown>>,
+  record: ResourceState | undefined
+): boolean =>
+  Object.entries(taken).some(([key, value]) =>
+    readsMaskAcrossStacks(value, record?.properties[key])
+  );
+
+/**
+ * The unsettled masked properties of each resource that this run cannot send, because it lacks a
+ * value of another stack the resource reads. The deploy compares it without those marks.
+ */
+export async function heldBackMarks(
+  { resources, template, lacksOwnImport }: MaskedReadScope,
+  conditions: Conditions,
+  /** Whether a failed update of it is still journaled: only `cdkd rollback` or a send settles that. */
+  failedBefore: (logicalId: string) => boolean
+): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
+  const held = new Map<string, ReadonlySet<string>>();
+  for (const [logicalId, record] of Object.entries(resources)) {
+    const names = [...unsettledPropertiesOf(record)].filter((name) =>
+      holdsMaskLeaf(record.properties?.[name])
+    );
+    const declared = template.Resources?.[logicalId]?.Properties;
+    if (names.length === 0 || declared === undefined || failedBefore(logicalId)) continue;
+    const taken = takenProperties(declared, conditions);
+    if (!readsMaskElsewhere(taken, record)) continue;
+    if ((await lacksOwnImport?.(taken)) === true) held.set(logicalId, new Set(names));
+  }
+  return held;
+}
+
+/** `resources` without the marks in `held`. */
+export function withoutHeldBackMarks(
+  resources: Record<string, ResourceState>,
+  held: ReadonlyMap<string, ReadonlySet<string>>
+): Record<string, ResourceState> {
+  if (held.size === 0) return resources;
+  const compared = { ...resources };
+  for (const [logicalId, names] of held) {
+    const record = resources[logicalId]!;
+    compared[logicalId] = withUnsettledProperties(
+      withoutUnsettledProperties(record),
+      [...unsettledPropertiesOf(record)].filter((name) => !names.has(name))
+    );
+  }
+  return compared;
 }
 
 /** Whether a run of an unchanged nested stack has the value of an output that state masks. */
@@ -431,6 +532,10 @@ export function unsendableNote(logicalId: string, path: string, other?: string):
     return safeMsg`${logicalId}: ${path} may still hold the value that a deploy sent before it was rolled back. It is not sent, because ${logicalId} also reads a value of ${other} that cdkd stores masked and nothing this deploy runs gives again. To send it, change the resource that this other value comes from.`;
   }
   return safeMsg`${logicalId}: ${path} may still hold the value that a deploy sent before it was rolled back. cdkd stores that value masked and nothing this deploy runs gives it again, so it is not sent. To send it, change the resource that the value comes from.`;
+}
+
+function heldBackNote(logicalId: string, path: string): string {
+  return safeMsg`${logicalId}: ${path} may still hold the value that an earlier deploy sent. ${logicalId} reads a value of another stack that cdkd stores masked, and this deploy does not have it, so ${path} is not sent. A deploy of that stack together with this one sends it; a secret that AWS shows only once, such as an access key's, must also be created again.`;
 }
 
 function unsendableAcrossStacksNote(logicalId: string, path: string): string {

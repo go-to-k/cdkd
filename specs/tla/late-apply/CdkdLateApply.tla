@@ -75,6 +75,8 @@
        (classify.ts#classifyRollbackOp); ClassifyGate = TRUE (main) keeps a record naming
        unsettled properties in the revert (classify.ts#classifyRollbackOp), whether or not
        the restored record named them too: the forward update re-sent them.
+       Not modeled: marks the op's own landed revert left for a masked value
+       (`maskedValuesLeft`), which a re-run has no value to send for.
      ManualRollback  `cdkd rollback` after failNoRb: the same Revert over the
        saved record.
      Land    AWS makes the pending write visible, at any point.
@@ -277,7 +279,9 @@
      UnshownMode     the capture names a changed or added P whose read right
                      after did not show the sent value (`unote`:
                      `sentUnshownKeys`, observed-capture-unapplied.ts#markUnappliedSentKeys),
-                     cleared when the write leaves P unchanged and by an accept of P:
+                     cleared by an accept of P and when the write leaves P unchanged
+                     (unless the snapshot still is that late read and AWS has moved on,
+                     #stillUnshownKeys: chosen-revert's NoteCarried, #9815):
                        "promote" (main where a removal is not sent again,
                          revert-resend-removal.ts; every key before #9781): the revert refuses P and marks it
                          unsettled in its own state write (revert.ts#runRevert,

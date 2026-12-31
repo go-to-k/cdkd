@@ -174,6 +174,22 @@ no_revert_failure() { # usage: no_revert_failure <log> <phase label>
   done
 }
 
+drift_clean() {
+  if ! node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"; then
+    echo "FAIL: $1: cdkd drift reports drift nobody made (go-to-k/cdkd#8144: Listeners differing by order only; #9867: a policy cdkd moved itself)" >&2
+    exit 1
+  fi
+}
+drift_reports_listeners() { # usage: drift_reports_listeners <phase label>
+  local log rc=0
+  log="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || rc=$?
+  sed 's/^/    | /' <<<"${log}"
+  if [ "${rc}" -ne 1 ] || ! grep -qF "Listeners" <<<"${log}"; then
+    echo "FAIL: $1: cdkd drift exited ${rc} and must exit 1 naming Listeners: a policy was detached outside cdkd (go-to-k/cdkd#9867)" >&2
+    exit 1
+  fi
+}
+
 echo "==> Phase 1: deploy v1"
 deploy_phase v1
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
@@ -306,6 +322,7 @@ expect_attachments "pp|st|pp|st=90" "Phase 4"
 echo "==> Phase 5: both policies renamed"
 deploy_phase rename
 expect_attachments "pp2|st2|pp2|st2=90" "Phase 5"
+drift_clean "Phase 5"
 
 echo "==> Phase 5b: a listener added (a Listeners-only change)"
 deploy_phase listen
@@ -325,9 +342,22 @@ echo "==> Phase 5d: a HealthCheck change alone"
 deploy_phase tcpcheck
 expect_attachments "pp2|st2|pp2|ck=30,st2=90" "Phase 5d"
 
+echo "==> Phase 5e: a policy detached outside cdkd is still drift after an unrelated deploy (go-to-k/cdkd#9867)"
+aws elb set-load-balancer-policies-of-listener --region "${REGION}" --load-balancer-name "${LB}" \
+  --load-balancer-port 80 --policy-names '[]'
+expect_attachments "pp2||pp2|ck=30,st2=90" "Phase 5e premise (listener 80 emptied)"
+deploy_phase tcpcheck2
+expect_attachments "pp2||pp2|ck=30,st2=90" "Phase 5e (after the unrelated deploy)"
+drift_reports_listeners "Phase 5e"
+aws elb set-load-balancer-policies-of-listener --region "${REGION}" --load-balancer-name "${LB}" \
+  --load-balancer-port 80 --policy-names st2
+expect_attachments "pp2|st2|pp2|ck=30,st2=90" "Phase 5e (attached again by the fixture)"
+drift_clean "Phase 5e"
+
 echo "==> Phase 6: Policies removed"
 deploy_phase none
 expect_attachments "|||" "Phase 6"
+drift_clean "Phase 6"
 
 HLB=""
 # Recorded at Phase 8, so a deleted and re-created default SSL policy shows its raw name, never
@@ -400,12 +430,6 @@ expect_https "stl|ssl|DEFAULT,ssl|stl=60" "Phase 8b"
 expect_reference ssl "${TLS12}" "Phase 8b"
 expect_settled LbHttps "Phase 8b"
 
-drift_clean() {
-  if ! node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"; then
-    echo "FAIL: $1: cdkd drift reports drift after the revert (go-to-k/cdkd#8144: Listeners differing by order only)" >&2
-    exit 1
-  fi
-}
 REVERT_LOG=""
 revert_phase() {
   REVERT_LOG="$(mktemp)"

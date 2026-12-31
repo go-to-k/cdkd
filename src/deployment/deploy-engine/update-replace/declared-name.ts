@@ -13,8 +13,8 @@ interface DeclaredName {
 }
 
 /**
- * Only words refusal messages. Never use it for the name-holder proof, which licenses deletes, or
- * for adoption.
+ * Only words refusal messages, and makes `drift --accept` keep an attribute. Never use it for the
+ * name-holder proof, which licenses deletes, or for adoption.
  */
 const STATEFUL_NAMES: Readonly<Record<string, DeclaredName>> = {
   'AWS::Backup::BackupVault': { name: ['BackupVaultName'] },

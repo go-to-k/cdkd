@@ -651,8 +651,8 @@ export async function runScenario(sc: Scenario) {
       // A multi-segment scenario keeps each segment's replay on moves of its own.
       ...((sc.revisionMoves !== undefined || sc.segments === undefined) && { revisionMoves: moves as never }),
       ...(sc.stampReversals === true && {
-        recordReversal: async (op: CompletedOperation, fact: ReversalFact) => {
-          stamps.push([op.logicalId, fact]);
+        recordReversal: async (op: CompletedOperation, fact: ReversalFact | undefined) => {
+          stamps.push([op.logicalId, fact!]);
           op.reversal = fact;
           return true;
         },

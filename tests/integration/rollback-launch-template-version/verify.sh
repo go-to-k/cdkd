@@ -74,6 +74,26 @@ revision() { # usage: revision <machine|version>; the recorded revision id
     version) state_json | jq -r '.resources.SmVersion.properties.StateMachineRevisionId // "<absent>"' ;;
   esac
 }
+kafka_versions() { # "<recorded revision> <live revision> <recorded reader> <live reader>"
+  local state arn queue
+  state="$(state_json)"
+  arn="$(jq -r '.resources.Kafka.physicalId' <<<"${state}")"
+  queue="$(jq -r '.resources.KafkaReader.physicalId' <<<"${state}")"
+  echo "$(jq -r '.resources.Kafka.attributes | (.LatestRevision.Revision // .["LatestRevision.Revision"])' <<<"${state}")" \
+    "$(aws kafka describe-configuration --arn "${arn}" --region "${REGION}" --query LatestRevision.Revision --output text)" \
+    "$(jq -r '.resources.KafkaReader.properties.DelaySeconds' <<<"${state}")" \
+    "$(aws sqs get-queue-attributes --queue-url "${queue}" --attribute-names DelaySeconds --region "${REGION}" \
+      --query Attributes.DelaySeconds --output text)"
+}
+assert_kafka() { # usage: assert_kafka "<desc>" <expected>; SQS can take 60 s to show a new attribute
+  local actual
+  for _ in $(seq 1 18); do
+    actual="$(kafka_versions)"
+    [ "${actual}" = "$2" ] && return 0
+    sleep 5
+  done
+  assert_equal "$1" "$2" "${actual}"
+}
 live_machine_versions() { # usage: live_machine_versions <state machine arn>; sorted, space separated
   aws stepfunctions list-state-machine-versions --state-machine-arn "$1" --region "${REGION}" \
     --query 'stateMachineVersions[].stateMachineVersionArn' --output text | tr '\t' '\n' | sort | xargs
@@ -169,6 +189,8 @@ if [ -z "${LT}" ] || [ -z "${GROUP}" ] || [ -z "${INSTANCE_A}" ]; then
   exit 1
 fi
 assert_equal "Phase 1: recorded versions (template, group, instance, output)" "1 1 1 1" "$(recorded_versions)"
+assert_kafka "Phase 1: MSK revision and its reader (recorded, live)" "1 1 1 1"
+KAFKA="$(state_id Kafka)"
 assert_equal "Phase 1: the instance's hop limit" "2" "$(instance_field "${INSTANCE_A}" MetadataOptions.HttpPutResponseHopLimit)"
 
 echo "==> Phase 2: a failed deploy of a launch template change, and its rollback"
@@ -185,6 +207,7 @@ if [ "$(live_version "${LT}")" != "3" ]; then
   fail_with_output "Phase 2: the launch template is at version $(live_version "${LT}"), expected 3" "${P2_OUT}"
 fi
 assert_equal "Phase 2: recorded versions (template, group, instance, output)" "3 1 1 1" "$(recorded_versions)"
+assert_kafka "Phase 2: MSK revision and its reader (recorded, live)" "3 3 1 1"
 # Premise: the rollback made another revision too.
 if [ "$(revision machine)" = "${REVISION_A}" ]; then
   fail_with_output "Phase 2: the state machine is still at revision ${REVISION_A}" "${P2_OUT}"
@@ -208,6 +231,7 @@ assert_equal "Phase 3: the instance" "${INSTANCE_A}" "$(state_id Inst)"
 assert_equal "Phase 3: the instance's state" "running" "$(instance_field "${INSTANCE_A}" State.Name)"
 assert_equal "Phase 3: the launch template's live version" "3" "$(live_version "${LT}")"
 assert_equal "Phase 3: the group's live version" "1" "$(group_version "${GROUP}")"
+assert_kafka "Phase 3: MSK revision and its reader (recorded, live)" "3 3 1 1"
 assert_equal "Phase 3: the state machine version" "${PUBLISHED_A}" "$(state_id SmVersion)"
 assert_equal "Phase 3: the live state machine versions" "${PUBLISHED_A}" "$(live_machine_versions "${MACHINE}")"
 assert_equal "Phase 3: the launch template's earlier versions with the same content" '{"current":"3","earlier":["1"]}' \
@@ -278,6 +302,7 @@ if [ "${INSTANCE_B}" = "${INSTANCE_A}" ]; then
 fi
 assert_equal "Phase 7: the launch template's live version" "4" "$(live_version "${LT}")"
 assert_equal "Phase 7: recorded versions (template, group, instance, output)" "4 4 4 4" "$(recorded_versions)"
+assert_kafka "Phase 7: MSK revision and its reader (recorded, live)" "4 4 4 4"
 assert_equal "Phase 7: the group's live version" "4" "$(group_version "${GROUP}")"
 assert_equal "Phase 7: the new instance's hop limit" "3" "$(instance_field "${INSTANCE_B}" MetadataOptions.HttpPutResponseHopLimit)"
 assert_instance_gone "the old instance ${INSTANCE_A} survived the replacement" "${INSTANCE_A}"
@@ -304,6 +329,9 @@ assert_gone "state machine ${MACHINE} still exists after destroy" \
   aws stepfunctions describe-state-machine --state-machine-arn "${MACHINE}" --region "${REGION}"
 assert_gone "launch template ${LT} still exists after destroy" \
   aws ec2 describe-launch-templates --launch-template-ids "${LT}" --region "${REGION}"
+KAFKA_LEFT="$(aws kafka list-configurations --region "${REGION}" \
+  --query "Configurations[?Arn=='${KAFKA}'].Arn" --output text)"
+assert_equal "Phase 8: MSK configurations left after destroy" "" "${KAFKA_LEFT}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 echo "[verify] PASS - readers of a rolled-back launch template keep their version (#9140), all 8 phases passed"

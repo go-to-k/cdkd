@@ -41,6 +41,7 @@ import {
   type FailedOperation,
 } from './types.js';
 import { ReplayResolvers } from './replay-secrets.js';
+import { maskedUpdatesOf, warnOfMaskedValuesLeft } from './masked-values-left.js';
 import { warnIfReaderBehind } from './readers-behind.js';
 import {
   heldBehind,
@@ -85,6 +86,7 @@ import {
 } from './revision-readers.js';
 import {
   noteEarlierReplayCopy,
+  REVERSAL_ACTIONS,
   settleLostCopyRevert,
   stringDependencies,
   warnListedReaders,
@@ -248,6 +250,7 @@ export async function replayRollbackUnbound(
   const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger, movedView);
   // Read before any op rewrites a record.
   const discardedProducers = discardedNoEchoProducers(operations, stateResources);
+  const masked = maskedUpdatesOf(operations, ctx.forwardRecords ?? stateResources);
   const startedReaders = new Map<CompletedOperation, string[]>();
   const startedOf = (target: CompletedOperation): string[] => {
     let readers = startedReaders.get(target);
@@ -491,7 +494,7 @@ export async function replayRollbackUnbound(
       op.changeType === 'UPDATE'
         ? classifyRollbackOp(replayed, stateResources, orphanLogicalIds, movedView)
         : '';
-    const reverses = action === 'reverse-replacement' || action === 'reverse-replacement-readopt';
+    const reverses = REVERSAL_ACTIONS.has(action);
     const newCopyFate =
       forwardRecord === undefined ? undefined : reversalNewCopyFate(op, forwardRecord, action);
     if (newCopyFate !== undefined) reversedAs.set(op.logicalId, replayed);
@@ -514,7 +517,8 @@ export async function replayRollbackUnbound(
       options.onOrphan,
       inlinePolicyWriters,
       // Note a move, and the restored record a reversal's stamp waits on, before the save.
-      (revertMayMoveRevision(op) || newCopyFate !== undefined) && afterOp !== undefined
+      (revertMayMoveRevision(op) || newCopyFate !== undefined || action === 'revert') &&
+        afterOp !== undefined
         ? async (logicalId: string): Promise<void> => {
             if (logicalId === op.logicalId) {
               if (revertMayMoveRevision(op)) {
@@ -526,6 +530,7 @@ export async function replayRollbackUnbound(
                   reversalFact(replayed, newCopyFate, retainedSurvivorId(forwardRecord!, op))
                 );
               }
+              stamps.addMaskedValuesLeft(op, replayed);
             }
             await afterOp(logicalId);
           }
@@ -938,6 +943,8 @@ export async function replayRollbackUnbound(
   const keptHere = [...reversedAs].filter(([, ran]) => newCopyKept(ran)).map(([id]) => id);
   for (const id of keptHere) newCopies.delete(id);
   warnListedReaders(operations, newCopies, options.listedCopies?.() ?? [], cleanupScope);
+
+  warnOfMaskedValuesLeft(operations, masked, stateResources, ctx);
 
   // Must run even when interrupted.
   await restoreHeldInlinePolicies(inlinePolicyWriters, stateResources, stackName, ctx, result);

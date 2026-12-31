@@ -555,7 +555,7 @@ export function nothingToRevert(op: CompletedOperation, current: ResourceState):
       withoutChildRecordMark(op.resourceType, current.properties),
       withoutChildRecordMark(op.resourceType, op.previousState.properties)
     ) &&
-    unsettledPropertiesOf(current).size === 0 &&
+    [...unsettledPropertiesOf(current)].every((name) => op.maskedValuesLeft?.includes(name)) &&
     (op.nothingSent === true || !maskedValueMoved(current, op.previousState)) &&
     !childMovedUnderSameRow(op, op.previousState)
   );

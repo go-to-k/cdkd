@@ -340,7 +340,7 @@ is in the record.
 | --- | --- |
 | A nested field or list element inside a property | Remove it from the AWS resource, then run `cdkd state refresh-observed MyStack` or `cdkd drift MyStack --accept`. |
 | A top-level key | Remove it from the AWS resource, or delete that key from the record's `observedProperties` in `state.json` by hand. |
-| A Cloud Control resource's `attributes` | Also delete the key from `attributes` by hand. Neither command rewrites `attributes`. |
+| A Cloud Control resource's `attributes` | Also delete the key from `attributes` by hand. `state refresh-observed` never rewrites `attributes`, and `drift --accept` only an attribute that repeats an accepted property. |
 
 Two rules for editing `state.json` by hand:
 

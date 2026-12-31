@@ -340,6 +340,12 @@ export const SITES: Site[] = [
   ),
   {
     role: 'no-row-equality',
+    files: ['src/deployment/rollback-executor/masked-values-left.ts'],
+    anchor: 'if (record.resourceType === NESTED_STACK_ROW_TYPE) continue;',
+    why: 'names masked values a rollback may leave; a nested row is passed over, never judged',
+  },
+  {
+    role: 'no-row-equality',
     files: ['src/deployment/rollback-executor/plan/failed-ops.ts'],
     anchor: "op.resourceType === 'AWS::CloudFormation::Stack' && appliedNothing(op)",
     why: "--revert-failed skips a failed row update by the child's journal, never by the row",
