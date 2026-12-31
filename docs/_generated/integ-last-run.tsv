@@ -572,7 +572,7 @@ nlb-eip-destroy	2026-12-26T04:27:14Z	PASS	426	verify.sh	PR for #9364 #9365 sha 1
 nlb-private-link-enforcement-drift	2026-12-30T19:55:30Z	PASS	241	verify.sh	PR 9854 at 2e88d1c802 (us-east-1): rc ok, orph clean
 nlb-quic-server-id	2026-11-29T14:39:59Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 nlb-source-nat	2026-12-25T09:46:08Z	PASS	405	verify.sh	us-east-1, PR #9306 at 72166375f4; rc ok, orph clean
-no-wait-agentcore-runtime-endpoint	2026-11-29T10:21:30Z	PASS	546	verify.sh	rc ok, orph clean; #7208 full sweep
+no-wait-agentcore-runtime-endpoint	2026-12-31T14:58:04Z	PASS	1408	verify.sh	rc ok, orph clean; #9904 handler timeouts
 no-wait-agentcore-runtime-v2	2026-12-19T11:28:49Z	PASS	957	verify.sh	rc ok, orph clean
 no-wait-cr-nat-egress	2026-11-29T13:59:14Z	PASS	924	verify.sh	rc ok, orph clean; #7208 full sweep
 no-wait-getatt-rds-endpoint	2026-11-29T15:26:24Z	PASS	434	verify.sh	rc ok, orph clean; #7208 full sweep
