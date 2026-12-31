@@ -60,6 +60,7 @@ import {
   finishSwap,
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
+import { waitReads } from '../../status-read-again.js';
 
 const SUBNET_POOL_ASSOCIATION_READS = 10;
 
@@ -300,6 +301,7 @@ export async function createSubnet(
         );
 
       if (prepared['Ipv6CidrBlock'] !== undefined || inputs.ipv6PoolId !== undefined) {
+        const reads = waitReads(this.logger, `Subnet ${logicalId}`, 'ends-on-interrupt');
         let associationId = response.Subnet?.Ipv6CidrBlockAssociationSet?.[0]?.AssociationId;
         for (
           let attempt = 1;
@@ -309,8 +311,8 @@ export async function createSubnet(
           attempt++
         ) {
           if (attempt > 1) await this.sleep(2000);
-          const live = await this.ec2Client
-            .send(new DescribeSubnetsCommand({ SubnetIds: [subnetId] }))
+          const live = await reads
+            .next(() => this.ec2Client.send(new DescribeSubnetsCommand({ SubnetIds: [subnetId] })))
             .catch((error: unknown) => {
               if (isNamedError(error, SUBNET_NOT_FOUND_NAMES)) return undefined;
               throw error;
@@ -319,7 +321,7 @@ export async function createSubnet(
         }
         if (!associationId) {
           throw new ProvisioningError(
-            `CreateSubnet returned no IPv6 association ID for ${logicalId}`,
+            `CreateSubnet returned no IPv6 association ID for ${logicalId}${reads.note()}`,
             resourceType,
             logicalId,
             subnetId

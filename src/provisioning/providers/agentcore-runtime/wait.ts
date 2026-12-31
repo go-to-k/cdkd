@@ -15,6 +15,7 @@ import {
 import { describeAwsFailure, describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
+import { failedReadNote, isTransientReadFailure } from '../../status-read-again.js';
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
 
 export const RUNTIME_WAIT_POLL_MS = 5_000;
@@ -53,6 +54,7 @@ export async function waitForRuntimeReady(
   const watch = startInterruptWatch(`BedrockAgentCore Runtime ${logicalId} ${operation} wait`);
   try {
     let status: string | undefined;
+    let unanswered: unknown;
     const maxPolls = sdkWaitPolls(
       'AWS::BedrockAgentCore::Runtime',
       RUNTIME_WAIT_MAX_POLLS,
@@ -67,7 +69,11 @@ export async function waitForRuntimeReady(
         )) as GetAgentRuntimeCommandOutput;
       } catch (error) {
         const failed = describeAwsFailure(error);
-        if (isRetryableTransientError(error, error instanceof Error ? error.message : '')) {
+        if (
+          isTransientReadFailure(error) ||
+          isRetryableTransientError(error, error instanceof Error ? error.message : '')
+        ) {
+          unanswered = error;
           deps.debug(
             mask(
               `Status read of runtime ${agentRuntimeId} failed transiently (${failed.detail}); polling on`
@@ -86,6 +92,7 @@ export async function waitForRuntimeReady(
           )
         );
       }
+      unanswered = undefined;
       status = runtime.status;
       if (status === 'READY') return runtime;
       if (status === 'CREATE_FAILED' || status === 'UPDATE_FAILED') {
@@ -112,7 +119,7 @@ export async function waitForRuntimeReady(
     }
     throw markNonRetryable(
       failure(
-        `was still ${status} ${(maxPolls * RUNTIME_WAIT_POLL_MS) / 1000}s after the ${operation}; ` +
+        `was still ${status ?? 'unreadable'} ${(maxPolls * RUNTIME_WAIT_POLL_MS) / 1000}s after the ${operation}${failedReadNote(unanswered)}; ` +
           `re-run once it is READY, or pass --no-wait to return without waiting`
       )
     );

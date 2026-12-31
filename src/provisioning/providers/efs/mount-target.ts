@@ -22,7 +22,7 @@ import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
-import { readsStatusAgain } from '../../status-read-again.js';
+import { readsStatusAgain, waitReads } from '../../status-read-again.js';
 import { markDeleteAccepted } from '../../delete-started.js';
 
 export async function updateMountTarget(
@@ -229,14 +229,13 @@ export async function waitForMountTargetAvailable(
   const maxWaitMs = sdkWaitCapMs('AWS::EFS::MountTarget', 120000);
   const startTime = Date.now();
 
+  const reads = waitReads(log, `MountTarget ${mountTargetId}`, 'ends-on-interrupt');
   while (Date.now() - startTime < maxWaitMs) {
-    const response = await this.getClient().send(
-      new DescribeMountTargetsCommand({
-        MountTargetId: mountTargetId,
-      })
+    const response = await reads.next(() =>
+      this.getClient().send(new DescribeMountTargetsCommand({ MountTargetId: mountTargetId }))
     );
 
-    const mountTarget = response.MountTargets?.[0];
+    const mountTarget = response?.MountTargets?.[0];
     if (mountTarget?.LifeCycleState === 'available') {
       return;
     }
@@ -249,7 +248,7 @@ export async function waitForMountTargetAvailable(
   }
 
   throw new ProvisioningError(
-    `Timed out waiting for EFS MountTarget ${mountTargetId} to become available (120s)`,
+    `Timed out waiting for EFS MountTarget ${mountTargetId} to become available (120s)${reads.note()}`,
     resourceType,
     logicalId,
     mountTargetId

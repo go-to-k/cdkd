@@ -11,12 +11,14 @@ import type { UpdateContext } from '../../types/resource.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
+import { getLogger } from '../../utils/logger.js';
 import { coerceCfnBoolean } from '../config-shape.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import type { ServiceStepResult } from './omics-workflow-update.js';
 import type { UpdateLiveModel } from './update-live-read.js';
+import { waitReads } from '../status-read-again.js';
 
 type Model = Record<string, unknown>;
 
@@ -72,6 +74,7 @@ export async function clearConnectionConnectivity(input: {
   const { EventBridgeClient, DescribeConnectionCommand, UpdateConnectionCommand } =
     await import('@aws-sdk/client-eventbridge');
   let keyGone = false;
+  const reads = waitReads(getLogger(), `Connection ${logicalId}`, 'ends-on-interrupt');
   const client = new EventBridgeClient({ ...ambientClientDefaults(), region });
   try {
     const held = await client.send(new DescribeConnectionCommand({ Name: physicalId }));
@@ -105,13 +108,14 @@ export async function clearConnectionConnectivity(input: {
       live.invalidate();
     }
     // Also after an earlier attempt's call: it may still be settling.
-    let now = clears
-      ? await client.send(new DescribeConnectionCommand({ Name: physicalId }))
-      : held;
+    const describe = () => client.send(new DescribeConnectionCommand({ Name: physicalId }));
+    let read = clears ? await reads.next(describe) : held;
+    let now = held;
     let failed = false;
     for (let poll = 0; ; poll++) {
+      now = read ?? now;
       const state = now.ConnectionState ?? '';
-      if (now.InvocationConnectivityParameters === undefined) {
+      if (read && now.InvocationConnectivityParameters === undefined) {
         if (USABLE_STATES.has(state)) break;
         if (FAILED_STATES.has(state)) {
           // Not this call's doing: Cloud Control sends the authorization again, which may repair it.
@@ -127,13 +131,13 @@ export async function clearConnectionConnectivity(input: {
       }
       if (poll === POLLS) {
         return fail(
-          `EventBridge did not confirm the removal of ${PROPERTY}. Check the connection and retry the deploy.`
+          `EventBridge did not confirm the removal of ${PROPERTY}${reads.note()}. Check the connection and retry the deploy.`
         );
       }
       if (!(await waitUnlessInterrupted(deadlineSleep, POLL_MS, WAITING))) {
         throw new InterruptedWaitError(WAITING);
       }
-      now = await client.send(new DescribeConnectionCommand({ Name: physicalId }));
+      read = await reads.next(describe);
     }
     keyGone = !now.KmsKeyIdentifier;
   } finally {

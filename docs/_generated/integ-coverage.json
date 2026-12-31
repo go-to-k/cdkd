@@ -10602,6 +10602,7 @@
         "firehose-kinesis-source-replace",
         "firehose-kms-refused-create",
         "firehose-msk-source",
+        "firehose-throttled-create",
         "force-delete-options",
         "gamelift-game-server-group",
         "gamelift-realtime-fleet-ports",
@@ -11042,6 +11043,9 @@
         ],
         "firehose-msk-source": [
           "l1"
+        ],
+        "firehose-throttled-create": [
+          "l2"
         ],
         "force-delete-options": [
           "literal"
@@ -12027,6 +12031,7 @@
         "firehose-kinesis-source-replace",
         "firehose-kms-refused-create",
         "firehose-msk-source",
+        "firehose-throttled-create",
         "log-pipeline",
         "stream-delete-redeploy"
       ],
@@ -12065,6 +12070,9 @@
         "firehose-msk-source": [
           "l1",
           "literal"
+        ],
+        "firehose-throttled-create": [
+          "l1"
         ],
         "log-pipeline": [
           "l1"
@@ -14339,6 +14347,7 @@
         "firehose-kinesis-source-replace",
         "firehose-kms-refused-create",
         "firehose-msk-source",
+        "firehose-throttled-create",
         "full-stack-demo",
         "generated-name-lifecycle",
         "getatt-cloudtrail-appsync",
@@ -14569,6 +14578,9 @@
         ],
         "firehose-msk-source": [
           "l1"
+        ],
+        "firehose-throttled-create": [
+          "l2"
         ],
         "full-stack-demo": [
           "l2"

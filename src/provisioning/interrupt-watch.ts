@@ -112,6 +112,13 @@ export function startInterruptWatch(what: string): InterruptWatch {
   };
 }
 
+/** For a wait that keeps no watch: ends it when it would poll on after a Ctrl-C. */
+export function endWaitIfInterrupted(what: string): void {
+  const watch = startInterruptWatch(what);
+  watch.dispose();
+  if (watch.isInterrupted()) throw watch.onInterrupted();
+}
+
 const deferredScope = new AsyncLocalStorage<true>();
 
 /**

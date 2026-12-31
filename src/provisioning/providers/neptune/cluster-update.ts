@@ -172,6 +172,7 @@ export async function updateDBCluster(
       subject: 'cluster',
       isRefusal: isModifyNotAvailableRefusal,
       logicalId,
+      onInterrupt: 'ends-on-interrupt',
       remainingMs: enclosingDeadlineRemainingMs(),
     });
 
@@ -395,6 +396,7 @@ export async function applyClusterRoles(
       isRefusal: (error) =>
         isRoleCallNotAvailableRefusal(error) || isModifyNotAvailableRefusal(error),
       logicalId,
+      onInterrupt: 'ends-on-interrupt',
       remainingMs: enclosingDeadlineRemainingMs(),
     });
   for (const role of toRemove) {

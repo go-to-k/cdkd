@@ -50,9 +50,10 @@ verify, clean up.
 4. **Pre-flight orphan scan** (mandatory): a prior run killed mid-deploy leaves
    orphans the deploy's CREATE collides with. First run `aws cloudcontrol
    list-resources --type-name AWS::IAM::Role --max-results 1 --region us-east-1`: `aws login` keys
-   lose Cloud Control ~24 h in while STS works (#7866); on "security token ...
-   invalid", ask for `aws-relogin`. **Pick the region first**: `us-east-1`,
-   unless `verify.sh`'s header names a constraint; its last ledger note shows a
+   lose Cloud Control ~24 h in while STS works (#7866), and so do SSM
+   associations, DataSync's secret write and ElastiCache's S3 read, each under
+   its own error; on "security token ... invalid", ask for `aws-relogin`.
+   **Pick the region first**: `us-east-1`, unless `verify.sh`'s header names a constraint; its last ledger note shows a
    region that passed. In a parallel
    set, each fixture whose header has a `SAFETY NOTE` (bootstrap-marker or
    asset-storage ownership, #4063) gets its OWN region, probed for what that
@@ -439,17 +440,16 @@ Which fixture to run is a coverage judgement, not a marker lookup.
   go-to-k/cdkd#3651). If that pulls, the `credsStore` helper is hung and waiting
   will not clear it — run with that override, then `rm -rf` the dir (an ECR
   login writes its token there in plaintext). Only a pull that ALSO hangs there
-  is the daemon path alone: WAIT, it recovers on its own. Do not pipe the
-  waiting probe through `tail`, which buffers away the progress lines. Never escalate to a factory reset or deleting Docker data
+  is the daemon path alone: WAIT, it recovers on its own. Never escalate to a factory reset or deleting Docker data
   (it destroys local images and volumes) — ask the maintainer. Clean up your own
   probes: `kill`ing a `docker pull` wrapper leaves the `com.docker.cli` child.
 
 - **A fixture that discards the CLI's stderr cannot report its own failure.**
-  `RESULT=$(${CDKD} ... 2>/dev/null | tail -1)` under `set -euo pipefail` prints
-  the arm header and exits 1 with NO error text. The shape is banned
-  ([../../rules/abort-capture.md](../../../.claude/rules/abort-capture.md)); a failing
-  fenced invoke prints `[verify] command exited N` plus the stderr tail, so a log
-  ending at a bare arm header is an unfenced fixture — re-run that command with
-  stderr attached BEFORE concluding anything.
+  A log ending at a bare arm header, with no `[verify] command exited N`, is that
+  banned shape ([../../rules/abort-capture.md](../../../.claude/rules/abort-capture.md)):
+  re-run the command with stderr attached before concluding.
 
-- **A FAIL that passes on re-run is not a flake** until its path is traced (#4480).
+- **Before investigating a FAIL, run the same fixture on plain `main`** (its own
+  worktree and build, another region its header allows): red at the
+  same assertion there means the fixture or the credentials, not the PR. Passing
+  on re-run is not a flake until the FAIL is traced (#4480).

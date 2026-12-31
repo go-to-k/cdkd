@@ -26,6 +26,7 @@ import {
   ACTIVE_DEADLINE_MARGIN_MS,
 } from './shared.js';
 import { sdkWaitPolls } from '../../resource-timeout-registry.js';
+import { waitReads } from '../../status-read-again.js';
 
 export function wrapCaughtError(
   this: FirehoseProvider,
@@ -104,6 +105,7 @@ export async function waitForActive(
 ): Promise<void> {
   const watch = startInterruptWatch(`Firehose ${logicalId} create`);
   try {
+    const reads = waitReads(this.logger, `Firehose ${logicalId}`, 'ends-on-interrupt', mask);
     let last: string | undefined;
     let deadlineNear = false;
     const maxAttempts = sdkWaitPolls(
@@ -117,13 +119,13 @@ export async function waitForActive(
         deadlineNear = true;
         break;
       }
-      const resp = await this.describeBeforeDeadline(streamName);
+      const resp = await reads.next(() => this.describeBeforeDeadline(streamName));
       if (resp === 'deadline') {
         deadlineNear = true;
         break;
       }
-      const description = resp.DeliveryStreamDescription;
-      last = description?.DeliveryStreamStatus;
+      const description = resp?.DeliveryStreamDescription;
+      if (resp) last = description?.DeliveryStreamStatus;
       if (last === 'ACTIVE') {
         this.logger.debug(`Firehose ${logicalId} is ACTIVE`);
         return;
@@ -162,7 +164,7 @@ export async function waitForActive(
         (deadlineNear
           ? `The resource timeout would expire while waiting for Firehose delivery stream ${logicalId} to become ACTIVE `
           : `Timed out waiting for Firehose delivery stream ${logicalId} to become ACTIVE `) +
-          `(last status: ${last ?? 'none reported'})`,
+          `(last status: ${last ?? 'none reported'})${reads.note()}`,
         resourceType,
         logicalId,
         streamName

@@ -389,6 +389,7 @@ export async function sendRestoreFollowUp(
       label: 'DocDB DBCluster',
       subject: 'cluster',
       logicalId,
+      onInterrupt: 'ends-on-interrupt',
       remainingMs: enclosingDeadlineRemainingMs(),
     });
   if (followUp.parity !== undefined) await send(followUp.parity);

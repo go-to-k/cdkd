@@ -375,6 +375,7 @@ export async function updatePhaseReplicas(
       physicalId,
       logicalId,
       maskSecrets,
+      'ends-on-interrupt',
       fixed ? { replicaUpdate: fixed } : { region }
     );
   }
@@ -548,7 +549,9 @@ export async function sendNewIndexReads(
     if (!indexes) continue;
     const update = { RegionName: region, GlobalSecondaryIndexes: indexes };
     await waitForCreated();
-    await this.waitForGlobalTableSettled(physicalId, logicalId, maskSecrets, { region });
+    await this.waitForGlobalTableSettled(physicalId, logicalId, maskSecrets, 'ends-on-interrupt', {
+      region,
+    });
     markUnsettled('Replicas');
     throwIfDeadlineExpired();
     await this.dynamoDBClient.send(
@@ -559,6 +562,7 @@ export async function sendNewIndexReads(
       physicalId,
       logicalId,
       maskSecrets,
+      'ends-on-interrupt',
       fixed ? { replicaUpdate: fixed } : { region }
     );
   }

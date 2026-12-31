@@ -71,6 +71,7 @@ import {
   deadlineSleep,
   throwIfDeadlineExpired,
 } from '../../deployment/resource-deadline.js';
+import { failedReadNote, isTransientReadFailure, waitReads } from '../status-read-again.js';
 
 export {
   CONNECT_INSTANCE_ASYNC_DEFAULTS,
@@ -98,7 +99,8 @@ function attributesOf(
   });
 }
 
-function isTransientRead(error: unknown): boolean {
+/** A write, unlike a read, is not sent again after a lost connection. */
+function isTransientWrite(error: unknown): boolean {
   return isThrottlingError(error) || isTransientServerError(error);
 }
 
@@ -289,7 +291,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
         instance = await this.waitForInstance(instanceId, logicalId, 'active', deadline, mask);
         // A default landing late may have overwritten a write: re-read once ACTIVE.
         if (written.length > 0) {
-          const live = attributesFromList(await this.listAttributes(instanceId));
+          const live = await this.liveAttributes(instanceId, logicalId, deadline, mask);
           for (const [key, flag] of written) {
             if (live[key] === undefined || live[key] === flag) continue;
             this.logger.debug(
@@ -415,7 +417,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
             await this.getClient().send(new DescribeInstanceCommand({ InstanceId: instanceId }));
           } catch (describeError) {
             if (describeError instanceof ResourceNotFoundException) return 'gone';
-            throw describeError;
+            if (!isTransientReadFailure(describeError)) throw describeError;
           }
           if (Date.now() >= deadline) throw error;
           if (watch.isInterrupted()) throw watch.onInterrupted();
@@ -479,6 +481,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
     try {
       for (;;) {
         let ready = false;
+        let unanswered: unknown;
         try {
           instance = (
             await this.getClient().send(new DescribeInstanceCommand({ InstanceId: instanceId }))
@@ -518,8 +521,10 @@ export class ConnectInstanceProvider implements ResourceProvider {
           }
         } catch (error) {
           if (error instanceof ProvisioningError) throw error;
-          if (!(error instanceof ResourceNotFoundException) && !isTransientRead(error)) throw error;
-          if (Date.now() >= deadline) throw error;
+          if (isTransientReadFailure(error)) unanswered = error;
+          else if (!(error instanceof ResourceNotFoundException) || Date.now() >= deadline) {
+            throw error;
+          }
           this.logger.debug(
             mask(
               `Connect instance ${instanceId}: not readable yet (${describeAwsFailure(error).summary})`
@@ -530,7 +535,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
         if (Date.now() >= deadline) {
           throw markNonRetryable(
             new ProvisioningError(
-              safeMsg`Connect instance ${logicalId} was still ${instance?.InstanceStatus ?? 'unreadable'} when its ${until === 'active' ? 'ACTIVE' : 'readiness'} wait ran out`,
+              safeMsg`Connect instance ${logicalId} was still ${instance?.InstanceStatus ?? 'unreadable'} when its ${until === 'active' ? 'ACTIVE' : 'readiness'} wait ran out${failedReadNote(unanswered)}`,
               RESOURCE_TYPE,
               logicalId,
               instance?.Arn
@@ -539,6 +544,41 @@ export class ConnectInstanceProvider implements ResourceProvider {
         }
         if (watch.isInterrupted()) throw watch.onInterrupted();
         await sleep(pollIntervalMs);
+      }
+    } finally {
+      watch.dispose();
+    }
+  }
+
+  /** Failing here would delete the instance, so an unanswered read is sent again. */
+  private async liveAttributes(
+    instanceId: string,
+    logicalId: string,
+    deadline: number,
+    mask: MaskerFn
+  ): Promise<Record<string, boolean>> {
+    const reads = waitReads(
+      this.logger,
+      `Connect instance ${logicalId}`,
+      'ends-on-interrupt',
+      mask
+    );
+    const watch = startInterruptWatch(`Connect instance ${logicalId} attributes read`);
+    try {
+      for (;;) {
+        const list = await reads.next(() => this.listAttributes(instanceId));
+        if (list !== undefined) return attributesFromList(list);
+        if (Date.now() >= deadline) {
+          throw markNonRetryable(
+            new ProvisioningError(
+              safeMsg`Connect instance ${logicalId}'s attributes could not be read back once it was ACTIVE${reads.note()}`,
+              RESOURCE_TYPE,
+              logicalId
+            )
+          );
+        }
+        if (watch.isInterrupted()) throw watch.onInterrupted();
+        await this.instanceWait.sleep(this.instanceWait.pollIntervalMs);
       }
     } finally {
       watch.dispose();
@@ -566,7 +606,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
         );
         return;
       } catch (error) {
-        if (!(error instanceof ResourceNotFoundException) && !isTransientRead(error)) throw error;
+        if (!(error instanceof ResourceNotFoundException) && !isTransientWrite(error)) throw error;
         if (Date.now() >= deadline) throw error;
         this.logger.debug(mask(`Connect instance ${logicalId}: ${key} not writable yet, retrying`));
         await this.retryWait(error);

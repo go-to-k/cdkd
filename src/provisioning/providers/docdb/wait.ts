@@ -4,6 +4,7 @@ import {
   DescribeDBClustersCommand,
   DescribeDBInstancesCommand,
   type DBCluster,
+  type DBInstance,
 } from '@aws-sdk/client-docdb';
 import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -15,7 +16,7 @@ import {
 import { SETTLE_MAX_WAIT_MS, DEADLINE_MARGIN_MS, CLUSTER_AVAILABLE_MAX_WAIT_MS } from './shared.js';
 import { abortableSleep, throwIfReadinessAborted } from '../../deferred-readiness.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
-import { readsStatusAgain } from '../../status-read-again.js';
+import { readsStatusAgain, waitReads } from '../../status-read-again.js';
 import { isDbClusterGone, isDbInstanceGone } from '../../final-snapshot/in-flight-delete.js';
 
 /** A timeout here is a warning, not a failure: AWS already accepted the change. */
@@ -30,14 +31,15 @@ export async function waitForApplied<T>(
   const capMs = Math.min(maxWaitMs, enclosingDeadlineRemainingMs() - DEADLINE_MARGIN_MS);
   const startTime = Date.now();
   let delay = 2_000;
+  const reads = waitReads(this.logger, `DocDB ${logicalId}`, 'ends-on-interrupt');
   for (;;) {
-    const live = await read();
-    const pending = [...applied].filter(([, isApplied]) => !isApplied(live));
+    const live = await reads.answer(read);
+    const pending = [...applied].filter(([, isApplied]) => !live || !isApplied(live.value));
     if (pending.length === 0) return;
     if (Date.now() - startTime + delay >= capMs) {
       const keys = pending.map(([key]) => key).join(', ');
       this.logger.warn(
-        safeMsg`${logicalId}: the new ${keys} did not read back when cdkd stopped waiting; AWS accepted the change, so cdkd drift may report the old value as the baseline. Once it applies, run ${cdkdRemedy('cdkd drift', '--accept')}.`
+        safeMsg`${logicalId}: the new ${keys} did not read back when cdkd stopped waiting${reads.note()}; AWS accepted the change, so cdkd drift may report the old value as the baseline. Once it applies, run ${cdkdRemedy('cdkd drift', '--accept')}.`
       );
       return;
     }
@@ -74,21 +76,28 @@ export async function waitForMemberAfterClusterChange(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
+  const reads = waitReads(
+    this.logger,
+    `A member of DocDB DBCluster ${clusterLogicalId}`,
+    'ends-on-interrupt'
+  );
   while (Date.now() - startTime < maxWaitMs) {
-    let status: string | undefined;
+    let read: { value: DBInstance | undefined } | undefined;
     try {
-      status = (await this.describeDBInstance(dbInstanceIdentifier))?.DBInstanceStatus;
+      read = await reads.answer(() => this.describeDBInstance(dbInstanceIdentifier));
     } catch (error) {
       if (isDocDBNotFoundError(error, 'DBInstanceNotFoundFault')) return;
       throw error;
     }
-    if (status === undefined || !transitional.has(status)) return;
+    const status = read?.value?.DBInstanceStatus;
+    if (read && (status === undefined || !transitional.has(status))) return;
     await this.sleep(delay);
     delay = Math.min(delay * 2, 10_000);
   }
   // Don't name the member: its id may be secret-derived and this masking bag doesn't cover it.
   throw new Error(
-    safeMsg`Timed out waiting for a member instance of DocDB DBCluster ${clusterLogicalId} to finish applying its new ${change}`
+    safeMsg`Timed out waiting for a member instance of DocDB DBCluster ${clusterLogicalId} to finish applying its new ${change}` +
+      reads.note()
   );
 }
 
@@ -121,20 +130,20 @@ export async function waitForClusterPortApplied(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
+  const reads = waitReads(this.logger, `DocDB DBCluster ${logicalId}`, 'ends-on-interrupt');
   while (Date.now() - startTime < maxWaitMs) {
-    const cluster = this.requireClusterWhileWaiting(
-      await this.describeDBCluster(dbClusterIdentifier),
-      logicalId,
-      'port'
-    );
-    if (cluster.Status !== 'modifying' && cluster.Port === port) return;
+    const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
+    const cluster = read && this.requireClusterWhileWaiting(read.value, logicalId, 'port');
+    if (cluster && cluster.Status !== 'modifying' && cluster.Port === port) return;
     this.logger.debug(
-      safeMsg`DocDB DBCluster ${logicalId} port not applied yet (status ${cluster.Status ?? 'unknown'})`
+      safeMsg`DocDB DBCluster ${logicalId} port not applied yet (status ${cluster?.Status ?? 'unknown'})`
     );
     await this.sleep(delay);
     delay = Math.min(delay * 2, 10_000);
   }
-  throw new Error(`Timed out waiting for DocDB DBCluster ${logicalId} to apply its new port`);
+  throw new Error(
+    `Timed out waiting for DocDB DBCluster ${logicalId} to apply its new port${reads.note()}`
+  );
 }
 
 /** Not `modifying` alone can read before the SG swap starts; also check group statuses. */
@@ -148,30 +157,30 @@ export async function waitForSecurityGroupsApplied(
   const want = [...new Set(expected)].sort().join(' ');
   const startTime = Date.now();
   let delay = 5_000;
+  const reads = waitReads(this.logger, `DocDB DBCluster ${logicalId}`, 'ends-on-interrupt');
   while (Date.now() - startTime < maxWaitMs) {
-    const cluster = this.requireClusterWhileWaiting(
-      await this.describeDBCluster(dbClusterIdentifier),
-      logicalId,
-      'VPC security groups'
-    );
-    const groups = cluster.VpcSecurityGroups ?? [];
+    const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
+    const cluster =
+      read && this.requireClusterWhileWaiting(read.value, logicalId, 'VPC security groups');
+    const groups = cluster?.VpcSecurityGroups ?? [];
     const ids = groups
       .map((group) => group.VpcSecurityGroupId ?? '')
       .sort()
       .join(' ');
     const settled =
+      cluster !== undefined &&
       cluster.Status !== 'modifying' &&
       groups.every((group) => group.Status === 'active') &&
       ids === want;
     if (settled) return;
     this.logger.debug(
-      safeMsg`DocDB DBCluster ${logicalId} security groups not settled yet (status ${cluster.Status ?? 'unknown'})`
+      safeMsg`DocDB DBCluster ${logicalId} security groups not settled yet (status ${cluster?.Status ?? 'unknown'})`
     );
     await this.sleep(delay);
     delay = Math.min(delay * 2, 10_000);
   }
   throw new Error(
-    `Timed out waiting for DocDB DBCluster ${logicalId} to apply its new VPC security groups`
+    `Timed out waiting for DocDB DBCluster ${logicalId} to apply its new VPC security groups${reads.note()}`
   );
 }
 
@@ -208,11 +217,12 @@ export async function waitForClusterAvailable(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
+  const reads = waitReads(this.logger, `DocDB DBCluster ${logicalId}`, 'ends-on-interrupt');
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
-    const cluster = await this.describeDBCluster(dbClusterIdentifier);
-    const status = cluster?.Status;
+    const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
+    const status = read?.value?.Status;
 
     this.logger.debug(`DocDB DBCluster ${dbClusterIdentifier} status: ${status}`);
 
@@ -228,7 +238,7 @@ export async function waitForClusterAvailable(
   }
 
   throw new Error(
-    `Timed out waiting for DocDB DBCluster ${dbClusterIdentifier} to become available`
+    `Timed out waiting for DocDB DBCluster ${dbClusterIdentifier} to become available${reads.note()}`
   );
 }
 
@@ -272,11 +282,12 @@ export async function waitForInstanceAvailable(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 10_000;
+  const reads = waitReads(this.logger, `DocDB DBInstance ${logicalId}`, 'ends-on-interrupt');
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
-    const instance = await this.describeDBInstance(dbInstanceIdentifier);
-    const status = instance?.DBInstanceStatus;
+    const read = await reads.answer(() => this.describeDBInstance(dbInstanceIdentifier));
+    const status = read?.value?.DBInstanceStatus;
 
     this.logger.debug(`DocDB DBInstance ${dbInstanceIdentifier} status: ${status}`);
 
@@ -292,7 +303,7 @@ export async function waitForInstanceAvailable(
   }
 
   throw new Error(
-    `Timed out waiting for DocDB DBInstance ${dbInstanceIdentifier} to become available`
+    `Timed out waiting for DocDB DBInstance ${dbInstanceIdentifier} to become available${reads.note()}`
   );
 }
 

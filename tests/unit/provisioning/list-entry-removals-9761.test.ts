@@ -110,6 +110,54 @@ const groups = (regions: string[], targets: Bag = { Accounts: ['1'] }): Bag => (
   StackInstancesGroup: [{ DeploymentTargets: targets, Regions: regions }],
 });
 
+/** From `after` on, the first `times` calls of `read` get no answer. */
+const throttled = (mock: typeof ram, after: string, read: string, times: number) => {
+  const answer = mock.getMockImplementation()!;
+  let left = times;
+  mock.mockImplementation(async (c: Command) => {
+    if (c.constructor.name === read && sent(mock, after).length > 0 && left-- > 0) {
+      throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+    }
+    return answer(c);
+  });
+};
+
+describe('a throttled read after an accepted removal (#9884)', () => {
+  const removal = () => run(RAM, { ResourceArns: ['a', 'b'] }, { ResourceArns: ['a'] });
+  const deletion = () =>
+    stackSetInstancesThenDelete.run({
+      region: 'us-east-1',
+      physicalId: 'phys',
+      properties: groups(['us-east-1', 'us-west-2']),
+    } as never);
+
+  it('is sent again until the removal shows', async () => {
+    throttled(ram, 'DisassociateResourceShareCommand', 'GetResourceShareAssociationsCommand', 3);
+    await removal();
+    expect(sent(ram, 'DisassociateResourceShareCommand')).toHaveLength(1);
+    expect(shared.get('b')).toBe('DISASSOCIATED');
+  });
+
+  it('is named when the removal never shows', async () => {
+    throttled(ram, 'DisassociateResourceShareCommand', 'GetResourceShareAssociationsCommand', 1e9);
+    const error = await removal().catch((e: unknown) => e as Error);
+    expect((error as Error).message).toContain('(last status read failed: ThrottlingException)');
+    expect(isMarkedNonRetryable(error)).toBe(true);
+    expect(sent(ram, 'DisassociateResourceShareCommand')).toHaveLength(1);
+  });
+
+  it.each(['DescribeStackSetOperationCommand', 'ListStackSetOperationResultsCommand'])(
+    'of a stack set operation is sent again: %s',
+    async (read) => {
+      operationFailures = ['a reason'];
+      throttled(cfn, 'DeleteStackInstancesCommand', read, 3);
+      await expect(deletion()).rejects.toThrow('a reason');
+      expect(sent(cfn, 'DeleteStackInstancesCommand')).toHaveLength(1);
+      expect(sent(cfn, read).length).toBeGreaterThanOrEqual(4);
+    }
+  );
+});
+
 describe('removeDroppedListEntries (#9761)', () => {
   it('ends the sharing of a resource the list lacks now, and waits for it', async () => {
     const result = await run(RAM, { ResourceArns: ['a', 'b'] }, { ResourceArns: ['a'] });
