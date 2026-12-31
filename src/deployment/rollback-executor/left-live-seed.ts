@@ -1,4 +1,5 @@
 import type { ResourceState } from '../../types/state.js';
+import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
 import {
   mayNameCopy,
   namesCopy,
@@ -219,7 +220,16 @@ export function seedMayBeLive(
     const copy = failedCopyOf(op);
     // A delete-first replacement the journal proves left no copy under the id made nothing.
     if (op.oldDeletedBeforeCreate === true && op.forwardCopyLeft === false) continue;
+    const at = seeds.length;
     seedCopy(op.logicalId, copy, op.reads, deadUnder(op, copy), op.changeType === 'UPDATE');
+    // `DeletionPolicy: Retain` keeps a failed create whether the rollback orphans or skips it.
+    if (
+      op.changeType === 'CREATE' &&
+      effectiveDeletionPolicy(op.resourceType, op.deletionPolicy, op.attemptedProperties) ===
+        'Retain'
+    ) {
+      for (const made of seeds.slice(at)) made.retained = true;
+    }
   }
   noteLeftLive(queue.leftLiveReaders, seeds);
 }

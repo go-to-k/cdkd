@@ -1,5 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
-import { CreateResourceCommand } from '@aws-sdk/client-cloudcontrol';
+import {
+  CloudControlClient,
+  CreateResourceCommand,
+  DeleteResourceCommand,
+} from '@aws-sdk/client-cloudcontrol';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
@@ -15,7 +20,16 @@ import {
   stringifyJsonProperties,
   stripNullValues,
   CloudControlOperationFailedError,
+  handlerTextOf,
 } from './shared.js';
+import {
+  CANARY_ANSWER_TIMEOUT_MS,
+  CANARY_TYPE,
+  isMultiLocationCanary,
+  keptCanaryText,
+  removeOwnFailedCanary,
+  type CanaryRemnantOutcome,
+} from './canary-remnant.js';
 import { isNotFoundMessage } from './poll-failure.js';
 import {
   IdScrubLog,
@@ -46,7 +60,13 @@ import {
 } from './create-held-key.js';
 import { withCreateSlot } from './create-slot.js';
 import { STACK_SET_TYPE } from './stack-set-instances.js';
-import { startInterruptWatch } from '../interrupt-watch.js';
+import {
+  isInterruptedWaitError,
+  startInterruptWatch,
+  type InterruptWatch,
+} from '../interrupt-watch.js';
+import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
+import { withReadDeadline } from './companion-read-deadline.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
 import { createTokenFor, noteCreateAnswered } from '../../deployment/create-token-scope.js';
@@ -116,6 +136,7 @@ export async function createInIdLogScope(
   this.logger.debug(`Creating resource ${logicalId} (${resourceType})`);
   const attributeNamesLookup = getTopLevelDeployAttributeNames(resourceType);
   let requestToken: string | undefined;
+  let acceptedAt: Date | undefined;
 
   try {
     // Cloud Control refuses keys CloudFormation ignores on this type, so they are left out of the
@@ -160,6 +181,7 @@ export async function createInIdLogScope(
       `Create request submitted for ${logicalId}, token: ${createResponse.ProgressEvent.RequestToken}`
     );
     requestToken = createResponse.ProgressEvent.RequestToken;
+    acceptedAt = createResponse.ProgressEvent.EventTime;
 
     let progressEvent: {
       Identifier?: string | undefined;
@@ -182,7 +204,7 @@ export async function createInIdLogScope(
         resourceType,
         properties: cleanProperties,
         error: waitError,
-        acceptedAt: createResponse.ProgressEvent.EventTime,
+        acceptedAt,
         region: () => regionOrUndefined(this.cloudControlClient),
         warn: (message) => idLog.warn(message),
         info: (message) => this.logger.info(message),
@@ -271,7 +293,8 @@ export async function createInIdLogScope(
       logicalId,
       mask,
       properties,
-      requestToken
+      requestToken,
+      acceptedAt
     );
     this.handleError(error, 'CREATE', resourceType, logicalId);
   }
@@ -288,7 +311,8 @@ export async function cleanupFailedCreateRemnant(
   logicalId: string,
   mask: MaskerFn,
   properties?: Record<string, unknown>,
-  requestToken?: string
+  requestToken?: string,
+  acceptedAt?: Date
 ): Promise<void> {
   if (!(error instanceof CloudControlOperationFailedError)) return;
   if (error.ccOperation !== 'CREATE') return;
@@ -296,13 +320,6 @@ export async function cleanupFailedCreateRemnant(
   // ResourceConflict: another operation is in flight and the resource may not be ours, so do not
   // delete it.
   if (error.ccErrorCode === 'ResourceConflict') return;
-  // A multi-location canary's id is its reusable name, so it may name another holder: do not
-  // delete, sweep or retry it.
-  const replicas = properties?.['Replicas'];
-  const multiLocation =
-    resourceType === 'AWS::Synthetics::Canary' &&
-    replicas != null &&
-    !(Array.isArray(replicas) && replicas.length === 0);
   if (error.physicalId) refuseHeldCreateKey(logicalId, resourceType, error.physicalId, 'failure');
 
   const attachLookup = async (failure: Error, warn = false): Promise<void> => {
@@ -322,13 +339,19 @@ export async function cleanupFailedCreateRemnant(
     error.message += ` ${detail}`;
     return attachLookup(error);
   };
-  if (multiLocation) {
-    const reported = error.physicalId ? safeMsg` (reported name: ${error.physicalId})` : '';
-    const detail =
-      `A multi-location canary${reported} may remain in AWS. cdkd cannot verify ownership by name, ` +
-      'so it did not delete or retry. Before retrying, compare the canary ID and execution role ' +
-      'with the CreateCanary event in CloudTrail and check each replica region. ' +
-      'Remove only resources you verify belong to this request.';
+  if (isMultiLocationCanary(resourceType, properties)) {
+    const outcome = await removeFailedCanary.call(this, error, logicalId, properties, acceptedAt);
+    if (outcome?.outcome === 'removed') return;
+    const detail = keptCanaryText(error.physicalId, outcome);
+    if (outcome?.outcome === 'unconfirmed' && outcome.deleteToken !== undefined) {
+      // The only handle on the delete: keep the command whole and last.
+      const command = await this.buildResumeCommand(outcome.deleteToken);
+      const line = `${detail} Check that delete with:\n  ${command}`;
+      const log = this.logger;
+      if (log instanceof IdScrubLog) log.warnKeepingResume(line, [outcome.deleteToken]);
+      else log.warn(line);
+      return stopRetry(detail);
+    }
     this.logger.warn(detail);
     return stopRetry(detail);
   }
@@ -454,6 +477,104 @@ export async function cleanupFailedCreateRemnant(
         `(a retry may fail with AlreadyExists until it is removed manually): ${displaySafe(message)}`
     );
     return stopRetry(unconfirmed);
+  }
+}
+
+async function removeFailedCanary(
+  this: CloudControlProvider,
+  error: CloudControlOperationFailedError,
+  logicalId: string,
+  properties: Record<string, unknown> | undefined,
+  acceptedAt: Date | undefined
+): Promise<CanaryRemnantOutcome | undefined> {
+  const name = error.physicalId;
+  if (!name) return undefined;
+  // Kept until Cloud Control answers: a delete that got no answer may be running, and the same token
+  // joins it. After an answer the same token would only return that request's end again.
+  let clientToken: string | undefined;
+  const outcome = await continueAfterDeadline(() =>
+    removeOwnFailedCanary({
+      name,
+      handlerText: handlerTextOf(error),
+      acceptedAt,
+      properties,
+      region: () => regionOrUndefined(this.cloudControlClient),
+      deleteThroughCloudControl: async (region, watch) => {
+        clientToken ??= randomUUID();
+        const requestToken = await sendCanaryDelete(name, region, clientToken);
+        clientToken = undefined;
+        await waitForCanaryDelete.call(this, requestToken, name, logicalId, watch);
+      },
+      sleep: (ms) => this.sleep(ms),
+      retryDelaysMs: REMNANT_DELETE_RETRY_DELAYS_MS,
+      onProven: () =>
+        this.logger.info(
+          safeMsg`CREATE of ${logicalId} failed after materializing ${name}, which shows this request's ` +
+            'own failure; deleting it and its replicas so a retry can re-create it'
+        ),
+      info: (message) => this.logger.info(message),
+      warn: (message) => this.logger.warn(message),
+    })
+  ).catch((unexpected: unknown) => {
+    // The create's own failure must reach the user, whatever goes wrong here.
+    this.logger.debug(
+      safeMsg`Could not check the failed canary ${name}: ${describeAwsFailure(unexpected).summary}`
+    );
+    return undefined;
+  });
+  if (outcome?.outcome === 'removed') {
+    this.logger.debug(
+      safeMsg`Removed failed-create remnant ${name} for ${logicalId} in every Region`
+    );
+  }
+  return outcome;
+}
+
+/** The delete goes by name, so the SDK must not send it again without a new read of the canary. */
+async function sendCanaryDelete(
+  name: string,
+  region: string,
+  clientToken: string
+): Promise<string> {
+  const client = new CloudControlClient({ ...ambientClientDefaults(), region, maxAttempts: 1 });
+  const command = new DeleteResourceCommand({
+    TypeName: CANARY_TYPE,
+    Identifier: name,
+    ClientToken: clientToken,
+  });
+  try {
+    const { ProgressEvent } = await withReadDeadline(
+      (abortSignal) => client.send(command, { abortSignal }),
+      CANARY_ANSWER_TIMEOUT_MS,
+      'the delete request'
+    );
+    if (!ProgressEvent?.RequestToken) throw new Error('the delete returned no request token');
+    return ProgressEvent.RequestToken;
+  } finally {
+    client.destroy();
+  }
+}
+
+async function waitForCanaryDelete(
+  this: CloudControlProvider,
+  token: string,
+  name: string,
+  logicalId: string,
+  watch: InterruptWatch
+): Promise<void> {
+  try {
+    await this.waitForOperation(token, logicalId, 'DELETE', CANARY_TYPE, undefined, false, watch);
+  } catch (error) {
+    if (!isInterruptedWaitError(error)) throw error;
+    throw await this.abandonWait(
+      token,
+      logicalId,
+      'DELETE',
+      CANARY_TYPE,
+      name,
+      'the wait was interrupted',
+      undefined
+    );
   }
 }
 

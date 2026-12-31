@@ -46,6 +46,7 @@ import { RollbackInlinePolicyWriters } from '../../inline-policy-claims.js';
 import {
   leftLiveReadersOf,
   leftLiveReadsOf,
+  leftLiveCopiesOf,
   segmentCleanupOptions,
 } from '../../rollback-executor/replay-moved-id-cleanup.js';
 import { journaledCopiesOf } from '../../rollback-executor/attempt-reads.js';
@@ -64,6 +65,7 @@ import {
   journalCopyDeletedStamp,
   journalReversalStamp,
 } from '../../rollback-executor/reversal-stamp.js';
+import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import type { RollbackDeps } from './deps.js';
 import { replayPrintingBag } from './printing-bag.js';
 import type { UnsettledRevertHooks } from './unsettled-revert.js';
@@ -168,6 +170,19 @@ async function performRollbackBody(
       },
       revisionMoves,
       leftLiveReads: () => leftLiveReadsOf(leftLiveReadersOf(supersededHost), stateResources),
+      // Its seeds are settled only at the pop, as the segment leaves.
+      leftLiveCopies: (leaving = true) =>
+        leftLiveCopiesOf(
+          leftLiveReadersOf(supersededHost),
+          stateResources,
+          [
+            ...(supersededHost.supersededResources ?? []),
+            ...(previousState.orphans ?? []),
+            ...mintedOrphans,
+            ...stepOrphans,
+          ],
+          leaving
+        ),
     });
   const step = hooks && {
     afterOp: hooks.afterOp,
@@ -182,7 +197,19 @@ async function performRollbackBody(
       { orphans: mintedOrphans },
     ]),
     liveRecordsInMemory: true as const,
+    // Read before any revert replaces a record.
+    ...([...completedOperations, ...failedOperations].some(
+      (op) => op.changeType === 'UPDATE' && holdsMaskLeaf(op.previousState?.properties)
+    ) && { forwardRecords: deps.savedRecords?.(stackName) }),
     ownsEveryAttempt: (logicalId: string) => noEarlierAttempt(logicalId, deps.ccCreateSegments),
+    sentReferences: (logicalId: string) => {
+      const sent = deps.secretsRun().perResourceSpelledFingerprints.get(logicalId);
+      return sent && new Map(Object.entries(sent));
+    },
+    sentInputs: (logicalId: string) => {
+      const sent = deps.secretsRun().perResourceInputFingerprints.get(logicalId);
+      return sent && new Map(Object.entries(sent));
+    },
     restoredByOlderSegment: (copy: ResourceState) =>
       olderSegmentRestores(
         (deps.ccCreateSegments?.() ?? []).filter((s) => !isSegmentSupersededBySuccess(stamp, s)),

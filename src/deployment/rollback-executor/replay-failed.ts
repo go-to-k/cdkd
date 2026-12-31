@@ -1,5 +1,7 @@
+import { keptForRevert } from '../kept-members.js';
 import { failedCreateNoEchoValues } from './failed-create-noecho.js';
 import { failedCopyOf, seedMayBeLive } from './left-live-seed.js';
+import { markRevertedOutputs } from './reverted-outputs.js';
 import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
 import { noteRegeneratedNow } from './regenerated-scope.js';
 import { regeneratedSecretAddresses, regeneratesOnRevert } from './regenerated-secrets.js';
@@ -30,7 +32,6 @@ import {
   withKeysFrom,
   type ReplayFailedOperationsOptions,
 } from './replay-failed-checks.js';
-import { withoutCreatedHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { noteRolledBackCreate, replayStackMask } from './replay-scope.js';
 import { confirmGone, gatedDeleteSend, settleRevertedAttempt } from './delete-gate.js';
@@ -45,7 +46,7 @@ import {
   recordNoEchoAttributeValues,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
-import { updatePartialMessage, updatePartialReason } from '../update-outcome.js';
+import { updatePartialReason } from '../update-outcome.js';
 import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import { restoreHeldInlinePolicies } from './replay-inline-policy-restore.js';
 import { refuseHeldBehindFailedOp } from './unrestored-replacements.js';
@@ -102,6 +103,7 @@ import {
   queueMovedIdCleanup,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
+import { withMaskedAttemptLeft } from './masked-values-left.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { noteKnownCopy } from './revision-readers.js';
@@ -110,10 +112,6 @@ import {
   itemsNotReported,
   owedMarks,
   unsettledContextOf,
-  unsettledItemsOf,
-  unsettledPropertiesOf,
-  withUnsettledItems,
-  withUnsettledProperties,
   owedDeleteContext,
 } from '../../state/unsettled-properties.js';
 import { namesToConfirm } from '../confirmed-lists.js';
@@ -128,10 +126,16 @@ import {
   removeLeftoverMarker,
   replayReplacedDeleted,
 } from './replay-failed-replaced-deleted.js';
+import { logAttemptReverted } from './replay-failed-failure.js';
 import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
-import { classicElbForwardValues, classicElbPreWrite, revertUnsettledValues } from './replay-failed-classic-elb.js'; // prettier-ignore
+import {
+  classicElbForwardValues,
+  classicElbPreWrite,
+  revertUnsettledValues,
+  withEarlierUnsettled,
+} from './replay-failed-classic-elb.js';
 
 export async function replayFailedOperationsUnbound(
   journaled: FailedOperation[],
@@ -469,8 +473,7 @@ export async function replayFailedOperationsUnbound(
             resourceType: op.resourceType,
             provisionedBy: deleteProvisionedBy,
           });
-          // Delete reads template guard opt-ins (auto-delete tags, EmptyOnDelete) from these
-          // properties; not re-resolved, as no secret is needed.
+          // Delete reads opt-ins (auto-delete tags, EmptyOnDelete) here; no secret, so not re-resolved.
           const failedCreateClaimed = inlinePolicyWriters.claimedFor(
             op.resourceType,
             op.logicalId,
@@ -816,7 +819,7 @@ export async function replayFailedOperationsUnbound(
                 await withRefreshedObservedBaseline(
                   withRegeneratedVersions(
                     recordAfterRollbackUpdate(
-                      restoredOnUpdatedId(prev, current),
+                      markRevertedOutputs(ctx, op.logicalId, restoredOnUpdatedId(prev, current)),
                       revertFailedResult,
                       warnIdentity,
                       { held: op.previousState!, sent: desiredProps }
@@ -893,6 +896,11 @@ export async function replayFailedOperationsUnbound(
               restoredObserved: prev.observedProperties,
               baseline: restoredBaseline(op.previousState!, desiredProps),
               heldNames: revertFailedResult?.heldNames,
+              keptMembers: keptForRevert(
+                revertFailedResult?.keptMembers,
+                desiredProps,
+                op.previousState
+              ),
               forwardProperties: attemptedBag ?? current.properties,
             },
             (message) => logger.warn(mask(message))
@@ -901,16 +909,11 @@ export async function replayFailedOperationsUnbound(
           // Names an earlier failed deploy left unsettled were not converged here, so they stay,
           // even ones this run shares.
           if (fromRecord || asSent) {
-            stateResources[op.logicalId] = withUnsettledItems(
-              withUnsettledProperties(stateResources[op.logicalId]!, unsettledPropertiesOf(prev)),
-              withoutCreatedHeldBefore(
-                op.resourceType,
-                unsettledItemsOf(prev),
-                op.attemptedProperties,
-                preWrite
-              )
-            );
+            const settled = stateResources[op.logicalId]!;
+            stateResources[op.logicalId] = withEarlierUnsettled(settled, op, prev, preWrite);
           }
+          const left = { op, noEcho, stateResources, stackName, ctx };
+          stateResources[op.logicalId] = withMaskedAttemptLeft(stateResources[op.logicalId]!, left);
           getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
           if (updatePartialReason(revertFailedResult) === undefined) {
             inlinePolicyWriters.record(
@@ -925,16 +928,8 @@ export async function replayFailedOperationsUnbound(
             );
           }
           const revertFailedPartial = updatePartialReason(revertFailedResult);
-          if (revertFailedPartial !== undefined) {
-            logger.warn(
-              mask(
-                `  Rollback: ${safe(op.logicalId)} reverted, ${updatePartialMessage(revertFailedPartial)}`
-              )
-            );
-          } else {
-            logger.info(`  Rollback: ${safe(op.logicalId)} reverted successfully`);
-            landed = provenWhole;
-          }
+          logAttemptReverted(op, revertFailedPartial, logger, mask);
+          if (revertFailedPartial === undefined) landed = provenWhole;
           if (regeneratesOnRevert(op)) noteRegeneratedNow(regeneratedSecretAddresses(op));
           if (stateResources[op.logicalId]?.physicalId !== current.physicalId) {
             noteKnownCopy(options.revisionMoves, current.physicalId);

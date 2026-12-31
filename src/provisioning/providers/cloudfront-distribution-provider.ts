@@ -5,6 +5,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
 import { errorNamed, readGlobalAbsence } from '../resource-absence.js';
 import type {
+  MirroredMember,
   ResourceProvider,
   UpdateContext,
   ResourceCreateResult,
@@ -33,6 +34,7 @@ import {
   canonicalizeDriftProperties,
   canonicalizeUnsettledProperties,
   getDriftUnorderedPaths,
+  getMirroredMembers,
   getAttribute,
   importImpl,
 } from './cloudfront-distribution/read-state.js';
@@ -143,6 +145,13 @@ export class CloudFrontDistributionProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType, _properties);
   }
 
+  getMirroredMembers(
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): Promise<MirroredMember[]> {
+    return getMirroredMembers.call(this, resourceType, properties);
+  }
+
   canonicalizeDriftProperties(
     resourceType: string,
     properties: Record<string, unknown>
@@ -196,7 +205,8 @@ export class CloudFrontDistributionProvider implements ResourceProvider {
     previousDistributionConfig: Record<string, unknown>,
     logicalId: string,
     replayingState?: boolean,
-    restoredObserved?: Readonly<Record<string, unknown>>
+    restoredObserved?: Readonly<Record<string, unknown>>,
+    kept?: Parameters<typeof mergeUpdateConfig>[6]
   ): Record<string, unknown> {
     return mergeUpdateConfig.call(
       this,
@@ -205,7 +215,8 @@ export class CloudFrontDistributionProvider implements ResourceProvider {
       previousDistributionConfig,
       logicalId,
       replayingState,
-      restoredObserved
+      restoredObserved,
+      kept
     );
   }
 

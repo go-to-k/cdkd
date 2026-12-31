@@ -3,6 +3,16 @@
  * Keep this a leaf module.
  */
 export const SDK_UNMODELLED_NESTED_PATHS: Readonly<Record<string, readonly string[]>> = {
+  'AWS::BedrockAgentCore::Evaluator': [
+    'EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig',
+    'EvaluatorConfig.Derived.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig.Mode',
+    'EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig',
+    'EvaluatorConfig.Derived.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig.Mode',
+    'EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig',
+    'EvaluatorConfig.LlmAsAJudge.ModelConfig.BedrockEvaluatorModelConfig.PromptCachingConfig.Mode',
+    'EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig',
+    'EvaluatorConfig.LlmAsAJudge.ModelConfig.ResponsesEvaluatorModelConfig.PromptCachingConfig.Mode',
+  ],
   // Never add `AWS::IAM::User`: Cloud Control re-sends the login password on every update,
   // resetting PasswordResetRequired.
   'AWS::Route53::HostedZone': [

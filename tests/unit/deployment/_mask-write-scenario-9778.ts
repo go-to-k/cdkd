@@ -190,6 +190,8 @@ export interface Outcome {
   readonly sent: number;
   /** The output names this reader, the mask and where the value comes from. */
   readonly refused: boolean;
+  /** The rollback said that AWS keeps the deploy's value. */
+  readonly told: boolean;
   /** AWS holds the value the app asks for, everywhere the reader has it. */
   readonly holds: boolean;
   /** AWS holds the value from before the first step. */
@@ -272,7 +274,10 @@ export async function outcomes(sourceName: SourceName, path: string) {
           sent: sent.filter(({ ServiceName }) =>
             [`web-${index}`, `renamed-${index}`, `added-${index}`].includes(ServiceName)
           ).length,
-          refused: lines.some((l) => reader.test(l) && /\*\*\*|mask/.test(l) && source.named.test(l)),
+          refused: lines.some(
+            (l) => /Failed to|Cannot/.test(l) && reader.test(l) && /\*\*\*|mask/.test(l) && source.named.test(l)
+          ),
+          told: lines.some((l) => reader.test(l) && /keeps what the failed deploy sent|may keep (?:a NoEcho value|what the failed)/.test(l)),
           holds: names.every((name) => hasEverywhere(live(name), wanted)),
           holdsFirst: hasEverywhere(live(`web-${index}`), run.textOf(index, FIRST)),
         });

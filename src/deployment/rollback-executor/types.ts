@@ -81,6 +81,12 @@ export interface CompletedOperation {
    * ADDITIVE, no `journalVersion` bump: absent is an older journal, or an update that was sent.
    */
   nothingSent?: true | undefined;
+  /**
+   * This op's revert landed on a record with masked values: the unsettled marks it put there for
+   * those it could not send back, which leave a re-run nothing to replay. Dropped once a newer deploy
+   * writes the resource. ADDITIVE, no `journalVersion` bump: absent says nothing.
+   */
+  maskedValuesLeft?: string[] | undefined;
   nameGeneration?: number | undefined;
   /**
    * On a credential rotation: whether anything may read the new copy's credential. ADDITIVE, no
@@ -220,11 +226,17 @@ export interface RollbackExecutorContext {
   captureObservedState?: boolean | undefined;
   otherStacks?: OtherStackMembers | undefined;
   liveRecordsInMemory?: true | undefined;
+  /** What the deploy wrote, as state saves it: its records in memory hold no mask or fingerprint. */
+  forwardRecords?: Readonly<Record<string, ResourceState>> | undefined;
   /**
    * Whether this run made every attempt on the resource that is not settled yet. Set only by a
    * deploy's own rollback: a journal replayed later cannot name what a newer deploy sent.
    */
   ownsEveryAttempt?: ((logicalId: string) => boolean) | undefined;
+  /** What this run's own update of a resource was sent; its record does not hold that yet. */
+  sentReferences?: ((logicalId: string) => ReadonlyMap<string, string> | undefined) | undefined;
+  /** The same for its input fingerprints. */
+  sentInputs?: ((logicalId: string) => ReadonlyMap<string, string> | undefined) | undefined;
   deleteMarks?: ReplayDeleteMarks | undefined;
   beforeRevert?: ((logicalId: string) => Promise<void>) | undefined;
   noteSending?: ((logicalId: string) => void) | undefined;

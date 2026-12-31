@@ -1,3 +1,5 @@
+import type { KeptMember } from '../../deployment/kept-members.js';
+
 /**
  * Record these instead of desired only for a deliberate, warned narrowing; never AWS
  * defaults/computed values, never a silently failed send.
@@ -41,6 +43,11 @@ interface ResourceUpdateResultBase
   sentNothing?: true;
   /** Names of declared properties this update left as AWS holds them. Absent says nothing. */
   leftOutProperties?: readonly string[];
+  /**
+   * Values this update left at the value AWS held, on purpose. The settle check
+   * accepts them, so name one only where the update sent no other value.
+   */
+  keptMembers?: readonly KeptMember[];
   /**
    * Only for the custom-resource provider; a provider replacing inside update() retires the old
    * resource itself.

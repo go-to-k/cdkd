@@ -39,18 +39,25 @@ const MACS: ReadonlyArray<
  * that as a move would replay it on every resume.
  */
 export function maskedValueMoved(current: Evidence, previous: Evidence): boolean {
-  return Object.entries(current.properties ?? {}).some(
-    ([key, value]) =>
-      mentionsMask(value) &&
-      (EVIDENCE.some((of) => bothDiffer(of(current, key), of(previous, key))) ||
-        spelledReferencesDiffer(current, previous, key) ||
-        MACS.some((of) => {
-          const before = of(previous, key);
-          return [...(of(current, key) ?? [])].some(([parameter, mac]) =>
-            macsDiffer(mac, before?.get(parameter))
-          );
-        }))
-  );
+  return maskedKeysMoved(current, previous).length > 0;
+}
+
+/** The properties {@link maskedValueMoved} is true for. */
+export function maskedKeysMoved(current: Evidence, previous: Evidence): string[] {
+  return Object.entries(current.properties ?? {})
+    .filter(
+      ([key, value]) =>
+        mentionsMask(value) &&
+        (EVIDENCE.some((of) => bothDiffer(of(current, key), of(previous, key))) ||
+          spelledReferencesDiffer(current, previous, key) ||
+          MACS.some((of) => {
+            const before = of(previous, key);
+            return [...(of(current, key) ?? [])].some(([parameter, mac]) =>
+              macsDiffer(mac, before?.get(parameter))
+            );
+          }))
+    )
+    .map(([key]) => key);
 }
 
 function bothDiffer(now: string | undefined, before: string | undefined): boolean {

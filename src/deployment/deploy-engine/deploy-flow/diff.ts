@@ -1,4 +1,15 @@
 import { withLogMuted } from '../../../utils/log-mute.js';
+import { isMarkedChildRow } from '../../../state/nested-child-record.js';
+import { withoutRevertedMark } from '../../masked-property-fingerprints/spelled-references.js';
+import {
+  heldBackMarks,
+  maskedReadRunNote,
+  runStacksForMaskedReads,
+  type MaskedReadScope,
+  withoutHeldBackMarks,
+} from '../../masked-read-runs.js';
+import { noEchoParametersSettled } from '../update/noecho-macs.js';
+import { unknownConditionNames } from '../../unknown-conditions.js';
 import { planResentUpdates } from '../../resent-updates.js';
 import { markUnfinishedChildRuns, unionOfRows } from '../../unfinished-nested-children.js';
 import { markSsmKeyChildRuns } from '../../nested-ssm-key-rows.js';
@@ -48,6 +59,7 @@ import {
 } from '../../padded-comparison.js';
 import type { CrossStackRead } from '../../intrinsic-resolver/context.js';
 import { buildResolverContext, maskedInputSources } from '../resolver-context.js';
+import { NESTED_STACK_RESOURCE_TYPE } from '../../rollback-executor/types.js';
 import { publicReferencesOf } from '../../masked-property-fingerprints.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../types/state.js';
@@ -59,6 +71,74 @@ import {
 } from '../../number-spelling-refusal.js';
 import { givenNumberTexts } from '../../scalar-spelling.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
+import { crossStackReadNodes } from '../../create-only-credential-reads.js';
+import type { RedactedAttributeRead, ResolverContext } from '../../intrinsic-resolver/context.js';
+
+/** The row of a nested stack that holds a property a rollback left has its own warning. */
+const hasOwnWarning = (record: ResourceState): boolean =>
+  record.resourceType === NESTED_STACK_RESOURCE_TYPE && isMarkedChildRow(record);
+
+const SAME_IN_EVERY_STACK = new Set<unknown>(['AWS::Region', 'AWS::AccountId', 'AWS::Partition']);
+
+/** Whether the operand of a cross-stack read says the same in each stack of this region. */
+function readsOnlyByLiterals(read: unknown): boolean {
+  const literal = (value: unknown): boolean => {
+    if (value === null || typeof value !== 'object') return true;
+    if (Array.isArray(value)) return value.every(literal);
+    return Object.entries(value).every(([key, held]) =>
+      key === 'Ref' ? SAME_IN_EVERY_STACK.has(held) : !key.startsWith('Fn::') && literal(held)
+    );
+  };
+  return Object.values(read as Record<string, unknown>).every(literal);
+}
+
+export function maskedReadScopeOf(
+  engine: DeployEngine,
+  {
+    stackName,
+    currentState,
+    effectiveTemplate,
+    context,
+  }: {
+    stackName: string;
+    currentState: StackState;
+    effectiveTemplate: CloudFormationTemplate;
+    context: ResolverContext;
+  }
+): MaskedReadScope {
+  const readsMasked = async (nodes: readonly unknown[]): Promise<boolean> => {
+    const reads: RedactedAttributeRead[] = [];
+    for (const read of nodes) {
+      await engine.resolver.resolve(read, {
+        ...context,
+        redactedAttributeReads: reads,
+        servesHeldOutputs: true,
+        recordedSecretValues: new Map(),
+        // Its own: the plan compares by what the reads of the deploy recorded.
+        recordedImports: [],
+        recordedOutputReads: [],
+        crossStackReads: new Map(),
+        subFloorNoEchoReads: new Set(context.subFloorNoEchoReads),
+      });
+    }
+    return reads.length > 0;
+  };
+  const readsIn = (node: unknown) => crossStackReadNodes(node, undefined).map((read) => read.node);
+  return {
+    stackName,
+    template: effectiveTemplate,
+    resources: currentState.resources,
+    childTemplate: engine.secretsRun.fingerprintChildTemplates,
+    lacksImport: async (node) => {
+      const nodes = readsIn(node);
+      // The nested stack can give a parameter of the same name another value.
+      return !nodes.every(readsOnlyByLiterals) || readsMasked(nodes).catch(() => true);
+    },
+    lacksOwnImport: (node) => readsMasked(readsIn(node)).catch(() => undefined),
+    stateOf: async (child) =>
+      (await engine.stateBackend.getState(child, engine.stackRegion))?.state,
+  };
+}
 
 export async function calculateDeployDiff(
   engine: DeployEngine,
@@ -73,7 +153,9 @@ export async function calculateDeployDiff(
     ssmKeyChildRuns,
     outsideReadChildRuns,
     unfinishedChildren,
+    notRun,
     healed,
+    heldBack: heldBackByNow,
   }: {
     stackName: string;
     currentState: StackState;
@@ -85,8 +167,12 @@ export async function calculateDeployDiff(
     ssmKeyChildRuns?: ReadonlySet<string> | undefined;
     outsideReadChildRuns?: ReadonlySet<string> | undefined;
     unfinishedChildren?: ReadonlySet<string> | undefined;
+    /** Unfinished nested stacks that this deploy leaves as they are. */
+    notRun?: ReadonlySet<string> | undefined;
     /** For a run that only compares: what this deploy's heal of the records found. */
     healed?: Awaited<ReturnType<typeof healUnsentReferences>> | undefined;
+    /** For a run that only compares: the marks this deploy leaves out of its own comparison. */
+    heldBack?: Awaited<ReturnType<typeof heldBackMarks>> | undefined;
   }
 ) {
   if (!engine.asEarlier && !engine.comparesOnly) {
@@ -200,11 +286,27 @@ export async function calculateDeployDiff(
     effectiveTemplate,
     subFloorTainted
   );
+  const readScope = () =>
+    maskedReadScopeOf(engine, {
+      stackName,
+      currentState,
+      effectiveTemplate,
+      context: diffResolverContext,
+    });
+  const journaled = engine.replacementRun.ccCreateSegments;
+  const failedBefore = (logicalId: string): boolean =>
+    journaled === null ||
+    (journaled ?? []).some(
+      ({ failedOperations = [], supersededLogicalIds = [] }) =>
+        !supersededLogicalIds.includes(logicalId) &&
+        failedOperations.some((op) => op.logicalId === logicalId)
+    );
+  const heldBack = heldBackByNow ?? (await heldBackMarks(readScope(), conditions, failedBefore));
   const compare = (calculator: DiffCalculator) => {
     engine.secretsRun.unrecordedReferences.clear();
     maskedInputs = maskedInputsFor();
     return calculator.calculateDiff(
-      currentState,
+      { ...currentState, resources: withoutHeldBackMarks(currentState.resources, heldBack) },
       effectiveTemplate,
       diffResolveFn,
       makeCanonicalizePropertiesFn(engine.providerRegistry),
@@ -339,6 +441,7 @@ export async function calculateDeployDiff(
                   outsideReadChildRuns,
                   unfinishedChildren,
                   healed: unsent,
+                  heldBack,
                 })
               ).then(
                 ({ changes: planned }) => planned,
@@ -364,6 +467,7 @@ export async function calculateDeployDiff(
                   parameterValues: values,
                   conditions: earlier.conditions,
                   clock: { lap: () => undefined },
+                  heldBack,
                 })
               ).then(({ changes: planned }) => planned);
             let planned = await plan(earlier.engine, earlier.parameterValues);
@@ -404,6 +508,7 @@ export async function calculateDeployDiff(
   );
   if (respelled !== undefined) throw respelled;
   planResentUpdates(changes, effectiveTemplate, engine.replacementRun.resentUpdates);
+  engine.replacementRun.unfinishedChildren = unfinishedChildren ?? new Set();
   markUnfinishedChildRuns(changes, unfinishedChildren);
   const otherwiseForced = unionOfRows(forcedNestedChildRuns, unfinishedChildren);
   markSsmKeyChildRuns(changes, ssmKeyChildRuns, otherwiseForced);
@@ -416,6 +521,56 @@ export async function calculateDeployDiff(
     resolve: diffResolveFn,
     secrets: diffResolverContext.recordedSecretValues,
   });
+  if (!engine.asEarlier && !engine.comparesOnly) {
+    const sources = noEchoPositionSources(
+      engine.noEchoRun,
+      currentState.resources,
+      effectiveTemplate,
+      conditions
+    );
+    const hidden = unknownConditionNames(effectiveTemplate, sources?.parameters ?? new Set());
+    const runs = await runStacksForMaskedReads(
+      changes,
+      {
+        ...readScope(),
+        unfinished: unfinishedChildren,
+        notRun,
+      },
+      {
+        conditions,
+        nestedChild: engine.options.parentStackInfo !== undefined,
+        marksPlanned: true,
+        sentAnyway: new Set([
+          ...engine.replacementRun.resentUpdates.keys(),
+          ...(recreateTargetIdsFor(engine.options.recreateTargets, stackName) ?? []),
+          ...(replaceResourceIdsFor(engine.options.replaceResources, stackName) ?? []),
+        ]),
+        recreated: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
+        settled: (logicalId, row) =>
+          noEchoParametersSettled(
+            currentState.resources[logicalId],
+            row.path,
+            effectiveTemplate.Resources?.[logicalId]?.Properties?.[row.path],
+            sources,
+            hidden,
+            async () => engine.noEchoRun.noEchoMacs?.macs({ createKey: false })
+          ),
+        heldBack,
+        onHeldBack: (logicalId, note) => {
+          if (!hasOwnWarning(currentState.resources[logicalId]!)) engine.logger.warn(note);
+        },
+        onUnsendable: (logicalId, path, note) => {
+          const record = currentState.resources[logicalId]!;
+          if (!hasOwnWarning(record)) engine.logger.warn(note);
+          if (engine.options.dryRun === true) return;
+          currentState.resources[logicalId] = withoutRevertedMark(record, path);
+        },
+      }
+    );
+    for (const row of runs) {
+      engine.logger.info(maskedReadRunNote(row));
+    }
+  }
   return {
     diffResolverContext,
     maskedInputs,

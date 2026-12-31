@@ -98,6 +98,22 @@ export class CloudControlOperationFailedError extends ProvisioningError {
   }
 }
 
+const handlerTexts = new WeakMap<Error, string>();
+
+/**
+ * Kept beside the error, never on it: an enumerable field would reach logs and events with the
+ * caller's ARN unmasked.
+ */
+export function rememberHandlerText<T extends Error>(error: T, text: string): T {
+  handlerTexts.set(error, text);
+  return error;
+}
+
+/** The handler's own StatusMessage. Compare it; never log or persist it. */
+export function handlerTextOf(error: Error): string | undefined {
+  return handlerTexts.get(error);
+}
+
 /**
  * Not a CloudControlOperationFailedError subclass: there is no handler verdict, so remnant cleanup
  * must never delete by its identifier.

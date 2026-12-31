@@ -153,7 +153,7 @@ function attributeKey(attributes: unknown): string {
 }
 
 /** What an entry spells: an SSL policy naming a reference is that reference, expanded or not. */
-function spellingOf(policy: Bag): string {
+export function spellingOf(policy: Bag): string {
   const type = String(policy['PolicyType']);
   if (type === 'SSLNegotiationPolicyType') {
     const reference = arrayOf(policy['Attributes']).find(
@@ -470,7 +470,7 @@ export function planListenerReattaches(
 
 export type PatchOp = { op: string; path: string; value?: unknown };
 
-function isDefaultSslPolicy(entry: unknown): boolean {
+export function isDefaultSslPolicy(entry: unknown): boolean {
   if (!isObject(entry) || entry['PolicyType'] !== 'SSLNegotiationPolicyType') return false;
   return arrayOf(entry['Attributes']).some(
     (attribute) =>

@@ -35,6 +35,11 @@ const REVIEWED_NO_RECOVERY: Readonly<Record<string, string>> = {
     '(InvalidRequest) each failed with no identifier in the FAILED event and made no widget. Only a ' +
     'caller denied connect:DescribeAnalyticsWidget left one behind, and the AccessDenied message ' +
     'names its ARN',
+  'AWS::Connect::ContactFlowAlias':
+    'measured 2026-12-31 (#9830): a duplicate name (AlreadyExists) and a flow version that does not ' +
+    'exist (NotFound) each failed with no identifier in the FAILED event and made no alias. Only a ' +
+    'caller denied connect:DescribeContactFlowAlias left one behind, and the AccessDenied message ' +
+    'names its ARN',
 };
 
 function unlocatablePopulation(): string[] {

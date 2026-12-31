@@ -76,7 +76,7 @@ BUG_CONFIGS="$BUG_CONFIGS stale-update/S-9435-prefix:NoUntrackedCopy stale-updat
 CI_CONFIGS="$CI_CONFIGS held-copies/H-9446-reuse held-copies/H-9446-reuseheld held-copies/H-9446-sameid held-copies/H-9446-sameidrev held-copies/H-9446-named held-copies/H-9446-unique held-copies/H-9446-preview held-copies/H-9446-stale held-copies/H-9446-orphan held-copies/H-9446-planheld held-copies/H-9446-runtime held-copies/H-9446-target"
 BUG_CONFIGS="$BUG_CONFIGS held-copies/S-9446-reuse-prefix:HeldStays held-copies/S-9446-sameid-prefix:HeldStays held-copies/S-9446-memory-prefix:HeldStays held-copies/S-9446-preview-prefix:PreviewAgrees held-copies/S-9446-stale-prefix:PreviewAgrees held-copies/S-9446-orphan-prefix:HeldStays held-copies/S-9446-planheld-prefix:PreviewAgrees held-copies/S-9446-runtime-prefix:PreviewCovers held-copies/S-9446-target-prefix:SavedOnOwn held-copies/S-9446-overmark-prefix:Reverted held-copies/S-9446-forwardonly-prefix:HeldStays"
 CI_CONFIGS="$CI_CONFIGS kept-creates/K kept-creates/K-chain"
-BUG_CONFIGS="$BUG_CONFIGS kept-creates/K-prefix:NoDeleteReadByNewer kept-creates/K-chain-prefix:NoDeleteReadByNewer kept-creates/K-restored-prefix:RefusesOnlyForLeft kept-creates/K-stale-proof:NoDeleteReadByNewer"
+BUG_CONFIGS="$BUG_CONFIGS kept-creates/K-prefix:NoDeleteReadByNewer kept-creates/K-chain-prefix:NoDeleteReadByNewer kept-creates/K-restored-prefix:RefusesOnlyForLeft kept-creates/K-stale-proof:NoDeleteReadByNewer kept-creates/K-uncontained-prefix:OwnSegmentRuns kept-creates/K-unrecorded-prefix:NoDeleteReadByNewer kept-creates/K-leave-prefix:NoDeleteReadByNewer"
 # moved-id-cleanup/CdkdMovedIdCleanup.tla (#9470).
 CI_CONFIGS="$CI_CONFIGS moved-id-cleanup/M moved-id-cleanup/M-forget"
 BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-prefix:NoReaderOnDeletedId moved-id-cleanup/M-left-prefix:NoReaderOnDeletedId moved-id-cleanup/M-seg-prefix:NoReaderOnDeletedId"
@@ -108,6 +108,8 @@ CI_CONFIGS="$CI_CONFIGS remnant-settle/R"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-prefix:NoSettlingRemnantLeft"
 CI_CONFIGS="$CI_CONFIGS table-tags/T"
 BUG_CONFIGS="$BUG_CONFIGS table-tags/T-prefix:FinishTagChanges"
+CI_CONFIGS="$CI_CONFIGS reboot-busy/B"
+BUG_CONFIGS="$BUG_CONFIGS reboot-busy/B-prefix:RebootLands"
 # late-default/CdkdLateDefault.tla (#9273).
 CI_CONFIGS="$CI_CONFIGS late-default/LD"
 BUG_CONFIGS="$BUG_CONFIGS late-default/LD-prefix:NoPhantomDrift"
@@ -128,6 +130,9 @@ CI_CONFIGS="$CI_CONFIGS late-approval/A"
 BUG_CONFIGS="$BUG_CONFIGS late-approval/A-prefix:ReplacedOnlyAfterYes"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-8310-prefix:SafeCleanup"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-8375-prefix:NoBlindRetry"
+BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-9837-prefix:ProvenIsRemoved"
+BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-9837-noreread:NoForeignDelete"
+BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-9837-noregions:NoForeignDelete"
 CI_CONFIGS="$CI_CONFIGS nat-clear/N"
 BUG_CONFIGS="$BUG_CONFIGS nat-clear/N-prefix:ConfirmVisible"
 CI_CONFIGS="$CI_CONFIGS cc-delete-settle/D"
@@ -213,9 +218,10 @@ BUG_CONFIGS="$BUG_CONFIGS secret-slot/S-prefix:SlotMatchesSurvivor"
 # inline-parent/CdkdInlineParent.tla (#8920).
 CI_CONFIGS="$CI_CONFIGS inline-parent/I"
 BUG_CONFIGS="$BUG_CONFIGS inline-parent/I-prefix:DeclaredIsThere inline-parent/I-parent-prefix:DeclaredIsThere inline-parent/I-any-prefix:NothingUndeclared inline-parent/I-recreate-prefix:RollbackEnds inline-parent/I-order-prefix:DeclaredIsThere"
-# chosen-revert/CdkdChosenRevert.tla (#9789).
+# chosen-revert/CdkdChosenRevert.tla (#9789, #9815).
 CI_CONFIGS="$CI_CONFIGS chosen-revert/C"
 BUG_CONFIGS="$BUG_CONFIGS chosen-revert/C-prefix:HandRestorable chosen-revert/C-unnoted-prefix:RevertKeepsDeploy"
+BUG_CONFIGS="$BUG_CONFIGS chosen-revert/C-filled-prefix:HandRestorable chosen-revert/C-dropped-prefix:RevertKeepsDeploy"
 # rule-revert/CdkdRuleRevert.tla (#8391).
 CI_CONFIGS="$CI_CONFIGS rule-revert/R rule-revert/L"
 BUG_CONFIGS="$BUG_CONFIGS rule-revert/R-prefix:NoEmptySecret rule-revert/L-prefix:NoEmptySecret"
@@ -266,6 +272,9 @@ BUG_CONFIGS="$BUG_CONFIGS ecs-drain/D-prefix:NoStuckDrain"
 # response-url/CdkdResponseUrl.tla (#9785).
 CI_CONFIGS="$CI_CONFIGS response-url/U"
 BUG_CONFIGS="$BUG_CONFIGS response-url/U-prefix:NoLostAnswer response-url/U-stop-first:NoLostAnswer response-url/U-placeholder:NoErasedAnswer"
+# dependent-release/CdkdDependentRelease.tla (#9820, recurrence of #7874; W-always: the long budget for every refusal; W-named: once anything naming it went).
+CI_CONFIGS="$CI_CONFIGS dependent-release/W"
+BUG_CONFIGS="$BUG_CONFIGS dependent-release/W-prefix:NoLeftover dependent-release/W-always:NoLongWaitOnStandingHold dependent-release/W-named:NoLongWaitOnStandingHold"
 # deadline-retry/CdkdDeadlineRetry.tla (#8836).
 CI_CONFIGS="$CI_CONFIGS deadline-retry/D"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-prefix:NoAttemptAfterTimeout"
@@ -343,6 +352,9 @@ BUG_CONFIGS="$BUG_CONFIGS lattice-target-drain/D-prefix:AppliedIsTrue lattice-ta
 # state-destroy-order/CdkdStateDestroyOrder.tla (#9137).
 CI_CONFIGS="$CI_CONFIGS state-destroy-order/S state-destroy-order/U"
 BUG_CONFIGS="$BUG_CONFIGS state-destroy-order/S-prefix:AllNamedDestroyed"
+# drift-revert-order/CdkdDriftRevertOrder.tla (#9847).
+CI_CONFIGS="$CI_CONFIGS drift-revert-order/V"
+BUG_CONFIGS="$BUG_CONFIGS drift-revert-order/V-prefix:OneRunReverts"
 # recorded-cycle/CdkdRecordedCycle.tla (#9519).
 CI_CONFIGS="$CI_CONFIGS recorded-cycle/RC"
 BUG_CONFIGS="$BUG_CONFIGS recorded-cycle/RC-prefix:NeverRefused"
@@ -402,6 +414,7 @@ module_for() {
     replica-scaling) echo CdkdReplicaScaling.tla ;;
     remnant-settle) echo CdkdRemnantSettle.tla ;;
     table-tags) echo CdkdTableTags.tla ;;
+    reboot-busy) echo CdkdRebootBusy.tla ;;
     late-default) echo CdkdLateDefault.tla ;;
     late-supplier) echo CdkdLateSupplier.tla ;;
     sibling-derived) echo CdkdSiblingDerived.tla ;;
@@ -452,6 +465,7 @@ module_for() {
     ecs-drain) echo CdkdEcsDrain.tla ;;
     ecs-protection) echo CdkdEcsProtection.tla ;;
     response-url) echo CdkdResponseUrl.tla ;;
+    dependent-release) echo CdkdDependentRelease.tla ;;
     deadline-retry) echo CdkdDeadlineRetry.tla ;;
     superseded-entries) echo CdkdSupersededEntries.tla ;;
     kept-creates) echo CdkdKeptCreates.tla ;;
@@ -478,6 +492,7 @@ module_for() {
     ledger-entry) echo CdkdLedgerEntry.tla ;;
     state-destroy-order) echo MC.tla ;;
     destroy-consumer-recheck) echo CdkdDestroyConsumerRecheck.tla ;;
+    drift-revert-order) echo CdkdDriftRevertOrder.tla ;;
     recorded-cycle) echo CdkdRecordedCycle.tla ;;
     export-index-removal) echo CdkdExportIndexRemoval.tla ;;
     export-index-region) echo CdkdExportIndexRegion.tla ;;

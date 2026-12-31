@@ -642,7 +642,7 @@ describe('buildImportPlan checks an IAM::Policy pre-delete against the template'
       { PolicyName: 'HandlerPolicyName', Roles: [{ Ref: 'X' }] },
       { X: { Type: 'AWS::SQS::Queue', Properties: {} } }
     );
-    expect(p.blocked).toEqual([]);
+    expect(p.blocked.map((b) => b.logicalId)).toEqual(['X']);
     expect(p.recreateBeforePhase2[0]!.unconfirmedPrincipals).toEqual([{ kind: 'role', name: 'q-role' }]);
   });
 
@@ -655,7 +655,7 @@ describe('buildImportPlan checks an IAM::Policy pre-delete against the template'
       { PolicyName: 'HandlerPolicyName', Roles: [{ Ref: 'X' }] },
       { X: { Type: 'AWS::IAM::Role', Properties: {} } }
     );
-    expect(p.blocked).toEqual([]);
+    expect(p.blocked.map((b) => b.logicalId)).toEqual(['X']);
     expect(p.recreateBeforePhase2[0]!.unconfirmedPrincipals).toEqual([{ kind: 'role', name: 'q-role' }]);
   });
 

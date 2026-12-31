@@ -95,6 +95,7 @@ const CASES: ReadonlyArray<readonly [string, string, string, number]> = [
   ['read-state', 'getAttribute', 'getAttribute', 3],
   ['read-state', 'canonicalizeDriftProperties', 'canonicalizeDriftProperties', 2],
   ['read-state', 'canonicalizeUnsettledProperties', 'canonicalizeUnsettledProperties', 2],
+  ['read-state', 'getMirroredMembers', 'getMirroredMembers', 2],
   ['read-state', 'getDriftUnorderedPaths', 'getDriftUnorderedPaths', 1],
   ['read-state', 'import', 'importImpl', 1],
   ['read-state', 'readCurrentState', 'readCurrentState', 4],
@@ -102,7 +103,7 @@ const CASES: ReadonlyArray<readonly [string, string, string, number]> = [
   ['tags', 'computeTagDiff', 'computeTagDiff', 4],
   ['tags', 'toSdkTags', 'toSdkTags', 1],
   ['update-config', 'completeRequiredUpdateFields', 'completeRequiredUpdateFields', 2],
-  ['update-config', 'mergeUpdateConfig', 'mergeUpdateConfig', 6],
+  ['update-config', 'mergeUpdateConfig', 'mergeUpdateConfig', 7],
 ];
 
 describe('CloudFrontDistributionProvider delegators hand each argument to the moved body', () => {

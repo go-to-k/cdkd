@@ -30,6 +30,7 @@ import { ignoresUnmodifiedGroupSize } from './update-policy.js';
 import { runInstanceRefresh, runningRefreshOf, selectInstanceRefresh } from './instance-refresh.js';
 import { markRefusedBeforeApplying } from '../../../deployment/prior-attempt-scope.js';
 import { launchTemplateRefusal, mixedInstancesPolicyFromReadback } from './core.js';
+import { keptFields } from '../../kept-list-members.js';
 
 export async function update(
   this: ASGProvider,
@@ -431,7 +432,12 @@ export async function update(
     if (launchTemplate?.LaunchTemplateId) {
       attributes['LaunchTemplateID'] = launchTemplate.LaunchTemplateId;
     }
-    result = { physicalId, wasReplaced: false, attributes };
+    result = {
+      physicalId,
+      wasReplaced: false,
+      attributes,
+      ...keptFields(resourceType, properties),
+    };
   } catch (error) {
     if (error instanceof ResourceUpdateNotSupportedError) throw error;
     throw this.wrapUpdateError(error, resourceType, logicalId, physicalId, mask);

@@ -36,9 +36,11 @@ export class ElbClassicPolicyDetachStack extends cdk.Stack {
       listen: [proxy('pp2', 'false'), sticky('st2', '90')],
       ckadd: [proxy('pp2', 'false'), sticky('st2', '90')],
       tcpcheck: [proxy('pp2', 'false'), sticky('st2', '90')],
+      tcpcheck2: [proxy('pp2', 'false'), sticky('st2', '90')],
       none: undefined,
     };
     const https = phase.startsWith('h');
+    const isTcpCheck = phase === 'tcpcheck' || phase === 'tcpcheck2';
     if (!https && !(phase in policies)) throw new Error(`unknown CDKD_TEST_PHASE ${phase}`);
     new elb.CfnLoadBalancer(this, 'Lb', {
       availabilityZones: [`${this.region}a`],
@@ -50,17 +52,17 @@ export class ElbClassicPolicyDetachStack extends cdk.Stack {
           // A policy no entry names: the handler fails attaching it, after it created the policies.
           ...(phase === 'badadd' || phase === 'badref' ? { policyNames: ['nopolicy'] } : {}),
         },
-        ...(phase === 'listen' || phase === 'ckadd' || phase === 'tcpcheck'
+        ...(phase === 'listen' || phase === 'ckadd' || isTcpCheck
           ? [{ loadBalancerPort: '81', instancePort: '81', protocol: 'HTTP' }]
           : []),
       ],
       lbCookieStickinessPolicy:
-        phase === 'ckadd' || phase === 'tcpcheck'
+        phase === 'ckadd' || isTcpCheck
           ? [{ policyName: 'ck', cookieExpirationPeriod: '30' }]
           : undefined,
       healthCheck:
-        phase === 'tcpcheck' || phase === 'none' || https
-          ? { target: 'TCP:80', interval: '20', timeout: '5', healthyThreshold: '2', unhealthyThreshold: '2' }
+        isTcpCheck || phase === 'none' || https
+          ? { target: 'TCP:80', interval: phase === 'tcpcheck2' ? '25' : '20', timeout: '5', healthyThreshold: '2', unhealthyThreshold: '2' }
           : undefined,
       policies: https ? undefined : policies[phase],
     });

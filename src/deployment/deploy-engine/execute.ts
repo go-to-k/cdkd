@@ -4,7 +4,8 @@ import { preRollbackStateOf } from './execute/pre-rollback-state.js';
 import { recordStackAccessKeys } from '../stack-access-keys.js';
 import { deleteDroppedCustomLeftovers, LeftoverRun } from './create-over-leftover.js';
 import { exportsToCompareAfterUpdates } from './late-export-check.js';
-import { redactOutputs, rememberRecoverableMaskedOutputs } from './masking.js';
+import { redactOutputs } from './masking.js';
+import { handMaskedOutputsUp } from './output-digests.js';
 import { phaseScopeForStack, timePhase } from '../../utils/phase-timings.js';
 import { writeRollbackJournalSegment } from './rollback.js';
 import { warnUnretriedReplacedDeletes } from './replacement.js';
@@ -503,13 +504,15 @@ async function executeDeploymentBody(
     );
     const resolvedOutputsBeforeRedaction = outputs;
     outputs = redactOutputs(engine.maskingDeps(), outputs);
-    rememberRecoverableMaskedOutputs(
-      engine.maskingDeps(),
+    await handMaskedOutputsUp(engine, {
       stackName,
-      resolvedOutputsBeforeRedaction,
-      outputs,
-      engine.outputsRun.maskReadOutputs
-    );
+      template,
+      resources: newResources,
+      conditions,
+      resolved: resolvedOutputsBeforeRedaction,
+      redacted: outputs,
+      changes,
+    });
     resolvedOutputFields = {
       outputs,
       // Write even when `[]`: an absent set reads as unknown.

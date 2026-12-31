@@ -1,4 +1,6 @@
+import { keptForRevert } from '../kept-members.js';
 import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
+import { markRevertedOutputs } from './reverted-outputs.js';
 import { readoptVerdict } from './plan/new-copy-readers.js';
 import { holdRetainedNewKey, keepRemedy, recordKeep } from './readopt-keep.js';
 import { repointBeforeNewCopyDelete } from './readopt-repoint.js';
@@ -62,6 +64,7 @@ import {
 } from './messages.js';
 import { refusedHolders, refusedReadersWayOut } from './invalid-refusals.js';
 import { markNonRetryable } from '../retryable-errors.js';
+import { revertedHow, withMaskedValuesLeft } from './masked-values-left.js';
 import { heldRecordOf, journaledPreviousState } from './revision-readers.js';
 import {
   resolveReplayProps,
@@ -726,7 +729,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       : restored;
   const revertedRecord = withRegeneratedVersions(
     recordAfterRollbackUpdate(
-      keepingCommandMark(current, restoreBase),
+      markRevertedOutputs(ctx, op.logicalId, keepingCommandMark(current, restoreBase), current),
       revertResult,
       identityWarner(logger, mask, op),
       { held: heldRecordOf(op) ?? previousState, sent: desiredProps }
@@ -801,12 +804,15 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
         attemptedItems: itemsNotReported(converge.unsettledItems, revertResult),
       }),
       restoredObserved: restored.observedProperties,
+      keptMembers: keptForRevert(revertResult?.keptMembers, desiredProps, op.previousState),
       baseline: restoredBaseline(op.previousState!, desiredProps),
       heldNames: revertResult?.heldNames,
       forwardProperties: current.properties,
     },
     (message) => logger.warn(mask(message))
   );
+  const left = { op, current, noEcho, stateResources, stackName, ctx };
+  stateResources[op.logicalId] = withMaskedValuesLeft(stateResources[op.logicalId]!, left);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   // This run's revert left the previous copy on a moved or answered id: an older op on the
   // previous id owns it (#9435).
@@ -840,7 +846,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       mask(`  Rollback: ${safe(op.logicalId)} restored, ${updatePartialMessage(rollbackPartial)}`)
     );
   } else {
-    logger.info(`  Rollback: ${safe(op.logicalId)} restored successfully`);
+    logger.info(`  Rollback: ${safe(op.logicalId)} restored ${revertedHow(op)}`);
   }
   await afterOp?.(op.logicalId);
   ctx.recordEvent?.({

@@ -922,6 +922,22 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/deploy-engine/reverted-nested-runs.ts#holdsOnlyReverted#holdsMaskLeaf(row.properties?.[name])': {
+    count: 1,
+    why: 'over-asks: a nested stack left out for it is named by a warning on every deploy',
+  },
+  'src/deployment/masked-read-runs.ts#heldBackMarks#holdsMaskLeaf(record.properties?.[name])': {
+    count: 1,
+    why: 'over-asks: an unsettled value that spells the mask is held back only where the run lacks another stack\'s value',
+  },
+  'src/deployment/masked-read-runs.ts#runStacksForMaskedReads#holdsMaskLeaf(attributes)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9738: asks whether any attribute can be masked, to plan nothing where none is; a hit only goes on to the plan, and it prints no value',
+  },
+  'src/deployment/masked-read-runs.ts#readsMaskAcrossStacks#holdsMaskLeaf(recorded)': {
+    count: 1,
+    why: "go-to-k/cdkd#9738: asks whether another stack's value was recorded masked; a hit only leaves a rolled-back property unsent, with a warning that names it and prints no value",
+  },
   'src/provisioning/surviving-holders.ts#slotAmong#holdsMaskLeaf(record.properties)': {
     count: 1,
     why: 'go-to-k/cdkd#9723: asks whether the values can be compared, and two masks cannot; a hit only turns "equal" into a warning that leaves the resource, and it prints no value',
@@ -982,6 +998,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'which properties are compared by the fingerprint of their inputs: one without a mask is compared by its value',
   },
+  'src/cli/commands/diff-recursive/moved-outputs.ts#suppliedByDeploy#holdsMaskLeaf(attribute === undefined ? row.attributes : row.attributes?.[attribute])': {
+    count: 1,
+    why: 'asks whether the deploy can give the value the mask stands for; only the name of an output leaves',
+  },
   'src/deployment/nested-outside-reads.ts#ownReadsVerdict#mentionsMask(recorded)': {
     count: 1,
     why: "a masked value cannot show whether it moved; a hit at most runs the nested stack's own deploy, and nothing is saved or printed",
@@ -989,6 +1009,34 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
   'src/deployment/nested-unsent-references.ts#holdsSentNoEchoText#holdsMaskLeaf(properties[key])': {
     count: 1,
     why: 'which properties need a MAC check: a property without the mask holds no NoEcho value',
+  },
+  'src/deployment/deploy-engine/rollback/perform.ts#performRollbackBody#holdsMaskLeaf(op.previousState?.properties)': {
+    count: 1,
+    why: 'only decides whether the records are read in saved form; a literal *** costs that read',
+  },
+  'src/deployment/rollback-executor/masked-values-left.ts#maskedSourcesOf#holdsMaskLeaf(records[id]!.attributes)': {
+    count: 1,
+    why: 'a literal *** only turns an unsettled mark into a warning, as before go-to-k/cdkd#9784',
+  },
+  'src/deployment/rollback-executor/masked-values-left.ts#withMaskedValuesLeft#holdsMaskLeaf(previous.properties)': {
+    count: 1,
+    why: 'a literal *** only journals an empty list for a revert that landed; the marks come from the leaves it read back',
+  },
+  'src/deployment/rollback-executor/masked-values-left.ts#unexplainedMaskedUpdates#holdsMaskLeaf(record.properties![key])': {
+    count: 1,
+    why: 'a literal *** only adds a warning that says "may"; nothing is sent or marked from it',
+  },
+  'src/deployment/rollback-executor/masked-values-left.ts#maskedBeforeTheDeploy#holdsMaskLeaf(op.previousState?.attributes)': {
+    count: 1,
+    why: 'a literal *** only turns an unsettled mark into a warning, as before go-to-k/cdkd#9784',
+  },
+  'src/deployment/rollback-executor/masked-values-left.ts#maskedMarksNextDeploySends#holdsMaskLeaf(record.properties?.[key])': {
+    count: 1,
+    why: 'a literal *** only keeps a mark a failed deploy left, so the next deploy sends the property again',
+  },
+  'src/deployment/rollback-executor/masked-values-left.ts#warnOfMaskedValuesLeft#holdsMaskLeaf(record.properties)': {
+    count: 1,
+    why: 'a literal *** only adds a warning that says "may"; nothing is sent or marked from it',
   },
   'src/deployment/rollback-executor/unrestorable-credential.ts#unrestorableCredentialProducers#holdsMaskLeaf(valueAtCoordinate(baseline.properties, coordinate))': {
     count: 1,

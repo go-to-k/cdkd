@@ -4,6 +4,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
 export class EcsServiceUpdatePropsStack extends cdk.Stack {
@@ -244,6 +245,45 @@ export class EcsServiceUpdatePropsStack extends cdk.Stack {
       new cdk.CfnOutput(this, 'StrategyServiceName', {
         value: strategyService.serviceName,
         description: 'ECS Fargate Service whose capacity provider strategy changes (#7711)',
+      });
+    }
+
+    // `connect-moved` contains `connect`. DiscoveryName and DnsName are left out on purpose: ECS
+    // fills them in inside the list entries (#9815).
+    if (updateMode.includes('connect')) {
+      const namespace = new servicediscovery.HttpNamespace(this, 'ConnectNamespace', {
+        name: 'cdkd-ecs-svc-update-props-connect',
+      });
+      const connectTaskDef = new ecs.FargateTaskDefinition(this, 'ConnectTaskDef', {
+        memoryLimitMiB: 512,
+        cpu: 256,
+      });
+      connectTaskDef.addContainer('ConnectContainer', {
+        image: ecs.ContainerImage.fromRegistry('public.ecr.aws/amazonlinux/amazonlinux:latest'),
+        memoryLimitMiB: 512,
+        command: ['echo', 'hello'],
+        portMappings: [{ containerPort: 80, name: 'web' }],
+      });
+      const connectService = new ecs.FargateService(this, 'ConnectSvc', {
+        cluster,
+        taskDefinition: connectTaskDef,
+        desiredCount: 0,
+        assignPublicIp: true,
+        vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
+      });
+      (connectService.node.defaultChild as ecs.CfnService).serviceConnectConfiguration = {
+        enabled: true,
+        namespace: namespace.namespaceArn,
+        services: [
+          {
+            portName: 'web',
+            clientAliases: [{ port: updateMode.includes('connect-moved') ? 8081 : 8080 }],
+          },
+        ],
+      };
+      new cdk.CfnOutput(this, 'ConnectServiceName', {
+        value: connectService.serviceName,
+        description: 'ECS Fargate Service whose Service Connect port changes (#9815)',
       });
     }
 

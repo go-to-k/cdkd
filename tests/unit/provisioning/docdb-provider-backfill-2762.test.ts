@@ -387,6 +387,27 @@ describe('DocDBProvider backfilled properties (go-to-k/cdkd#2762)', () => {
         );
       });
 
+      it.each([
+        ['a mask', '***', undefined],
+        ['a reference', '{{resolve:secretsmanager:s:SecretString:p}}', undefined],
+        ['resolved', PASSWORD, PASSWORD],
+      ])(
+        'the revert of a failed switch to managed mode records the mode the cluster has (password %s)',
+        async (_name, password, sentPassword) => {
+          armCluster();
+          const restored = { ManageMasterUserPassword: false, MasterUserPassword: password };
+          const result = await updateCluster(
+            restored,
+            { ManageMasterUserPassword: true },
+            { replayingState: true, previousIsAttempted: true }
+          );
+          expect((result.effectiveProperties ?? restored)['ManageMasterUserPassword']).toBe(false);
+          for (const input of sent('ModifyDBClusterCommand')) {
+            expect(input['MasterUserPassword']).toBe(sentPassword);
+          }
+        }
+      );
+
       it('a held rollback records what AWS holds, and a later false + password leaves', async () => {
         armCluster();
         const restored = { ManageMasterUserPassword: false, BackupRetentionPeriod: 2 };

@@ -277,6 +277,11 @@ describe('CognitoUserPoolProvider', () => {
     });
 
     it('adds a new custom attribute via AddCustomAttributes (Schema in-place add)', async () => {
+      mockSend.mockResolvedValueOnce({
+        UserPool: {
+          SchemaAttributes: [{ Name: 'custom:tenantId', AttributeDataType: 'String', Mutable: true }],
+        },
+      });
       mockSend.mockResolvedValueOnce({});
       mockSend.mockResolvedValueOnce({});
       mockSend.mockResolvedValueOnce({
@@ -351,7 +356,9 @@ describe('CognitoUserPoolProvider', () => {
           }
         )
       ).rejects.toMatchObject({ name: 'ResourceUpdateNotSupportedError' });
-      expect(mockSend).not.toHaveBeenCalled();
+      expect(mockSend.mock.calls.map(([command]) => command.constructor.name)).toEqual([
+        'DescribeUserPoolCommand',
+      ]);
     });
 
     it('throws ResourceUpdateNotSupportedError when an existing custom attribute is modified', async () => {
@@ -364,7 +371,9 @@ describe('CognitoUserPoolProvider', () => {
           { Schema: [{ Name: 'tenantId', AttributeDataType: 'String', Mutable: true }] }
         )
       ).rejects.toMatchObject({ name: 'ResourceUpdateNotSupportedError' });
-      expect(mockSend).not.toHaveBeenCalled();
+      expect(mockSend.mock.calls.map(([command]) => command.constructor.name)).toEqual([
+        'DescribeUserPoolCommand',
+      ]);
     });
 
     it('the immutable-Schema rejection points at --replace --force-stateful-recreation (UserPool is stateful)', async () => {
@@ -382,7 +391,9 @@ describe('CognitoUserPoolProvider', () => {
           }
         )
       ).rejects.toThrow(/--replace --force-stateful-recreation/);
-      expect(mockSend).not.toHaveBeenCalled();
+      expect(mockSend.mock.calls.map(([command]) => command.constructor.name)).toEqual([
+        'DescribeUserPoolCommand',
+      ]);
     });
 
     it('throws on a Schema entry with no Name (malformed template), not a silent skip', async () => {

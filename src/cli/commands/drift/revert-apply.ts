@@ -83,7 +83,9 @@ import {
 } from './revert-off-feature-settings.js';
 import { unappliedMarkKeys } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
 import { resentRemovalsOf, resentRemovalUpdate } from './revert-resend-removal.js';
+import { keptPositions } from '../../../provisioning/kept-list-members.js';
 import { withoutInjectedRemovals } from '../../../provisioning/update-removal.js';
+import { maskedMarksNextDeploySends } from '../../../deployment/rollback-executor/masked-values-left.js';
 import { refusedChangePaths, withUnappliedMarksKept } from './revert-unapplied-mark.js';
 import {
   siblingRevertRefusal,
@@ -120,6 +122,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       ...(await unappliedMarkKeys(stateResource, provider)),
       // A revert cannot see an entry a failed deploy added there, so the next deploy removes it.
       ...entryLists.filter((name) => unsettledPropertiesOf(stateResource).has(name)),
+      ...maskedMarksNextDeploySends(stateResource, report.state.resources),
     ]),
   ];
   const convergeNames = new Set(
@@ -127,11 +130,24 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
   );
   // A failed revert is asked for no other mark: a later --revert reads the rest from AWS.
   const owedByFailure = owedMarks();
+  let sentByFailed: ReadonlyArray<Record<string, unknown>> = [];
   try {
     const readsHidden = convergeNames.size > 0 && provider.unsettledReadHides !== undefined;
-    const sent = readsHidden
-      ? ((await args.sentByFailedUpdates()).get(outcome.logicalId) ?? [])
-      : [];
+    // Read before the revert is sent, as this can throw.
+    const keepsLive =
+      stateResource.provisionedBy !== 'cc-api' &&
+      keptPositions(outcome.resourceType, newProperties).some(({ path }) =>
+        convergeNames.has(String(path[0]))
+      );
+    if (readsHidden || keepsLive) {
+      const journaled = await args.sentByFailedUpdates().catch((err: unknown) => {
+        throw new Error(
+          `nothing was sent: the rollback journal could not be read (${err instanceof Error ? err.message : String(err)})`,
+          { cause: err }
+        );
+      });
+      sentByFailed = journaled.get(outcome.logicalId) ?? [];
+    }
     const revertPrevious = await settleUnsettledPrevious({
       provider,
       logicalId: outcome.logicalId,
@@ -143,7 +159,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       attemptedItems: withoutHeldBeforeItems(unsettledItemsOf(stateResource)),
       previous: outcome.awsProperties,
       desired: newProperties,
-      sent,
+      sent: readsHidden ? sentByFailed : [],
       warn: (message) => logger.warn(maskSecretsInText(message, secrets)),
     });
     // Cloud Control replaces each rule list it sends whole, dropping standalone sibling rules, so
@@ -360,6 +376,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
             stateResource.properties ?? {}
           ).desired,
           attemptedItems: withoutHeldBeforeItems(unsettledItemsOf(stateResource)),
+          keptMembers: updateResult?.keptMembers,
+          sent: sentByFailed,
         },
         (message) => logger.warn(maskSecretsInText(message, secrets))
       );

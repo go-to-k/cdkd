@@ -11,9 +11,11 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { nestedDependencySnapshot } from '../record-shape.js';
 import type {
   LeftLiveRead,
+  LeftLiveReaderCopy,
   RestoredRecords,
   RollbackJournalSegment,
 } from '../../../types/rollback-journal.js';
+import { unmanagedCopyLine } from '../../rollback-executor/left-live-reads.js';
 import {
   asIsMessage,
   displaySafe,
@@ -288,7 +290,9 @@ export async function settleJournalAfterCleanRollback(
   /** The popped segment's: the new one its revertable ops go to must carry them. */
   leftLiveReads?: readonly LeftLiveRead[],
   /** The records of this attempt's ops its rollback put back. */
-  restored: RestoredRecords = {}
+  restored: RestoredRecords = {},
+  /** The copies the rollback left that no record names: they go onto the journal with the pop. */
+  leftLiveCopies: readonly LeftLiveReaderCopy[] = []
 ): Promise<boolean> {
   // What the replay left in the record (a held reversal's copy) is marked on the older segment.
   const left = revisionMoves === undefined ? {} : takeLeftCopies(revisionMoves, {}, {});
@@ -296,7 +300,20 @@ export async function settleJournalAfterCleanRollback(
     const pop = deps.stateBackend.popRollbackJournalSegment.bind(deps.stateBackend);
     const moves = movesRecord(revisionMoves ?? new Map());
     const last = leftArguments(left, restored);
-    if (last.length > 0) {
+    if (leftLiveCopies.length > 0) {
+      const [held = {}, records = {}] = last;
+      const remaining = await pop(
+        stackName,
+        deps.stackRegion,
+        moves,
+        regeneratedSecrets,
+        held,
+        records,
+        leftLiveCopies
+      );
+      if (remaining > 0)
+        for (const copy of leftLiveCopies) deps.logger.warn(unmanagedCopyLine(copy));
+    } else if (last.length > 0) {
       await pop(stackName, deps.stackRegion, moves, regeneratedSecrets, ...last);
     } else if (revisionMoves !== undefined || regeneratedSecrets !== undefined) {
       await pop(stackName, deps.stackRegion, moves, regeneratedSecrets);

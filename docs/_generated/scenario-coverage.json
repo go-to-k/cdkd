@@ -956,6 +956,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-tag-entry-removals",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-to-sdk-reroute",
       "annotated": false,
       "scenarios": []
@@ -1072,6 +1077,11 @@
     },
     {
       "name": "cc-write-only-secret-version",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "cc-write-only-unread-removals",
       "annotated": false,
       "scenarios": []
     },
@@ -1628,6 +1638,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-dependent-readers",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-ecs-capacity-association",
       "annotated": false,
       "scenarios": []
@@ -1639,6 +1654,11 @@
     },
     {
       "name": "drift-json-string-content",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "drift-managed-instances-provider",
       "annotated": false,
       "scenarios": []
     },
@@ -2183,6 +2203,13 @@
       ]
     },
     {
+      "name": "export-composite-identifiers",
+      "annotated": true,
+      "scenarios": [
+        "export-to-cfn-handover"
+      ]
+    },
+    {
       "name": "export-imported-bucket-notification",
       "annotated": true,
       "scenarios": [
@@ -2363,6 +2390,11 @@
     },
     {
       "name": "global-cluster-and-force-options",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "globalaccelerator-list-order",
       "annotated": false,
       "scenarios": []
     },
@@ -5146,6 +5178,7 @@
       "fixtures": [
         "export",
         "export-common-shapes",
+        "export-composite-identifiers",
         "export-imported-bucket-notification"
       ]
     },
@@ -5778,6 +5811,7 @@
     "cc-scheduled-action-rhp-revert",
     "cc-service-tags",
     "cc-slow-create-default-timeout",
+    "cc-tag-entry-removals",
     "cc-to-sdk-reroute",
     "cc-to-sdk-reroute-cloudfront-distribution",
     "cc-to-sdk-reroute-common-types",
@@ -5802,6 +5836,7 @@
     "cc-write-only-list-removals",
     "cc-write-only-reapplied-inputs",
     "cc-write-only-secret-version",
+    "cc-write-only-unread-removals",
     "cdk-cross-account-lookup-role",
     "cfn-managed-dependency",
     "cloudfront-continuous-deployment",
@@ -5865,9 +5900,11 @@
     "drift-cc-read-only-props",
     "drift-cc-unset-keys",
     "drift-cross-stack-writers",
+    "drift-dependent-readers",
     "drift-ecs-capacity-association",
     "drift-firewall-rule-group",
     "drift-json-string-content",
+    "drift-managed-instances-provider",
     "drift-mirrored-values",
     "drift-nested-unset-members",
     "drift-no-snapshot-spellings",
@@ -5969,6 +6006,7 @@
     "getatt-rds-docdb-attributes",
     "getatt-vpc-managed-policy",
     "global-cluster-and-force-options",
+    "globalaccelerator-list-order",
     "globaltable-absent-billing-mode",
     "globaltable-delete-protection-preflight",
     "globaltable-fix-forward-orphan",

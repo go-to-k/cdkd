@@ -38,7 +38,7 @@ export function isLeftLiveReads(value: unknown): value is LeftLiveRead[] {
   );
 }
 
-function isReaderCopy(value: unknown): value is LeftLiveReaderCopy {
+export function isReaderCopy(value: unknown): value is LeftLiveReaderCopy {
   if (typeof value !== 'object' || value === null) return false;
   const { logicalId, physicalId, resourceType, scope, provisionedBy, reads, readsUnknown } =
     value as Record<string, unknown>;
@@ -51,6 +51,26 @@ function isReaderCopy(value: unknown): value is LeftLiveReaderCopy {
       (Array.isArray(reads) && reads.every((v) => typeof v === 'string' && v !== ''))) &&
     (readsUnknown === undefined || readsUnknown === true)
   );
+}
+
+/** One entry per copy (logicalId, physicalId, resourceType), its reads unioned, sorted. */
+export function mergedLeftLiveCopies(
+  ...sources: (readonly LeftLiveReaderCopy[] | undefined)[]
+): LeftLiveReaderCopy[] {
+  const merged = new Map<string, LeftLiveReaderCopy>();
+  for (const copy of sources.flatMap((source) => source ?? [])) {
+    const key = JSON.stringify([copy.logicalId, copy.physicalId, copy.resourceType]);
+    const had = merged.get(key);
+    const unknown = had?.readsUnknown === true || copy.readsUnknown === true;
+    const reads = [...new Set([...(had?.reads ?? []), ...(copy.reads ?? [])])].sort();
+    merged.set(key, {
+      logicalId: copy.logicalId,
+      physicalId: copy.physicalId,
+      resourceType: copy.resourceType,
+      ...(unknown ? { readsUnknown: true as const } : { reads }),
+    });
+  }
+  return [...merged.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, c]) => c);
 }
 
 /** One entry per (logicalId, physicalId), readers and reader copies unioned and sorted. */

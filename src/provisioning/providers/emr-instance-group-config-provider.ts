@@ -714,6 +714,7 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
   }
 
   canonicalizeDriftProperties = canonicalizeGroupDriftProperties;
+  canonicalizeUnsettledProperties = canonicalizeGroupDriftProperties;
   getDriftReadbackKeys = getGroupReadbackKeys;
 
   readCurrentState(

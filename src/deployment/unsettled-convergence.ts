@@ -13,6 +13,7 @@ import {
   unknownListPaths,
   withoutUnreadWriteOnlyLeaves,
 } from '../cli/commands/drift/write-only-gaps.js';
+import { alignCidrSpellings } from '../provisioning/providers/ec2/cidr-spelling.js';
 import { withoutServiceAddedEntries } from '../provisioning/cc-service-added-entries.js';
 import { IncompleteReadError, type ResourceProvider } from '../types/resource.js';
 import { refuseIncompleteRead } from './complete-live-read.js';
@@ -23,6 +24,7 @@ import { isRedactedRecordedValue } from '../provisioning/redacted-delete-address
 
 import type { ResourceState } from '../types/state.js';
 import {
+  HOLDS_FAILED_VALUE,
   isUsableAttemptedName,
   unsettledPropertiesOf,
   withUnsettledItems,
@@ -35,6 +37,22 @@ import {
   withStickinessReadUnderPolicies,
 } from '../provisioning/cloud-control/elb-classic-held-before.js';
 import { withDeclaredShells, withoutForeignMembers, withSentMembers } from './sent-members.js';
+import {
+  droppedMembers,
+  droppedMembersPath,
+  type EarlierSides,
+  withoutAwsFilledMembers,
+  withoutFilledInEntries,
+} from './aws-filled-members.js';
+import { foldedAsDrift } from './shown-spelling.js';
+import {
+  type FailedPosition,
+  failedPositions,
+  type KeptMember,
+  withKeptMembers,
+  withoutFailedValues,
+} from './kept-members.js';
+import { keptPositions } from '../provisioning/kept-list-members.js';
 import { isThrottlingError } from './retryable-errors/marks.js';
 import { deadlineSleep } from './resource-deadline.js';
 
@@ -145,6 +163,13 @@ export async function settleUnsettledPrevious(
     previous: Record<string, unknown>;
     desired?: Record<string, unknown>;
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
+    /**
+     * The record's drift baseline, to tell the members only AWS filled in. A drift revert passes
+     * none: it is there to reset what someone else set.
+     */
+    observed?: Readonly<Record<string, unknown>> | undefined;
+    /** Gets the previous side with every member AWS holds, where this returns a narrower one. */
+    onShown?: (shown: Record<string, unknown>) => void;
     warn?: (message: string) => void;
   }
 ): Promise<Record<string, unknown>> {
@@ -279,7 +304,44 @@ export async function settleUnsettledPrevious(
     );
     if (withAttempted !== undefined) out['Tags'] = withAttempted;
   }
-  return out;
+  // Cloud Control sends a patch, and its resender keeps AWS's own members itself.
+  if (provider instanceof CloudControlProvider) return out;
+  args.onShown?.(out);
+  const own = { ...out };
+  for (const name of substituted) {
+    if (!Object.hasOwn(out, name)) continue;
+    own[name] = withoutAwsFilledMembers({
+      live: out[name],
+      desired: args.desired?.[name],
+      previous: previous[name],
+      known: [args.recordedProperties, args.owned, ...(args.sent ?? [])].map((bag) => bag?.[name]),
+      observed: args.observed?.[name],
+      dropped: args.attemptedItems?.get(droppedMembersPath(name)) ?? new Set(),
+    });
+  }
+  return own;
+}
+
+/**
+ * What the updates of the unsettled `names` dropped, for the next re-send: AWS may still hold it,
+ * and neither the record nor the template names it any more.
+ */
+export function droppedMemberItems(
+  provider: ResourceProvider,
+  names: Iterable<string>,
+  sides: readonly (Readonly<Record<string, unknown>> | undefined)[],
+  desired: Readonly<Record<string, unknown>>
+): Map<string, ReadonlySet<string>> {
+  const items = new Map<string, ReadonlySet<string>>();
+  if (provider instanceof CloudControlProvider) return items;
+  for (const name of names) {
+    const dropped = droppedMembers(
+      sides.map((bag) => bag?.[name]),
+      desired[name]
+    );
+    if (dropped.length > 0) items.set(droppedMembersPath(name), new Set(dropped));
+  }
+  return items;
 }
 
 function withAttemptedTags(
@@ -467,7 +529,9 @@ export function sentValueUnheld(
   desired: Record<string, unknown>,
   sentDesired: Record<string, unknown>,
   shown: Record<string, unknown>,
-  physicalId?: string
+  physicalId?: string,
+  /** Without it, a member only AWS shows inside a list entry counts as not sent. */
+  earlier?: EarlierSides
 ): boolean {
   let live = withoutServiceAddedEntries(cmp.resourceType, shown, desired);
   if (cmp.provider instanceof CloudControlProvider) {
@@ -478,6 +542,7 @@ export function sentValueUnheld(
       unsettled: new Set([name]),
     }).live;
   }
+  live = alignCidrSpellings(cmp.resourceType, sentDesired, live);
   if (MERGE_SEMANTICS_KEYS.has(name)) return !tagsHeld(desired[name], live[name]);
   if (heldWhereFoldDropped(desired[name], sentDesired[name], live[name])) return true;
   if (sentDesired[name] === undefined) return false;
@@ -491,16 +556,12 @@ export function sentValueUnheld(
   );
   if (verdict !== undefined) return !verdict;
   const sent = sentAsRead(cmp.resourceType, cmp.physicalId, sentDesired, live);
-  return (
+  const differs = (value: unknown, read: unknown): boolean =>
     calculateResourceDrift(
       cmp.canonical(
-        withoutUnreadWriteOnlyLeaves(
-          { [name]: sent[name] },
-          { [name]: live[name] },
-          cmp.writeOnlyPaths
-        )
+        withoutUnreadWriteOnlyLeaves({ [name]: value }, { [name]: read }, cmp.writeOnlyPaths)
       ),
-      cmp.canonical({ [name]: live[name] }),
+      cmp.canonical({ [name]: read }),
       {
         ignorePaths: cmp.ignorePaths,
         unorderedPaths: cmp.unorderedPaths,
@@ -511,8 +572,18 @@ export function sentValueUnheld(
         ...(cmp.physicalId !== undefined &&
           name !== 'TaskDefinition' && { ownArns: [cmp.physicalId] }),
       }
-    ).length > 0
-  );
+    ).length > 0;
+  if (!differs(sent[name], live[name])) return false;
+  if (earlier === undefined) return true;
+  const own = withoutFilledInEntries(live[name], sent[name], {
+    ...earlier,
+    declared: desired[name],
+  });
+  if (!differs(sent[name], own)) return false;
+  // What the fold for sending leaves out was still declared.
+  if (!isDeepStrictEqual(desired[name], sentDesired[name])) return true;
+  const folded = foldedAsDrift(cmp.provider, cmp.resourceType, name, sent[name], own, earlier);
+  return folded === undefined || differs(folded.sent[name], folded.shown[name]);
 }
 
 type SameValue = (a: unknown, b: unknown) => boolean;
@@ -572,6 +643,10 @@ export async function unsettledAfterUpdate(
     baseline?: HeldBaseline | undefined;
     /** Cloud Control: the names whose reads the update saw hold still. */
     heldNames?: readonly string[] | undefined;
+    /** What the update sent for members the template does not declare. */
+    keptMembers?: readonly KeptMember[] | undefined;
+    /** What earlier failed updates sent. */
+    sent?: ReadonlyArray<Readonly<Record<string, unknown>>> | undefined;
   }
 ): Promise<string[]> {
   return (await unsettledAfterUpdateWithItems(args)).kept;
@@ -587,16 +662,53 @@ export async function unsettledAfterUpdateWithItems(
     baseline?: HeldBaseline | undefined;
     /** Cloud Control: the names whose reads the update saw hold still. */
     heldNames?: readonly string[] | undefined;
+    /** What the update sent for members the template does not declare. */
+    keptMembers?: readonly KeptMember[] | undefined;
+    /** What earlier failed updates sent. */
+    sent?: ReadonlyArray<Readonly<Record<string, unknown>>> | undefined;
   }
 ): Promise<{
   kept: string[];
   heldItems: Map<string, ReadonlySet<string>>;
   keptOverRestore: Set<string>;
+  /** `args.keptMembers`, less those only a failed update may have set. */
+  keptMembers: readonly KeptMember[];
+  failed: readonly FailedPosition[];
 }> {
   const heldItems = new Map<string, ReadonlySet<string>>();
   const keptOverRestore = new Set<string>();
-  const kept = await keptAfterUpdate(args, heldItems, keptOverRestore);
-  return { kept, heldItems, keptOverRestore };
+  // A rollback that sent the saved value reports nothing.
+  const positions = [
+    ...keptPositions(args.resourceType, args.desired),
+    ...(args.keptMembers ?? []),
+  ];
+  // Cloud Control sends a removal, and confirms the lists it settles.
+  const isCloudControl = positions.length > 0 && args.provider instanceof CloudControlProvider;
+  const failed = failedPositions(isCloudControl ? [] : positions, {
+    desired: args.desired,
+    baseline: args.baseline?.observed ?? args.restoredObserved,
+    failed: [args.forwardProperties, ...(args.sent ?? [])],
+    // A secret of the same characters masks the entry.
+    known: (name) =>
+      [...(args.attemptedItems?.get(droppedMembersPath(name)) ?? [])].some(
+        (entry) => entry === HOLDS_FAILED_VALUE || !isUsableAttemptedName(entry)
+      ),
+  });
+  const keptMembers = withoutFailedValues(args.keptMembers, failed);
+  const kept = await keptAfterUpdate({ ...args, keptMembers }, heldItems, keptOverRestore);
+  const out = { kept, heldItems, keptOverRestore, keptMembers, failed };
+  if (kept.length === 0) return out;
+  const sides = [args.recordedProperties, args.forwardProperties, ...(args.sent ?? [])];
+  for (const [path, dropped] of droppedMemberItems(args.provider, kept, sides, args.desired)) {
+    heldItems.set(path, dropped);
+  }
+  // Whatever AWS shows now: it may still apply the failed update.
+  const held = new Set(failed.map(({ path }) => path[0]));
+  for (const name of kept.filter((unsettled) => held.has(unsettled))) {
+    const path = droppedMembersPath(name);
+    heldItems.set(path, new Set([...(heldItems.get(path) ?? []), HOLDS_FAILED_VALUE]));
+  }
+  return out;
 }
 
 async function keptAfterUpdate(
@@ -609,11 +721,15 @@ async function keptAfterUpdate(
     baseline?: HeldBaseline | undefined;
     /** Cloud Control: the names whose reads the update saw hold still. */
     heldNames?: readonly string[] | undefined;
+    /** What the update sent for members the template does not declare. */
+    keptMembers?: readonly KeptMember[] | undefined;
+    /** What earlier failed updates sent. */
+    sent?: ReadonlyArray<Readonly<Record<string, unknown>>> | undefined;
   },
   heldItems: Map<string, ReadonlySet<string>>,
   keptOverRestore: Set<string>
 ): Promise<string[]> {
-  const { names, desired, provider } = args;
+  const { names, provider } = args;
   if (names.size === 0) return [];
   try {
     const moving =
@@ -627,7 +743,7 @@ async function keptAfterUpdate(
                 args.resourceType,
                 names,
                 args.recordedProperties,
-                desired
+                args.desired
               ),
             args.logicalId
           );
@@ -635,13 +751,23 @@ async function keptAfterUpdate(
     if (read === undefined) return [...moving].sort();
     if (read === 'unreadable') return [...names].sort();
     const live = withoutKeptHeldBefore(args.resourceType, read, args.attemptedItems, [
-      desired,
+      args.desired,
       args.recordedProperties,
     ]);
+    const desired = withKeptMembers(args.desired, args.keptMembers, live);
     const cmp = await sentValueComparator(provider, args.resourceType, args.physicalId);
     const { ignorePaths, unorderedPaths, canonical } = cmp;
     const sentDesired = sentFold(provider, args.resourceType, desired);
     const kept: string[] = [];
+    const earlierOf = (name: string): EarlierSides => ({
+      named: [args.recordedProperties, args.forwardProperties, ...(args.sent ?? [])].map(
+        (bag) => bag?.[name]
+      ),
+      before: (args.baseline?.observed ?? args.restoredObserved)?.[name],
+      beforeRead: true,
+      unsettled: true,
+      dropped: args.attemptedItems?.get(droppedMembersPath(name)),
+    });
     // AWS spells some values its own way for good (a policy principal), so also take what it
     // showed while the same value was deployed as proof.
     const shownAsBefore = (name: string): boolean => {
@@ -722,7 +848,7 @@ async function keptAfterUpdate(
         continue;
       }
       if (
-        sentValueUnheld(cmp, name, desired, sentDesired, live, args.physicalId) &&
+        sentValueUnheld(cmp, name, desired, sentDesired, live, args.physicalId, earlierOf(name)) &&
         !shownAsBefore(name)
       )
         kept.push(name);
@@ -744,6 +870,10 @@ export async function withUnprovenUnsettled<R extends ResourceState>(
     baseline?: HeldBaseline | undefined;
     /** Cloud Control: the names whose reads the update saw hold still. */
     heldNames?: readonly string[] | undefined;
+    /** What the update sent for members the template does not declare. */
+    keptMembers?: readonly KeptMember[] | undefined;
+    /** What earlier failed updates sent. */
+    sent?: ReadonlyArray<Readonly<Record<string, unknown>>> | undefined;
   },
   warn: (message: string) => void
 ): Promise<R> {

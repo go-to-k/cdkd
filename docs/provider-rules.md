@@ -352,7 +352,10 @@ implementation. Three details are worth copying:
     - **Stop automatic retries after unconfirmed cleanup.** Cloud Control
       keeps the handler failure and request lookup together. A reusable
       multi-location canary name alone cannot authorize a delete, including
-      a delete of its Lambda resources.
+      a delete of its Lambda resources. The id of the failed AWS request,
+      shown by a live canary made after the create started and by the
+      create's failure, can, once no other canary has the name in a replica
+      Region.
     - **Do not record the remnant in state as an alternative.** It looks like
       the tidier answer and it is a trap: the recorded properties ARE the
       template's, so the next deploy diffs the resource as `NO_CHANGE` and
@@ -1979,9 +1982,10 @@ Control can retain the previous JWT settings.
 Cloud Control can keep an HTTP API's quick-create route, target or integration
 role, or an AppSync channel namespace's handler code. AppSync functions and
 resolvers need both halves of a mapping pair. Supply the new inline template
-when switching from S3. To switch an EventBridge grant from individual fields
-to `Statement`, use a new `StatementId` for the replacement. Do not combine
-`Action` or `Principal` with `Statement`. Removing `AccessControl` from an S3
+when switching from S3. An EventBridge grant switches from individual fields to
+`Statement` in place, under the same `StatementId`. Remove `Action`, `Principal`
+and `Condition` in the same deploy, as EventBridge refuses them beside
+`Statement`. Removing `AccessControl` from an S3
 bucket resets its ACL to `Private`, as CloudFormation does.
 
 On a CodeStar Notifications rule, cdkd allows removal of the singular
@@ -2008,7 +2012,9 @@ cdkd allows a SUPERSEDED removal (#8196) when the documented alternative
 `src/provisioning/cc-write-only-alternatives.ts`) is sent by the same update with
 a new value, every other member of the group being write-only (or a
 read-back key `cc-read-back-exclusive-keys.ts` drops beside it), since that
-sibling carries the whole definition to the handler; a bare removal, one
+sibling carries the whole definition to the handler. The read-back spelling of a
+`cc-read-back-exclusive-keys.ts` pair supersedes each write-only one the same way,
+with no group needed, once no write-only spelling of the pair stays declared (#9856). A bare removal, one
 beside an unchanged sibling, or one whose sibling is an `Fn::If` /
 `Fn::FindInMap` that may resolve to `AWS::NoValue`, still needs its own removal
 verdict. The rollback keep judges a revert the same way, so it never sends both definitions.
@@ -2166,7 +2172,9 @@ the record names the key unsettled, and the next deploy hands it back in
 `UpdateContext.unsettledProperties` even when the template and the record
 agree. Before the removal step the engine replaces each such key's previous
 value with what AWS holds now (`src/deployment/unsettled-convergence.ts`), so
-the provider's own comparison of the two bags sends only what differs; `Tags`
+the provider's own comparison of the two bags sends only what differs. A member
+that only AWS filled in, which nothing cdkd recorded or sent names, is left out
+of that side (`src/deployment/aws-filled-members.ts`), so it is not reset. `Tags`
 keeps the record's side, because CloudFormation leaves tags it did not record.
 A provider whose `readCurrentState` reports another value than the one its
 update compares, or swallows a failed read, implements `readUnsettled`. One
@@ -2201,6 +2209,11 @@ removes that item and no other.
 
 Checklist when writing or reviewing an `update()`:
 
+- An `update()` that leaves a live value alone returns it as `keptMembers` when
+  `readCurrentState` shows it and it is an undeclared member of a list entry, a
+  whole entry the template no longer has, or a list the template declares as
+  `[]`. Add a row to `src/provisioning/kept-list-members.ts` when it sends
+  nothing for it. Otherwise the property never settles.
 - Classify the API: **merge** (absent = unchanged — most `Update*` /
   `Modify*` calls) vs **full-replace** (the whole config object is replaced,
   or removal is handled by a dedicated `Delete*` call, like the S3 bucket

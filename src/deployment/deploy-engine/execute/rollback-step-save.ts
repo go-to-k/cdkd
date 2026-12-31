@@ -13,7 +13,7 @@ import {
 } from '../../../types/state.js';
 import { retiredAfterRollback, type RolledBackCreate } from '../../../state/name-generation.js';
 import { movedOutputs, recreatedCopiesSaver } from '../../rollback-executor/revision-readers.js';
-import { leftLiveReadsWriter } from '../../rollback-executor/left-live-reads.js';
+import { leftLiveReadsWriter, unsavedCopies } from '../../rollback-executor/left-live-reads.js';
 import { RevertWriteMarks } from '../../rollback-executor/revert-write-marks.js';
 import type { CompletedOperation } from '../../rollback-executor.js';
 import { displacedKeyRecorder } from '../../retained-readoption.js';
@@ -81,6 +81,7 @@ export function rollbackStepSaves(
   segmentTimestamp?: number
 ): RollbackStepSaves {
   const keepDisplacedKeys = displacedKeyRecorder(stackName, engine.logger);
+  const noOlderSegment = engine.journalSegmentsAtStart?.length === 0;
   const evidence =
     segmentTimestamp === undefined
       ? undefined
@@ -109,6 +110,7 @@ export function rollbackStepSaves(
   // Another process wrote the record: no later step writes over it.
   let declined = false;
   let readsUnsaved = false;
+  let last: RollbackProgress | undefined;
   // No segment to note what it left live on: an older segment's re-run would not know it.
   const declineUnjournaled = (progress: RollbackProgress): void => {
     if (evidence === undefined && (progress.leftLiveReads?.() ?? []).length > 0) {
@@ -126,7 +128,9 @@ export function rollbackStepSaves(
         evidence.saver.replaying(progress.revisionMoves, evidence.at);
         await evidence.saver.save();
         // Unsaved, no later step save may drop the record that is the only other note of it.
-        if (!(await evidence.reads.write(progress.leftLiveReads?.() ?? []))) {
+        // No segment older than this attempt's to hold them: no write for them (the pop drops all).
+        const copies = noOlderSegment ? [] : (progress.leftLiveCopies?.(false) ?? []);
+        if (!(await evidence.reads.write(progress.leftLiveReads?.() ?? [], copies))) {
           declined = true;
           readsUnsaved = true;
         }
@@ -135,8 +139,14 @@ export function rollbackStepSaves(
     }),
     readsUnsaved: () => readsUnsaved,
     flushReads: async (progress) => {
+      last = progress;
       if (evidence === undefined) declineUnjournaled(progress);
     },
+    // Read at the pop, after the last step: a step's copy may still be put back or deleted.
+    leftCopies: () =>
+      evidence === undefined
+        ? []
+        : unsavedCopies(evidence.reads.savedCopies(), last?.leftLiveCopies?.() ?? []),
     save: async (progress) => {
       declineUnjournaled(progress);
       if (declined) return false;

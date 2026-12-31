@@ -269,6 +269,20 @@ describe('AWS::FraudDetector::Detector update (#9003)', () => {
     expect(ownedOf(result.attributes).versions).toEqual({ 2: '1' });
   });
 
+  it('reports the variable settings it leaves alone (#9794)', async () => {
+    const { attributes } = await create(template());
+    const next = template({ Description: 'second' });
+    const { Description: _d, VariableType: _t, ...bare } = variable('v');
+    next['EventType'].EventVariables = [bare];
+    const result = await update(next, template(), attributes);
+    expect(result.keptMembers).toEqual(
+      expect.arrayContaining([
+        { path: ['EventType', 'EventVariables', 0, 'Description'] },
+        { path: ['EventType', 'EventVariables', 0, 'VariableType'] },
+      ])
+    );
+  });
+
   it('makes a new version when only the order of the rules changes, and reads the order back', async () => {
     const [a, b] = ['a', 'b'].map((id) => rule(id, `$v == "${id}"`, [inline('o')]));
     const { attributes } = await create(template({ Rules: [a, b] }));

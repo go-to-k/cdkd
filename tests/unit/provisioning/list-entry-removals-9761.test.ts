@@ -21,6 +21,7 @@ vi.mock('../../../src/provisioning/cloud-control/handler-settle.js', async (impo
 
 import {
   droppedEntries,
+  listsAt,
   removeDroppedListEntries,
 } from '../../../src/provisioning/cloud-control/list-entry-removals.js';
 import {
@@ -47,6 +48,7 @@ const run = (type: string, previous: Bag, desired: Bag, context: Bag = {}) =>
     context: { markUnsettled: marked, ...context } as never,
     result: { physicalId: 'phys', wasReplaced: false, sentNothing: true } as never,
     region: async () => 'us-east-1',
+    cloudControl: { send: vi.fn() } as never,
     warn,
   });
 
@@ -243,6 +245,105 @@ describe('removeDroppedListEntries (#9761)', () => {
     await run(type, { FeaturedDocuments: [{ Id: 'x' }, { Id: 'y' }] }, { FeaturedDocuments: [{ Id: 'x' }] });
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]![0]).toContain('FeaturedDocuments');
+  });
+
+  describe('a list inside an object nobody measured (#9774)', () => {
+    const type = 'AWS::AuditManager::Assessment';
+    const scope = (...services: unknown[]): Bag => ({ Scope: { AwsServices: services } });
+    const other = { Scope: { AwsAccounts: ['1'] } };
+    const secret = '{{resolve:secretsmanager:s:SecretString:a}}';
+    it.each<[string, Bag, Bag, Bag, boolean]>([
+      ['an entry added', scope('a'), scope('a', 'b'), {}, false],
+      ['the order changed', scope('a', 'b'), scope('b', 'a'), {}, false],
+      ['an entry taken out', scope('a', 'b'), scope('a'), {}, true],
+      ['an entry swapped', scope('a'), scope('b'), {}, true],
+      ['the list taken out of the object', scope('a'), other, {}, true],
+      ['the object removed, which its own refusal reports', scope('a'), {}, {}, false],
+      ['a revert that never read the list', scope('a'), other, { desiredFromAwsReadback: true }, false],
+      ['a recorded secret beside its value', scope('***'), scope('s1'), {}, false],
+      ['a recorded reference beside its value', scope('a', secret), scope('a', 's1'), {}, false],
+      [
+        'a recorded secret inside an entry that is still there',
+        scope({ N: 'a', V: '***' }),
+        scope({ N: 'a', V: 's1' }),
+        {},
+        false,
+      ],
+      [
+        'an entry holding a secret swapped for another one',
+        scope({ N: 'a', V: '***' }),
+        scope({ N: 'b', V: 's1' }),
+        {},
+        true,
+      ],
+      [
+        'a redacted entry beside a partly redacted one, both still there',
+        scope({ N: '***', V: '***' }, { N: 'b', V: '***' }),
+        scope({ N: 'b', V: '2' }, { N: 'a', V: '1' }),
+        {},
+        false,
+      ],
+      ['one of two equal entries taken out', scope('a', 'a'), scope('a'), {}, true],
+      ['one of two recorded secrets taken out', scope('***', '***'), scope('s1'), {}, true],
+      [
+        'an entry only a failed update sent',
+        { Scope: {} },
+        scope('a'),
+        { unsettledProperties: new Set(['Scope']), sentByFailedUpdates: [scope('a', 'b')] },
+        true,
+      ],
+      [
+        'the same secret on the record and in a failed update',
+        scope('***'),
+        scope('s1'),
+        { unsettledProperties: new Set(['Scope']), unsettledRecordedValues: scope('***') },
+        false,
+      ],
+    ])('%s', async (_, previous, desired, context, warns) => {
+      await run(type, previous, desired, context);
+      expect(warn).toHaveBeenCalledTimes(warns ? 1 : 0);
+      if (warns) expect(warn.mock.calls[0]![0]).toContain('out of Scope.AwsServices,');
+    });
+  });
+
+  it('warns when one element loses an entry another element still holds (#9774)', async () => {
+    const zones = (...lists: string[][]): Bag => ({
+      NodeGroupConfiguration: lists.map((ReplicaAvailabilityZones) => ({ ReplicaAvailabilityZones })),
+    });
+    const type = 'AWS::ElastiCache::ReplicationGroup';
+    await run(type, zones(['a', 'b'], ['a']), zones(['a'], ['a', 'b']));
+    expect(warn).not.toHaveBeenCalled();
+    await run(type, zones(['a', 'b'], ['a', 'b']), zones(['a'], ['a', 'b']));
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('warns when an entry moves to another holder of the list (#9774)', async () => {
+    const users = (User: string[], Group: string[]): Bag => ({ Identities: { User, Group } });
+    await run('AWS::QuickSight::Assignment', users(['a', 'b'], ['t']), users(['b'], ['t', 'a']));
+    expect(warn).toHaveBeenCalledTimes(1);
+    const nodes = (...zones: string[][]): Bag => ({
+      NodeGroupConfiguration: zones.map((ReplicaAvailabilityZones, i) => ({
+        NodeGroupId: String(i),
+        ReplicaAvailabilityZones,
+      })),
+    });
+    const type = 'AWS::ElastiCache::ReplicationGroup';
+    await run(type, nodes(['a'], ['b']), nodes(['b'], ['a']));
+    expect(warn).toHaveBeenCalledTimes(2);
+    await run(type, nodes(['a'], ['b']), {
+      NodeGroupConfiguration: [...(nodes(['a'], ['b'])['NodeGroupConfiguration'] as Bag[])].reverse(),
+    });
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads the lists a path steps through, and none a value is not', () => {
+    const lists = (of: unknown, path: string) => [...listsAt(of, path).values()];
+    const bag = { A: [{ B: ['x'] }, { B: ['y'] }, { Id: '1', B: ['z'] }, { B: 'text' }, null, {}] };
+    expect(lists(bag, 'A.*.B')).toEqual([['x', 'y'], ['z']]);
+    expect(lists({ A: { k: ['x'], l: ['y'] } }, 'A.{}')).toEqual([['x'], ['y']]);
+    expect(lists(bag, 'A.B')).toEqual([]);
+    expect(lists(undefined, 'A')).toEqual([]);
+    expect(lists({ A: {} }, 'A.constructor')).toEqual([]);
   });
 
   it('compares entries by value', () => {

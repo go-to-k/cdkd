@@ -324,6 +324,7 @@ gates:
       - "src/deployment/unsent-baseline.ts"
       - "src/deployment/mirrored-members.ts"
       - "src/provisioning/repicked-members.ts"
+      - "src/deployment/aws-filled-members.ts"
       - "src/deployment/outside-members.ts"
       - "src/deployment/rollback-executor/replay-revert-unapplied.ts"
       - "src/deployment/rollback-executor/replay-masked-baseline.ts"
@@ -462,6 +463,7 @@ gates:
       - "src/deployment/nested-child-journal.ts"
       - "src/deployment/deploy-engine/rollback/perform.ts"
       - "src/deployment/rollback-executor/replay-moved-id-cleanup.ts"
+      - "src/deployment/rollback-executor/copy-aliases.ts"
       - "src/deployment/rollback-executor/ready-moved-id-cleanups.ts"
       - "src/deployment/rollback-executor/listed-copy-readers.ts"
       - "src/deployment/rollback-executor/replay-moved-id-readopt.ts"
@@ -511,6 +513,7 @@ gates:
       - "src/deployment/deploy-engine/superseded-retry.ts"
       - "src/deployment/guard-read-retry.ts"
       - "src/provisioning/cloud-control/datasync-secret-move.ts"
+      - "src/provisioning/cloud-control/canary-remnant.ts"
       - "src/provisioning/cloud-control/handler-settle.ts"
       - "src/provisioning/cloud-control/delete-false-not-found.ts"
       - "src/provisioning/cloud-control/customer-profiles-built-in-object-type.ts"
@@ -518,6 +521,8 @@ gates:
       - "src/provisioning/cloud-control/ec2-instance-restart.ts"
       - "src/provisioning/cloud-control/sdk-pre-delete-steps.ts"
       - "src/provisioning/dynamodb-tag-conflict.ts"
+      - "src/provisioning/providers/rds/waits.ts"
+      - "src/provisioning/providers/db-instance-modify-retry.ts"
       - "src/provisioning/resource-timeout-registry.ts"
       - "src/provisioning/slow-cc-operation-timeouts.ts"
       - "src/provisioning/cloud-control/managed-stack-settle.ts"
@@ -610,6 +615,8 @@ gates:
       - "src/cli/commands/destroy-runner/delete-retry.ts"
       - "src/provisioning/keyed-line.ts"
       - "src/provisioning/lambda-policy-turn.ts"
+      # dependent-release/CdkdDependentRelease.tla (#9820).
+      - "src/deployment/dependent-release-wait.ts"
       # lattice-target-drain/CdkdLatticeDrain.tla (#9083).
       - "src/provisioning/cloud-control/lattice-draining-targets.ts"
       # export-index-removal/CdkdExportIndexRemoval.tla (#9202).
@@ -632,6 +639,8 @@ gates:
       - "src/cli/commands/state/destroy-order.ts"
       - "src/cli/commands/destroy/helpers.ts"
       - "src/state/active-import-consumers.ts"
+      # drift-revert-order/CdkdDriftRevertOrder.tla (#9847); revert.ts is listed elsewhere here.
+      - "src/cli/commands/drift/plan.ts"
       # recorded-cycle/CdkdRecordedCycle.tla (#9519); its other cited files are listed elsewhere here.
       - "src/analyzer/recorded-dependency-cycles.ts"
       # migrate-nested-outputs/CdkdMigrateNestedOutputs.tla (#9198).

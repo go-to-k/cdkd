@@ -149,8 +149,8 @@ EMR clusters).
    `Instances` `[requires replacement]`; a plain deploy is refused
    (`STATEFUL_REPLACE_BLOCKED`, the type is in the stateful-recreate guard
    set) and leaves the cluster running; `--force-stateful-recreation`
-   replaces it: a new ClusterId carrying the SG (and a one-node core group,
-   for Phase 3d; the core group is added in the same deploy, so the SG change
+   replaces it: a new ClusterId carrying the SG (and a one-node core group
+   and a one-node task group, for Phases 3d and 3d2; the core group is added in the same deploy, so the SG change
    replacing ON ITS OWN is pinned by the `emrClusterInstancesReplaced` unit
    test, not here), and the re-adopted cluster
    terminated through its imported state record (so a broken import surfaces
@@ -160,6 +160,11 @@ EMR clusters).
    1 -> 2 and adds `UnhealthyNodeReplacement: false`, both of which
    CloudFormation applies in place: the ClusterId must not change, the core
    group must read 2/2 `RUNNING` and the flag `False`.
+3d2. **Out-of-band `Instances` change after 3d** (issue #9815) — the template's
+   task group leaves out `Market`, which EMR fills in inside the list entry.
+   Assert the resize left no mark on the record, then switch
+   `UnhealthyNodeReplacement` out of band: `cdkd drift --revert` must put it
+   back instead of refusing.
 3e. **`UnhealthyNodeReplacement` removed** (issue #8006) —
    `CDKD_TEST_INSTANCES_REMOVAL=true` drops it while the core group stays at
    2. CloudFormation fails this removal; cdkd sends EMR's default: the

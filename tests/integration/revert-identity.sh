@@ -141,6 +141,9 @@ _revert_identity_probe() {
       cls=gen-id; val="$(_revert_identity_aws batch describe-compute-environments --region "${region}" --compute-environments "${pid}" --query "computeEnvironments[?status!='DELETING' && status!='DELETED'].computeEnvironmentArn | [0]")" || rc=$? ;;
     AWS::GuardDuty::Detector)
       cls=gen-id; val="$(_revert_identity_aws guardduty get-detector --region "${region}" --detector-id "${pid}" --query 'CreatedAt')" || rc=$? ;;
+    AWS::GlobalAccelerator::EndpointGroup)
+      # Global Accelerator answers on its us-west-2 endpoint only.
+      cls=gen-id; val="$(_revert_identity_aws globalaccelerator describe-endpoint-group --region us-west-2 --endpoint-group-arn "${pid}" --query 'EndpointGroup.EndpointGroupArn')" || rc=$? ;;
     AWS::ElasticLoadBalancingV2::Listener)
       cls=gen-id; val="$(_revert_identity_aws elbv2 describe-listeners --region "${region}" --listener-arns "${pid}" --query 'Listeners[0].ListenerArn')" || rc=$? ;;
     AWS::ElasticLoadBalancingV2::TargetGroup)
@@ -233,6 +236,8 @@ _revert_identity_probe() {
     AWS::ECS::Cluster)
       # A deleted cluster still lists, as INACTIVE.
       cls=no-id; val="$(_revert_identity_aws ecs describe-clusters --region "${region}" --clusters "${pid}" --query "clusters[?status=='ACTIVE'].clusterArn | [0]")" || rc=$? ;;
+    AWS::ECS::CapacityProvider)
+      cls=no-id; val="$(_revert_identity_aws ecs describe-capacity-providers --region "${region}" --cluster "${ctx:?no ClusterName}" --query "capacityProviders[?name=='${pid##*/}' && status=='ACTIVE'].capacityProviderArn | [0]")" || rc=$? ;;
     AWS::Budgets::Budget)
       cls=no-id; val="$(_revert_identity_aws budgets describe-budget --account-id "$(_revert_identity_aws sts get-caller-identity --query Account)" --budget-name "${pid}" --query 'Budget.BudgetName')" || rc=$? ;;
     AWS::CloudTrail::Trail)
@@ -356,6 +361,7 @@ process.stdin.on("data", (d) => { s += d; }).on("end", () => {
     const ctxOf = {
       "AWS::ApiGateway::Resource": props.RestApiId,
       "AWS::ApiGatewayV2::Stage": props.ApiId,
+      "AWS::ECS::CapacityProvider": props.ClusterName,
       "AWS::EMR::InstanceFleetConfig": props.ClusterId,
       "AWS::EMR::InstanceGroupConfig": props.JobFlowId,
       "AWS::CloudWatch::AnomalyDetector": (() => {

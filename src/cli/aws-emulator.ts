@@ -53,6 +53,16 @@ export function addAwsEmulatorOptions(cmd: Command): void {
   }
 }
 
+/** Covers the `cdkd local` commands too, whose option comes from cdk-local without the mark. */
+export function markAwsEmulatorOptionsExperimental(cmd: Command): void {
+  for (const option of cmd.options) {
+    if (option.long !== '--aws-emulator' || option.description.startsWith('Experimental.'))
+      continue;
+    option.description = `Experimental. ${option.description}`;
+  }
+  for (const sub of cmd.commands) markAwsEmulatorOptionsExperimental(sub);
+}
+
 /**
  * Checked at parse time: commander reports missing arguments before preAction, hiding the
  * URL-placement remedy.

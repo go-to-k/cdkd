@@ -89,6 +89,7 @@ import {
   withoutUnchangedClusterKeys,
 } from './cluster-managed-member-keys.js';
 import { deferReadiness } from '../../deferred-readiness.js';
+import { keptFields } from '../../kept-list-members.js';
 
 export async function updateDBInstance(
   this: RDSProvider,
@@ -432,7 +433,10 @@ export async function updateDBInstance(
           return undefined;
         }
       );
-      zoneKept = liveZone === desiredZone;
+      // A failed update cannot have moved the instance, so its revert keeps the zone on no answer.
+      zoneKept =
+        liveZone === desiredZone ||
+        (liveZoneRead === 'unreadable' && context?.previousIsAttempted !== undefined);
     }
     if (!zoneKept && context?.replayingState !== true) {
       throw new ResourceUpdateNotSupportedError(
@@ -499,17 +503,34 @@ export async function updateDBInstance(
         this.logger.info(
           safeMsg`Promoting DBInstance ${logicalId} to a standalone instance (${sourceKeys} was removed), as CloudFormation does`
         );
-        await this.getClient().send(
-          new PromoteReadReplicaCommand({
-            DBInstanceIdentifier: physicalId,
-            ...(properties['BackupRetentionPeriod'] != null && {
-              BackupRetentionPeriod: Number(properties['BackupRetentionPeriod']),
-            }),
-            ...(properties['PreferredBackupWindow'] != null && {
-              PreferredBackupWindow: properties['PreferredBackupWindow'] as string,
-            }),
-          })
-        );
+        let replica = live;
+        await modifyDbInstanceWhenAvailable({
+          send: async () => {
+            // RDS took a promotion whose answer was lost.
+            if (replica !== undefined && !isLiveReadReplica(replica)) return;
+            await this.getClient().send(
+              new PromoteReadReplicaCommand({
+                DBInstanceIdentifier: physicalId,
+                ...(properties['BackupRetentionPeriod'] != null && {
+                  BackupRetentionPeriod: Number(properties['BackupRetentionPeriod']),
+                }),
+                ...(properties['PreferredBackupWindow'] != null && {
+                  PreferredBackupWindow: properties['PreferredBackupWindow'] as string,
+                }),
+              })
+            );
+          },
+          readStatus: async () => {
+            replica = await this.describeDBInstance(physicalId);
+            return replica?.DBInstanceStatus;
+          },
+          sleep: (ms) => this.sleep(ms),
+          logger: this.logger,
+          label: 'RDS DBInstance',
+          action: 'promotion',
+          logicalId,
+          remainingMs: enclosingDeadlineRemainingMs(),
+        });
         // The following ModifyDBInstance needs the promotion finished, so wait even under
         // --no-wait.
         await this.waitForInstanceState(
@@ -771,6 +792,7 @@ export async function updateDBInstance(
     return {
       physicalId,
       wasReplaced: false,
+      ...keptFields(resourceType, properties, context?.desiredFromAwsReadback),
       attributes: withoutUnappliedMovedAttributes(
         dbInstanceAttributes(described, { settled: !noWait }),
         unapplied

@@ -448,24 +448,58 @@ export function printRevertPlan(
   }
 }
 
-export async function runWithConcurrency(
-  tasks: Array<() => Promise<void>>,
+export interface OrderedTask {
+  id: string;
+  run: () => Promise<void>;
+}
+
+/**
+ * A task starts once every task it depends on has ended, whatever the outcome. A dependency that is
+ * not a task is followed through. Tasks on one recorded cycle do not wait for each other.
+ */
+export async function runInDependencyOrder(
+  tasks: readonly OrderedTask[],
+  dependenciesOf: (id: string) => readonly string[],
   concurrency: number
 ): Promise<void> {
-  const queue = [...tasks];
-  const workers: Promise<void>[] = [];
-  for (let i = 0; i < Math.min(concurrency, queue.length); i++) {
-    workers.push(
-      (async (): Promise<void> => {
-        while (queue.length > 0) {
-          const task = queue.shift();
-          if (!task) break;
-          await task();
-        }
-      })()
-    );
+  const pending = new Map(tasks.map((task) => [task.id, task]));
+  const unfinished = new Set(pending.keys());
+  const waitsFor = new Map(
+    tasks.map(({ id }) => {
+      const reached = new Set<string>();
+      const queue = [...dependenciesOf(id)];
+      for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
+        if (next === id || reached.has(next)) continue;
+        reached.add(next);
+        queue.push(...dependenciesOf(next));
+      }
+      return [id, reached] as const;
+    })
+  );
+  const running = new Set<Promise<void>>();
+  const errors: unknown[] = [];
+  const isReady = ({ id }: OrderedTask): boolean =>
+    ![...waitsFor.get(id)!].some((other) => unfinished.has(other) && !waitsFor.get(other)!.has(id));
+  while (pending.size > 0 && errors.length === 0) {
+    while (running.size < Math.max(1, concurrency)) {
+      const task = [...pending.values()].find(isReady);
+      if (task === undefined) break;
+      pending.delete(task.id);
+      const run = task
+        .run()
+        .catch((error: unknown) => {
+          errors.push(error);
+        })
+        .finally(() => {
+          unfinished.delete(task.id);
+          running.delete(run);
+        });
+      running.add(run);
+    }
+    await Promise.race(running);
   }
-  await Promise.all(workers);
+  await Promise.all(running);
+  if (errors.length > 0) throw errors[0];
 }
 
 export async function confirmPrompt(prompt: string, out: HumanTextSink): Promise<boolean> {

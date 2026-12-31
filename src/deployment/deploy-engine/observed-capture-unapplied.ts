@@ -2,13 +2,16 @@ import type { Logger } from '../../types/config.js';
 import type { ReadCurrentStateContext, ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import {
+  HOLDS_FAILED_VALUE,
+  unsettledItemsOf,
+  unsettledItemsTopKey,
   unsettledPropertiesOf,
   unsettledReplacedKeysOf,
+  withoutUnsettledProperties,
   withUnsettledItems,
   withUnsettledProperties,
-  withoutUnsettledProperties,
 } from '../../state/unsettled-properties.js';
-import { setSentUnshownKeys } from '../../state/sent-unshown-keys.js';
+import { sentUnshownKeysOf, setSentUnshownKeys } from '../../state/sent-unshown-keys.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { ownAliasItems } from '../../provisioning/cc-read-model-aliases.js';
@@ -28,12 +31,25 @@ import { withoutDroppedTags } from '../dropped-tags.js';
 import { neverAppliesUpdate } from '../../provisioning/cloud-control/never-applied-updates.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
 import { withUnsentAsDeclared } from '../unsent-members.js';
-import { sentDesiredOf, sentValueComparator, sentValueUnheld } from '../unsettled-convergence.js';
+import {
+  droppedMemberItems,
+  sentDesiredOf,
+  sentValueComparator,
+  sentValueUnheld,
+} from '../unsettled-convergence.js';
+import { holdsOther, type KeptMember, withKeptMembers } from '../kept-members.js';
+import { droppedMembersPath, type EarlierSides } from '../aws-filled-members.js';
+import { repickedPaths } from '../../provisioning/repicked-members.js';
+import { unreadKeyOf } from '../../provisioning/unread-keys.js';
+import type { OwnWriteSent } from './own-write-omissions.js';
+import { keptPositions } from '../../provisioning/kept-list-members.js';
 import {
   sentNestedTagsOnly,
   sentTagsOnly,
   withoutUntouchedListEntries,
 } from './untouched-list-entries.js';
+
+type Bag = Record<string, unknown>;
 
 export function comparableRecordedValue(value: unknown): boolean {
   return (
@@ -103,6 +119,71 @@ export function changedComparableKeys(
     .sort();
 }
 
+const sameContent = (a: unknown, b: unknown): boolean =>
+  keyOrderFreeJson(a) === keyOrderFreeJson(b);
+
+/** Whether `now` can be the recorded value: what is recorded as a mask or a reference can be any. */
+function mayBeRecorded(recorded: unknown, now: unknown): boolean {
+  if (Array.isArray(recorded) && Array.isArray(now)) {
+    return recorded.length === now.length && recorded.every((v, i) => mayBeRecorded(v, now[i]));
+  }
+  if (isPlainBag(recorded) && isPlainBag(now)) {
+    const keys = new Set([...Object.keys(recorded), ...Object.keys(now)]);
+    return [...keys].every((key) => mayBeRecorded(recorded[key], now[key]));
+  }
+  return (
+    sameContent(recorded, now) || (recorded !== undefined && !comparableRecordedValue(recorded))
+  );
+}
+
+const isPlainBag = (value: unknown): value is Bag =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Keys an earlier write left unshown and this one did not send, where the baseline is still the read
+ * taken after that write and AWS (`readback`, or nothing where it was not read) has moved on.
+ */
+function stillUnshownKeys(
+  prior: ResourceState | undefined,
+  record: ResourceState,
+  readback: Record<string, unknown> | undefined
+): string[] {
+  // Nothing but the note tells a member AWS chooses again from one a late write moved.
+  const chosen = new Set(
+    repickedPaths(record.resourceType, record.properties ?? {}).map(({ path: [key] }) => key)
+  );
+  const [resent, unsettled] = [unsettledPropertiesOf(prior), unsettledPropertiesOf(record)];
+  // The save puts the earlier baseline of a key that holds a secret back, after this, unless AWS
+  // shows the template itself. A key sent again and settled since is no longer late, unless this
+  // read can still be the late one.
+  const isSecretStillLate = (key: string): boolean =>
+    !(
+      resent.has(key) &&
+      !unsettled.has(key) &&
+      (readback === undefined || !mayBeRecorded(prior?.observedProperties?.[key], readback[key]))
+    ) &&
+    (readback === undefined || !sameContent(readback[key], record.properties![key]));
+  return [...sentUnshownKeysOf(prior)].filter((key) => {
+    const [recorded, taken] = [prior?.properties?.[key], prior?.observedProperties?.[key]];
+    return (
+      record.properties?.[key] !== undefined &&
+      mayBeRecorded(recorded, record.properties[key]) &&
+      (comparableRecordedValue(recorded)
+        ? sameContent(taken, record.observedProperties?.[key])
+        : isSecretStillLate(key)) &&
+      (readback === undefined || chosen.has(key) || !sameContent(taken, readback[key]))
+    );
+  });
+}
+
+/** What to name where no read could be compared with what was sent. */
+export function unshownWithoutRead(
+  prior: ResourceState | undefined,
+  record: ResourceState
+): string[] {
+  return [...changedComparableKeys(prior, record), ...stillUnshownKeys(prior, record, undefined)];
+}
+
 interface StillShownKeys {
   /** AWS still shows the replaced value. */
   readonly proven: string[];
@@ -116,6 +197,11 @@ interface StillShownKeys {
 interface TagsNotSent {
   noted?: ReadonlySet<string> | undefined;
   sends?: readonly TagSend[] | undefined;
+}
+
+/** What says how the write differs from the template. */
+interface WriteNotes extends TagsNotSent {
+  kept?: readonly KeptMember[] | undefined;
 }
 
 function notSentOf(
@@ -135,12 +221,20 @@ function notSentOf(
   );
 }
 
+/** For the read a settled record was deployed with: only AWS can have added a member there. */
+const NOTHING_EARLIER: EarlierSides = {
+  named: [],
+  before: undefined,
+  beforeRead: true,
+  unsettled: false,
+};
+
 interface SentReadback {
   provider: ResourceProvider;
   prior: ResourceState | undefined;
   record: ResourceState;
   readback: Record<string, unknown>;
-  tagsNotSent?: TagsNotSent | undefined;
+  tagsNotSent?: WriteNotes | undefined;
 }
 
 export async function unappliedSentKeys(args: SentReadback): Promise<string[]> {
@@ -161,13 +255,42 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
       record.properties
     );
     const previous = prior!.properties!;
-    const current = record.properties!;
+    const current = withKeptMembers(record.properties!, tagsNotSent?.kept, readback);
     const sentCurrent = sentDesiredOf(cmp, current);
     // An unsettled key's update starts from the live read, so it may remove entries neither
     // template names.
     const liveStart = unsettledPropertiesOf(prior!);
+    const unread = new Set((prior!.unreadKeysAtCapture ?? []).map(unreadKeyOf));
+    const items = unsettledItemsOf(prior!);
+    const noted = sentUnshownKeysOf(prior);
+    const earlierOf = (key: string, only = (bag: Bag): Bag => bag): EarlierSides | undefined => {
+      // The last write was not seen applied either, so the read may predate a value not named here.
+      if (noted.has(key) && sameContent(prior!.observedProperties?.[key], readback[key])) {
+        return undefined;
+      }
+      return {
+        named: [only(previous)[key]],
+        before: prior!.observedProperties && only(prior!.observedProperties)[key],
+        beforeRead:
+          prior!.observedProperties !== undefined &&
+          prior!.observedCaptureMissed !== true &&
+          !unread.has(key),
+        unsettled: liveStart.has(key),
+        dropped: items.get(droppedMembersPath(key)),
+      };
+    };
     const shows = async (key: string): Promise<boolean> => {
-      if (liveStart.has(key)) return !sentValueUnheld(cmp, key, current, sentCurrent, readback);
+      if (liveStart.has(key)) {
+        return !sentValueUnheld(
+          cmp,
+          key,
+          current,
+          sentCurrent,
+          readback,
+          undefined,
+          earlierOf(key)
+        );
+      }
       const only = isTagListKey(key)
         ? sentTagsOnly(key, previous, current, notSentOf(tagsNotSent ?? {}, OWN_TAGS, current[key]))
         : sentNestedTagsOnly(record.resourceType, key, previous, current, (holder, tags) =>
@@ -185,7 +308,9 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
         key,
         only(current),
         only(sentCurrent),
-        only(withoutUntouchedListEntries(record.resourceType, key, sentRead, previous, current))
+        only(withoutUntouchedListEntries(record.resourceType, key, sentRead, previous, current)),
+        undefined,
+        earlierOf(key, only)
       );
     };
     if (candidates.length > 0) {
@@ -194,11 +319,12 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
       const [was, now] = [before, readback].map((bag) =>
         withoutDroppedTags(bag, [previous], current)
       );
-      const sentPrevious = sentDesiredOf(cmp, previous);
+      const held = withKeptMembers(previous, keptPositions(record.resourceType, previous), before);
+      const sentHeld = sentDesiredOf(cmp, held);
       for (const key of candidates) {
         const proven = isAdded(previous, key)
           ? unrespellable(current[key], cmp.sentScalarTypes?.[key])
-          : !sentValueUnheld(cmp, key, previous, sentPrevious, before);
+          : !sentValueUnheld(cmp, key, held, sentHeld, before, undefined, NOTHING_EARLIER);
         const moved = calculateResourceDrift(
           cmp.canonical({ [key]: was![key] }),
           cmp.canonical({ [key]: now![key] }),
@@ -275,6 +401,49 @@ async function sentUnheldMarkKeys(
   }
 }
 
+/**
+ * Marks a property where this read shows a failed update's value, or is `late` to show what was sent:
+ * the check after the update may have read AWS too early, or not have seen the property.
+ */
+async function markFailedValues(
+  provider: ResourceProvider,
+  record: ResourceState,
+  prior: ResourceState,
+  readback: Record<string, unknown>,
+  { keptMembers, failed = [] }: OwnWriteSent,
+  late: ReadonlySet<string>
+): Promise<void> {
+  const properties = record.properties ?? {};
+  const names = [
+    ...new Set(
+      failed
+        .filter(
+          (position) =>
+            late.has(String(position.path[0])) || holdsOther(readback, properties, position)
+        )
+        .map(({ path }) => String(path[0]))
+    ),
+  ];
+  if (names.length === 0) return;
+  const { resourceType, physicalId } = record;
+  const cmp = await sentValueComparator(provider, resourceType, physicalId, properties);
+  const current = withKeptMembers(properties, keptMembers, readback);
+  const sent = sentDesiredOf(cmp, current);
+  const held = names.filter((name) => sentValueUnheld(cmp, name, current, sent, readback));
+  if (held.length === 0) return;
+  const marked = withUnsettledItems(
+    withUnsettledItems(
+      withUnsettledProperties(record, held),
+      new Map(
+        [...unsettledItemsOf(prior)].filter(([path]) => held.includes(unsettledItemsTopKey(path)))
+      )
+    ),
+    new Map(held.map((name) => [droppedMembersPath(name), [HOLDS_FAILED_VALUE]]))
+  );
+  record.unsettledProperties = marked.unsettledProperties!;
+  record.unsettledItems = marked.unsettledItems!;
+}
+
 export async function markUnappliedSentKeys(
   logger: Pick<Logger, 'warn'>,
   route: { provider: ResourceProvider } | undefined,
@@ -283,15 +452,16 @@ export async function markUnappliedSentKeys(
   prior: ResourceState | undefined,
   readback: Record<string, unknown>,
   readContext?: () => ReadCurrentStateContext,
-  tagsNotSent?: TagsNotSent
+  notes?: TagsNotSent & { own?: OwnWriteSent }
 ): Promise<void> {
+  const tagsNotSent = notes && { ...notes, kept: notes.own?.keptMembers };
   const provider = route?.provider;
   if (prior === undefined) {
     setSentUnshownKeys(record, []);
     return;
   }
   if (provider === undefined) {
-    setSentUnshownKeys(record, changedComparableKeys(prior, record));
+    setSentUnshownKeys(record, unshownWithoutRead(prior, record));
     return;
   }
   // The recorded mask positions are the read's.
@@ -307,7 +477,7 @@ export async function markUnappliedSentKeys(
     readback,
     tagsNotSent,
   });
-  setSentUnshownKeys(record, unshown);
+  setSentUnshownKeys(record, [...unshown, ...stillUnshownKeys(prior, record, readback)]);
   const waits = process.env['CDKD_NO_WAIT'] !== 'true';
   const asked = waits ? [...proven, ...possible] : possible;
   const moving =
@@ -324,11 +494,18 @@ export async function markUnappliedSentKeys(
     ],
     readContext
   );
+  if (notes?.own !== undefined) {
+    const late = new Set([...proven, ...possible]);
+    await markFailedValues(provider, record, prior, readback, notes.own, late);
+  }
   const keys = waits && moving !== undefined ? proven.filter((key) => !moving.has(key)) : [];
   if (keys.length === 0) return;
   const marked = withUnsettledItems(
     withUnsettledProperties(record, keys),
-    new Map(Object.entries(ownAliasItems(record.resourceType, keys, [prior.properties])))
+    new Map<string, Iterable<string>>([
+      ...Object.entries(ownAliasItems(record.resourceType, keys, [prior.properties])),
+      ...droppedMemberItems(provider, keys, [prior.properties], record.properties),
+    ])
   );
   if (marked.unsettledProperties !== undefined) {
     record.unsettledProperties = marked.unsettledProperties;
