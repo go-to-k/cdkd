@@ -1,5 +1,8 @@
 import { type MaskerFn } from '../../provisioning/masked-retry-logger.js';
-import { maskedRollbackEventError } from './messages.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import { updatePartialMessage } from '../update-outcome.js';
+import { maskedRollbackEventError, safe } from './messages.js';
+import { revertedHow } from './masked-values-left.js';
 import { rollbackFailedLine } from './failed-line.js';
 import { noteRevertError } from './invalid-refusals.js';
 import { noteUnrestoredSecrets } from './regenerated-scope.js';
@@ -39,4 +42,19 @@ export function recordFailedOpRevertFailure(
     ...(failedRoute && { provisionedBy: failedRoute }),
     error: maskedRollbackEventError(revertError, mask),
   });
+}
+
+export function logAttemptReverted(
+  op: FailedOperation,
+  partial: string | undefined,
+  logger: RollbackExecutorContext['logger'],
+  mask: MaskerFn
+): void {
+  if (partial !== undefined) {
+    logger.warn(
+      mask(`  Rollback: ${safe(op.logicalId)} reverted, ${updatePartialMessage(partial)}`)
+    );
+  } else {
+    logger.info(safeMsg`  Rollback: ${safe(op.logicalId)} reverted ${revertedHow(op)}`);
+  }
 }

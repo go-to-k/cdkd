@@ -16124,6 +16124,7 @@
           "l1"
         ],
         "noecho-named-producer": [
+          "l1",
           "l2",
           "literal"
         ],
