@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { revertedPropertiesOf } from '../../../src/deployment/masked-property-fingerprints/spelled-references.js';
+import { runStacksForMaskedReads } from '../../../src/deployment/masked-read-runs.js';
 import { maskedUpdatesOf, withMaskedAttemptLeft, withMaskedValuesLeft } from '../../../src/deployment/rollback-executor/masked-values-left.js';
 import { classifyRollbackOp } from '../../../src/deployment/rollback-executor.js';
 import { app, SOURCES, type SourceName } from './_mask-write-app-9778.js';
@@ -223,6 +225,19 @@ describe("the reader's stack alone lacks the other stack's value (go-to-k/cdkd#9
     expect(settled.output).not.toContain('may still hold');
   });
 
+  it('is refused after a failed update that no rollback took back', TIMEOUT, async () => {
+    const s = await begin('Fn::ImportValue');
+    s.publish({ lead: 'db://new:', attempt: 1 });
+    s.world.failedAfterWrite.add('web-1');
+    expect((await s.run('deploy', [...ALL, '--no-rollback'])).exitCode).toBe(1);
+    expect(s.web1.Password).toBe(NEW);
+    s.world.sent.splice(0);
+    s.publish({});
+    expect((await s.run('deploy', ALONE)).exitCode).toBe(1);
+    expect(s.world.sent).toEqual([]);
+    expect(s.world.s3.body('cdkd/R/us-east-1/rollback-journal.json')).toContain('"failedOperations"');
+  });
+
   it('is refused where the resource changed, too', TIMEOUT, async () => {
     const s = await left('Fn::ImportValue');
     s.publish({ revision: 'r2' });
@@ -407,4 +422,35 @@ describe('a reverted failed update (go-to-k/cdkd#9784)', () => {
   it('says nothing of a property the update did not send', () => {
     expect(attempt(['Tags'])).toEqual({ marks: undefined, warnings: '' });
   });
+});
+
+it('a failed read of the other stack drops no mark', async () => {
+  const digest = 'spelled-sha256:reverted';
+  const input = `inputs-sha256:${'a'.repeat(64)}+sha256:${'b'.repeat(64)}`;
+  const record = {
+    physicalId: 'web',
+    resourceType: SERVICE,
+    properties: { Password: '***' },
+    maskedPropertyFingerprints: { Password: `sha256:${'b'.repeat(64)}` },
+    maskedPropertyInputFingerprints: { Password: input },
+    maskedPropertySpelledFingerprints: { Password: `${digest}+${input}` },
+  };
+  const change = { logicalId: 'Web', changeType: 'NO_CHANGE', resourceType: SERVICE };
+  const onUnsendable = vi.fn();
+  const onHeldBack = vi.fn();
+  expect(revertedPropertiesOf(record)).toEqual(['Password']);
+  await runStacksForMaskedReads(
+    new Map([['Web', change]]) as never,
+    {
+      stackName: 'R',
+      template: { Resources: { Web: { Type: SERVICE, Properties: { Password: { 'Fn::ImportValue': 'k' } } } } },
+      resources: { Web: record },
+      childTemplate: undefined,
+      stateOf: async () => undefined,
+      lacksOwnImport: async () => undefined,
+    } as never,
+    { conditions: {}, nestedChild: false, onUnsendable, onHeldBack }
+  );
+  expect(onUnsendable).not.toHaveBeenCalled();
+  expect(onHeldBack).toHaveBeenCalledOnce();
 });

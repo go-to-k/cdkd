@@ -59,6 +59,7 @@ import {
 } from '../../padded-comparison.js';
 import type { CrossStackRead } from '../../intrinsic-resolver/context.js';
 import { buildResolverContext, maskedInputSources } from '../resolver-context.js';
+import { NESTED_STACK_RESOURCE_TYPE } from '../../rollback-executor/types.js';
 import { publicReferencesOf } from '../../masked-property-fingerprints.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../types/state.js';
@@ -72,6 +73,10 @@ import { givenNumberTexts } from '../../scalar-spelling.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
 import { crossStackReadNodes } from '../../create-only-credential-reads.js';
 import type { RedactedAttributeRead, ResolverContext } from '../../intrinsic-resolver/context.js';
+
+/** The row of a nested stack that holds a property a rollback left has its own warning. */
+const hasOwnWarning = (record: ResourceState): boolean =>
+  record.resourceType === NESTED_STACK_RESOURCE_TYPE && isMarkedChildRow(record);
 
 const SAME_IN_EVERY_STACK = new Set<unknown>(['AWS::Region', 'AWS::AccountId', 'AWS::Partition']);
 
@@ -150,6 +155,7 @@ export async function calculateDeployDiff(
     unfinishedChildren,
     notRun,
     healed,
+    heldBack: heldBackByNow,
   }: {
     stackName: string;
     currentState: StackState;
@@ -165,6 +171,8 @@ export async function calculateDeployDiff(
     notRun?: ReadonlySet<string> | undefined;
     /** For a run that only compares: what this deploy's heal of the records found. */
     healed?: Awaited<ReturnType<typeof healUnsentReferences>> | undefined;
+    /** For a run that only compares: the marks this deploy leaves out of its own comparison. */
+    heldBack?: Awaited<ReturnType<typeof heldBackMarks>> | undefined;
   }
 ) {
   if (!engine.asEarlier && !engine.comparesOnly) {
@@ -285,7 +293,13 @@ export async function calculateDeployDiff(
       effectiveTemplate,
       context: diffResolverContext,
     });
-  const heldBack = await heldBackMarks(readScope(), conditions);
+  const journaled = engine.replacementRun.ccCreateSegments;
+  const failedBefore = (logicalId: string): boolean =>
+    journaled === null ||
+    (journaled ?? []).some(({ failedOperations = [] }) =>
+      failedOperations.some((op) => op.logicalId === logicalId)
+    );
+  const heldBack = heldBackByNow ?? (await heldBackMarks(readScope(), conditions, failedBefore));
   const compare = (calculator: DiffCalculator) => {
     engine.secretsRun.unrecordedReferences.clear();
     maskedInputs = maskedInputsFor();
@@ -425,6 +439,7 @@ export async function calculateDeployDiff(
                   outsideReadChildRuns,
                   unfinishedChildren,
                   healed: unsent,
+                  heldBack,
                 })
               ).then(
                 ({ changes: planned }) => planned,
@@ -450,6 +465,7 @@ export async function calculateDeployDiff(
                   parameterValues: values,
                   conditions: earlier.conditions,
                   clock: { lap: () => undefined },
+                  heldBack,
                 })
               ).then(({ changes: planned }) => planned);
             let planned = await plan(earlier.engine, earlier.parameterValues);
@@ -539,12 +555,11 @@ export async function calculateDeployDiff(
           ),
         heldBack,
         onHeldBack: (logicalId, note) => {
-          if (!isMarkedChildRow(currentState.resources[logicalId]!)) engine.logger.warn(note);
+          if (!hasOwnWarning(currentState.resources[logicalId]!)) engine.logger.warn(note);
         },
         onUnsendable: (logicalId, path, note) => {
           const record = currentState.resources[logicalId]!;
-          // The row of a nested stack that holds such a property has its own warning.
-          if (!isMarkedChildRow(record)) engine.logger.warn(note);
+          if (!hasOwnWarning(record)) engine.logger.warn(note);
           if (engine.options.dryRun === true) return;
           currentState.resources[logicalId] = withoutRevertedMark(record, path);
         },

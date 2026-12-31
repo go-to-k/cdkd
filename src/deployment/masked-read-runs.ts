@@ -111,8 +111,23 @@ export async function runStacksForMaskedReads(
   });
   const added = new Set<string>();
   const lacking = new Map<string, Set<string>>();
-  for (const change of changes.values()) await sendReverted(change, changes, scope, given);
-  if (!Object.values(resources).some(({ attributes }) => holdsMaskLeaf(attributes))) return [];
+  const notes: Array<readonly [ResourceChange, string]> = [];
+  for (const change of changes.values()) {
+    for (const note of await sendReverted(change, changes, scope, given))
+      notes.push([change, note]);
+  }
+  const noteHeldBack = (): void => {
+    for (const [change, note] of notes) {
+      // Any other planned update of it is refused, naming the value that the run lacks.
+      if (change.changeType === 'NO_CHANGE' || change.onlyIfReadMoves === true) {
+        given.onHeldBack?.(change.logicalId, note);
+      }
+    }
+  };
+  if (!Object.values(resources).some(({ attributes }) => holdsMaskLeaf(attributes))) {
+    noteHeldBack();
+    return [];
+  }
   const { moves, spread } = await mayBeSent(changes, scope, given);
   for (const { logicalId, changeType } of changes.values()) {
     const recreates = changeType === 'NO_CHANGE' && given.recreated?.has(logicalId) === true;
@@ -163,6 +178,7 @@ export async function runStacksForMaskedReads(
       change.onlyIfReadMoves = true;
     }
   }
+  noteHeldBack();
   for (const row of added) {
     const outputs = lacking.get(row);
     if (outputs !== undefined) changes.get(row)!.nestedOutputsLacking = outputs;
@@ -241,36 +257,42 @@ async function mayBeSent(
   return { moves, spread };
 }
 
-/** Plans an update of a resource that a rollback left with a value it could not put back. */
+/**
+ * Plans an update of a resource that a rollback left with a value it could not put back. Returns
+ * what to say of the properties that only a run with another stack can send: their marks stay.
+ */
 async function sendReverted(
   change: ResourceChange,
   changes: ReadonlyMap<string, ResourceChange>,
   scope: MaskedReadScope,
   given: Pick<
     Parameters<typeof runStacksForMaskedReads>[2],
-    'conditions' | 'heldBack' | 'onHeldBack' | 'onUnsendable'
+    'conditions' | 'heldBack' | 'onUnsendable'
   >
-): Promise<void> {
-  const { conditions, heldBack, onHeldBack, onUnsendable } = given;
+): Promise<string[]> {
+  const { conditions, heldBack, onUnsendable } = given;
   const { logicalId, changeType } = change;
   const record = scope.resources[logicalId];
   const declared = scope.template.Resources?.[logicalId]?.Properties;
-  if ((changeType !== 'NO_CHANGE' && changeType !== 'UPDATE') || declared === undefined) return;
+  if ((changeType !== 'NO_CHANGE' && changeType !== 'UPDATE') || declared === undefined) return [];
   const reverted = revertedPropertiesOf(record);
   const left = new Set([...reverted, ...(heldBack?.get(logicalId) ?? [])]);
-  if (left.size === 0) return;
+  if (left.size === 0) return [];
   // The send resolves every property, so one value it cannot have refuses the deploy.
   const taken = takenProperties(declared, conditions);
   const elsewhere = readsMaskElsewhere(taken, record);
-  const lacksOther = elsewhere ? await scope.lacksOwnImport?.(taken) : false;
-  if (lacksOther === true) {
-    if (changeType !== 'NO_CHANGE') return;
-    for (const path of left) {
-      if (declared[path] !== undefined) onHeldBack?.(logicalId, heldBackNote(logicalId, path));
-    }
-    return;
+  // One verdict per deploy: a second read could fail or answer otherwise.
+  const lacksOther =
+    heldBack?.has(logicalId) === true ||
+    (elsewhere &&
+      scope.lacksOwnImport !== undefined &&
+      (await scope.lacksOwnImport(taken)) !== false);
+  if (lacksOther) {
+    return [...left]
+      .filter((path) => declared[path] !== undefined)
+      .map((path) => heldBackNote(logicalId, path));
   }
-  const maskedElsewhere = lacksOther === undefined;
+  const maskedElsewhere = elsewhere && scope.lacksOwnImport === undefined;
   const reads = maskedReads(taken, scope.resources, conditions);
   const lacking = new Map<string, string>();
   for (const [row, attribute] of maskedElsewhere ? [] : reads) {
@@ -317,6 +339,7 @@ async function sendReverted(
     }
     change.propertyChanges = rows;
   }
+  return [];
 }
 
 /** What sends each property of a resource: the send resolves all of them. */
@@ -343,7 +366,9 @@ const readsMaskElsewhere = (
  */
 export async function heldBackMarks(
   { resources, template, lacksOwnImport }: MaskedReadScope,
-  conditions: Conditions
+  conditions: Conditions,
+  /** Whether a failed update of it is still journaled: only `cdkd rollback` or a send settles that. */
+  failedBefore: (logicalId: string) => boolean
 ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
   const held = new Map<string, ReadonlySet<string>>();
   for (const [logicalId, record] of Object.entries(resources)) {
@@ -351,7 +376,7 @@ export async function heldBackMarks(
       holdsMaskLeaf(record.properties?.[name])
     );
     const declared = template.Resources?.[logicalId]?.Properties;
-    if (names.length === 0 || declared === undefined) continue;
+    if (names.length === 0 || declared === undefined || failedBefore(logicalId)) continue;
     const taken = takenProperties(declared, conditions);
     if (!readsMaskElsewhere(taken, record)) continue;
     if ((await lacksOwnImport?.(taken)) === true) held.set(logicalId, new Set(names));
