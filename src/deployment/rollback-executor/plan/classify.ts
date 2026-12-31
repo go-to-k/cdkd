@@ -163,6 +163,8 @@ export interface ReplayMoves {
   linkNames?: (logicalId: string, fromId: string, copyId: string) => boolean;
   /** A copy only an earlier run's re-create made: no re-create of this run made it. */
   carriedCopy?: (logicalId: string, physicalId: string) => boolean;
+  /** A copy a re-create of this run or an earlier one made. */
+  recreatedCopy?: (logicalId: string, physicalId: string) => boolean;
   /** A copy a newer segment's op left in the record (`heldCopies`): no op's own, as ids recur. */
   heldCopy?: (logicalId: string, physicalId: string) => boolean;
   /** Record a re-create's own result, when it succeeds. */

@@ -36,14 +36,15 @@ export class RevertWriteMarks {
       const record = Object.hasOwn(resources, op.logicalId) ? resources[op.logicalId] : undefined;
       const previous = op.previousState;
       if (record === undefined || previous === undefined) continue;
-      // An in-place revert writes to the record's id, even one a re-create moved it to (#9445);
-      // a replacing one writes nowhere under a differing id, and no reversal writes the old copy's
-      // values to a new one under the same id.
+      // An in-place revert writes to the record's id, even one an earlier run's re-create moved it
+      // to (#9445), never to a copy it does not own (a stale update); a replacing one writes nowhere
+      // under a differing id, and no reversal writes the old copy's values to a new one under the id.
+      const moved = record.physicalId !== previous.physicalId;
       const twoCopies =
-        record.physicalId !== previous.physicalId ||
-        record.resourceType !== previous.resourceType ||
-        oldAndNewCopyDiffer(op);
-      if (isReplacementOp(op) && twoCopies) continue;
+        moved || record.resourceType !== previous.resourceType || oldAndNewCopyDiffer(op);
+      if (isReplacementOp(op) ? twoCopies : moved && !carried(op.logicalId, record.physicalId)) {
+        continue;
+      }
       const now = record.properties ?? {};
       const before = previous.properties ?? {};
       const names = [...new Set([...Object.keys(now), ...Object.keys(before)])].filter(

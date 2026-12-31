@@ -293,6 +293,17 @@ describe('an in-place revert on a copy an earlier run re-created under the same 
       expect(h.journal.segments).toEqual([]);
     }, 60_000);
 
+    it(`a ${kind} on the copy this run re-created, killed before its pop: the re-run takes it as done`, async () => {
+      const h = harness({ world: w(), createAnswers: D, killBeforePop: 2 });
+      await h.run().catch(() => undefined);
+      expect(h.saved().resources['T']?.properties).toEqual({ DisplayName: 'v1' });
+      await h.run();
+      // Only the CREATE's segment may stay: a revert restores the old copy's identity (#9851).
+      const left = h.journal.segments.flatMap((s) => s.operations.map((op) => op.changeType));
+      expect(left, 'the landed step was skipped as not vouched').not.toContain('UPDATE');
+      if (kind === 'policy-only step') expect(left).toEqual([]);
+    }, 60_000);
+
     it(`a ${kind} whose save landed but whose stamp did not: the re-run names why it skips`, async () => {
       const h = harness({ world: w(), createAnswers: D, killAfterPop: 1, killBeforePop: 2 });
       await h.run();
@@ -327,6 +338,24 @@ describe('an in-place revert on a copy an earlier run re-created under the same 
       }
     }, 60_000);
   }
+
+  it('a re-create under a new id: an older in-place update reads its identity again after a newer one reverted it', async () => {
+    const update = (from: string, to: string) =>
+      ({ ...updateD, properties: { DisplayName: to }, previousState: rec(D, from) }) as CompletedOperation;
+    const w: World = {
+      segments: [segment(1, [createD]), segment(2, [update('v1', 'v1b')]), segment(3, [update('v1b', 'v1c')]), segment(4, [replace(D, E, 'v1c', 'v2')])],
+      resources: { T: rec(E, 'v2') },
+      live: [[E, { DisplayName: 'v2' }]],
+    };
+    const h = harness({ world: w, createAnswers: D2, killAfterPop: 1 });
+    await h.run();
+    // The newer revert lands, then the name is freed and taken before the older one.
+    h.armUpdate({ id: D2, reuseAfter: { DisplayName: 'v1b', owner: 'another' } });
+    const rerun = await h.run();
+    expect(h.updates.filter((u) => u.physicalId === D2), 'only the newer revert reached D2').toHaveLength(1);
+    expect(h.live.get(D2)).toEqual({ DisplayName: 'v1b', owner: 'another' });
+    expect(skipsOf(rerun.warnings, 'T', D2).some((l) => l.includes('AWS no longer answers the identity'))).toBe(true);
+  }, 60_000);
 
   it('a re-create under a new id reused during a retry backoff: the retry sends nothing', async () => {
     const h = harness({ world: world(), createAnswers: D2, killAfterPop: 1 });

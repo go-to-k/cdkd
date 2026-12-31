@@ -210,6 +210,8 @@ export function harness(mocks: Mocks, opts: Options = {}) {
         id: string;
         throttle?: { reuse: Record<string, unknown>; owes?: string };
         killAfter?: boolean;
+        /** Someone frees and re-creates the id right after this update lands. */
+        reuseAfter?: Record<string, unknown>;
       }
     | undefined;
   const dies = (): void => {
@@ -247,6 +249,11 @@ export function harness(mocks: Mocks, opts: Options = {}) {
       const answered = opts.answers?.[logicalId] ?? physicalId;
       updates.push({ physicalId, desired });
       live.set(answered, desired);
+      if (fault?.reuseAfter !== undefined) {
+        live.set(physicalId, fault.reuseAfter);
+        identities.set(physicalId, `AROA-reused-${++incarnations}`);
+        updateFault = undefined;
+      }
       if (fault?.killAfter === true) {
         dead = true;
         throw new Error('test: killed');

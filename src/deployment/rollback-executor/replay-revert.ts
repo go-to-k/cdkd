@@ -39,7 +39,7 @@ import {
   skipUnlessCrossRunIdentity,
 } from './cross-run-identity-skip.js';
 import { crossRunIdentities } from './recreated-copy-vouch.js';
-import { noteRevertedCarriedCopy } from './cross-run-identity-skip.js';
+import { noteRevertOnRecreatedCopy } from './cross-run-identity-skip.js';
 import {
   movedOffIdAlreadyDeleted,
   movedOffIdWasReused,
@@ -826,6 +826,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
           secrets,
           mask,
           inScope: inOriginalPrefix,
+          beforeSend: countedRead,
         }),
       }),
       secrets,
@@ -862,7 +863,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   );
   const left = { op, current, noEcho, stateResources, stackName, ctx };
   stateResources[op.logicalId] = withMaskedValuesLeft(stateResources[op.logicalId]!, left);
-  noteRevertedCarriedCopy(op, current.physicalId);
+  noteRevertOnRecreatedCopy(op, current.physicalId, s.moves);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   // This run's revert left the previous copy on a moved or answered id: an older op on the
   // previous id owns it (#9435).

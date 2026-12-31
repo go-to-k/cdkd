@@ -53,3 +53,19 @@ describe('a revert skipped before any send withdraws its marks (#9445)', () => {
     expect(resources['Role']?.unsettledProperties ?? []).toEqual([]);
   });
 });
+
+describe('an in-place update whose record names another copy (#9445)', () => {
+  const moved = { Role: rec('role-b', '7200') };
+
+  it('marks nothing on a copy it does not own: the stale update is refused, never sent', () => {
+    const marks = new RevertWriteMarks([op], moved);
+    expect(marks.overlay(moved)['Role']).toBe(moved.Role);
+  });
+
+  it("marks a copy an earlier run's re-create moved it to once its identity read passes", () => {
+    const marks = new RevertWriteMarks([op], moved, (_l, id) => id === 'role-b');
+    expect(marks.overlay(moved)['Role']).toBe(moved.Role);
+    marks.admit('Role');
+    expect(marks.overlay(moved)['Role']?.unsettledProperties).toEqual(['MaxSessionDuration']);
+  });
+});

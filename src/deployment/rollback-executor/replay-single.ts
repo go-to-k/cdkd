@@ -1,5 +1,8 @@
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
-import { noteRevertedCarriedCopy, skipUnlessCrossRunIdentity } from './cross-run-identity-skip.js';
+import {
+  noteRevertOnRecreatedCopy,
+  skipUnlessCrossRunIdentity,
+} from './cross-run-identity-skip.js';
 import {
   carriedCopyVouched,
   heldByAnother,
@@ -270,7 +273,7 @@ export async function replaySingle(
           stateResources[op.logicalId]!,
           op.previousState!
         );
-        noteRevertedCarriedCopy(op, stateResources[op.logicalId]!.physicalId);
+        noteRevertOnRecreatedCopy(op, stateResources[op.logicalId]!.physicalId, scope.moves);
         logger.info(
           safeMsg`  Rollback: ${safe(op.logicalId)} (${safe(op.resourceType)}) DeletionPolicy / UpdateReplacePolicy restored in state (no AWS call)`
         );
