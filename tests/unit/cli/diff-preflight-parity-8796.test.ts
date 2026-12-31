@@ -109,6 +109,7 @@ function registry(): ProviderRegistry {
 async function deployRefusal(template: CloudFormationTemplate): Promise<string | undefined> {
   const engine = {
     providerRegistry: registry(),
+    options: {},
     noEchoRun: { noEchoConditions: undefined },
     logger: { debug: () => undefined, warn: () => undefined, info: () => undefined },
     dagBuilder: { buildGraph: () => ({}), getExecutionLevels: () => [] },

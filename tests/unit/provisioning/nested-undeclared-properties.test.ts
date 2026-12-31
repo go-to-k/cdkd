@@ -289,6 +289,7 @@ describe('entry points', () => {
       providerRegistry: registry,
       logger: { debug: vi.fn() },
       dagBuilder: { buildGraph: vi.fn(), getExecutionLevels: vi.fn(() => []) },
+      options: {},
       noEchoRun: { noEchoConditions: { Az: true } as Record<string, boolean> },
     };
     const run = () =>
