@@ -57,6 +57,7 @@ export function noteRevertOnRecreatedCopy(
   moves: ReplayMoves | undefined
 ): void {
   const { physicalId, resourceType } = record;
+  if (typeof physicalId !== 'string') return;
   if (physicalIdIsIdentity(resourceType, physicalId, record.provisionedBy ?? 'sdk')) return;
   if (
     crossRunIdentities(op.logicalId, physicalId) !== undefined ||

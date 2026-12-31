@@ -77,4 +77,11 @@ describe('a revert on a re-created copy whose id AWS minted needs no stamp (#944
     noteRevertOnRecreatedCopy(minted, rec('sg-0123', 'AWS::EC2::SecurityGroup'), moves);
     expect(minted.maskedValuesLeft).toBeUndefined();
   });
+
+  it('leaves a record with no addressable id alone, never throwing', () => {
+    const none = { ...op(), resourceType: 'AWS::EC2::SecurityGroup' } as CompletedOperation;
+    const record = { resourceType: 'AWS::EC2::SecurityGroup', properties: {} } as unknown as ResourceState;
+    expect(() => noteRevertOnRecreatedCopy(none, record, moves)).not.toThrow();
+    expect(none.maskedValuesLeft).toBeUndefined();
+  });
 });

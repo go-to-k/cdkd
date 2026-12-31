@@ -573,13 +573,13 @@ export async function replayRollbackUnbound(
       discardedProducers,
       () => heldRevert(op)
     );
+    stamps.end(op);
     if (postponed) {
       if (pendingRegeneration !== undefined) {
         pendingRegenerating.set(op.logicalId, pendingRegeneration);
       }
       return;
     }
-    stamps.end(op);
     if (result.failures > failuresBefore || result.skipped > skippedBefore) {
       failedOps.add(op);
       if (result.failures > failuresBefore) failedReverts.add(op);

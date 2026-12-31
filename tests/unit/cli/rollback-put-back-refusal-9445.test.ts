@@ -1,7 +1,7 @@
 /**
  * go-to-k/cdkd#9445: the put-back after a revert reads the identity of a copy only an earlier run
  * re-created too. When that read refuses, the step is a skip: no stamp of it is journaled, the saved
- * record keeps no baseline read from that copy, and the next run reads the identity again.
+ * record keeps no baseline read from that copy, and the next run, finding no stamp, skips it again.
  */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
