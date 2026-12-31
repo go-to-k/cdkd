@@ -34,7 +34,7 @@ export function parseOlderThan(value: string): number {
 export function createGcCommand(): Command {
   const cmd = new Command('gc')
     .description(
-      "Garbage-collect unreferenced objects / images from ONE region's cdkd-owned asset " +
+      "Experimental. Garbage-collect unreferenced objects / images from ONE region's cdkd-owned asset " +
         'storage (asset bucket + container-asset ECR repo), plus abandoned custom-resource ' +
         'response placeholders in the state bucket (account-wide). References are collected ' +
         'from every cdkd state file; CDK bootstrap storage is never touched (use cdk gc).'

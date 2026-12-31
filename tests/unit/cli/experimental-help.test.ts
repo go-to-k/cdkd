@@ -18,12 +18,12 @@ describe('experimental marks in --help', () => {
 
   it('marks exactly the experimental commands, at the start of the description', () => {
     const marked = all.filter(({ cmd }) => cmd.description().startsWith(MARK)).map((c) => c.path);
-    expect(marked.sort()).toEqual(['diagnose', 'orphan', 'publish-assets', 'refactor', 'validate']);
+    expect(marked.sort()).toEqual(['diagnose', 'gc', 'orphan', 'publish-assets', 'refactor', 'validate']);
   });
 
   it('shows the mark in the top-level command list', () => {
     const help = program.helpInformation();
-    for (const name of ['diagnose', 'orphan', 'publish-assets', 'refactor', 'validate']) {
+    for (const name of ['diagnose', 'gc', 'orphan', 'publish-assets', 'refactor', 'validate']) {
       expect(help).toMatch(new RegExp(`^  ${name} .*Experimental\\.`, 'm'));
     }
   });
