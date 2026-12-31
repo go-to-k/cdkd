@@ -1,5 +1,6 @@
 /** No ETag locking on the journal: every writer must hold the stack lock. */
 
+import { settleJournaledPolicies } from '../state/recorded-policies.js';
 import type { CompletedOperation, FailedOperation } from '../deployment/rollback-executor.js';
 import {
   isJournalRequestToken,
@@ -686,6 +687,7 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
     throw new UnknownRollbackJournalVersionError(j.journalVersion, stackName);
   }
   const version = j.journalVersion;
+  settleJournaledPolicies(j);
   if (!Array.isArray(j.segments)) {
     throw new Error(`Rollback journal for '${shownStack}' is missing a 'segments' array.`);
   }

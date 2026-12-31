@@ -324,8 +324,9 @@ describe('nested-template macro expansion (go-to-k/cdkd#6395)', () => {
       Transform: SAM,
       Resources: { Fn: { Type: 'AWS::Serverless::Function', Properties: {} } },
     });
+    const childRow = nestedRow('Child.nested.template.json');
     const ownTemplate = {
-      Resources: { ChildRow: nestedRow('Child.nested.template.json') },
+      Resources: { ChildRow: { ...childRow, Properties: { Parameters: { Zones: 'a,b' } } } },
     };
     const stack = {
       stackName: 'S',
@@ -342,7 +343,10 @@ describe('nested-template macro expansion (go-to-k/cdkd#6395)', () => {
     // The stack's own template had no macro, so only the child went through.
     expect(mockExpandMacros).toHaveBeenCalledTimes(1);
     expect(mockExpandMacros.mock.calls[0]![0]).toEqual(read(childPath));
-    expect(mockExpandMacros.mock.calls[0]![1]).toMatchObject({ nested: new Set() });
+    expect(mockExpandMacros.mock.calls[0]![1]).toMatchObject({
+      nested: new Set(['Zones']),
+      nestedValues: new Map([['Zones', 'a,b']]),
+    });
     expect(stack.template).toBe(ownTemplate);
     expect(stack.nestedTemplates!['ChildRow']).toBe(
       path.join(dir, `Child.nested.template${EXPANDED_TEMPLATE_SUFFIX}`)

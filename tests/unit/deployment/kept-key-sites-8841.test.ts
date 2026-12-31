@@ -98,6 +98,7 @@ const DECISIONS: Record<string, number> = {
   'src/provisioning/providers/route53/record-set.ts': 1,
   'src/provisioning/providers/sns-subscription-provider.ts': 2,
   'src/state/kept-access-keys.ts': 1,
+  'src/state/recorded-policies.ts': 1,
   'src/types/resource/contexts.ts': 1,
   'src/types/resource/results.ts': 2,
   'src/types/state/helpers.ts': 2,
@@ -107,6 +108,7 @@ const CHOKE_POINT = /keepRetainedAccessKeys\(|noteRetainedResource\(/;
 // Every src file deciding to keep a resource either keeps access keys through the choke point,
 // or is reviewed here: it drops or overwrites no AccessKey record on that decision.
 const REVIEWED: Record<string, string> = {
+  'src/state/recorded-policies.ts': 'reads a recorded policy; the delete sites act on it',
   'src/analyzer/destructive-changes.ts': 'plan warnings only',
   'src/cli/commands/destroy-runner/child-records.ts': 'nested stack rows only',
   'src/cli/commands/destroy-runner/delete-resource.ts':
@@ -119,8 +121,6 @@ const REVIEWED: Record<string, string> = {
   'src/cli/commands/import/deployed-only.ts': 'import planning; records nothing it drops',
   'src/deployment/cc-create-keys.ts': 'Cloud Control create index; no record dropped',
   'src/deployment/deploy-engine/deploy-flow/change-summary.ts': 'display only',
-  'src/deployment/superseded-resources.ts':
-    'a kept holder of another type drops the old copy, never a key: a key id is no other type',
   'src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts':
     'a kept record is never read: only a record AWS reports gone is dropped',
   'src/deployment/deploy-engine/deploy-flow/plan-checks.ts': 'plan refusals only',
@@ -219,6 +219,7 @@ const CHOKE_CALLS: Record<string, number> = {
   'src/deployment/rollback-executor/replay-revert.ts': 1,
   'src/deployment/rollback-executor/retained-copies.ts': 1,
   'src/deployment/stack-access-keys.ts': 1,
+  'src/deployment/superseded-resources.ts': 1,
   'src/provisioning/providers/create-token-ledger.ts': 2,
 };
 

@@ -1,3 +1,5 @@
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
+import { policyAssumedRetain } from '../../../state/recorded-policies.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { getLogger } from '../../../utils/logger.js';
@@ -218,6 +220,14 @@ async function destroyStackInRegion(
     for (const [logicalId, resource] of toKeep) {
       logger.info(
         safeMsg`  - ${logicalId} (${resource.resourceType}), DeletionPolicy: ${resource.deletionPolicy}`
+      );
+    }
+    const assumed = toKeep.filter(([, resource]) =>
+      policyAssumedRetain(resource, 'deletionPolicy')
+    );
+    if (assumed.length > 0) {
+      logger.warn(
+        safeMsg`An older cdkd recorded the policy of ${assumed.map(([id]) => displaySafe(id)).join(', ')} without resolving it, so cdkd cannot tell whether to delete ${assumed.length === 1 ? 'it' : 'them'} and keeps ${assumed.length === 1 ? 'it' : 'them'}. If the template says Delete, run ${proseQuoted(cdkdRemedy('cdkd deploy'))} to record that, then destroy.`
       );
     }
   }

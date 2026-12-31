@@ -1,3 +1,4 @@
+import { namesReadBy, withResolvedPolicies } from '../../../deployment/resource-policies.js';
 import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import { invalidGetAttAttributeNames } from '../../../analyzer/getatt-attribute-names.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -400,6 +401,28 @@ export async function bindParametersAndConditions({
       ...(inheritedForResolver && { inheritedSecrets: inheritedForResolver }),
       ...(attributeHealer && { attributeHealer }),
     });
+  const resolvePolicy = async (value: unknown): Promise<unknown> => {
+    if (
+      [...namesReadBy(value)].some(
+        (name) =>
+          unsettledConditions.has(name) || laterValues.has(name) || unboundParameterNames.has(name)
+      )
+    ) {
+      return undefined;
+    }
+    return intrinsicResolver.resolve(value, {
+      template,
+      resources: currentState.resources,
+      ...(conditions && { conditions }),
+      stateBackend,
+      stackName,
+      stackIdTail: () => stackIdTailOf(currentState, stackName),
+      resolvedStackName,
+      bestEffort: true,
+      ...(mergedParameters && { parameters: mergedParameters }),
+      ...(inheritedForResolver && { inheritedSecrets: inheritedForResolver }),
+    });
+  };
   let everyConditionKnown = false;
   let trustedConditions: ReadonlySet<string> = new Set();
   // The full template: `evaluateWithout` may drop the refused entry.
@@ -413,7 +436,14 @@ export async function bindParametersAndConditions({
     for (const [name, verdict] of Object.entries(recordedVerdicts)) evaluated[name] = verdict;
     conditions = evaluated;
     trustedConditions = trustedConditionNames(template, evaluated, trustedParameters);
-    effectiveTemplate = new TemplateParser().filterResourcesByCondition(template, conditions);
+    effectiveTemplate = new TemplateParser().filterResourcesByCondition(
+      await withResolvedPolicies(template, resolvePolicy, {
+        conditions,
+        // Shown as written: only the deploy knows the value.
+        onUnsettled: (logicalId, attribute) => template.Resources[logicalId]?.[attribute],
+      }),
+      conditions
+    );
     everyConditionKnown = unboundParameterNames.size === 0 && unknownConditions.size === 0;
   } catch (error) {
     const message = `Diff condition evaluation for stack ${displayStackName(stackName)} skipped: ${describeAwsFailure(error).detail}`;

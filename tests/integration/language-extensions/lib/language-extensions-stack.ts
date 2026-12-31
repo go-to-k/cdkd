@@ -6,7 +6,70 @@ import type { Construct } from 'constructs';
 // covers: AWS::SQS::Queue
 // covers: AWS::SSM::Parameter
 // Fn::ForEach cannot be written through constructs: it is a key under Resources.
-class ChildStack extends cdk.NestedStack {}
+class ChildStack extends cdk.NestedStack {
+  _toCloudFormation(): unknown {
+    const t = super._toCloudFormation() as {
+      Resources: Record<string, unknown>;
+      Outputs?: Record<string, unknown>;
+    };
+    const decided = { 'Fn::If': ['IsProd', { 'Fn::Join': ['-', [{ Ref: 'Z' }, { Ref: 'ProdOnly' }]] }, 'dev'] };
+    const prefix = this.nestedStackParent!.stackName;
+    t.Resources['ProdOnly'] = {
+      Type: 'AWS::SSM::Parameter',
+      Condition: 'IsProd',
+      Properties: { Type: 'String', Name: `/${prefix}/prod-only`, Value: 'x' },
+    };
+    // The list and its length come from the parent; each item's value from a condition on it.
+    t.Resources['Fn::ForEach::ZoneItems'] = [
+      'Z',
+      { Ref: 'Zones' },
+      {
+        'Zone${Z}': {
+          Type: 'AWS::SSM::Parameter',
+          Properties: { Type: 'String', Name: { 'Fn::Sub': `/${prefix}/zone-\${Z}` }, Value: decided },
+          UpdateReplacePolicy: { 'Fn::If': ['IsProd', 'Retain', 'Delete'] },
+        },
+      },
+    ];
+    // The branch not taken names an SSM parameter that does not exist: CloudFormation never reads it.
+    t.Resources['Looked'] = {
+      Type: 'AWS::SSM::Parameter',
+      Properties: {
+        Type: 'String',
+        Name: `/${prefix}/looked`,
+        Value: {
+          'Fn::Join': [
+            '|',
+            [
+              { 'Fn::If': ['IsProd', 'looked', `{{resolve:ssm:/${prefix}/absent}}`] },
+              { 'Fn::Select': [0, { 'Fn::Split': ['-', { Ref: 'AWS::StackName' }] }] },
+            ],
+          ],
+        },
+      },
+    };
+    t.Resources['Document'] = {
+      Type: 'AWS::SSM::Parameter',
+      Properties: {
+        Type: 'String',
+        Name: `/${prefix}/document`,
+        Value: {
+          'Fn::ToJsonString': {
+            zones: { 'Fn::Length': { Ref: 'Zones' } },
+            level: { 'Fn::If': ['IsProd', 'high', 'low'] },
+            other: { 'Fn::If': ['IsProd', { Ref: 'ProdOnly' }, 'none'] },
+            stack: { Ref: 'AWS::Region' },
+          },
+        },
+      },
+    };
+    t.Outputs = {
+      ...t.Outputs,
+      'Fn::ForEach::ZoneOutputs': ['Z', { Ref: 'Zones' }, { 'Out${Z}': { Value: decided } }],
+    };
+    return t;
+  }
+}
 
 export class LanguageExtensionsStack extends cdk.Stack {
   private readonly names: string[];
@@ -31,13 +94,44 @@ export class LanguageExtensionsStack extends cdk.Stack {
     const anchor = new sqs.CfnQueue(this, 'Anchor', {
       queueName: cdk.Fn.sub('${AWS::StackName}-anchor'),
     });
-    const child = new ChildStack(this, 'Child');
+    const child = new ChildStack(this, 'Child', {
+      parameters: { Stage: 'prod', Extra: anchor.attrQueueName, Zones: 'a,b' },
+    });
     child.templateOptions.transforms = ['AWS::LanguageExtensions'];
     new ssm.CfnParameter(child, 'FromParent', {
       type: 'String',
       name: cdk.Fn.sub('/${Q}/from-parent', { Q: anchor.attrQueueName }),
       value: cdk.Fn.sub('${AWS::StackName}|${Q}', { Q: anchor.attrQueueName }),
     });
+    // Each Default would pick the other branch: the transform must not settle these with it.
+    const stage = new cdk.CfnParameter(child, 'Stage', { type: 'String', default: 'dev' });
+    new cdk.CfnParameter(child, 'Zones', { type: 'CommaDelimitedList', default: 'q' });
+    const extra = new cdk.CfnParameter(child, 'Extra', { type: 'String', default: '' });
+    const isProd = new cdk.CfnCondition(child, 'IsProd', {
+      expression: cdk.Fn.conditionEquals(stage.valueAsString, 'prod'),
+    });
+    const hasExtra = new cdk.CfnCondition(child, 'HasExtra', {
+      expression: cdk.Fn.conditionNot(cdk.Fn.conditionEquals(extra.valueAsString, '')),
+    });
+    const childKept = new ssm.CfnParameter(child, 'Kept', {
+      type: 'String',
+      name: `/${this.stackName}/child-kept`,
+      value: cdk.Fn.join('|', [
+        cdk.Fn.conditionIf(isProd.logicalId, 'prod', 'dev').toString(),
+        cdk.Fn.conditionIf(hasExtra.logicalId, 'extra', 'none').toString(),
+      ]),
+    });
+    childKept.addOverride('DeletionPolicy', { 'Fn::If': ['IsProd', 'Retain', 'Delete'] });
+
+    const isMe = new cdk.CfnCondition(this, 'IsMe', {
+      expression: cdk.Fn.conditionEquals(cdk.Aws.STACK_NAME, this.stackName),
+    });
+    const kept = new ssm.CfnParameter(this, 'Kept', {
+      type: 'String',
+      name: `/${this.stackName}/kept`,
+      value: cdk.Fn.conditionIf(isMe.logicalId, 'mine', 'other').toString(),
+    });
+    kept.addOverride('DeletionPolicy', { 'Fn::If': ['IsMe', 'Retain', 'Delete'] });
     // Named from the child's own stack name, which CloudFormation spells <Parent>-<Row>-<SUFFIX>.
     const childName = cdk.Stack.of(child).stackName;
     new ssm.CfnParameter(child, 'OwnName', {
