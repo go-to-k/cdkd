@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "types": 368,
+    "types": 367,
     "mapped": 69,
     "compound": 201,
-    "no-ref": 41,
+    "no-ref": 40,
     "not-a-segment": 6,
     "physical-id": 9,
     "cfn-generated": 7,
@@ -2469,16 +2469,6 @@
       "detail": "docs: Return values documents Fn::GetAtt only, no Ref"
     },
     {
-      "resourceType": "AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint",
-      "tier": 2,
-      "primaryIdentifier": [
-        "IdentityProviderArn",
-        "LicenseServerEndpointArn"
-      ],
-      "status": "no-ref",
-      "detail": "docs: the page has no Return values section"
-    },
-    {
       "resourceType": "AWS::Lightsail::LoadBalancerTlsCertificate",
       "tier": 2,
       "primaryIdentifier": [
@@ -3793,6 +3783,8 @@
       "detail": "docs: the page has no Return values section"
     }
   ],
-  "staleDispositions": [],
+  "staleDispositions": [
+    "AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint"
+  ],
   "missingFromSnapshot": []
 }
