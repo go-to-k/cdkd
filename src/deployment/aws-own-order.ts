@@ -40,13 +40,22 @@ function covers(held: unknown, entry: unknown): boolean {
   return contentKey(held) === contentKey(entry);
 }
 
-const mayHoldAll = (held: readonly unknown[], list: readonly unknown[]): boolean =>
-  held.length === list.length && list.every((entry) => held.some((one) => covers(one, entry)));
+function mayHoldAll(held: readonly unknown[], list: readonly unknown[]): boolean {
+  if (held.length !== list.length) return false;
+  // A list can hold thousands of scalars, which only an equal one covers.
+  const keys = new Set(held.map(contentKey));
+  return list.every(
+    (entry) =>
+      keys.has(contentKey(entry)) ||
+      (typeof entry === 'object' && entry !== null && held.some((one) => covers(one, entry)))
+  );
+}
 
-/** Every list `value` holds at `path`, whichever list entries are on the way. */
+/** Every list `value` holds at `path`, whichever list entries are on the way, a list in a list too. */
 function listsAt(value: unknown, path: readonly string[]): unknown[][] {
   if (Array.isArray(value)) {
-    return path.length === 0 ? [value] : value.flatMap((entry) => listsAt(entry, path));
+    const inner = value.flatMap((entry) => listsAt(entry, path));
+    return path.length === 0 ? [value, ...inner] : inner;
   }
   const [key, ...rest] = path;
   return key !== undefined && isBag(value) && hasOwnKey(value, key)
@@ -87,15 +96,21 @@ export function inSentOrder(args: {
       if (sent.length !== shown.length) return shown;
       let list: unknown[] = shown;
       const wanted = sent.map(contentKey);
-      const left = shown.map((entry) => ({ entry: entry as unknown, key: contentKey(entry) }));
-      if (wanted.some((key, i) => key !== left[i]!.key) && isOwnOrder(sent, path)) {
+      const keys = shown.map(contentKey);
+      if (wanted.some((key, i) => key !== keys[i])) {
+        const left = new Map<string, unknown[]>();
+        shown.forEach((entry: unknown, i) => {
+          const same = left.get(keys[i]!);
+          if (same === undefined) left.set(keys[i]!, [entry]);
+          else same.push(entry);
+        });
         const paired: unknown[] = [];
         for (const key of wanted) {
-          const at = left.findIndex((one) => one.key === key);
-          if (at === -1) break;
-          paired.push(left.splice(at, 1)[0]!.entry);
+          const same = left.get(key);
+          if (same === undefined || same.length === 0) break;
+          paired.push(same.shift());
         }
-        if (paired.length === sent.length) list = paired;
+        if (paired.length === sent.length && isOwnOrder(sent, path)) list = paired;
       }
       const out = list.map((entry, i) => walk(sent[i], entry, path));
       return out.every((entry, i) => entry === shown[i]) ? shown : out;

@@ -4,9 +4,12 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { comparableRecordedValue } from '../../../deployment/deploy-engine/observed-capture-unapplied.js';
+import type { Logger } from '../../../types/config.js';
 import type { LockManager } from '../../../state/lock-manager.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { stackInstanceIdCarriedFrom, type ResourceState } from '../../../types/state.js';
+import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { defineOwnKey, hasOwnKey } from '../../../utils/own-keys.js';
 import { inOrderOfSent, type RevertVerifyResult } from './revert-verify.js';
 
@@ -54,6 +57,7 @@ export async function saveAwsOrder(
     stateBackend: Pick<S3StateBackend, 'getState' | 'saveState'>;
     lockManager: Pick<LockManager, 'acquireLock' | 'releaseLock'>;
     owner: string;
+    logger: Pick<Logger, 'warn'>;
   },
   recorded: Readonly<Record<string, ResourceState>>
 ): Promise<string | undefined> {
@@ -80,7 +84,15 @@ export async function saveAwsOrder(
   try {
     const loaded = await deps.stateBackend.getState(stackName, region);
     if (!loaded?.state.resources) return undefined;
-    const reordered = reorder(loaded.state.resources);
+    // The read says nothing about a record another run has written since.
+    const own = Object.entries(loaded.state.resources).filter(([id, record]) => {
+      const was = hasOwnKey(recorded, id) ? recorded[id] : undefined;
+      return (
+        was?.physicalId === record?.physicalId &&
+        isDeepStrictEqual(was?.properties, record?.properties)
+      );
+    });
+    const reordered = reorder(Object.fromEntries(own));
     if (Object.keys(reordered).length === 0) return undefined;
     // Every writer that rebuilds state outside a deploy drops `skippedOutputs`.
     const { skippedOutputs: _dropped, ...carried } = loaded.state;
@@ -96,6 +108,10 @@ export async function saveAwsOrder(
     });
     return undefined;
   } finally {
-    await deps.lockManager.releaseLock(stackName, region).catch(() => undefined);
+    await deps.lockManager.releaseLock(stackName, region).catch((err: unknown) => {
+      deps.logger.warn(
+        safeMsg`Failed to release lock for ${stackName} (${region}): ${describeAwsFailure(err).detail}`
+      );
+    });
   }
 }

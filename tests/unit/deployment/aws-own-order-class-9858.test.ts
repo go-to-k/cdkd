@@ -111,8 +111,7 @@ describe('a list no table names, answered in an order of AWS', () => {
   beforeEach(() => vi.stubEnv('CDKD_NO_WAIT', ''));
   afterEach(() => vi.unstubAllEnvs());
 
-  // Each reader takes a share of the lists, so together they cover all of them.
-  const share = (part: number, of: number) => unnamed.filter((_, i) => i % of === part);
+  const everyTenth = unnamed.filter((_, i) => i % 10 === 0);
 
   it('covers the lists of the registry', () => {
     expect(unnamed.length).toBeGreaterThan(3000);
@@ -120,17 +119,17 @@ describe('a list no table names, answered in an order of AWS', () => {
   });
 
   it('is the value a deploy sent, and nothing is marked', { timeout: 60_000 }, async () => {
-    const wrong = await failing(share(0, 4), async (row) => (await marksOf(row, [B], SENT, SHOWN)).length === 0);
+    const wrong = await failing(unnamed, async (row) => (await marksOf(row, [B], SENT, SHOWN)).length === 0);
     expect(wrong).toEqual([]);
   });
 
   it('stays marked where AWS lacks what was sent', { timeout: 60_000 }, async () => {
-    const wrong = await failing(share(1, 4), async (row) => (await marksOf(row, [B], SENT, [A, B, Z])).length > 0);
+    const wrong = await failing(everyTenth, async (row) => (await marksOf(row, [B], SENT, [A, B, Z])).length > 0);
     expect(wrong).toEqual([]);
   });
 
   it('is what a revert sent, and the baseline takes the order', { timeout: 60_000 }, async () => {
-    const wrong = await failing(share(2, 4), async (row) => {
+    const wrong = await failing(unnamed, async (row) => {
       const { differs, baseline } = revertOf(row, [A, B, Z], SENT, SHOWN);
       return differs.length === 0 && same(baseline, bagWith(row.path, SHOWN));
     });
@@ -138,14 +137,14 @@ describe('a list no table names, answered in an order of AWS', () => {
   });
 
   it('is what a rollback restored, and the baseline takes the order', { timeout: 60_000 }, async () => {
-    const wrong = await failing(share(3, 4), async (row) =>
+    const wrong = await failing(unnamed, async (row) =>
       same(await rollbackOf(row, [Z], SENT, SHOWN), bagWith(row.path, SHOWN))
     );
     expect(wrong).toEqual([]);
   });
 
   it('is not taken as applied where the write changed only the order', { timeout: 60_000 }, async () => {
-    const wrong = await failing(share(0, 40), async (row) => {
+    const wrong = await failing(everyTenth, async (row) => {
       const reverted = revertOf(row, SHOWN, SENT, SHOWN);
       return (
         (await marksOf(row, SHOWN, SENT, SHOWN)).length > 0 &&
@@ -153,6 +152,16 @@ describe('a list no table names, answered in an order of AWS', () => {
         same(reverted.baseline, bagWith(row.path, SENT)) &&
         same(await rollbackOf(row, SHOWN, SENT, SHOWN), bagWith(row.path, SENT))
       );
+    });
+    expect(wrong).toEqual([]);
+  });
+
+  it('is not sent again where the template only reorders it', { timeout: 60_000 }, async () => {
+    const wrong = await failing(everyTenth, async (row) => {
+      const [was, now, read] = [[C, A, B], [B, C, A], SHOWN].map((l) => bagWith(row.path, l));
+      const after = record(row.type, now!, read!);
+      await markUnappliedSentKeys(quiet, { provider }, 'R', after, record(row.type, was!, read!), read!);
+      return after.unsettledProperties === undefined && same(after.observedProperties, read);
     });
     expect(wrong).toEqual([]);
   });

@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
+import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
+import { baselineAfterRevert } from '../../../src/deployment/rollback-executor/replay-revert-unapplied.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
 import { orderableBefore, saveAwsOrder } from '../../../src/cli/commands/drift/revert-own-order.js';
 import { inSentOrder } from '../../../src/deployment/aws-own-order.js';
 import { inOwnOrder } from '../../../src/deployment/shown-spelling.js';
@@ -51,6 +54,14 @@ describe('inSentOrder', () => {
     expect(order(sent, shown, [entry('a', [3])])).toEqual(sent);
   });
 
+  it('knows an earlier list inside a list', () => {
+    const shown = [['event', 'ref', 'path']];
+    expect(order([['event', 'path', 'ref']], shown, [['event', 'ref', 'path']])).toBe(shown);
+    expect(order([['event', 'path', 'ref']], shown, [['event']])).toEqual([
+      ['event', 'path', 'ref'],
+    ]);
+  });
+
   it('takes the text and the number of a scalar as one', () => {
     expect(order(['2', '1'], [1, 2], [])).toEqual([2, 1]);
   });
@@ -72,6 +83,11 @@ describe('inSentOrder', () => {
         earlier: [undefined],
       });
     expect(at('AWS::Lambda::Function', 'Layers', (list) => list)).toEqual(['a', 'b']);
+    expect(at('AWS::ECS::Service', 'PlacementStrategies', (list) => list)).toEqual(['a', 'b']);
+    const behaviors = (CacheBehaviors: string[]) => ({ CacheBehaviors });
+    expect(at('AWS::CloudFront::Distribution', 'DistributionConfig', behaviors)).toEqual(
+      behaviors(['a', 'b'])
+    );
     const rules = (Rules: string[]) => ({ 'idp:x': { RulesConfiguration: { Rules } } });
     expect(at('AWS::Cognito::IdentityPoolRoleAttachment', 'RoleMappings', rules)).toEqual(
       rules(['a', 'b'])
@@ -91,6 +107,7 @@ describe('inOwnOrder', () => {
     expect(own({})).toEqual(['b', 'a']);
     expect(own({ unsettled: true })).toEqual(['a', 'b']);
     expect(own({ beforeRead: false })).toEqual(['a', 'b']);
+    expect(own({ named: [] })).toEqual(['a', 'b']);
     expect(own({ before: ['b', 'a'] })).toEqual(['a', 'b']);
   });
 });
@@ -113,7 +130,7 @@ describe('the baseline after a revert', () => {
     before,
     differsFromSent: () => [],
   };
-  const run = async (saved: ResourceState, lock = true) => {
+  const run = async (saved: ResourceState, lock = true, recorded = saved) => {
     const state = {
       version: 19,
       stackName: 'S',
@@ -129,12 +146,13 @@ describe('the baseline after a revert', () => {
       },
       lockManager: { acquireLock: vi.fn(async () => lock), releaseLock: vi.fn(async () => {}) },
       owner: 'me',
+      logger: { warn: vi.fn() },
     };
     const why = await saveAwsOrder(
       stack,
       [{ resource: reverted, live }],
       deps as never,
-      state.resources
+      { R: recorded }
     );
     return { why, deps };
   };
@@ -168,9 +186,77 @@ describe('the baseline after a revert', () => {
     expect(deps.stateBackend.saveState).not.toHaveBeenCalled();
   });
 
+  it('leaves a record another run wrote after the revert', async () => {
+    const recorded = record({ L: ['c', 'b'] });
+    const other = { ...recorded, properties: { L: ['c', 'b'] } };
+    const { why, deps } = await run(other, true, recorded);
+    expect(why).toBeUndefined();
+    expect(deps.stateBackend.saveState).not.toHaveBeenCalled();
+    expect(deps.lockManager.releaseLock).toHaveBeenCalledTimes(1);
+  });
+
+  it('still reports a masked list whose order alone was changed, beside another key', () => {
+    const baseline = { L: ['a', '{{resolve:secretsmanager:s}}'], D: 'new' };
+    const saved = { ...record(baseline), properties: baseline };
+    const own = orderableBefore(saved, ['L', 'D'], { L: ['s', 'a'], D: 'old' });
+    expect(own).toEqual({ D: 'old' });
+    const provider = {} as unknown as ResourceProvider;
+    const paths = sentDiffPaths(
+      { L: ['a', 's'], D: 'new' },
+      { L: ['s', 'a'], D: 'new' },
+      ['L', 'D'],
+      provider,
+      TYPE,
+      baseline,
+      undefined,
+      undefined,
+      undefined,
+      own
+    );
+    expect(paths).toEqual(['L']);
+  });
+
   it('has nothing to reorder without a baseline, or with a masked one', () => {
     expect(orderableBefore(record(undefined), ['L'], before)).toBeUndefined();
     expect(orderableBefore(record({ L: ['***'] }), ['L'], before)).toBeUndefined();
     expect(orderableBefore(record({ L: ['b'] }), ['L.0'], before)).toEqual(before);
+  });
+});
+
+describe('the baseline after a rollback', () => {
+  const after = async (
+    restored: Record<string, unknown>,
+    reverted: Array<Record<string, unknown> | undefined>,
+    read: Record<string, unknown>
+  ) => {
+    const { baseline } = await baselineAfterRevert({
+      logicalId: 'R',
+      record: {
+        physicalId: 'id',
+        resourceType: TYPE,
+        properties: restored,
+        observedProperties: restored,
+      },
+      earlier: restored,
+      proof: restored,
+      reverted,
+      converged: new Set(),
+      read,
+      provider: {} as unknown as ResourceProvider,
+      logger: { debug: () => {}, warn: () => {} },
+    });
+    return baseline;
+  };
+
+  it('takes the order AWS shows only where every undone update is known', async () => {
+    const [restored, read] = [{ L: ['b', 'a'] }, { L: ['a', 'b'] }];
+    expect(await after(restored, [{ L: ['z'] }], read)).toEqual(read);
+    expect(await after(restored, [{ L: ['z'] }, undefined], read)).toEqual(restored);
+  });
+
+  it('keeps the restored value where AWS did not take a member beside the list', async () => {
+    const restored = { K: { L: ['b', 'a'], S: 'new' } };
+    const read = { K: { L: ['a', 'b'], S: 'old' } };
+    expect(await after(restored, [{ K: { L: ['z'], S: 'old' } }], read)).toEqual(restored);
   });
 });

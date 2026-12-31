@@ -822,6 +822,7 @@ async function runRevert(
         stateBackend,
         lockManager: new LockManager(awsClients.s3, stateConfig),
         owner: revertLockOwner(),
+        logger,
       },
       report.state.resources
     ).catch((error: unknown) => describeAwsFailure(error).detail);

@@ -118,13 +118,23 @@ export function inOrderOfSent(
 ): Record<string, unknown> {
   const out = { ...live };
   for (const name of Object.keys(sent)) {
-    if (!Object.hasOwn(live, name)) continue;
+    // A key `before` leaves out has an earlier value nothing can be compared with.
+    if (!Object.hasOwn(live, name) || !Object.hasOwn(before, name)) continue;
     const earlier = [before[name]];
     const args = { resourceType, name, sent: sent[name], shown: live[name], earlier };
     defineOwnKey(out, name, inSentOrder(args));
   }
   return out;
 }
+
+interface AsSentResource {
+  resource: RevertedResource;
+  live: Record<string, unknown>;
+}
+type AsSent = Map<RevertedResource, AsSentResource>;
+
+const asSentResult = (asSent: AsSent): Pick<RevertVerifyResult, 'asSent'> =>
+  asSent.size === 0 ? {} : { asSent: [...asSent.values()] };
 
 export type RevertRedetect = (stackName: string, region: string) => Promise<StackDriftReport>;
 
@@ -136,7 +146,7 @@ export interface RevertVerifyResult {
   unverified: number;
   introduced: number;
   /** What the last read showed of the resources AWS holds as sent, while drift still differs. */
-  asSent?: ReadonlyArray<{ resource: RevertedResource; live: Record<string, unknown> }>;
+  asSent?: readonly AsSentResource[];
   /** Resources whose resent removal left another value than the baseline's. */
   removalLeft?: number;
 }
@@ -195,7 +205,19 @@ export async function verifyRevertedStack(
       safeMsg`  ✗ ${row}: not reverted at ${withheld.map((w) => reportPath(w.path)).join(', ')} — cdkd withheld it: ${reasonsOf(withheld)} cdkd could not verify the rest: ${why}.`
     );
   };
-  const asSent = new Map<RevertedResource, Record<string, unknown>>();
+  const asSent: AsSent = new Map();
+  /** Notes the keys AWS holds as sent, whatever else of the resource differs. */
+  const noteAsSent = (
+    r: RevertedResource,
+    live: Record<string, unknown>,
+    differing: readonly string[]
+  ): void => {
+    const held = Object.entries(r.before ?? {}).filter(
+      ([key]) => !differing.some((path) => overlaps(path, key))
+    );
+    if (held.length === 0) return;
+    asSent.set(r, { resource: { ...r, before: Object.fromEntries(held) }, live });
+  };
   const introducedPaths = new Map<RevertedResource, Array<{ path: string; moved: boolean }>>();
   for (let attempt = 0; attempt <= delays.length && pending.length > 0; attempt++) {
     if (attempt > 0) await sleep(delays[attempt - 1]!);
@@ -214,13 +236,20 @@ export async function verifyRevertedStack(
       for (const r of pending) {
         reportUnverified(r, `the re-read failed (${describeAwsFailure(failure).detail})`);
       }
-      return { notApplied: 0, withheld: withheldCount, unverified, introduced: 0 };
+      return {
+        notApplied: 0,
+        withheld: withheldCount,
+        unverified,
+        introduced: 0,
+        ...asSentResult(asSent),
+      };
     }
     const byId = new Map(fresh.outcomes.map((o) => [o.logicalId, o]));
     const next: RevertedResource[] = [];
     stillDiffering = new Map();
     uncompared = new Map();
     for (const r of pending) {
+      asSent.delete(r);
       const outcome = byId.get(r.logicalId);
       const reason = unverifiableReason(outcome);
       if (reason !== undefined) {
@@ -291,12 +320,12 @@ export async function verifyRevertedStack(
           ].some((q) => overlaps(p, q))
         );
       if (differing.length === 0) {
-        if (r.before !== undefined) asSent.set(r, outcome.awsProperties);
+        noteAsSent(r, outcome.awsProperties, []);
         if (introduced.length > 0) next.push(r);
         continue;
       }
       next.push(r);
-      asSent.delete(r);
+      if (!uncompared.has(r)) noteAsSent(r, outcome.awsProperties, differing);
       stillDiffering.set(
         r,
         differing.map((p) => reportPath(displayDriftPath(outcome, p)))
@@ -364,9 +393,7 @@ export async function verifyRevertedStack(
     withheld: withheldCount,
     unverified,
     introduced: introducedPaths.size,
-    ...(asSent.size > 0 && {
-      asSent: [...asSent].map(([resource, live]) => ({ resource, live })),
-    }),
+    ...asSentResult(asSent),
     ...(removalLeft > 0 && { removalLeft }),
   };
 }

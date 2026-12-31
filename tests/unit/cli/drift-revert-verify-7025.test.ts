@@ -236,6 +236,70 @@ describe('cdkd drift --revert verifies each reverted resource (go-to-k/cdkd#7025
     expect(mockSaveState).not.toHaveBeenCalled();
   });
 
+  describe('a list AWS answers in an order of its own (go-to-k/cdkd#9858)', () => {
+    const recorded = { ...RECORDED, Zlist: ['b', 'c', 'a'] };
+    const reads = (list: string[], more = {}) => ({ ...RECORDED, Zlist: list, ...more });
+    const saved = (): unknown =>
+      (mockSaveState.mock.calls as unknown as Array<[string, string, StackState]>).at(-1)?.[2]
+        .resources['Mapping']?.observedProperties;
+    beforeEach(() => {
+      mockGetState.mockImplementation(async () =>
+        stateWith({ ...record, properties: { ...recorded }, observedProperties: { ...recorded } })
+      );
+    });
+
+    it('is reverted, and the baseline takes the order', async () => {
+      mockRegistryGetProvider.mockReturnValue(providerReading(reads(['z']), reads(['a', 'b', 'c'])));
+      await runRevert();
+      expect(text(errorSpy)).not.toContain('not applied by AWS');
+      expect(exitSpy).not.toHaveBeenCalled();
+      expect(mockSaveState).toHaveBeenCalledTimes(1);
+      expect(saved()).toEqual(reads(['a', 'b', 'c']));
+    });
+
+    it('says so where the order could not be saved, and still ends the run', async () => {
+      mockRegistryGetProvider.mockReturnValue(providerReading(reads(['z']), reads(['a', 'b', 'c'])));
+      mockSaveState.mockRejectedValueOnce(new Error('AccessDenied on PutObject'));
+      await runRevert();
+      expect(text(warnSpy)).toContain('cdkd could not record that order: AccessDenied');
+      expect(text(infoSpy)).toContain('Revert summary: 1 reverted.');
+    });
+
+    it('is saved where another reverted property was not applied', async () => {
+      const provider = providerReading(
+        reads(['z'], { MaximumRetryAttempts: 5 }),
+        reads(['a', 'b', 'c'], { MaximumRetryAttempts: 5 })
+      );
+      mockRegistryGetProvider.mockReturnValue(provider);
+      await runRevert();
+      expect(text(errorSpy)).toContain('still differs from cdkd state at MaximumRetryAttempts.');
+      expect(saved()).toEqual(reads(['a', 'b', 'c']));
+    });
+
+    it('is not saved from a read a later one contradicts', async () => {
+      const provider = providerReading(
+        reads(['z']),
+        reads(['a', 'b', 'c'], { BatchSize: 99 }),
+        reads(['z'], { BatchSize: 99 })
+      );
+      mockRegistryGetProvider.mockReturnValue(provider);
+      await runRevert();
+      expect(text(errorSpy)).toContain('not applied by AWS');
+      expect(mockSaveState).not.toHaveBeenCalled();
+    });
+
+    it('is not saved once a later read is clean', async () => {
+      const provider = providerReading(
+        reads(['z']),
+        reads(['a', 'b', 'c'], { BatchSize: 99 }),
+        recorded
+      );
+      mockRegistryGetProvider.mockReturnValue(provider);
+      await runRevert();
+      expect(mockSaveState).not.toHaveBeenCalled();
+    });
+  });
+
   it('a path the provider withheld is reported as withheld by cdkd, not as not applied by AWS (go-to-k/cdkd#8452)', async () => {
     const provider = providerReading(DRIFTED);
     const reason = 'MaximumRetryAttempts was not sent: a test reason. Set it by hand.';

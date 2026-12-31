@@ -277,7 +277,10 @@ revert withheld a member of it: that counts as `withheld by cdkd`. A key the
 provider reported narrowing (#1644) is not verified, since its answer is the
 value AWS applied. A property the revert removed again instead of sending its
 recorded value (`revert-resend-removal.ts`) that still differs has its own
-message and count, and also exits `2`. The re-read writes nothing.
+message and count, and also exits `2`. The re-read writes nothing itself. Where
+it shows that AWS answers a list in an order of its own, cdkd then puts the
+recorded baseline in that order (`revert-own-order.ts`,
+[#9858](https://github.com/go-to-k/cdkd/issues/9858)).
 
 The same re-read also compares the paths the revert did NOT target
 (go-to-k/cdkd#8616). A revert re-sends the provider's whole read-back, so a

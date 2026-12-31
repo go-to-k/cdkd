@@ -81,7 +81,8 @@ export function inOwnOrder(
   shown: unknown,
   sides: EarlierSides
 ): unknown {
-  if (sides.unsettled || !sides.beforeRead) return shown;
+  // With no earlier value named, nothing says the write changed more than the order.
+  if (sides.unsettled || !sides.beforeRead || sides.named.length === 0) return shown;
   const earlier = [...sides.named, sides.before];
   return inSentOrder({ resourceType, name, sent, shown, earlier });
 }

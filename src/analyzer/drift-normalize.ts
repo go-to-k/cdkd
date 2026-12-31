@@ -104,6 +104,11 @@ const ORDER_SIGNIFICANT_ID_ARRAY_PATHS: Readonly<Record<string, readonly string[
   ],
   'AWS::FraudDetector::Detector': ['Rules[]'],
   'AWS::Lightsail::Distribution': ['CacheBehaviors[]'],
+  'AWS::CloudFront::Distribution': [
+    'DistributionConfig.CacheBehaviors[]',
+    'DistributionConfig.OriginGroups.Items.Members.Items[]',
+  ],
+  'AWS::ECS::Service': ['PlacementStrategies[]'],
   'AWS::Logs::Transformer': [
     'TransformerConfig[]',
     'TransformerConfig.Csv.Columns[]',
