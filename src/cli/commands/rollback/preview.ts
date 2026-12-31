@@ -164,6 +164,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
   // Main's own `undecided`, set only by a row decided at run time: where main's plan stops.
   let mainUndecided = false;
   const wrote = { value: false };
+  const replayedFailed = new Set<string>();
   for (let s = journal.segments.length - 1; s >= 0; s--) {
     const segment = journal.segments[s]!;
     // A newer row decided at run time decides what this segment's ops meet: show their worst case.
@@ -216,8 +217,13 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       });
     // Only the message and this check take the ones in doubt: an older segment decides them anew.
     const sureHit = hitBy(newerIds);
+    // The run strips a failed op it replays before the pop, unless that save fails: what it wrote may
+    // be newer. One it leaves stays journaled, which the sure check already reads.
     const newerHit =
-      sureHit ?? hitBy(newerIds, mayLeave) ?? hitBy(new Set([...newerIds, ...unsure]), mayLeave);
+      sureHit ??
+      hitBy(newerIds, mayLeave) ??
+      hitBy(new Set([...newerIds, ...unsure, ...replayedFailed]), mayLeave);
+    for (const op of failedToReplay) replayedFailed.add(op.logicalId);
     // A move may change what this segment's ops or a newer segment's resources read, and rewrite a
     // record a proof names, so the check's verdict is the run's: show it as possible, and from here
     // every op's worst case.
@@ -483,9 +489,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
     }
     // What a row the run decides leaves is not known here. Main's own verdict: a move only adds lines.
     const restored = mainUndecided ? {} : restoredByReplay(segment, planStateView);
-    // As the run pops it: the failed ops it replayed are stripped from the segment first.
-    const left = (segment.failedOperations ?? []).filter((op) => !failedToReplay.includes(op));
-    popped = newerIdsLeftBy({ ...segment, failedOperations: left }, newerIds, popped, restored);
+    popped = newerIdsLeftBy(segment, newerIds, popped, restored);
   }
 }
 

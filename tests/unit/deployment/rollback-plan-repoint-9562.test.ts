@@ -1970,7 +1970,8 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
           true,
           false
         );
-        expect(lines.join('\n')).toMatch(/^ {4}May be REFUSED at run time: Not rolling back this journal segment: K,/m);
+        // The parent's undecided row moves nothing K reads: main's proof of K stands, as the run's does.
+        expect(lines.join('\n')).not.toContain('Not rolling back this journal segment: K,');
         expect(getState.mock.calls.map((c) => c[0])).toEqual(['P~C', 'P~C~N']);
       });
 

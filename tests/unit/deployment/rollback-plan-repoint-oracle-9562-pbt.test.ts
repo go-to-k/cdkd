@@ -169,6 +169,8 @@ vi.mock('../../../src/cli/commands/rollback/preview.js', async (importOriginal) 
 
 import fc from 'fast-check';
 import { build, topSpec, type Built } from './_repoint-oracle-scenarios.js';
+import { nestedChildFailedOps } from '../../../src/deployment/nested-child-failed-ops.js';
+import { proofsInDoubt } from '../../../src/cli/commands/rollback/preview-apply.js';
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
 import { getNestedRevertRun } from '../../../src/deployment/nested-child-journal.js';
@@ -335,17 +337,39 @@ const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
 const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0 };
 
 /**
- * A child's newer segment replays a failed op of this id: whether the run strips it before the older
- * segment's check reads it depends on which parent run replays it, so the plan holds it in doubt.
+ * A newer segment's step may move what this reader's record depends on (a replacement's re-create, a
+ * custom resource's update): which id AWS answers decides whether the run's proof stands.
  */
-function childDoubt(s: Scenario, at: { stack: string; runId: string | undefined }, id: string): boolean {
+function moveDoubt(s: Scenario, at: { stack: string; runId: string | undefined }, id: string): boolean {
   const segments = s.journals[at.stack]?.segments ?? [];
   const from = segments.findIndex((g) => g.runId === at.runId);
-  return (
-    at.stack.includes('~') &&
-    from >= 0 &&
-    segments.slice(from + 1).some((g) => (g.failedOperations ?? []).some((op) => op.logicalId === id))
-  );
+  const records = s.states[at.stack]?.resources ?? {};
+  return from >= 0 && proofsInDoubt({ [id]: 'proof' }, segments.slice(from + 1), records).has(id);
+}
+
+/** A block and the stacks above it: a refusal line printed after a grandchild's rows reads as its. */
+const stacksUp = (stack: string): string[] =>
+  stack.split('~').map((_, i, all) => all.slice(0, all.length - i).join('~'));
+
+/**
+ * A newer segment's run replays a failed op of this id (a child its own, the top level under
+ * `--revert-failed`): the run refuses only if stripping it from the journal fails, which the plan
+ * cannot know, so it may name the refusal.
+ */
+function stripDoubt(s: Scenario, at: { stack: string; runId: string | undefined }, id: string): boolean {
+  const segments = s.journals[at.stack]?.segments ?? [];
+  const from = segments.findIndex((g) => g.runId === at.runId);
+  if (from < 0) return false;
+  const replayed = at.stack.includes('~')
+    ? nestedChildFailedOps(segments, s.states[at.stack]?.resources ?? {}).replay
+    : undefined;
+  return segments
+    .slice(from + 1)
+    .some((g) =>
+      (replayed ? (replayed.get(g) ?? []) : s.revertFailed ? (g.failedOperations ?? []) : []).some(
+        (op) => op.logicalId === id
+      )
+    );
 }
 
 /** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */
@@ -463,7 +487,11 @@ async function findings(s: Scenario): Promise<string[]> {
     for (const [i, l] of printed.plan.entries()) {
       const m = newerRefusal.exec(l);
       const at = m && `${blocks[i]!.stack}|${blocks[i]!.runId}|${m[1]}`;
-      if (at && !mainNames.has(at) && !childDoubt(s, blocks[i]!, m[1]!)) {
+      if (at && !mainNames.has(at) && !stacksUp(blocks[i]!.stack).some(
+          (stack) =>
+            stripDoubt(s, { ...blocks[i]!, stack }, m[1]!) ||
+            moveDoubt(s, { ...blocks[i]!, stack }, m[1]!)
+        )) {
         found.push(`phantom-newer-refusal ${m[1]} at ${at}`);
       }
       // A refusal the plan states as sure, with no worst case above it, is one the run makes.
