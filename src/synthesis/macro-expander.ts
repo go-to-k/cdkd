@@ -61,7 +61,7 @@ import {
 import { serverlessAuth, SNIPPET } from './serverless-auth.js';
 import { renameDomainReads, singleBasePaths } from './serverless-domain.js';
 import { serverlessReads } from './serverless-generated.js';
-import { ANY_NAME, type Bag, isBag, namesReadBy } from './template-reads.js';
+import { ANY_NAME, type Bag, isBag, isLoopKey, namesReadBy } from './template-reads.js';
 import { displayAssemblyPath } from '../utils/assembly-path.js';
 import { defineOwnKey } from '../utils/own-keys.js';
 import { ambientClientDefaults } from '../utils/ambient-client-defaults.js';
@@ -196,13 +196,13 @@ async function expandMacrosAttempt(
         ? token
         : fixedSentinelToken([template, ...(opts.nestedValues?.values() ?? [])]);
     const sent = buildParameterValues(template, opts.nested, opts.nestedValues, macros, token);
-    if (macros.includes(SAM)) refuseUnknownAuth(template as Bag, sent.unsettled, macros[0] === SAM);
     const extended = macros.indexOf(LANGUAGE_EXTENSIONS);
-    if (extended >= 0 && macros.indexOf(SAM) > extended) {
-      refuseUnknownBasePath(template as Bag, sent.unsettled);
-    }
-    const generated = generatedWithout(template as Bag, macros, sent.unsettled);
-    const source = renameUnknownReads(template, opts.stackName, macros, others, sent, token, fixed);
+    const later = extended >= 0 && macros.indexOf(SAM) > extended;
+    const settled = later ? settleCollections(template as Bag, sent) : (template as Bag);
+    if (macros.includes(SAM)) refuseUnknownAuth(settled, sent.unsettled, macros[0] === SAM);
+    if (later) refuseUnknownBasePath(settled, sent.unsettled);
+    const generated = generatedWithout(settled, macros, sent.unsettled);
+    const source = renameUnknownReads(settled, opts.stackName, macros, others, sent, token, fixed);
     const { parameters, sentinels, unsettled, declared } = sent;
     const staged =
       includeAsset === undefined || !stateBucket
@@ -514,6 +514,46 @@ const knownValues = ({ parameters, unsettled }: SentParameters): Map<string, str
       .filter(({ ParameterKey }) => !unsettled.has(ParameterKey))
       .map(({ ParameterKey, ParameterValue }) => [ParameterKey, ParameterValue])
   );
+
+/**
+ * Writes out the collection of each loop over resources or their properties where the parameters it
+ * names are known, as `AWS::LanguageExtensions` will. An SSM parameter is known only by its name.
+ */
+function settleCollections(template: Bag, sent: SentParameters): Bag {
+  const values = knownValues(sent);
+  const { Parameters } = template;
+  const itemsOf = (node: unknown, inList: boolean): unknown[] => {
+    const name = isBag(node) && Object.keys(node).length === 1 ? node['Ref'] : undefined;
+    const value = typeof name === 'string' ? values.get(name) : undefined;
+    const own = isBag(Parameters) && typeof name === 'string' ? Parameters[name] : undefined;
+    if (value === undefined || value === '' || !isBag(own)) return [node];
+    const type = String(own['Type']);
+    if (isSsmParameterType(type) || (inList && holdsList(type))) return [node];
+    return holdsList(type) ? value.split(',').map((item) => item.trim()) : [value];
+  };
+  const settle = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(settle);
+    if (!isBag(node)) return node;
+    const out: Bag = {};
+    for (const [key, value] of Object.entries(node)) {
+      const next = settle(value);
+      if (isLoopKey(key) && Array.isArray(next)) {
+        const items: unknown = next[1];
+        const written = Array.isArray(items)
+          ? items.flatMap((item) => itemsOf(item, true))
+          : itemsOf(items, false);
+        if (Array.isArray(items) || written[0] !== items) next[1] = written;
+      }
+      defineOwnKey(out, key, next);
+    }
+    return out;
+  };
+  const out = { ...template };
+  for (const section of ['Resources', 'Globals']) {
+    if (Object.hasOwn(template, section)) out[section] = settle(template[section]);
+  }
+  return out;
+}
 
 /** The first name in `value` that `accepts` takes; a computed name can be any parameter's. */
 function unknownRead(

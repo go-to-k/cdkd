@@ -911,7 +911,8 @@ describe('expanding with stand-in values', () => {
         auth(Api, loop(['Auth'], '${K}', Auth)),
         auth(Api, loop(['Au'], '${K}th', Auth)),
         auth(Api, loop(['A-uth'], '&{K}', Auth)),
-        auth(Api, loop([{ Ref: 'Fixed' }], '${K}', Auth)),
+        auth(Api, loop([{ 'Fn::Sub': '${Fixed}' }], '${K}', Auth)),
+        auth(Api, loop([{ Ref: 'Path' }], '${K}', Auth)),
         auth(FN, loop(['Events'], '${K}', event(Auth)['Events'])),
         auth(FN, { FunctionUrlConfig: loop(['AuthType'], '${K}', P) }),
         auth(Api, { 'Fn::ForEach::O': ['J', ['Auth'], loop(['x'], '${J}', Auth)] }),
@@ -927,6 +928,34 @@ describe('expanding with stand-in values', () => {
       const Domain = { BasePath: P };
       const base = { Resources: loop(['Api'], 'R${K}', { Type: 'AWS::Serverless::${K}', Properties: { Domain } }) };
       await expect(expand({ ...BASE, ...base }, [LE, SAM])).rejects.toThrow(/root of the domain/);
+    });
+
+    it('reads the collection of such a loop from the parameters cdkd knows', async () => {
+      const at = (items: unknown, value: unknown, more: Bag = {}): Bag => ({
+        ...auth('AWS::Serverless::Api', { 'Fn::ForEach::S': ['K', items, { '${K}': value }] }),
+        Parameters: {
+          Stage: { Type: 'String' },
+          Names: { Type: 'CommaDelimitedList', Default: 'Name, Description' },
+          One: { Type: 'String', Default: 'Name' },
+          Secret: { Type: 'CommaDelimitedList', NoEcho: true, Default: 'Name' },
+          ...more,
+        },
+      });
+      const run = (t: Bag, known: Record<string, string> = {}) =>
+        expand(t, [LE, SAM], undefined, known, new Set(['Stage', ...Object.keys(known)]));
+      const names = { Ref: 'Names' };
+      const refused = /reads parameter "?Stage/;
+      expect(await run(at(names, P))).toMatchObject({ Resources: { R: { Properties: { Name: P, Description: P } } } });
+      expect(await run(at([{ Ref: 'One' }, 'Description'], P))).toMatchObject({ Resources: { R: { Properties: { Name: P, Description: P } } } });
+      const Auth = { DefaultAuthorizer: P };
+      await expect(run(at(names, Auth, { Names: { Type: 'CommaDelimitedList', Default: 'Name, Auth' } }))).rejects.toThrow(refused);
+      await expect(run(at(names, Auth), { Names: 'Name,Auth' })).rejects.toThrow(refused);
+      await expect(run(at([{ Ref: 'One' }], Auth, { One: { Type: 'String', Default: 'Auth' } }))).rejects.toThrow(refused);
+      const unknown = at(names, P);
+      await expect(expand(unknown, [LE, SAM], undefined, {}, new Set(['Stage', 'Names']))).rejects.toThrow(refused);
+      await expect(run(at({ Ref: 'Secret' }, P))).rejects.toThrow(refused);
+      const ssm = { Names: { Type: 'AWS::SSM::Parameter::Value<List<String>>', Default: 'Name' } };
+      await expect(run(at(names, P, ssm))).rejects.toThrow(refused);
     });
 
     it('is refused over a computed name, which can be any parameter', async () => {
