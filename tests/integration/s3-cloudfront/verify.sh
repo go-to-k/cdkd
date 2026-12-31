@@ -512,7 +512,33 @@ if ! jq -e '.Logging == {Enabled:false, Bucket:"", Prefix:"", IncludeCookies:tru
   exit 1
 fi
 
-echo "==> Asserting cdkd drift is clean on the updated legacy distribution (#7741)"
+TENANT_WANT='{"c":"cdkd #7911 tenant-only (updated)","m":"tenant-only","s":{"DefaultValue":"d1","Required":false}}'
+TENANT_GOT=""
+for _ in $(seq 1 12); do
+  TENANT_GOT=$(tenant_shape || true)
+  [ "${TENANT_GOT}" = "${TENANT_WANT}" ] && break
+  sleep 5
+done
+if [ "${TENANT_GOT}" != "${TENANT_WANT}" ]; then
+  echo "FAIL: tenant-only distribution ${TENANT_ID} after Phase 1.5 is ${TENANT_GOT}, expected ${TENANT_WANT} (#7911)" >&2
+  exit 1
+fi
+
+RESET_CLEARED=""
+for _ in $(seq 1 12); do
+  RESET_AFTER=$(reset_tenant_config)
+  if jq -e '.ConnectionMode == "tenant-only" and (has("TenantConfig") | not)' <<<"${RESET_AFTER}" >/dev/null; then
+    RESET_CLEARED=1
+    break
+  fi
+  sleep 5
+done
+if [ -z "${RESET_CLEARED}" ]; then
+  echo "FAIL: tenant-only distribution ${RESET_TENANT_ID} did not clear TenantConfig in place (#9912)" >&2
+  exit 1
+fi
+
+echo "==> Asserting cdkd drift is clean on the updated legacy and tenant-only distributions"
 set +e
 DRIFT_JSON=$(node "${LOCAL_DIST}" drift "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -527,17 +553,6 @@ if [ "${LEGACY_CLEAN}" != "1" ]; then
 fi
 echo "    OK: legacy distribution drift-clean after the update (#7741)"
 
-TENANT_WANT='{"c":"cdkd #7911 tenant-only (updated)","m":"tenant-only","s":{"DefaultValue":"d1","Required":false}}'
-TENANT_GOT=""
-for _ in $(seq 1 12); do
-  TENANT_GOT=$(tenant_shape || true)
-  [ "${TENANT_GOT}" = "${TENANT_WANT}" ] && break
-  sleep 5
-done
-if [ "${TENANT_GOT}" != "${TENANT_WANT}" ]; then
-  echo "FAIL: tenant-only distribution ${TENANT_ID} after Phase 1.5 is ${TENANT_GOT}, expected ${TENANT_WANT} (#7911)" >&2
-  exit 1
-fi
 TENANT_CLEAN=$(echo "${DRIFT_JSON}" | jq '[.[].clean[] | select(.logicalId | startswith("TenantDistribution"))] | length')
 if [ "${TENANT_CLEAN}" != "1" ]; then
   echo "FAIL: tenant-only distribution is not drift-clean after Phase 1.5 (clean matches=${TENANT_CLEAN}) (#7911)" >&2
@@ -546,16 +561,8 @@ if [ "${TENANT_CLEAN}" != "1" ]; then
 fi
 echo "    OK: tenant-only distribution updated in place and drift-clean (#7911)"
 
-for _ in $(seq 1 12); do
-  RESET_AFTER=$(reset_tenant_config)
-  if jq -e '.ConnectionMode == "tenant-only" and (has("TenantConfig") | not)' <<<"${RESET_AFTER}" >/dev/null; then
-    break
-  fi
-  sleep 5
-done
-if ! jq -e '.ConnectionMode == "tenant-only" and (has("TenantConfig") | not)' <<<"${RESET_AFTER}" >/dev/null ||
-   ! jq -e 'any(.[].clean[]; .logicalId == "ResetTenant")' <<<"${DRIFT_JSON}" >/dev/null; then
-  echo "FAIL: tenant-only distribution ${RESET_TENANT_ID} did not clear TenantConfig in place and stay drift-clean (#9912)" >&2
+if ! jq -e 'any(.[].clean[]; .logicalId == "ResetTenant")' <<<"${DRIFT_JSON}" >/dev/null; then
+  echo "FAIL: tenant-only distribution ${RESET_TENANT_ID} is not drift-clean after clearing TenantConfig (#9912)" >&2
   exit 1
 fi
 

@@ -178,6 +178,23 @@ describe.each([false, true])('rollback of an update (failed=%s)', (failed) => {
     expect(result.failures).toBe(0);
   }
 
+  it('restores the logging destination after removing the bucket', async () => {
+    live['Logging'] = { ...OFF, IncludeCookies: true };
+    const enabled = { ...ON, Enabled: true };
+    await undo(
+      record(props({ Logging: ON }), props({ Logging: enabled })),
+      props({ Logging: { IncludeCookies: true, Prefix: 'probe/' } })
+    );
+    expect(live['Logging']).toEqual(enabled);
+  });
+
+  it('restores the tenant parameters after removing the configuration', async () => {
+    Object.assign(live, MODE);
+    const previous = props({ ...MODE, TenantConfig: TENANT });
+    await undo(record(previous, previous), props(MODE));
+    expect(live).toMatchObject({ ...MODE, TenantConfig: TENANT });
+  });
+
   it('restores a template with no logging destination', async () => {
     live['Logging'] = { ...ON, Enabled: true };
     const disabled = { ...OFF, IncludeCookies: true };
