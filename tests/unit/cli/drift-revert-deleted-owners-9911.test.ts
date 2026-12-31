@@ -36,6 +36,8 @@ it.each([
   const row = { ...deleted, resourceType };
   const ids = (other: ResourceState) => deletedResourceIds([report('S', { Target: target, Other: other }, [row])])[0]!.ids;
   expect(ids(other)).toEqual(['gone.example', 'first']);
+  expect(ids({ ...other, observedProperties: { [key]: shared } })).toEqual(['gone.example', 'first']);
+  expect(ids({ ...other, properties: { [key]: shared } })).toEqual(['gone.example', 'first']);
   expect(ids({ ...other, observedProperties: { Copy: shared } })).toContain(shared);
   expect(ids({ ...other, resourceType: 'Custom::Lookup' })).toContain(shared);
 });

@@ -46,11 +46,16 @@ function indexOwner(record: WriterRecord, live: Set<string>): void {
       live.add(injectiveKey('arn', type.split('::').pop()!.toLowerCase() + 'arn', id));
   }
   for (const [name, value] of Object.entries(record.attributes ?? {})) {
-    if (typeof value !== 'string' || !value || inputs.has(value)) continue;
+    if (typeof value !== 'string' || !value) continue;
     if (value.startsWith('arn:')) {
-      if (isOwnArnAttribute(type, name)) live.add(injectiveKey(value));
-    } else if (type !== 'AWS::CloudFormation::Stack') {
-      // Two subnets can share AvailabilityZoneId. A parameter's Value is not that field.
+      if (!inputs.has(value) && isOwnArnAttribute(type, name)) live.add(injectiveKey(value));
+    } else if (
+      type !== 'AWS::CloudFormation::Stack' &&
+      (!inputs.has(value) ||
+        record.properties?.[name] === value ||
+        record.observedProperties?.[name] === value)
+    ) {
+      // Subnets share AvailabilityZoneId even when EC2 reads it back as a property too.
       live.add(injectiveKey(type, name, value));
     }
   }
