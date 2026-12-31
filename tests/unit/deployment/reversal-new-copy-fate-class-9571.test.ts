@@ -182,7 +182,7 @@ function expectWarnedOnlyOfLetGo(
 }
 
 describe("a reversal's stamp records what it did with the new copy (#9571, #9579)", () => {
-  const seen = { leftAcrossRuns: 0, retained: 0, deleted: 0, kinds: new Set<string>(), warned: 0, resumedWarned: 0, namedAgain: 0, empty: 0 };
+  const seen = { retained: 0, deleted: 0, kinds: new Set<string>(), warned: 0, resumedWarned: 0, namedAgain: 0, empty: 0 };
   for (const [name, sc] of scenarios) {
     it(name, async () => {
       const run = await runScenario(sc);
@@ -235,15 +235,7 @@ describe("a reversal's stamp records what it did with the new copy (#9571, #9579
       );
       // A copy the first run deleted under a reader whose revert fails again is named again.
       const a = last.get('A');
-      // Unless the re-run leaves A's copy, which only the first run re-created (#9741).
-      const aLeft = resumedWarnings.some((w) => w.includes('Skipping A '));
-      if (aLeft) seen.leftAcrossRuns++;
-      if (
-        !aLeft &&
-        failing === 'T' &&
-        a?.newCopyDeleted !== undefined &&
-        run.state['T']?.dependencies?.includes('A')
-      ) {
+      if (failing === 'T' && a?.newCopyDeleted !== undefined && run.state['T']?.dependencies?.includes('A')) {
         expect(resumedWarnings.some((w) => READER_WARNING.exec(w)?.[1] === 'T' && w.includes(' A '))).toBe(true);
         seen.namedAgain++;
       }
@@ -256,9 +248,7 @@ describe("a reversal's stamp records what it did with the new copy (#9571, #9579
     expect([...seen.kinds].sort()).toEqual(['after', 'first', 'gone', 'readopt']);
     expect(seen.warned).toBeGreaterThan(0);
     expect(seen.resumedWarned).toBeGreaterThan(0);
-    // Across runs A's copy is left instead (#9741), so no reader is named again.
-    expect(seen.namedAgain).toBe(0);
-    expect(seen.leftAcrossRuns).toBeGreaterThan(0);
+    expect(seen.namedAgain).toBeGreaterThan(0);
     expect(seen.empty).toBe(scenarios.filter(([, sc]) => stampsNothing(sc)).length);
   });
 });
@@ -317,9 +307,7 @@ describe('a resumed rollback warns of a reader left on a copy an earlier run del
       stampReversals: true,
     });
 
-  // #9741: only the first run re-created A's copy, so the re-run leaves it (and T, which reads it)
-  // with a warning and keeps the journal, where it used to warn from the stamp and retry T.
-  it.each([false, true])('the re-run leaves the copy only the first run re-created (nested child revert: %s)', async (nested) => {
+  it.each([false, true])('warns on the re-run from the stamp the first run journaled (nested child revert: %s)', async (nested) => {
     const first = await firstRun(nested);
     expect(first.result.interrupted).toBe(true);
     expect(first.deleted).toContain('a-new');
@@ -329,14 +317,15 @@ describe('a resumed rollback warns of a reader left on a copy an earlier run del
     const journaled = structuredClone(first.ops);
     const { ctx, warned } = resumeContext('T');
     if (nested) ctx.nestedChildRevert = true;
-    const resumed = structuredClone(first.state);
-    const result = await replayRollback(journaled, resumed, 'S', ctx, {
+    const result = await replayRollback(journaled, structuredClone(first.state), 'S', ctx, {
       revisionMoves: await journaledMoves(first.moves),
     });
-    expect(result.failures).toBe(0);
-    expect(result.skipped).toBeGreaterThan(0);
-    expect(warned()).toEqual([]);
-    expect(WARNING).toContain('may still name a copy of A');
+    expect(result.failures).toBe(1);
+    expect(warned()).toEqual([
+      nested
+        ? WARNING.replace('`cdkd deploy S`', 'a deploy of the top-level stack')
+        : WARNING,
+    ]);
   });
 
   it('stays silent for an older journal, whose stamp has no landed delete', async () => {
@@ -345,11 +334,10 @@ describe('a resumed rollback warns of a reader left on a copy an earlier run del
     const a = journaled.find((o) => o.logicalId === 'A')!;
     a.reversal = { ...a.reversal!, newCopyDeleted: undefined };
     const { ctx, warned } = resumeContext('T');
-    const resumed = structuredClone(first.state);
-    const result = await replayRollback(journaled, resumed, 'S', ctx, {
+    const result = await replayRollback(journaled, structuredClone(first.state), 'S', ctx, {
       revisionMoves: await journaledMoves(first.moves),
     });
-    expect(result.failures).toBe(0);
+    expect(result.failures).toBe(1);
     expect(warned()).toEqual([]);
   });
 
