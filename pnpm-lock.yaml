@@ -411,6 +411,9 @@ importers:
       '@aws-sdk/client-route-53':
         specifier: ^3.1194.0
         version: 3.1194.0
+      '@aws-sdk/client-rtbfabric':
+        specifier: ^3.1194.0
+        version: 3.1194.0
       '@aws-sdk/client-s3':
         specifier: ^3.1195.0
         version: 3.1195.0
@@ -991,6 +994,10 @@ packages:
 
   '@aws-sdk/client-route-53@3.1194.0':
     resolution: {integrity: sha512-5Ms+JfOpdSIb0Ssmze6xbUNvWycAeA3trEZFnnHUuCtgXleltHtHEmEXKkVpGREckQsHPoBuJ3gZ5ZPskLxrPQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-rtbfabric@3.1194.0':
+    resolution: {integrity: sha512-j3OqyiVUQcNUqotdNji7LxY0BFegb2Qx4/W3FWVbfvUUIZnRK1euj4IwDbiMOjzuo4EzLxu9r6IECtLKZKFiiw==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-s3-control@3.1194.0':
@@ -5877,6 +5884,17 @@ snapshots:
       '@aws-sdk/core': 3.982.2
       '@aws-sdk/credential-provider-node': 3.973.2
       '@aws-sdk/middleware-sdk-route53': 3.972.30
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/client-rtbfabric@3.1194.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/credential-provider-node': 3.973.2
       '@aws-sdk/types': 3.975.2
       '@smithy/core': 3.43.3
       '@smithy/fetch-http-handler': 5.8.1

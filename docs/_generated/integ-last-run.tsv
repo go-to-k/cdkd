@@ -18,6 +18,7 @@ api-gateway-retained-references	2026-12-23T15:26:04Z	PASS	216	verify.sh	PR 8892 
 apigateway	2026-12-26T14:57:10Z	PASS	160	verify.sh	PR 9409 at 0c826d3dd: rc ok, orph clean
 apigatewayv2-update-removal	2026-12-28T17:39:36Z	PASS	369	verify.sh	PR 9642: rc ok, orph clean
 apigw-cloudwatch-role-redeploy	2026-12-15T08:36:31Z	PASS	352	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
+apigw-deployment-stage-update	2026-12-30T22:49:00Z	PASS	376	verify.sh	PR 9843 at 39634bb196: rc ok, orph clean
 apigw-endpoint-type-rollback	2026-12-30T08:41:41Z	PASS	201	verify.sh	rc ok, orph clean (VM, #9738)
 apigw-gateway-response	2026-12-26T05:37:57Z	PASS	95	verify.sh	us-east-1, PR #9376; rc ok, orph clean
 apigw-parallel-deployments	2026-12-06T06:42:44Z	PASS	70	verify.sh	final sha 6ea640986, rc ok, orph clean
@@ -698,6 +699,7 @@ route53	2026-12-30T00:25:14Z	PASS	1132	verify.sh	rc ok, orph clean (us-east-1)
 route53-drift-import	2026-12-30T00:08:57Z	PASS	155	verify.sh	rc ok, orph clean (us-east-1)
 route53-record-takeover	2026-12-30T01:29:30Z	PASS	311	verify.sh	PR #9718, us-east-1; rc=0, orph clean
 route53resolver-rule	2026-11-29T12:45:48Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
+rtbfabric-link-update	2026-12-31T00:02:00Z	PASS	4671	verify.sh	PR 9843 at 07d576e370: rc ok, orph clean
 s3-acl-cc-move-diff	2026-12-25T14:50:06Z	PASS	206	verify.sh	PR 9330 at 5044b206cd: rc ok, orph clean
 s3-analytics-inventory	2026-12-03T15:02:26Z	PASS	145	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-asset-deploy	2026-12-24T02:04:25Z	PASS	110	verify.sh	#9072 us-east-1; rc 0, orph clean

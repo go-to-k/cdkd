@@ -167,6 +167,12 @@ export const REVIEWED_LIST_SHRINKS: Readonly<Record<string, string>> = {
     'measured: CloudFormation keeps the entry, too',
   'AWS::RAM::ResourceShare PermissionTemplateParameters.*.PermissionTemplateParameters.*.Values':
     'measured: CloudFormation keeps the entry, too',
+  'AWS::ApiGateway::Deployment StageDescription.MethodSettings':
+    'the update step takes the entry off the stage, as CloudFormation does',
+  'AWS::ApiGateway::Deployment StageDescription.Tags':
+    'the update step takes the tag off the stage, as CloudFormation does',
+  'AWS::RTBFabric::Link ModuleConfigurationList':
+    'measured: the shorter list replaces the stored one',
   'AWS::MediaLive::SignalMap CloudWatchAlarmTemplateGroupIdentifiers':
     'measured: the shorter list replaces the stored one',
   'AWS::MediaLive::SignalMap EventBridgeRuleTemplateGroupIdentifiers':
@@ -210,6 +216,7 @@ export const REPLACED_WHOLE: Readonly<Record<string, string>> = {
   'AWS::QuickSight::Dashboard SourceEntity':
     'UpdateDashboard creates a version from the whole of it',
   'AWS::Lex::Bot BotLocales.*': 'measured on intents, slots, slot types and vocabulary',
+  'AWS::RTBFabric::Link ModuleConfigurationList.*': 'UpdateLinkModuleFlow',
   'AWS::Synthetics::Canary VisualReference.BaseScreenshots.*': 'UpdateCanary',
   'AWS::Synthetics::Canary VisualReferences.*.BaseScreenshots.*': 'UpdateCanary',
   'AWS::ECS::Service Monitoring': 'measured on the metric configurations',
@@ -257,7 +264,6 @@ export const REQUEST_ONLY_LISTS: ReadonlySet<string> = new Set([
 ]);
 
 export const UNREVIEWED_LIST_SHRINKS: ReadonlyMap<string, readonly string[]> = new Map([
-  ['AWS::ApiGateway::Deployment', ['StageDescription.MethodSettings', 'StageDescription.Tags']],
   ['AWS::AppStream::AppBlockBuilder', ['AppBlockArns']],
   [
     'AWS::Athena::WorkGroup',
@@ -332,7 +338,6 @@ export const UNREVIEWED_LIST_SHRINKS: ReadonlyMap<string, readonly string[]> = n
   ['AWS::QuickSight::DataSource', ['FolderArns']],
   ['AWS::QuickSight::Flow', ['Permissions']],
   ['AWS::QuickSight::VPCConnection', ['SubnetIds']],
-  ['AWS::RTBFabric::Link', ['ModuleConfigurationList']],
   ['AWS::Redshift::RedshiftIdcApplication', ['ServiceIntegrations']],
   ['AWS::RedshiftServerless::ExpressConfiguration', ['LoggingConfiguration.S3TableNames']],
   ['AWS::RoboMaker::RobotApplication', ['Sources']],
