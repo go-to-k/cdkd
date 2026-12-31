@@ -39,7 +39,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 850;
+export const MAX_NESTED_UNMEASURED = 846;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -2365,11 +2365,11 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'SourceParameters.KinesisStreamParameters.MaximumRetryAttempts': '#9760',
     'SourceParameters.KinesisStreamParameters.OnPartialBatchItemFailure': '#9760',
     'SourceParameters.KinesisStreamParameters.ParallelizationFactor': '#9760',
-    'SourceParameters.ManagedStreamingKafkaParameters.BatchSize': UNMEASURED_NESTED,
-    'SourceParameters.ManagedStreamingKafkaParameters.Credentials': UNMEASURED_NESTED,
-    'SourceParameters.ManagedStreamingKafkaParameters.Credentials.ClientCertificateTlsAuth': UNMEASURED_NESTED,
+    'SourceParameters.ManagedStreamingKafkaParameters.BatchSize': '#9760',
+    'SourceParameters.ManagedStreamingKafkaParameters.Credentials': '#9760',
+    'SourceParameters.ManagedStreamingKafkaParameters.Credentials.ClientCertificateTlsAuth': '#9760',
     'SourceParameters.ManagedStreamingKafkaParameters.Credentials.SaslScram512Auth': '#7683',
-    'SourceParameters.ManagedStreamingKafkaParameters.MaximumBatchingWindowInSeconds': UNMEASURED_NESTED,
+    'SourceParameters.ManagedStreamingKafkaParameters.MaximumBatchingWindowInSeconds': '#9760',
     'SourceParameters.RabbitMQBrokerParameters.BatchSize': '#9760',
     'SourceParameters.RabbitMQBrokerParameters.Credentials.BasicAuth': '#7683',
     'SourceParameters.RabbitMQBrokerParameters.MaximumBatchingWindowInSeconds': '#9760',

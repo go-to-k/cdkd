@@ -81,7 +81,7 @@ export class PipesInputTemplateRemovalStack extends cdk.Stack {
           ? {}
           : {
               sourceParameters: {
-                sqsQueueParameters: { batchSize: 20, maximumBatchingWindowInSeconds: 5 },
+                sqsQueueParameters: { batchSize: 8, maximumBatchingWindowInSeconds: 5 },
               },
             }),
       targetParameters: {

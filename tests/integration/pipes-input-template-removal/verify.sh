@@ -107,7 +107,7 @@ expect_kept_key_and_logging() { # usage: expect_kept_key_and_logging <context>
   esac
 }
 expect_source_parameters() { # usage: expect_source_parameters <context>
-  expect_field "${PIPE}" SourceParameters.SqsQueueParameters.BatchSize 20 "$1"
+  expect_field "${PIPE}" SourceParameters.SqsQueueParameters.BatchSize 8 "$1"
   expect_field "${PIPE}" SourceParameters.SqsQueueParameters.MaximumBatchingWindowInSeconds 5 "$1"
   expect_field "${PIPE}" 'SourceParameters.FilterCriteria.Filters[0].Pattern' None "$1"
 }
