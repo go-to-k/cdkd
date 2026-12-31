@@ -149,11 +149,14 @@ async function updatePipe(
   const desiredTags = desiredTagMap(desired['Tags'], logicalId, physicalId);
   this.logger.debug(mask(`Updating Pipe ${logicalId}: ${physicalId}`));
 
-  // The live read omits TargetParameters for a failed pipe, so re-send it when unsettled.
+  // The live read omits both for a failed pipe, so re-send them when unsettled.
   const targetUnknown = context?.unsettledProperties?.has('TargetParameters') === true;
+  const sourceUnknown =
+    context?.unsettledProperties?.has('SourceParameters') === true &&
+    previousProperties['SourceParameters'] === undefined;
   let settled: DescribePipeCommandOutput | undefined;
   try {
-    if (changedFields.length > 0 || targetUnknown) {
+    if (changedFields.length > 0 || targetUnknown || sourceUnknown) {
       const enrichmentParameters = toUpdateParameterBlock(
         desired['EnrichmentParameters'],
         previousProperties['EnrichmentParameters'],
@@ -205,7 +208,12 @@ async function updatePipe(
       const sourceParameters = toUpdateSourceParameters(
         desired['SourceParameters'],
         previousProperties['SourceParameters'],
-        sourceParameterRestore(context, (message) => this.logger.warn(message), logicalId)
+        sourceParameterRestore(
+          context,
+          sourceUnknown,
+          (message) => this.logger.warn(message),
+          logicalId
+        )
       );
       if (sourceParameters !== undefined) input.SourceParameters = sourceParameters;
       // Mark before the call: the settle wait can fail after the change was accepted.
@@ -213,6 +221,7 @@ async function updatePipe(
         context?.markUnsettled?.(key);
       }
       if (targetUnknown) context?.markUnsettled?.('TargetParameters');
+      if (sourceUnknown) context?.markUnsettled?.('SourceParameters');
       let accepted;
       try {
         accepted = await this.getClient().send(new UpdatePipeCommand(input));
@@ -304,6 +313,7 @@ async function updatePipe(
 
 function sourceParameterRestore(
   context: UpdateContext | undefined,
+  unknown: boolean,
   warn: (message: string) => void,
   logicalId: string
 ): SourceParameterRestore | undefined {
@@ -312,11 +322,11 @@ function sourceParameterRestore(
     warn(sourceParameterUnreadWarning(logicalId, name, outcome));
   if (context?.replayingState === true) {
     const observed = context.restoredObservedProperties?.['SourceParameters'];
-    return { arm: 'restored', observed, unread };
+    return { arm: 'restored', observed, unknown, unread };
   }
   if (context?.unsettledProperties?.has('SourceParameters') === true) {
     const observed = context.currentRecordObservedProperties?.['SourceParameters'];
-    return { arm: 'unsettled', observed, unread };
+    return { arm: 'unsettled', observed, unknown, unread };
   }
   return undefined;
 }

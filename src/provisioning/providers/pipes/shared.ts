@@ -275,7 +275,7 @@ export function sourceParameterUnreadWarning(
       ? name === 'FilterCriteria'
         ? 'the filter is removed, so the pipe receives every event'
         : 'it is set to the AWS default'
-      : 'the value the failed deploy applied stays in place';
+      : 'the live value stays in place';
   return safeMsg`${logicalId} (${PIPE_TYPE}): SourceParameters.${name} is not declared and cdkd recorded no usable reading of it before the failed deploy; ${result}. Declare it to set it.`;
 }
 
@@ -300,6 +300,8 @@ export interface SourceParameterRestore {
   /** 'unsettled': a deploy after one that stopped mid-update; `previous` is then the live value. */
   readonly arm: 'restored' | 'unsettled';
   readonly observed: unknown;
+  /** The live read hid SourceParameters (a failed pipe), so any block may have been set. */
+  readonly unknown?: boolean;
   readonly unread?: (name: string, outcome: 'default' | 'kept') => void;
 }
 
@@ -307,8 +309,8 @@ export interface SourceParameterRestore {
  * As CloudFormation, a deploy keeps the live values of a dropped block, and of the filter too when
  * all of SourceParameters is dropped. `restore` (a rollback, a drift revert, or a deploy after an
  * unfinished update) puts back what `observed` recorded, or the pipe keeps what the undone change
- * set. Without a usable reading a block goes to AWS's defaults and a batch size stays; `unread`
- * hears which.
+ * set. Without a usable reading a batch size stays, and a block goes to AWS's defaults, or stays on
+ * the 'unsettled' arm; `unread` hears which.
  */
 export function toUpdateSourceParameters(
   desired: unknown,
@@ -316,6 +318,7 @@ export function toUpdateSourceParameters(
   restore?: SourceParameterRestore
 ): UpdatePipeSourceParameters | undefined {
   const declared = asRecord(desired) !== undefined;
+  const unknown = restore?.unknown === true;
   if (restore === undefined && !declared) return undefined;
   const prev = asRecord(previous) ?? {};
   const next = { ...asRecord(desired) };
@@ -328,20 +331,26 @@ export function toUpdateSourceParameters(
       if (unsettled && declared && block === 'FilterCriteria') continue;
       const recorded = asRecord(observed[block]);
       const usable = recorded !== undefined && !isRedactedRecordedValue(recorded);
-      if (prev[block] === undefined && !(unsettled && usable)) continue;
+      const maybeSet =
+        observed[block] !== undefined ||
+        (block === 'FilterCriteria' && asRecord(restore.observed) !== undefined);
+      // A side that declares SourceParameters without the block can have cleared it.
+      const maybeCleared = usable && asRecord(previous) !== undefined;
+      if (prev[block] === undefined && !maybeCleared && !(unknown && maybeSet)) continue;
       // An observed bag without the block is a reading: AWS held none.
-      if (!usable && (recorded !== undefined || asRecord(restore.observed) === undefined)) {
-        restore.unread?.(block, 'default');
+      if (!usable && (observed[block] !== undefined || asRecord(restore.observed) === undefined)) {
+        restore.unread?.(block, unsettled ? 'kept' : 'default');
+        if (unsettled) continue;
       }
       next[block] = usable ? recorded : fallback;
     }
     for (const [block, members] of UPDATABLE_SOURCE_MEMBERS) {
       const nextBlock = asRecord(next[block]);
-      const prevBlock = asRecord(prev[block]);
-      if (nextBlock === undefined || prevBlock === undefined) continue;
+      const prevBlock = asRecord(prev[block]) ?? {};
+      if (nextBlock === undefined || (prev[block] === undefined && !unknown)) continue;
       const filled = { ...nextBlock };
       for (const member of members) {
-        if (filled[member] !== undefined || prevBlock[member] === undefined) continue;
+        if (filled[member] !== undefined || (prevBlock[member] === undefined && !unknown)) continue;
         // UpdatePipe keeps only an omitted BatchSize, and a deploy lets it clear the others.
         if (unsettled && member !== 'BatchSize') continue;
         const recorded = asRecord(observed[block])?.[member];
@@ -357,7 +366,7 @@ export function toUpdateSourceParameters(
   const out: Record<string, unknown> = {};
   if (next['FilterCriteria'] !== undefined) {
     out['FilterCriteria'] = next['FilterCriteria'];
-  } else if (prev['FilterCriteria'] !== undefined) {
+  } else if (declared && (unknown || prev['FilterCriteria'] !== undefined)) {
     out['FilterCriteria'] = { Filters: [] };
   }
   for (const [block, members] of UPDATABLE_SOURCE_MEMBERS) {
