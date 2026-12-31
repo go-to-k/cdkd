@@ -258,6 +258,7 @@ describe('AWS::LanguageExtensions decisions on values the expansion does not hol
     ['an attribute picked by a condition', { 'Fn::GetAtt': [{ 'Fn::If': ['IsProd', 'Q2', 'Q3'] }, 'Arn'] }],
     ['a known list mapped and split inside a JSON document', { 'Fn::ToJsonString': { z: { Ref: 'Zones' }, j: { 'Fn::Join': ['-', { Ref: 'Zones' }] }, m: { 'Fn::If': ['IsMe', 1, 2] } } }],
     ['a dynamic reference only one branch reads', { 'Fn::If': ['IsProd', '{{resolve:ssm:/prod/x}}', { 'Fn::Sub': '{{resolve:ssm:/dev/${Stage}}}' }] }],
+    ['a dynamic reference joined inside JSON only one branch reads', { 'Fn::If': ['IsProd', 'p', { 'Fn::ToJsonString': { u: { 'Fn::Join': ['', ['{{resolve:ssm:/dev/x}}', '/v1']] } } }] }],
     ['a dynamic reference named by the stack', { 'Fn::Sub': '{{resolve:ssm:/${AWS::StackName}/x}}' }],
     ['a dynamic reference joined from a parameter', { 'Fn::Join': ['', ['{{resolve:ssm:/', { Ref: 'Stage' }, '/x}}']] }],
     ['data that looks like a parked function', [{ CdkdFn: 'mode', args: 'x', other: 1 }, { CdkdFn: 'Fn::GetAtt', args: ['Q2', 'Arn'] }, { 'Fn::If': ['IsProd', 1, 2] }]],

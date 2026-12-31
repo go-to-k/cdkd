@@ -425,7 +425,12 @@ export function hideUnsettledDecisions(
         return hide(name, [args[0], ...branches], scope, path);
       }
       if (name === 'Fn::If') return { [name]: walk(args, scope, path) };
-      if (scope.json && !mentions(node, scope) && !readsDeployed(node, scope)) return node;
+      if (scope.json && !mentions(node, scope) && !readsDeployed(node, scope)) {
+        const text = JSON.stringify(node);
+        if (!text.includes('{{resolve:')) return node;
+        touched = true;
+        return JSON.parse(masked(text)) as unknown;
+      }
       if (scope.parked === 'data') return { [FN]: name, args: walk(args, data, path) };
       const decides = mentions(node, scope);
       if (scope.parked === 'text' && !decides && readsDeployed(node, scope)) {

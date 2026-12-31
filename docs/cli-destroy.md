@@ -131,7 +131,7 @@ A destroy that exits `0` can still leave these behind:
 
 - **Resources with a policy an older cdkd recorded unresolved.** An older cdkd
   stored a `DeletionPolicy` such as `Fn::If` without its value. The destroy
-  keeps such a resource and says so; `cdkd deploy` records the value.
+  keeps such a resource; `cdkd deploy` records the value.
   An old copy that a replacement left under such an `UpdateReplacePolicy` is
   also kept: delete it yourself, because cdkd no longer tracks it.
 - **Resources with `DeletionPolicy: Retain`.** The policy asks cdkd to keep

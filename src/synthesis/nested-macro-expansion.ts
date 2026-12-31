@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { CloudFormationTemplate } from '../types/resource/template.js';
@@ -11,7 +11,11 @@ import { displaySafe } from '../utils/display-safe.js';
 import { SynthesisError } from '../utils/error-handler.js';
 import { listNestedTemplateRows, MAX_NESTING_DEPTH } from '../utils/nested-template-cycle.js';
 import { declaresNoEcho } from '../deployment/noecho-declared.js';
-import { isSsmParameterType } from '../utils/parameter-types.js';
+import {
+  boundParameterText,
+  isListParameterType,
+  isSsmParameterType,
+} from '../utils/parameter-types.js';
 import { containsMacro } from './macro-detector.js';
 import type { StackInfo } from './assembly-reader.js';
 
@@ -30,13 +34,23 @@ function readTemplate(templatePath: string): CloudFormationTemplate | undefined 
   }
 }
 
+/** What this process wrote, by path: stacks sharing a template can expand it differently. */
+const written = new Map<string, string>();
+
 /**
  * The assembly dir is untrusted: refuse a symlink leaf, write a fresh `wx` file and rename it over
  * (atomic, never follows a link).
  */
 function writeExpandedTemplate(templatePath: string, template: CloudFormationTemplate): string {
   const dir = path.dirname(templatePath);
-  const name = `${path.basename(templatePath).replace(/\.json$/i, '')}${EXPANDED_TEMPLATE_SUFFIX}`;
+  const text = JSON.stringify(template, null, 1);
+  const base = path.basename(templatePath).replace(/\.json$/i, '');
+  const plain = `${base}${EXPANDED_TEMPLATE_SUFFIX}`;
+  const taken = written.get(path.join(dir, plain));
+  const name =
+    taken === undefined || taken === text
+      ? plain
+      : `${base}.${createHash('sha256').update(text).digest('hex').slice(0, 16)}${EXPANDED_TEMPLATE_SUFFIX}`;
   const resolved = resolveAssemblyPath(dir, name);
   if (!resolved.contained) {
     throw new SynthesisError(
@@ -61,7 +75,7 @@ function writeExpandedTemplate(templatePath: string, template: CloudFormationTem
   }
   const tmpPath = path.join(dir, `.${name}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
   try {
-    fs.writeFileSync(tmpPath, JSON.stringify(template, null, 1), { flag: 'wx', mode: 0o644 });
+    fs.writeFileSync(tmpPath, text, { flag: 'wx', mode: 0o644 });
     fs.renameSync(tmpPath, expandedPath);
   } catch (err) {
     try {
@@ -78,6 +92,7 @@ function writeExpandedTemplate(templatePath: string, template: CloudFormationTem
       err instanceof Error ? err : undefined
     );
   }
+  written.set(expandedPath, text);
   return expandedPath;
 }
 
@@ -100,6 +115,20 @@ function rowParameterKeys(template: unknown, logicalId: string): string[] | 'unk
 
 type KnownValues = ReadonlyMap<string, string>;
 
+/** The text a parameter of `type` holds once bound; undefined when its reference may read otherwise. */
+function boundText(value: string, type: string): string | undefined {
+  const text = boundParameterText(value);
+  if (type === 'Number' || type === 'List<Number>') {
+    const members = type === 'Number' ? [text] : text.split(',').map((m) => m.trim());
+    return members.every((m) => String(Number(m)) === m) ? members.join(',') : undefined;
+  }
+  if (!isListParameterType(type)) return text;
+  return text
+    .split(',')
+    .map((m) => m.trim())
+    .join(',');
+}
+
 /** A stack's parameters whose value is already certain: what `given` holds, else the Default. */
 function parameterValuesOf(
   template: unknown,
@@ -114,13 +143,12 @@ function parameterValuesOf(
     const { Default: fallback, Type: type } = definition as { Default?: unknown; Type?: unknown };
     if (declaresNoEcho(definition) || typeof type !== 'string' || isSsmParameterType(type))
       continue;
-    const value = given.get(name);
-    if (value !== undefined) values.set(name, value);
-    else if (passed !== 'unknown' && !passed.has(name)) {
-      if (typeof fallback === 'string' || typeof fallback === 'number') {
-        values.set(name, String(fallback));
-      }
+    let value = given.get(name);
+    if (value === undefined && passed !== 'unknown' && !passed.has(name)) {
+      if (typeof fallback === 'string' || typeof fallback === 'number') value = String(fallback);
     }
+    const text = value === undefined ? undefined : boundText(value, type);
+    if (text !== undefined) values.set(name, text);
   }
   return values;
 }
@@ -156,7 +184,7 @@ function rowParameterValues(
   const out = new Map<string, string>();
   for (const [name, node] of Object.entries(given ?? {})) {
     const text = settledText(node, values);
-    if (text !== undefined) out.set(name, text);
+    if (text !== undefined) out.set(name, boundParameterText(text));
   }
   return out;
 }

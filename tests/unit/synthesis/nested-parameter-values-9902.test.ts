@@ -67,6 +67,48 @@ describe('the parameter values a nested expansion may rely on', () => {
     });
   });
 
+  it('binds a value as CloudFormation does before anything reads it', async () => {
+    const child = write('c.json', MACRO);
+    const root = {
+      Parameters: {
+        Env: { Type: 'String', Default: ' prod ' },
+        Zones: { Type: 'CommaDelimitedList', Default: 'a, b' },
+        One: { Type: 'Number', Default: 1 },
+        Odd: { Type: 'Number', Default: '1.0' },
+      },
+      Resources: {
+        Row: row('c.json', {
+          Name: { 'Fn::Join': ['-', ['app', { Ref: 'Env' }, 'east']] },
+          Lit: ' x\n',
+          Zones: { Ref: 'Zones' },
+          One: { Ref: 'One' },
+          Odd: { Ref: 'Odd' },
+        }),
+      },
+    };
+    expect(await valuesSeen(root, { Row: child })).toEqual({
+      'c.json': { Name: 'app-prod-east', Lit: 'x', Zones: 'a,b', One: '1' },
+    });
+  });
+
+  it('keeps what each stack expanded when two stacks share a template', async () => {
+    const child = write('shared.json', MACRO);
+    const expandFor = async (stage: string): Promise<string> => {
+      const nestedTemplates = { Row: child };
+      const template = { Resources: { Row: row('shared.json', { Stage: stage }) } };
+      await expandNestedTemplateMacros({ template, nestedTemplates }, async (_t, _p, _passed, values) =>
+        ({ Resources: {}, Description: values.get('Stage') }) as never
+      );
+      return nestedTemplates.Row;
+    };
+    const prod = await expandFor('prod');
+    const dev = await expandFor('dev');
+    const again = await expandFor('prod');
+    const stage = (file: string) => (JSON.parse(fs.readFileSync(file, 'utf-8')) as { Description: string }).Description;
+    expect([prod, dev, again].map(stage)).toEqual(['prod', 'dev', 'prod']);
+    expect(again).toBe(prod);
+  });
+
   it('carries a value through a child, and drops a Default its parent replaces', async () => {
     write('grand.json', MACRO);
     const child = write('c.json', {
