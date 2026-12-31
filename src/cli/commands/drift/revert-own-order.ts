@@ -9,7 +9,7 @@ import type { LockManager } from '../../../state/lock-manager.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { stackInstanceIdCarriedFrom, type ResourceState } from '../../../types/state.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import { safeMsg } from '../../../utils/display-safe.js';
+import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
 import { defineOwnKey, hasOwnKey } from '../../../utils/own-keys.js';
 import { inOrderOfSent, type RevertVerifyResult } from './revert-verify.js';
 
@@ -49,6 +49,19 @@ export function withAwsOrder(record: ResourceState, live: Bag, before: Bag): Res
   return isDeepStrictEqual(ordered, baseline) ? record : { ...record, observedProperties: ordered };
 }
 
+/** Whether `now` still holds what `was` did when AWS was read, at the keys to reorder. */
+function isAsRead(was: ResourceState, now: ResourceState, keys: Bag | undefined): boolean {
+  const saved = (value: unknown): string | undefined => JSON.stringify(value);
+  return (
+    was.physicalId === now.physicalId &&
+    Object.keys(keys ?? {}).every(
+      (key) =>
+        saved(was.properties?.[key]) === saved(now.properties?.[key]) &&
+        saved(was.observedProperties?.[key]) === saved(now.observedProperties?.[key])
+    )
+  );
+}
+
 /** Saves the order AWS answered for what the revert sent. Answers why it could not, if it did not. */
 export async function saveAwsOrder(
   stack: { stackName: string; region: string },
@@ -86,19 +99,17 @@ export async function saveAwsOrder(
     const now = loaded?.state.resources;
     if (!loaded || !now) return undefined;
     // The read says nothing about a record another run has written since.
-    const own = Object.entries(now).filter(([id, record]) => {
-      const was = hasOwnKey(recorded, id) ? recorded[id] : undefined;
-      return (
-        was?.physicalId === record?.physicalId &&
-        isDeepStrictEqual(was?.properties, record?.properties)
-      );
-    });
+    const beforeOf = new Map(asSent.map(({ resource }) => [resource.logicalId, resource.before]));
+    const own = Object.entries(now).filter(
+      ([id, record]) => hasOwnKey(recorded, id) && isAsRead(recorded[id]!, record, beforeOf.get(id))
+    );
     const reordered = reorder(Object.fromEntries(own));
-    if (Object.keys(reordered).length === 0) {
-      return Object.keys(reorder(now)).length === 0
+    const skipped = Object.keys(reorder(now)).filter((id) => !hasOwnKey(reordered, id));
+    const why =
+      skipped.length === 0
         ? undefined
-        : 'another run has changed the record since';
-    }
+        : safeMsg`another run has changed the record of ${skipped.map((id) => displayIdent(id)).join(', ')} since`;
+    if (Object.keys(reordered).length === 0) return why;
     // Every writer that rebuilds state outside a deploy drops `skippedOutputs`.
     const { skippedOutputs: _dropped, ...carried } = loaded.state;
     const newState = {
@@ -111,7 +122,7 @@ export async function saveAwsOrder(
       expectedEtag: loaded.etag,
       ...(loaded.migrationPending && { migrateLegacy: true }),
     });
-    return undefined;
+    return why;
   } finally {
     await deps.lockManager.releaseLock(stackName, region).catch((err: unknown) => {
       deps.logger.warn(

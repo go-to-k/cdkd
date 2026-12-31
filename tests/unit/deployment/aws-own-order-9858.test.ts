@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vite-plus/test';
-import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { sentDiffPaths, verifyRevertedStack } from '../../../src/cli/commands/drift/revert-verify.js';
 import { baselineAfterRevert } from '../../../src/deployment/rollback-executor/replay-revert-unapplied.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import { orderableBefore, saveAwsOrder } from '../../../src/cli/commands/drift/revert-own-order.js';
@@ -130,7 +130,7 @@ describe('the baseline after a revert', () => {
     before,
     differsFromSent: () => [],
   };
-  const run = async (saved: ResourceState, lock = true, recorded = saved) => {
+  const run = async (saved: ResourceState, lock = true, recorded = saved, read: object = live) => {
     const state = {
       version: 19,
       stackName: 'S',
@@ -150,7 +150,7 @@ describe('the baseline after a revert', () => {
     };
     const why = await saveAwsOrder(
       stack,
-      [{ resource: reverted, live }],
+      [{ resource: reverted, live: read as Record<string, unknown> }],
       deps as never,
       { R: recorded }
     );
@@ -188,12 +188,23 @@ describe('the baseline after a revert', () => {
 
   it('leaves a record another run wrote after the revert', async () => {
     const recorded = record({ L: ['c', 'b'] });
-    for (const written of [{ properties: { L: ['c', 'b'] } }, { physicalId: 'other' }]) {
+    for (const written of [
+      { properties: { L: ['c', 'b'] } },
+      { physicalId: 'other' },
+    ]) {
       const { why, deps } = await run({ ...recorded, ...written }, true, recorded);
       expect(why).toContain('another run');
       expect(deps.stateBackend.saveState).not.toHaveBeenCalled();
       expect(deps.lockManager.releaseLock).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it('leaves a baseline another run accepted after the revert', async () => {
+    const recorded = record({ L: ['b', 'c', 'a'] });
+    const accepted = { ...recorded, observedProperties: { L: ['c', 'a', 'b'] } };
+    const { why, deps } = await run(accepted, true, recorded, { L: ['a', 'b', 'c'] });
+    expect(why).toContain('another run has changed the record of R');
+    expect(deps.stateBackend.saveState).not.toHaveBeenCalled();
   });
 
   it('still reports a masked list whose order alone was changed, beside another key', () => {
@@ -259,5 +270,57 @@ describe('the baseline after a rollback', () => {
     const restored = { K: { L: ['b', 'a'], S: 'new' } };
     const read = { K: { L: ['a', 'b'], S: 'old' } };
     expect(await after(restored, [{ K: { L: ['z'], S: 'old' } }], read)).toEqual(restored);
+  });
+});
+
+describe('the order a revert check reports, over its re-reads', () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }));
+  afterEach(() => void vi.useRealTimers());
+
+  const seenAfter = async (...rounds: unknown[][]) => {
+    const of = (logicalId: string, differs: (live: Record<string, unknown>) => string[]) => ({
+      stackName: 'S',
+      region: 'us-east-1',
+      logicalId,
+      resourceType: TYPE,
+      paths: ['L'],
+      driftedBefore: ['L'],
+      before: { L: ['z'] },
+      differsFromSent: differs,
+    });
+    const logger = { getLevel: () => 'info', setLevel: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    let round = 0;
+    const done = verifyRevertedStack(
+      'S',
+      'us-east-1',
+      [of('R', () => []), of('Q', () => ['L'])] as never,
+      (async () => ({ outcomes: rounds[Math.min(round++, rounds.length - 1)] })) as never,
+      logger as never
+    );
+    for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(10_000);
+    return ((await done).asSent ?? []).map(({ resource, live }) => [resource.logicalId, live]);
+  };
+  const drifted = (logicalId: string, L: string[], ...paths: string[]) => ({
+    kind: 'drifted',
+    logicalId,
+    resourceType: TYPE,
+    awsProperties: { L },
+    changes: ['L', ...paths].map((path) => ({ path, stateValue: 1, awsValue: 2 })),
+  });
+  const other = drifted('Q', ['z']);
+
+  it('takes the last one, of a resource already settled too', async () => {
+    const first = [drifted('R', ['b', 'a']), other];
+    expect(await seenAfter(first)).toEqual([['R', { L: ['b', 'a'] }]]);
+    expect(await seenAfter(first, [{ kind: 'clean', logicalId: 'R' }, other])).toEqual([]);
+    expect(await seenAfter(first, [drifted('R', ['a', 'b']), other])).toEqual([
+      ['R', { L: ['a', 'b'] }],
+    ]);
+  });
+
+  it('keeps an earlier one where a later re-read of the resource fails', async () => {
+    const unread = { kind: 'notCompared', logicalId: 'R', resourceType: TYPE, reason: 'readFailed' };
+    const rounds = [[drifted('R', ['b', 'a'], 'New'), other], [unread, other]];
+    expect(await seenAfter(...rounds)).toEqual([['R', { L: ['b', 'a'] }]]);
   });
 });

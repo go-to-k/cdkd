@@ -248,8 +248,13 @@ export async function verifyRevertedStack(
     const next: RevertedResource[] = [];
     stillDiffering = new Map();
     uncompared = new Map();
+    // A resource settled by an earlier read is read again beside the ones still pending.
+    for (const [r, seen] of asSent) {
+      const again = byId.get(r.logicalId);
+      if (again?.kind === 'clean') asSent.delete(r);
+      else if (again?.kind === 'drifted') asSent.set(r, { ...seen, live: again.awsProperties });
+    }
     for (const r of pending) {
-      asSent.delete(r);
       const outcome = byId.get(r.logicalId);
       const reason = unverifiableReason(outcome);
       if (reason !== undefined) {
@@ -257,6 +262,7 @@ export async function verifyRevertedStack(
         reportUnverified(r, reason);
         continue;
       }
+      asSent.delete(r);
       if (outcome?.kind !== 'drifted') {
         introducedPaths.delete(r);
         continue;
