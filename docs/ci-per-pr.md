@@ -188,8 +188,8 @@ npx @cdkd/cli state list --json
 ### Delete assets no stack uses
 
 Assets that no stack refers to any more stay in storage until you delete
-them. `cdkd gc` deletes them. Preview first, then delete; a scheduled job
-has no terminal for the confirmation prompt, so it passes `--yes`:
+them. [`cdkd gc`](cli-gc.md) (experimental) deletes them. Preview first, then
+delete; a scheduled job has no terminal for the confirmation prompt, so it passes `--yes`:
 
 ```bash
 npx @cdkd/cli gc --older-than 30d --dry-run

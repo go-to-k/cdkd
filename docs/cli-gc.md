@@ -10,6 +10,16 @@ region's cdkd-owned asset storage. That storage is the asset bucket and ECR
 repository that [`cdkd bootstrap`](cli-bootstrap.md) creates. Run `cdkd gc`
 when the asset bucket has grown.
 
+> [!IMPORTANT]
+> **Experimental.** The AWS CDK CLI still marks `cdk gc`, its command for CDK
+> bootstrap storage, unstable. `cdkd gc` may take up its options or design once
+> that settles, so the options and what a run collects can change. From v1.0.0,
+> an experimental feature is outside the
+> [Compatibility Promise](public-contract.md#experimental-features): a minor
+> release can change or remove it, and the release notes call that out. The
+> mark is about compatibility: the [guards](#guards) on what gc deletes apply
+> in full.
+
 ```bash
 # print what would be deleted
 cdkd gc --dry-run

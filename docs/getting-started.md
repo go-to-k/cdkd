@@ -151,11 +151,11 @@ the [benchmarks](benchmarks.md) come from this flag.
 | Undo a failed or interrupted deploy | `cdkd rollback MyStack` | [Roll Back a Failed Deploy](rollback.md) |
 | Clear a lock left by a killed process | `cdkd force-unlock MyStack` | [`cdkd force-unlock`](cli-force-unlock.md) |
 | Review what past deploys did | `cdkd events MyStack` | [Review Past Deploys](deployment-events.md) |
-| Stop managing a resource without deleting it | `cdkd orphan MyStack/MyBucket` | [Orphan Instead of Destroy](orphan-vs-destroy.md) |
+| Stop managing a resource without deleting it (experimental) | `cdkd orphan MyStack/MyBucket` | [Orphan Instead of Destroy](orphan-vs-destroy.md) |
 | Move a stack from CloudFormation to cdkd | `cdkd import MyStack --migrate-from-cloudformation` | [Import Existing Resources](import.md) |
 | Hand a stack back to CloudFormation | `cdkd export MyStack` | [Hand a Stack to CloudFormation](export.md) |
-| Upload assets without deploying | `cdkd publish-assets` | [`cdkd publish-assets`](cli-publish-assets.md) |
-| Delete assets no stack references | `cdkd gc --dry-run`, then `cdkd gc` | [`cdkd gc`](cli-gc.md) |
+| Upload assets without deploying (experimental) | `cdkd publish-assets` | [`cdkd publish-assets`](cli-publish-assets.md) |
+| Delete assets no stack references (experimental) | `cdkd gc --dry-run`, then `cdkd gc` | [`cdkd gc`](cli-gc.md) |
 | Run a function or API on your machine | `cdkd local invoke`, `cdkd local start-api` | [Local Execution](local-emulation.md) |
 | Develop against AWS Emulator, without real credentials | `cdkd deploy --aws-emulator` | [Develop Locally with AWS Emulator](aws-emulator.md) |
 | Keep resolved secrets out of state | `cdkd scrub MyStack --dry-run`, then `cdkd scrub MyStack` | [`cdkd scrub`](cli-scrub.md) |
