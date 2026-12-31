@@ -290,7 +290,12 @@ describe('the next deploy sends the old text again (go-to-k/cdkd#9784)', () => {
     await s.run('deploy', [...ALL, '--no-rollback'], ['last']);
     s.publish({ lead: 'db://new:', revision: 'r2', attempt: 2 });
     await s.run('deploy', [...ALL, '--no-rollback'], ['last']);
-    expect((await s.run('rollback', ['R', '--yes'])).exitCode).toBe(0);
+    // The older deploy's reverts of what Last reads wait on the newer attempt Last still holds.
+    const rollback = await s.run('rollback', ['R', '--yes']);
+    expect(rollback.exitCode).toBe(2);
+    expect(rollback.output).toMatch(
+      /Rollback failed for Web1 \(UPDATE\): The rollback did not change Web1, which touches Last/
+    );
     await redeploys(s);
   });
 
