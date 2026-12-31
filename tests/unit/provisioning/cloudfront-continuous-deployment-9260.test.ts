@@ -74,7 +74,6 @@ const KEPT: Readonly<Record<string, string>> = {
   ConnectionMode: 'fixed at create',
   IPV6Enabled: 'names no other resource; its default differs between the API and CloudFormation',
   Staging: 'fixed at create',
-  TenantConfig: 'belongs to a tenant-only distribution, whose mode is fixed at create',
   CNAMEs: 'legacy spelling the API has no member for',
   CustomOrigin: 'legacy spelling the API has no member for',
   S3Origin: 'legacy spelling the API has no member for',
@@ -109,15 +108,15 @@ describe('a removed top-level DistributionConfig member', () => {
   });
 
   it('that names a policy, function or trust store lets go of it', async () => {
-    const held = {
-      ContinuousDeploymentPolicyId: 'policy-1',
+    const associations = {
       ConnectionFunctionAssociation: { Id: 'cf_1' },
       ViewerMtlsConfig: { Mode: 'required', TrustStoreConfig: { TrustStoreId: 'ts_1' } },
       CacheTagConfig: { HeaderName: 'x-tags' },
     };
+    const held = { ContinuousDeploymentPolicyId: 'policy-1', ...associations };
     const sent = await sentConfig(held, {}, held);
     expect(sent['ContinuousDeploymentPolicyId']).toBe('');
-    for (const key of REMOVAL_OMITTED_MEMBERS) expect(sent).not.toHaveProperty(key);
+    for (const key of Object.keys(associations)) expect(sent).not.toHaveProperty(key);
     expect(warn).not.toHaveBeenCalled();
   });
 

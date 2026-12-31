@@ -1,5 +1,6 @@
 import type { CloudFrontDistributionProvider } from '../cloudfront-distribution-provider.js';
 import {
+  loggingWithoutBucket,
   QUANTITY_ITEM_FIELDS,
   VIEWER_CERTIFICATE_CFN_TO_SDK,
   TOP_LEVEL_CFN_TO_SDK,
@@ -72,13 +73,14 @@ export function convertToSdkFormat(
     result['Restrictions'] = restrictions;
   }
 
-  // Copy nested objects before filling: the input may be caller-owned state.
-  if (result['Logging'] && typeof result['Logging'] === 'object') {
-    const logging = { ...(result['Logging'] as Record<string, unknown>) };
-    if (logging['IncludeCookies'] === undefined) logging['IncludeCookies'] = false;
-    if (logging['Enabled'] === undefined) logging['Enabled'] = true;
-    if (logging['Prefix'] === undefined) logging['Prefix'] = '';
-    result['Logging'] = logging;
+  if (isObject(result['Logging'])) {
+    const { Enabled = true, IncludeCookies = false, Prefix = '' } = result['Logging'];
+    result['Logging'] = loggingWithoutBucket(result['Logging']) ?? {
+      ...result['Logging'],
+      Enabled,
+      IncludeCookies,
+      Prefix,
+    };
   }
 
   for (const field of QUANTITY_ITEM_FIELDS) {

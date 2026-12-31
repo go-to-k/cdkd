@@ -32,6 +32,22 @@ export const TOP_LEVEL_CFN_TO_SDK: Record<string, string> = {
   IPV6Enabled: 'IsIPV6Enabled',
 };
 
+const LOGGING_OFF = { Enabled: false, IncludeCookies: false, Bucket: '', Prefix: '' };
+
+// CloudFormation clears the prefix even when declared, but keeps the cookie setting.
+export function loggingWithoutBucket(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const logging = value as Record<string, unknown>;
+  if (logging['Enabled'] !== undefined) return undefined;
+  const bucket = logging['Bucket'];
+  if (bucket !== '' && (bucket !== undefined || logging['IncludeCookies'] === undefined))
+    return undefined;
+  return {
+    ...LOGGING_OFF,
+    IncludeCookies: logging['IncludeCookies'] === undefined ? false : logging['IncludeCookies'],
+  };
+}
+
 export const REMOVAL_RESET_DEFAULTS: Record<string, unknown> = {
   Aliases: { Quantity: 0, Items: [] },
   CacheBehaviors: { Quantity: 0, Items: [] },
@@ -40,7 +56,7 @@ export const REMOVAL_RESET_DEFAULTS: Record<string, unknown> = {
   CustomErrorResponses: { Quantity: 0, Items: [] },
   DefaultRootObject: '',
   HttpVersion: 'http1.1',
-  Logging: { Enabled: false, IncludeCookies: false, Bucket: '', Prefix: '' },
+  Logging: LOGGING_OFF,
   OriginGroups: { Quantity: 0, Items: [] },
   PriceClass: 'PriceClass_All',
   Restrictions: { GeoRestriction: { RestrictionType: 'none', Quantity: 0, Items: [] } },
@@ -53,6 +69,7 @@ export const REMOVAL_RESET_DEFAULTS: Record<string, unknown> = {
 export const REMOVAL_OMITTED_MEMBERS: ReadonlySet<string> = new Set([
   'CacheTagConfig',
   'ConnectionFunctionAssociation',
+  'TenantConfig',
   'ViewerMtlsConfig',
 ]);
 
