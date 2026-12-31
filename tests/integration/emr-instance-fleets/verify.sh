@@ -342,6 +342,99 @@ if [ "${CAP_P2}" != "2" ]; then
 fi
 echo "    resize reached AWS (ProvisionedOnDemandCapacity 2)"
 
+# Before Phase 2b: drift --revert refuses a property the last deploy removed and AWS kept.
+echo "==> Phase 2a: drift compares the instance fleet (clean -> out-of-band change -> restored)"
+DRIFT_JSON="$(mktemp)"
+fleet_drift_verdict() { # sets VERDICT (OK:clean / OK:drifted:<paths> / the failure shape) and DRIFT_RC
+  set +e
+  node "${LOCAL_DIST}" drift "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json > "${DRIFT_JSON}"
+  DRIFT_RC=$?
+  set -e
+  echo "    drift exited ${DRIFT_RC}"
+  VERDICT="$(node -e '
+const t = process.argv[1];
+let r;
+try { r = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8")); }
+catch (e) { process.stdout.write("UNPARSEABLE"); process.exit(0); }
+try {
+  const rows = (k) => r.flatMap((s) => s[k] || []).filter((x) => x.type === t);
+  const nc = rows("notCompared");
+  if (nc.length) { process.stdout.write("NOTCOMPARED:" + nc.map((x) => x.cause).join(",")); process.exit(0); }
+  if (rows("notSupported").length) { process.stdout.write("NOTSUPPORTED"); process.exit(0); }
+  const drifted = rows("drifted");
+  if (drifted.length === 1) {
+    process.stdout.write("OK:drifted:" + drifted[0].changes.map((c) => c.path).sort().join(","));
+    process.exit(0);
+  }
+  const counts = ["drifted", "deleted", "clean", "skipped"].map((k) => k + "=" + rows(k).length).join(",");
+  process.stdout.write(rows("clean").length === 1 && drifted.length === 0 ? "OK:clean" : counts);
+} catch (e) { process.stdout.write("UNEXPECTED_SHAPE"); }
+' "AWS::EMR::InstanceFleetConfig" "${DRIFT_JSON}")"
+}
+modify_resize_timeout() { # $1 = minutes; waits until ListInstanceFleets shows it
+  local i got
+  aws emr modify-instance-fleet --cluster-id "${CID_P1}" --region "${REGION}" \
+    --instance-fleet "{\"InstanceFleetId\":\"${FID_P2}\",\"ResizeSpecifications\":{\"OnDemandResizeSpecification\":{\"TimeoutDurationMinutes\":$1}}}"
+  for i in $(seq 1 40); do
+    got="$(fleet_ondemand_resize_timeout "$(list_instance_fleets_json "${CID_P1}")" "${FID_P2}")"
+    [ "${got}" = "$1" ] && return 0
+    sleep 15
+  done
+  echo "FAIL [phase 2a]: the fleet's On-Demand resize timeout never read back as $1 (last '${got}')" >&2
+  exit 1
+}
+
+fleet_drift_verdict
+if [ "${VERDICT}" != "OK:clean" ]; then
+  rm -f "${DRIFT_JSON}"
+  echo "FAIL [phase 2a]: expected the TaskFleet row clean (compared, no drift) as deployed, got '${VERDICT}' (drift rc ${DRIFT_RC}; before go-to-k/cdkd#6769 it was NOTSUPPORTED)" >&2
+  exit 1
+fi
+echo "    instance fleet compared and clean as deployed"
+
+OOB_TIMEOUT="$((RESIZE_TIMEOUT + 5))"
+modify_resize_timeout "${OOB_TIMEOUT}"
+fleet_drift_verdict
+case "${VERDICT}" in
+  OK:drifted:*ResizeSpecifications*) ;;
+  *)
+    rm -f "${DRIFT_JSON}"
+    echo "FAIL [phase 2a]: expected TaskFleet drifted on ResizeSpecifications after the out-of-band timeout ${OOB_TIMEOUT}, got '${VERDICT}' (go-to-k/cdkd#6769)" >&2
+    exit 1
+    ;;
+esac
+if [ "${DRIFT_RC}" -ne 1 ]; then
+  rm -f "${DRIFT_JSON}"
+  echo "FAIL [phase 2a]: drift exited ${DRIFT_RC} over a drifted fleet, expected 1 (go-to-k/cdkd#6769)" >&2
+  exit 1
+fi
+echo "    out-of-band ResizeSpecifications change reported (${VERDICT#OK:drifted:})"
+
+REVERT_WORK="$(mktemp -d)"
+revert_identity_snapshot "${REVERT_WORK}/revert-ids-before" "${STACK}" TaskFleet || exit 1
+REVERT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --revert --yes > "${REVERT_WORK}/revert.log" 2>&1 || REVERT_RC=$?
+cat "${REVERT_WORK}/revert.log"
+revert_identity_verify "${REVERT_WORK}/revert-ids-before" "${REVERT_WORK}/revert-ids-after" 1 "${REVERT_WORK}/revert.log" || exit 1
+rm -rf "${REVERT_WORK}"
+[ "${REVERT_RC}" -eq 0 ] || { echo "FAIL [phase 2a]: drift --revert exited ${REVERT_RC} (go-to-k/cdkd#6769)" >&2; exit 1; }
+for _ in $(seq 1 40); do
+  [ "$(fleet_ondemand_resize_timeout "$(list_instance_fleets_json "${CID_P1}")" "${FID_P2}")" = "${RESIZE_TIMEOUT}" ] && break
+  sleep 15
+done
+GOT_TIMEOUT="$(fleet_ondemand_resize_timeout "$(list_instance_fleets_json "${CID_P1}")" "${FID_P2}")"
+[ "${GOT_TIMEOUT}" = "${RESIZE_TIMEOUT}" ] || { echo "FAIL [phase 2a]: drift --revert did not restore the resize timeout ${RESIZE_TIMEOUT} (got '${GOT_TIMEOUT}')" >&2; exit 1; }
+echo "    drift --revert restored the resize timeout in place"
+fleet_drift_verdict
+rm -f "${DRIFT_JSON}"
+if [ "${VERDICT}" != "OK:clean" ]; then
+  echo "FAIL [phase 2a]: expected the TaskFleet row clean after restoring the timeout, got '${VERDICT}' (go-to-k/cdkd#6769)" >&2
+  exit 1
+fi
+echo "    instance fleet clean again after the revert"
+
 echo "==> Phase 2b: re-deploy with CDKD_TEST_REMOVAL=true (ResizeSpecifications dropped, TASK fleet 2 -> 1)"
 PHASE2B_LOG="$(mktemp)"
 set +e
@@ -389,98 +482,6 @@ if [ "${CAP_P2B}" != "1" ]; then
   exit 1
 fi
 echo "    removal left in place (timeout ${TIMEOUT_P2B} min) beside an applied resize (capacity 1)"
-
-echo "==> Phase 2c: drift compares the instance fleet (clean -> out-of-band change -> restored)"
-DRIFT_JSON="$(mktemp)"
-fleet_drift_verdict() { # sets VERDICT (OK:clean / OK:drifted:<paths> / the failure shape) and DRIFT_RC
-  set +e
-  node "${LOCAL_DIST}" drift "${STACK}" \
-    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json > "${DRIFT_JSON}"
-  DRIFT_RC=$?
-  set -e
-  echo "    drift exited ${DRIFT_RC}"
-  VERDICT="$(node -e '
-const t = process.argv[1];
-let r;
-try { r = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8")); }
-catch (e) { process.stdout.write("UNPARSEABLE"); process.exit(0); }
-try {
-  const rows = (k) => r.flatMap((s) => s[k] || []).filter((x) => x.type === t);
-  const nc = rows("notCompared");
-  if (nc.length) { process.stdout.write("NOTCOMPARED:" + nc.map((x) => x.cause).join(",")); process.exit(0); }
-  if (rows("notSupported").length) { process.stdout.write("NOTSUPPORTED"); process.exit(0); }
-  const drifted = rows("drifted");
-  if (drifted.length === 1) {
-    process.stdout.write("OK:drifted:" + drifted[0].changes.map((c) => c.path).sort().join(","));
-    process.exit(0);
-  }
-  const counts = ["drifted", "deleted", "clean", "skipped"].map((k) => k + "=" + rows(k).length).join(",");
-  process.stdout.write(rows("clean").length === 1 && drifted.length === 0 ? "OK:clean" : counts);
-} catch (e) { process.stdout.write("UNEXPECTED_SHAPE"); }
-' "AWS::EMR::InstanceFleetConfig" "${DRIFT_JSON}")"
-}
-modify_resize_timeout() { # $1 = minutes; waits until ListInstanceFleets shows it
-  local i got
-  aws emr modify-instance-fleet --cluster-id "${CID_P1}" --region "${REGION}" \
-    --instance-fleet "{\"InstanceFleetId\":\"${FID_P2B}\",\"ResizeSpecifications\":{\"OnDemandResizeSpecification\":{\"TimeoutDurationMinutes\":$1}}}"
-  for i in $(seq 1 40); do
-    got="$(fleet_ondemand_resize_timeout "$(list_instance_fleets_json "${CID_P1}")" "${FID_P2B}")"
-    [ "${got}" = "$1" ] && return 0
-    sleep 15
-  done
-  echo "FAIL [phase 2c]: the fleet's On-Demand resize timeout never read back as $1 (last '${got}')" >&2
-  exit 1
-}
-
-fleet_drift_verdict
-if [ "${VERDICT}" != "OK:clean" ]; then
-  rm -f "${DRIFT_JSON}"
-  echo "FAIL [phase 2c]: expected the TaskFleet row clean (compared, no drift) as deployed, got '${VERDICT}' (drift rc ${DRIFT_RC}; before go-to-k/cdkd#6769 it was NOTSUPPORTED)" >&2
-  exit 1
-fi
-echo "    instance fleet compared and clean as deployed"
-
-OOB_TIMEOUT="$((RESIZE_TIMEOUT + 5))"
-modify_resize_timeout "${OOB_TIMEOUT}"
-fleet_drift_verdict
-case "${VERDICT}" in
-  OK:drifted:*ResizeSpecifications*) ;;
-  *)
-    rm -f "${DRIFT_JSON}"
-    echo "FAIL [phase 2c]: expected TaskFleet drifted on ResizeSpecifications after the out-of-band timeout ${OOB_TIMEOUT}, got '${VERDICT}' (go-to-k/cdkd#6769)" >&2
-    exit 1
-    ;;
-esac
-if [ "${DRIFT_RC}" -ne 1 ]; then
-  rm -f "${DRIFT_JSON}"
-  echo "FAIL [phase 2c]: drift exited ${DRIFT_RC} over a drifted fleet, expected 1 (go-to-k/cdkd#6769)" >&2
-  exit 1
-fi
-echo "    out-of-band ResizeSpecifications change reported (${VERDICT#OK:drifted:})"
-
-REVERT_WORK="$(mktemp -d)"
-revert_identity_snapshot "${REVERT_WORK}/revert-ids-before" "${STACK}" TaskFleet || exit 1
-REVERT_RC=0
-node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
-  --revert --yes > "${REVERT_WORK}/revert.log" 2>&1 || REVERT_RC=$?
-cat "${REVERT_WORK}/revert.log"
-revert_identity_verify "${REVERT_WORK}/revert-ids-before" "${REVERT_WORK}/revert-ids-after" 1 "${REVERT_WORK}/revert.log" || exit 1
-rm -rf "${REVERT_WORK}"
-[ "${REVERT_RC}" -eq 0 ] || { echo "FAIL [phase 2c]: drift --revert exited ${REVERT_RC} (go-to-k/cdkd#6769)" >&2; exit 1; }
-for _ in $(seq 1 40); do
-  [ "$(fleet_ondemand_resize_timeout "$(list_instance_fleets_json "${CID_P1}")" "${FID_P2B}")" = "${RESIZE_TIMEOUT}" ] && break
-  sleep 15
-done
-GOT_TIMEOUT="$(fleet_ondemand_resize_timeout "$(list_instance_fleets_json "${CID_P1}")" "${FID_P2B}")"
-[ "${GOT_TIMEOUT}" = "${RESIZE_TIMEOUT}" ] || { echo "FAIL [phase 2c]: drift --revert did not restore the resize timeout ${RESIZE_TIMEOUT} (got '${GOT_TIMEOUT}')" >&2; exit 1; }
-echo "    drift --revert restored the resize timeout in place"
-fleet_drift_verdict
-rm -f "${DRIFT_JSON}"
-if [ "${VERDICT}" != "OK:clean" ]; then
-  echo "FAIL [phase 2c]: expected the TaskFleet row clean after restoring the timeout, got '${VERDICT}' (go-to-k/cdkd#6769)" >&2
-  exit 1
-fi
-echo "    instance fleet clean again after the revert"
 
 # TargetSpotCapacity stays declared, so the deploy sends ModifyInstanceFleet, which needs the
 # On-Demand target too: cdkd must send the live value, not 0.

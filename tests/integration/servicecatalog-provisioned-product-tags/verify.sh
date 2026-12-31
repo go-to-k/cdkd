@@ -227,11 +227,12 @@ echo "    OK: the re-run tried PpPlain's change again and warned again"
 
 echo "==> Phase 4: remove the tags (CDKD_TEST_PHASE=remove)"
 deploy remove "${LOG}"
-expect_eq "PpAllowed stack tags after the removal (#8180)" "$(stack_tags "${PA}")" ""
-expect_eq "PpPlain stack tags after the removal (#8180)" "$(stack_tags "${PP}")" ""
+# Service Catalog keeps the tags when it is sent an empty list. A CloudFormation stack ends the same.
+expect_eq "PpAllowed stack tags after the removal (#8180)" "$(stack_tags "${PA}")" "k1=v2 k2=v2"
+expect_eq "PpPlain stack tags after the removal (#8180)" "$(stack_tags "${PP}")" "k1=v1"
 expect_eq "PpAllowed parameter P1 after the removal" "$(stack_p1 "${PA}")" "x1"
 expect_eq "PpPlain parameter P1 after the removal" "$(stack_p1 "${PP}")" "x1"
-echo "    OK: both stacks lost their tags, P1 still x1"
+echo "    OK: both stacks keep their tags, as under CloudFormation, P1 still x1"
 
 echo "==> Phase 5: destroy"
 PORTFOLIO_ID="$(state_physical_id Portfolio)"
