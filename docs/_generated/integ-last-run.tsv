@@ -550,7 +550,7 @@ nested-approval-order	2026-12-28T06:35:27Z	PASS	155	verify.sh	PR 9546: rc ok, or
 nested-child-first-deploy-failure	2026-12-28T18:17:21Z	PASS	659	verify.sh	PR 9644: rc ok, orph clean
 nested-cleanup-at-root	2026-12-29T21:22:20Z	PASS	316	verify.sh	#9720: rc ok, 0 orphans
 nested-old-copy-retry	2026-12-28T18:09:30Z	PASS	188	verify.sh	PR 9644: rc ok, orph clean
-nested-padded-secret	2026-12-30T21:35:20Z	PASS	281	verify.sh	rc ok, orph clean (VM, #9738)
+nested-padded-secret	2026-12-31T01:08:18Z	PASS	492	verify.sh	rc ok, orph clean (us-west-2, #9784)
 nested-required-preflight	2026-12-15T05:43:09Z	PASS	55	verify.sh	us-east-1; fresh/deployed refusals name all seven Gateway blocks, guarded partial deploys; clean destroy and dedicated state versions removed
 nested-retained-child	2026-12-29T22:01:38Z	PASS	216	verify.sh	#9720: rc ok, 0 orphans
 nested-stack	2026-12-29T21:29:01Z	PASS	145	verify.sh	#9720: rc ok, 0 orphans
@@ -558,7 +558,7 @@ nested-stack-3level	2026-12-29T16:39:32Z	PASS	343	verify.sh	PR 9699 at 8cd64020e
 nested-stack-deep	2026-12-28T18:03:08Z	PASS	144	verify.sh	PR 9644: rc ok, orph clean
 nested-stack-move-holder	2026-12-30T05:51:38Z	PASS	977	verify.sh	rc ok, orph clean
 nested-stack-replace-guard	2026-12-23T18:18:05Z	PASS	75	verify.sh	#9050 shared diff walk, orph clean
-nested-stack-rollback	2026-12-30T21:25:00Z	PASS	226	verify.sh	rc ok, orph clean (VM, #9738)
+nested-stack-rollback	2026-12-31T01:08:18Z	PASS	541	verify.sh	rc ok, orph clean (us-west-2, #9784)
 nested-stack-secret	2026-12-29T16:24:13Z	PASS	239	verify.sh	PR 9699 at 45998450ae: us-west-2, rc ok, orph clean
 nested-stack-transform	2026-12-30T06:54:17Z	PASS	200	verify.sh	#9770: rc ok, orph clean
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
@@ -572,7 +572,7 @@ no-wait-agentcore-runtime-v2	2026-12-19T11:28:49Z	PASS	957	verify.sh	rc ok, orph
 no-wait-cr-nat-egress	2026-11-29T13:59:14Z	PASS	924	verify.sh	rc ok, orph clean; #7208 full sweep
 no-wait-getatt-rds-endpoint	2026-11-29T15:26:24Z	PASS	434	verify.sh	rc ok, orph clean; #7208 full sweep
 nodejs-function	2026-11-29T12:54:43Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
-noecho-named-producer	2026-12-30T21:37:50Z	PASS	143	verify.sh	rc ok, orph clean (VM, #9738)
+noecho-named-producer	2026-12-31T01:08:18Z	PASS	356	verify.sh	rc ok, orph clean (us-west-2, #9784)
 noecho-parameter-masking	2026-12-30T07:04:33Z	PASS	2496	verify.sh	PR 9755 at 6b63a983e3: rc ok, orph clean
 noecho-restapi-body-mac	2026-12-30T05:46:26Z	PASS	140	verify.sh	PR 9755 at 3cd700183c: rc ok, orph clean
 omics-workflow-update	2026-12-21T13:44:04Z	PASS	91	verify.sh	rc ok, orph clean; #8821 rebased on #8823, Omics updates in place (integ VM)
