@@ -329,8 +329,6 @@ elb-classic-policy-detach	2026-12-30T23:46:46Z	PASS	882	verify.sh	rc ok, orph cl
 elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
 emr-cluster	2026-12-30T20:24:24Z	PASS	2250	verify.sh	PR 9854 at 2e88d1c802 (us-west-2): rc ok, orph clean
 emr-instance-configs	2026-12-31T07:21:46Z	PASS	2019	verify.sh	PR 9892 at b4684aad53; rc ok, orph clean
-emr-instance-fleets	2026-12-01T15:04:34Z	PASS	2031	verify.sh	rc ok, orph clean; #7506 phases 2d/2e
-emr-instance-configs	2026-12-24T11:57:01Z	PASS	1985	verify.sh	PR #9136; rc ok, orph clean
 emr-instance-fleets	2026-12-31T08:14:00Z	PASS	1920	verify.sh	us-west-2; rc ok, orph clean
 esm-replacement-rollback	2026-12-30T08:23:21Z	PASS	89	verify.sh	rc ok, orph clean (VM, #9738)
 event-driven	2026-11-29T13:00:33Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
