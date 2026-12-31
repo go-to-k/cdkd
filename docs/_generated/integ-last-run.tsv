@@ -229,7 +229,7 @@ diff-superseded-old-copy	2026-12-29T16:33:24Z	PASS	286	verify.sh	PR #9680 at 959
 dlm-lifecycle-policy	2026-12-30T19:51:15Z	PASS	261	verify.sh	PR 9854 at 2e88d1c802 (us-east-1): rc ok, orph clean
 docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph clean; #7208 full sweep
 docdb-global-cluster	2026-12-31T06:54:28Z	PASS	381	verify.sh	PR 9892 at b4684aad53; rc ok, orph clean
-docdb-neptune	2026-12-30T16:16:42Z	PASS	4606	verify.sh	PR 9801 at 60f36acf0d: rc ok, orph clean
+docdb-neptune	2026-12-31T08:45:31Z	PASS	4951	verify.sh	PR 9892 at b4684aad53; rc ok, orph clean
 docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 full sweep
 docker-image-asset	2026-12-25T03:12:30Z	PASS	110	verify.sh	#9248 us-east-1; rc 0, orph clean
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean
@@ -322,7 +322,7 @@ efs-standalone	2026-12-31T06:16:31Z	PASS	867	verify.sh	PR 9892 at da8d061aa7; rc
 eks-service-omissions	2026-12-28T13:46:45Z	PASS	1649	verify.sh	PR #9597: rc ok, orph clean
 elastic-beanstalk-environment-stack-failure	2026-12-12T14:37:18Z	PASS	586	verify.sh	final sha f6e01ae48 rc 0 orph clean
 elasticache-replicationgroup-getatt	2026-12-28T18:19:55Z	PASS	2050	verify.sh	PR #9619 sha 20e344192 (#9606 step 2a5); rc=0, orph clean
-elasticache-snapshot-arns	2026-12-30T16:31:36Z	PASS	613	verify.sh	PR 9801 at 60f36acf0d (remote VM; a login older than a day is refused the S3 seed): rc ok, orph clean
+elasticache-snapshot-arns	2026-12-31T09:00:17Z	PASS	1610	verify.sh	PR 9892 at b4684aad53 (remote VM; includes the clean-up of a cut-off run): rc ok, orph clean
 elasticsearch-domain-removal-replace	2026-12-23T02:32:13Z	PASS	3367	verify.sh	PR #8965 at f7e469483, us-east-1; steps 1a-1d and replacement; 0 leftovers
 elb-classic-healthcheck-removal	2026-12-12T02:00:25Z	PASS	105	verify.sh	rc ok, orph clean
 elb-classic-policy-detach	2026-12-30T23:46:46Z	PASS	882	verify.sh	rc ok, orph clean (us-west-2); PR 9871, Phase 5e and the drift checks after the rename and the removal
@@ -331,6 +331,8 @@ emr-cluster	2026-12-30T20:24:24Z	PASS	2250	verify.sh	PR 9854 at 2e88d1c802 (us-w
 emr-instance-configs	2026-12-31T07:21:46Z	PASS	2019	verify.sh	PR 9892 at b4684aad53; rc ok, orph clean
 emr-instance-fleets	2026-12-01T15:04:34Z	PASS	2031	verify.sh	rc ok, orph clean; #7506 phases 2d/2e
 esm-replacement-rollback	2026-12-30T23:47:34Z	PASS	115	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
+emr-instance-fleets	2026-12-31T08:14:00Z	PASS	1920	verify.sh	us-west-2; rc ok, orph clean
+esm-replacement-rollback	2026-12-30T08:23:21Z	PASS	89	verify.sh	rc ok, orph clean (VM, #9738)
 event-driven	2026-11-29T13:00:33Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
 eventbridge	2026-12-28T02:25:32Z	PASS	325	verify.sh	PR 9533 at 3cfe28725e: own state bucket, rc ok, orph clean
 eventbridge-api-destination	2026-12-23T10:55:00Z	PASS	90	verify.sh	PR 9009 at 257b126ea1; rc ok, orph clean; own bucket
@@ -754,7 +756,7 @@ secretsmanager-update-value-source	2026-12-31T03:25:32Z	PASS	116	verify.sh	PR 98
 select-out-of-bounds	2026-12-26T13:41:31Z	PASS	50	verify.sh	rc ok, orph clean (#9402)
 serverless-api	2026-12-28T16:30:06Z	PASS	111	verify.sh	PR #9620 sha ff431c2f5 (#9612); rc=0, orph clean
 servicecatalog-product-stack	2026-12-28T23:47:37Z	PASS	206	verify.sh	us-east-1; #9627 reader arms at 92cfcc772b, rc 0, orph clean
-servicecatalog-provisioned-product-tags	2026-12-12T19:58:59Z	PASS	386	verify.sh	final sha 440ea1f03 rc 0 orph clean
+servicecatalog-provisioned-product-tags	2026-12-31T07:48:06Z	PASS	366	verify.sh	us-west-2; rc ok, orph clean
 servicecatalog-service-action-update	2026-12-28T23:47:37Z	PASS	111	verify.sh	us-east-1; #9628 arms at 92cfcc772b, rc 0, orph clean
 servicediscovery	2026-12-20T14:45:39Z	PASS	436	verify.sh	PR #8744 8071a934e us-east-1 rc ok, orph clean
 servicediscovery-http-namespace-update	2026-11-29T12:27:08Z	PASS	148	verify.sh	rc ok, orph clean; #7208 full sweep

@@ -69,6 +69,12 @@ Every fleet carries a per-`InstanceTypeConfig` `Configurations` block with a
    `InstanceTypeConfigs` is deliberately identical across both phases: it IS
    mutable, but changing it here would make a failed capacity assertion
    ambiguous between the resize and the config conversion.
+2a. **Drift** (issues #5179, #6769): the SDK provider reads the fleet back
+   through `ListInstanceFleets`, so the `TaskFleet` row is compared and clean as
+   deployed, an out-of-band `ResizeSpecifications` change is drift on that
+   property (exit 1), `cdkd drift --revert` restores it in place (same fleet
+   id), and the row is clean again. It runs before the removal: `--revert`
+   refuses a property the last deploy removed and AWS kept.
 2b. **Removal** (`CDKD_TEST_REMOVAL=true`, issue #1160): the `TASK` fleet's
    `ResizeSpecifications` (an On-Demand timeout of `25` minutes, asserted live
    in Phase 1) is dropped from the template while `TargetOnDemandCapacity` goes
@@ -78,11 +84,6 @@ Every fleet carries a per-`InstanceTypeConfig` `Configurations` block with a
    CloudFormation keeps it too, the live timeout stays `25`, and the
    companion resize landed. Phase 2 is the negative control: it removes
    nothing and must not warn.
-2c. **Drift** (issues #5179, #6769): the SDK provider reads the fleet back
-   through `ListInstanceFleets`, so the `TaskFleet` row is compared and clean as
-   deployed, an out-of-band `ResizeSpecifications` change is drift on that
-   property (exit 1), `cdkd drift --revert` restores it in place (same fleet
-   id), and the row is clean again.
 2d. **Capacity removal** (`CDKD_TEST_CAPACITY_REMOVAL=true`, go-to-k/cdkd#7506):
    the `TASK` fleet's `TargetOnDemandCapacity` is dropped while
    `TargetSpotCapacity` is declared `0` and `ResizeSpecifications` comes back at
