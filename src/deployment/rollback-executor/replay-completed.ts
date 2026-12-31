@@ -20,7 +20,6 @@ import {
   type LeftLiveReaders,
   type MovedIdCleanupQueue,
 } from './replay-moved-id-cleanup.js';
-import type { RegistryHolders } from './delete-gate.js';
 import { readyMovedIdCleanups } from './ready-moved-id-cleanups.js';
 import type {
   ResourceState,
@@ -118,6 +117,7 @@ import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './creden
 import { noteHeldAccessKey } from '../stack-access-keys.js';
 import { leftLiveNewCopies, type PendingNewCopy } from './left-live-new-copies.js';
 import { copyDeletedStamps, seedMayBeLive } from './left-live-seed.js';
+import { keptUntilCleanup } from './kept-until-cleanup.js';
 export { replaySingle } from './replay-single.js';
 
 /** `closing`: run by the caller once the replay settles, thrown or not. */
@@ -355,15 +355,12 @@ export async function replayRollbackUnbound(
         ...heldKeysOf(target),
         ...listedReadersOf(target),
         ...keptCreatesOf(target),
-        ...leftLiveOf(target).leftLive,
-        ...leftLiveOf(target).attempting,
+        ...leftLive.of(target).leftLive,
+        ...leftLive.of(target).attempting,
         // Unlisted moved-off ids the cleanup still deletes: only the deferred delete waits on them.
-        ...leftLiveOf(target).queued,
+        ...leftLive.of(target).queued,
       ]),
     ].sort();
-  }
-  function leftLiveOf(target: CompletedOperation): RegistryHolders {
-    return leftLive.of(target);
   }
   function listedReadersOf(target: CompletedOperation, onlyQueued = false): string[] {
     const listed = options.listedCopies?.() ?? [
@@ -409,12 +406,13 @@ export async function replayRollbackUnbound(
       settledStarted: started,
       settledHeldKeys: heldKeys,
       settledListed: listedReadersOf(target),
-      settledListedQueued: [...listedReadersOf(target, true), ...leftLiveOf(target).queued],
+      settledListedQueued: [...listedReadersOf(target, true), ...leftLive.of(target).queued],
       settledKept: keptCreatesOf(target),
-      settledLeftLive: leftLiveOf(target).leftLive,
-      settledAttempting: leftLiveOf(target).attempting,
+      settledLeftLive: leftLive.of(target).leftLive,
+      settledAttempting: leftLive.of(target).attempting,
       failedCopies: blocking.filter((id) => copyDeps.get(id)?.includes(target.logicalId) === true),
       recordSuperseded: onSuperseded,
+      keptUntilCleanup: (kept) => keptForCleanup.take(target, kept),
       credentialHold: () =>
         credentialHoldFor(
           started,
@@ -448,6 +446,7 @@ export async function replayRollbackUnbound(
     failedReadersOf,
     listedReadersOf: (op) => listedReadersOf(op),
   });
+  const keptForCleanup = keptUntilCleanup(movedIdCleanups, newCopyReaders, options.stepSaved);
   const pendingNewIds = new Set<string>();
   const runOp = async (op: CompletedOperation, deferral?: ReplayDeferral): Promise<void> => {
     const failuresBefore = result.failures;
@@ -926,7 +925,7 @@ export async function replayRollbackUnbound(
   const interruptedNow = (): boolean => (result.interrupted ||= options.isInterrupted?.() === true);
   // A Ctrl-C during the last waiting delete holds the cleanup below.
   if (await leftLive.settle(interruptedNow)) interruptedNow();
-  if (movedIdCleanups.pending.length > 0) await runCleanups();
+  await keptForCleanup.settle(interruptedNow, runCleanups);
   // A new copy's delete or keep after the last step save.
   await stamps.flush();
   await copyStamps.write();

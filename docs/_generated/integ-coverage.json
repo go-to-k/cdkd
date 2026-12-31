@@ -10600,6 +10600,7 @@
         "failed-update-accepted-write",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
+        "firehose-kms-refused-create",
         "firehose-msk-source",
         "force-delete-options",
         "gamelift-game-server-group",
@@ -11034,6 +11035,9 @@
           "l1"
         ],
         "firehose-kinesis-source-replace": [
+          "l2"
+        ],
+        "firehose-kms-refused-create": [
           "l2"
         ],
         "firehose-msk-source": [
@@ -11711,6 +11715,7 @@
         "ec2-instance",
         "ecr-scanning",
         "eventbridge",
+        "firehose-kms-refused-create",
         "force-delete-options",
         "infra-security",
         "kms-encryption",
@@ -11802,6 +11807,9 @@
           "l2"
         ],
         "eventbridge": [
+          "l2"
+        ],
+        "firehose-kms-refused-create": [
           "l2"
         ],
         "force-delete-options": [
@@ -12017,6 +12025,7 @@
         "drift-revert-firehose",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
+        "firehose-kms-refused-create",
         "firehose-msk-source",
         "log-pipeline",
         "stream-delete-redeploy"
@@ -12048,6 +12057,10 @@
         ],
         "firehose-kinesis-source-replace": [
           "l1"
+        ],
+        "firehose-kms-refused-create": [
+          "l1",
+          "literal"
         ],
         "firehose-msk-source": [
           "l1",
@@ -14324,6 +14337,7 @@
         "failed-update-accepted-write",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
+        "firehose-kms-refused-create",
         "firehose-msk-source",
         "full-stack-demo",
         "generated-name-lifecycle",
@@ -14354,6 +14368,7 @@
         "recreate-via-cc-api",
         "redshift-cluster-getatt",
         "removal-delete-failure-kept",
+        "rollback-autodelete-bucket-rename",
         "rollback-command",
         "rollback-deferred-old-gone",
         "rollback-leftover-settings",
@@ -14549,6 +14564,9 @@
         "firehose-kinesis-source-replace": [
           "l2"
         ],
+        "firehose-kms-refused-create": [
+          "l2"
+        ],
         "firehose-msk-source": [
           "l1"
         ],
@@ -14644,6 +14662,10 @@
         ],
         "removal-delete-failure-kept": [
           "l2"
+        ],
+        "rollback-autodelete-bucket-rename": [
+          "l2",
+          "literal"
         ],
         "rollback-command": [
           "l2"
@@ -14752,6 +14774,7 @@
         "lost-child-after-failed-deploy",
         "migrate-from-cfn",
         "propagation-races-2",
+        "rollback-autodelete-bucket-rename",
         "s3-analytics-inventory",
         "s3-bucket-policy-existing",
         "s3-replication-and-filter"
@@ -14776,6 +14799,9 @@
         ],
         "propagation-races-2": [
           "l1"
+        ],
+        "rollback-autodelete-bucket-rename": [
+          "literal"
         ],
         "s3-analytics-inventory": [
           "l1"
@@ -15695,6 +15721,7 @@
         "retain-orphan-redeploy",
         "retain-orphan-secret",
         "rollback-attribute-only-revert",
+        "rollback-autodelete-bucket-rename",
         "rollback-command",
         "rollback-cross-region-secret",
         "rollback-deferred-old-gone",
@@ -16248,6 +16275,9 @@
         "rollback-attribute-only-revert": [
           "l1"
         ],
+        "rollback-autodelete-bucket-rename": [
+          "l1"
+        ],
         "rollback-command": [
           "l1"
         ],
@@ -16693,6 +16723,7 @@
         "nested-stack-replace-guard",
         "nested-stack-rollback",
         "nested-stack-secret",
+        "network-firewall-rule-group-drop",
         "noecho-named-producer",
         "noecho-parameter-masking",
         "opensearch-domain-getatt",
@@ -16724,6 +16755,7 @@
         "retain-orphan-redeploy",
         "retain-orphan-secret",
         "rollback-attribute-only-revert",
+        "rollback-autodelete-bucket-rename",
         "rollback-command",
         "rollback-cross-region-secret",
         "rollback-deferred-old-gone",
@@ -17160,6 +17192,9 @@
           "l2",
           "literal"
         ],
+        "network-firewall-rule-group-drop": [
+          "literal"
+        ],
         "noecho-named-producer": [
           "l1",
           "literal"
@@ -17269,6 +17304,10 @@
         "rollback-attribute-only-revert": [
           "l2",
           "literal"
+        ],
+        "rollback-autodelete-bucket-rename": [
+          "l1",
+          "l2"
         ],
         "rollback-command": [
           "l2"
@@ -18213,6 +18252,7 @@
     "AWS::NeptuneGraph::Graph",
     "AWS::NetworkFirewall::Firewall",
     "AWS::NetworkFirewall::FirewallPolicy",
+    "AWS::NetworkFirewall::RuleGroup",
     "AWS::NetworkManager::CoreNetwork",
     "AWS::NetworkManager::Device",
     "AWS::NetworkManager::GlobalNetwork",

@@ -343,7 +343,7 @@ describe('a copy read by a copy the moved-id cleanup deletes (#9641)', () => {
     expect(world.deleted.indexOf('R:r-fwd')).toBeLessThan(world.deleted.indexOf('X:x-new-2'));
   });
 
-  it('a journaled failed op whose old record reads the moved-off id holds it to the end', async () => {
+  it('a journaled failed op whose old record reads the moved-off id holds it to the end, then X goes after it', async () => {
     const world = oneStepWorld();
     world.options = {
       failedOperations: [
@@ -358,8 +358,8 @@ describe('a copy read by a copy the moved-id cleanup deletes (#9641)', () => {
       ],
     };
     await replay(world);
-    // R stays queued at X's step, so X is kept for it, as main keeps it.
-    expect(world.deleted).not.toContain('X:x-new-2');
+    // R stays queued at X's step, so X is kept until R's id was sent its Delete.
+    expect(world.deleted).toEqual(['R:r-fwd', 'X:x-new-2']);
   });
 
   it("a delete-first X converges past an op whose old record only depends on the reader", async () => {

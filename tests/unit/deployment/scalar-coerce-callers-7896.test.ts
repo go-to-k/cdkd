@@ -374,7 +374,7 @@ describe('every bag sent to a provider is converted through the one helper (go-t
     }
     // Floor: the deploy's removal, replacement and fallback deletes, the
     // destroy's two, every rollback replay's, and the superseded sweep's.
-    expect(seen).toBe(16);
+    expect(seen).toBe(17);
     expect(unconverted).toEqual([]);
   });
 

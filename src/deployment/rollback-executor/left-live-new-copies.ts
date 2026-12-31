@@ -44,6 +44,7 @@ export function leftLiveNewCopies(run: {
         resourceType: copyOf(op).resourceType,
         properties: copyOf(op).properties,
         provisionedBy: copyOf(op).provisionedBy,
+        dependencies: copyOf(op).dependencies,
       },
       run.queue
     );
