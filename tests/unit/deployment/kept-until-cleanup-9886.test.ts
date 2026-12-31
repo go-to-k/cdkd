@@ -17,7 +17,7 @@ function setup(readers: Record<string, Partial<NewCopyReaders>>) {
     (op) => ({ blocking: [], settled: [], ...readers[op.logicalId] }),
     () => run.saved
   );
-  const take = (op: CompletedOperation, then?: () => void, physicalId = op.physicalId): boolean =>
+  const take = (op: CompletedOperation, then?: () => void, physicalId = op.physicalId ?? ''): boolean =>
     kept.take(op, {
       physicalId,
       release: async () => {
