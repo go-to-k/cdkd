@@ -284,6 +284,46 @@ describe('a copy only an earlier run re-created, under any op (#9741)', () => {
     expect(classifyRollbackOp(op, { T: current }, new Set(), replayMovesOf(inRun))).toBe('skip-already-done');
   });
 
+  describe('a reversal the earlier run stamped as finished is taken as done, as before (#9452)', () => {
+    const replaced = (resourceType: string, physicalId: string, deleteFirst: boolean) =>
+      ({
+        logicalId: 'T',
+        changeType: 'UPDATE',
+        resourceType,
+        provisionedBy: 'sdk',
+        physicalId: deleteFirst ? physicalId : `${physicalId}-new`,
+        previousState: { ...record(physicalId, undefined, resourceType), properties: { P: 1 } },
+        previousResourceType: resourceType,
+        wasReplaced: true,
+        ...(deleteFirst && { oldDeletedBeforeCreate: true }),
+        oldResourceRetained: false,
+        properties: { P: 2 },
+      }) as CompletedOperation;
+    const stamped = (op: CompletedOperation, newCopyDeleted: 'first' | 'after') =>
+      ({ ...op, reversal: { newCopy: 'deleted', oldCopy: 'recreated', newCopyDeleted } }) as CompletedOperation;
+
+    it('a delete-first role re-created under its own name, with the identity vouched', () => {
+      const op = replaced(ROLE, 'r', true);
+      const moves = carried([{ from: 'r', to: 'r', identity: 'AROA1' }]);
+      const current = { ...record('r', 'AROA1'), properties: { P: 1 } };
+      expect(classifyRollbackOp(op, { T: current }, new Set(), replayMovesOf(moves))).toBe('skip-mismatch');
+      expect(
+        classifyRollbackOp(stamped(op, 'first'), { T: current }, new Set(), replayMovesOf(moves))
+      ).toBe('skip-already-done');
+    });
+
+    it('a create-first inline policy re-created under its old id, with no identity', () => {
+      const POLICY = 'AWS::IAM::RolePolicy';
+      const op = replaced(POLICY, 'role|old', false);
+      const moves = carried([{ from: 'role|old', to: 'role|old' }]);
+      const current = { ...record('role|old', undefined, POLICY), properties: { P: 1 } };
+      expect(classifyRollbackOp(op, { T: current }, new Set(), replayMovesOf(moves))).toBe('skip-mismatch');
+      expect(
+        classifyRollbackOp(stamped(op, 'after'), { T: current }, new Set(), replayMovesOf(moves))
+      ).toBe('skip-already-done');
+    });
+  });
+
   it('acts on a copy whose id AWS minted: no other resource can take that id', () => {
     const SUB = 'AWS::SNS::Subscription';
     const sub = 'arn:aws:sns:us-east-1:123456789012:t:5f0c1a2e-0000-4000-8000-000000000001';

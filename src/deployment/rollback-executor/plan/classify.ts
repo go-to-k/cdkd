@@ -424,7 +424,14 @@ export function classifyRollbackOp(
     LEAVES_COPY.has(action) ||
     !hasAddressablePhysicalId(current) ||
     moves.carriedCopy?.(op.logicalId, current.physicalId) !== true ||
-    physicalIdIsIdentity(current.resourceType, current.physicalId, current.provisionedBy ?? 'sdk')
+    physicalIdIsIdentity(
+      current.resourceType,
+      current.physicalId,
+      current.provisionedBy ?? 'sdk'
+    ) ||
+    // The reversal stamp lands only after a save recorded the copy: state names it, and taking the
+    // step as done sends nothing to it (#9452).
+    (action === 'skip-already-done' && op.reversal !== undefined)
   ) {
     return action;
   }
