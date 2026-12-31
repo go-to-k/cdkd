@@ -137,8 +137,8 @@ API_ID="$(recorded '.Api.physicalId' | jq -r .)"
 ROOT_ID="$(aws apigateway get-resources --region "${REGION}" --rest-api-id "${API_ID}" --query 'items[0].id' --output text)"
 GATEWAY_ID="$(recorded '.Gateway.physicalId' | jq -r .)"
 APP_ID="$(recorded '.App.physicalId' | jq -r .)"
-PREMISE="$(recorded '[(.Get.observedProperties | has("HttpMethod"), has("ApiKeyRequired"), has("RequestValidatorId")), (.Gateway.observedProperties | has("Tags")), (.Env | .provisionedBy, (.observedProperties | has("EnvironmentId")))]')"
-if [ "${PREMISE}" != '[true,false,false,false,"cc-api",true]' ]; then
+PREMISE="$(recorded '[(.Get.observedProperties | has("HttpMethod"), has("ApiKeyRequired"), has("RequestValidatorId"), has("RequestParameters")), (.Gateway.observedProperties | has("Tags")), (.Env | .provisionedBy, (.observedProperties | has("EnvironmentId")))]')"
+if [ "${PREMISE}" != '[true,false,false,false,false,"cc-api",true]' ]; then
   echo "FAIL: Phase 1 premise: the older release recorded ${PREMISE}" >&2
   exit 1
 fi
@@ -149,13 +149,22 @@ assert_drift "Phase 2" 0 ""
 echo "==> Phase 3: edits at properties the snapshot lacks are drift (#9920)"
 patch_method GET /apiKeyRequired false
 patch_method POST /requestValidatorId ""
+aws apigateway update-method --region "${REGION}" --rest-api-id "${API_ID}" --resource-id "${ROOT_ID}" --http-method POST \
+  --patch-operations "op=replace,path=/requestParameters/method.request.querystring.q,value=false" \
+  "op=add,path=/requestParameters/method.request.querystring.x,value=true" >/dev/null
 aws ec2 create-tags --region "${REGION}" --resources "${GATEWAY_ID}" --tags Key=team,Value=b
-assert_drift "Phase 3" 1 "Gateway.Tags Get.ApiKeyRequired Post.RequestValidatorId"
+assert_drift "Phase 3" 1 "Gateway.Tags Get.ApiKeyRequired Post.RequestParameters.method.request.querystring.q Post.RequestValidatorId"
 
 echo "==> Phase 4: --revert restores them"
 revert
 if [ "$(method_field GET apiKeyRequired)" != "True" ] || [ "$(method_field POST requestValidatorId)" = "None" ]; then
   echo "FAIL: Phase 4: --revert left the API key requirement or the validator off" >&2
+  exit 1
+fi
+PARAMETERS="$(aws apigateway get-method --region "${REGION}" --rest-api-id "${API_ID}" --resource-id "${ROOT_ID}" \
+  --http-method POST --query requestParameters --output json | jq -cS .)"
+if [ "${PARAMETERS}" != '{"method.request.querystring.q":true,"method.request.querystring.x":true}' ]; then
+  echo "FAIL: Phase 4: the request parameters are ${PARAMETERS} after --revert (want q restored, x kept)" >&2
   exit 1
 fi
 TEAM="$(aws ec2 describe-tags --region "${REGION}" --filters "Name=resource-id,Values=${GATEWAY_ID}" Name=key,Values=team --query 'Tags[0].Value' --output text)"
@@ -186,21 +195,40 @@ if [ "$(method_field PUT apiKeyRequired)" != "True" ]; then
 fi
 assert_drift "Phase 6 after the revert" 0 ""
 
-echo "==> Phase 7: state refresh-observed keeps the edit reported"
-patch_method GET /apiKeyRequired false
-refresh "Phase 7"
-assert_drift "Phase 7" 1 "Get.ApiKeyRequired"
-revert
-if [ "$(method_field GET apiKeyRequired)" != "True" ]; then
-  echo "FAIL: Phase 7: --revert left the API key requirement off" >&2
+echo "==> Phase 7: importing another resource keeps the edit reported"
+if [ "$(recorded '.Del.observedProperties | has("ApiKeyRequired")')" != "false" ]; then
+  echo "FAIL: Phase 7 premise: the DELETE method's snapshot already holds ApiKeyRequired" >&2
   exit 1
 fi
+patch_method DELETE /apiKeyRequired false
+TOPIC_ARN="$(recorded '.Topic.physicalId' | jq -r .)"
+node "${LOCAL_DIST}" state orphan "${STACK}" --resource Topic --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --yes
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" import "${STACK}" --resource "Topic=${TOPIC_ARN}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+if [ "$(recorded '.Topic.physicalId' | jq -r .)" != "${TOPIC_ARN}" ]; then
+  echo "FAIL: Phase 7 premise: the import did not record the topic" >&2
+  exit 1
+fi
+assert_drift "Phase 7" 1 "Del.ApiKeyRequired"
+revert
 assert_drift "Phase 7 after the revert" 0 ""
 
-echo "==> Phase 8: destroy"
+echo "==> Phase 8: state refresh-observed keeps the edit reported"
+patch_method GET /apiKeyRequired false
+refresh "Phase 8"
+assert_drift "Phase 8" 1 "Get.ApiKeyRequired"
+revert
+if [ "$(method_field GET apiKeyRequired)" != "True" ]; then
+  echo "FAIL: Phase 8: --revert left the API key requirement off" >&2
+  exit 1
+fi
+assert_drift "Phase 8 after the revert" 0 ""
+
+echo "==> Phase 9: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "REST API ${API_ID} still exists after destroy" aws apigateway get-rest-api --region "${REGION}" --rest-api-id "${API_ID}"
 assert_gone "internet gateway ${GATEWAY_ID} still exists after destroy" aws ec2 describe-internet-gateways --region "${REGION}" --internet-gateway-ids "${GATEWAY_ID}"
+assert_gone "topic ${TOPIC_ARN} still exists after destroy" aws sns get-topic-attributes --region "${REGION}" --topic-arn "${TOPIC_ARN}"
 assert_gone "AppConfig application ${APP_ID} still exists after destroy" aws appconfig get-application --region "${REGION}" --application-id "${APP_ID}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    resources and state gone"
@@ -209,4 +237,4 @@ trap - EXIT INT TERM
 rm -rf "${WORK_DIR}" "${OLD_TMPDIR}"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "drift-older-release-baseline state teardown"
-echo "[verify] PASS — on a stack cdkd ${OLD_CDKD_VERSION} deployed, drift compares the declared properties its snapshot lacks through --revert, --accept, a deploy and refresh-observed (issue #9920), and does not report a read-only property only Cloud Control returned (issue #9921), all 8 phases passed"
+echo "[verify] PASS — on a stack cdkd ${OLD_CDKD_VERSION} deployed, drift compares the declared properties its snapshot lacks through --revert, --accept, a deploy, an import and refresh-observed (issue #9920), and does not report a read-only property only Cloud Control returned (issue #9921), all 9 phases passed"

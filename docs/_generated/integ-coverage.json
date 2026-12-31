@@ -15108,6 +15108,7 @@
         "diff-cross-stack-ssm",
         "drift-cc-unset-keys",
         "drift-no-snapshot-spellings",
+        "drift-older-release-baseline",
         "drift-revert",
         "drift-revert-arrays",
         "drift-sdk-unset-keys",
@@ -15272,6 +15273,9 @@
         ],
         "drift-no-snapshot-spellings": [
           "l2"
+        ],
+        "drift-older-release-baseline": [
+          "l1"
         ],
         "drift-revert": [
           "l2"

@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import * as appconfig from 'aws-cdk-lib/aws-appconfig';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 
 /**
@@ -36,12 +37,15 @@ export class DriftOlderReleaseBaselineStack extends cdk.Stack {
       });
     method('Get', 'GET');
     method('Post', 'POST');
+    method('Del', 'DELETE');
     method('Put', 'PUT', process.env.CDKD_TEST_UPDATE === 'true' ? 9000 : 10000);
 
     const gateway = new ec2.CfnInternetGateway(this, 'Gateway', {
       tags: [{ key: 'team', value: 'a' }],
     });
     gateway.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
+    new sns.CfnTopic(this, 'Topic', { topicName: `${this.stackName}-topic` });
 
     const application = new appconfig.CfnApplication(this, 'App', {
       name: `${this.stackName}-${this.region}`,
