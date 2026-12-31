@@ -49,9 +49,10 @@ function indexOwner(record: WriterRecord, live: Set<string>): void {
   }
   for (const [name, value] of Object.entries(record.attributes ?? {})) {
     if (typeof value !== 'string' || !value) continue;
-    // GuardrailId belongs to the guardrail even inside a version's composite ID.
-    if (!inputs.has(value) && name.toLowerCase() === typeName + 'id') {
-      live.add(injectiveKey('identity', name.toLowerCase(), value));
+    // A parent exposes Id or a qualified ID. Its child can report either as PromptId, for example.
+    const key = name.toLowerCase();
+    if ((key === 'id' || key === typeName + 'id') && !inputs.has(value)) {
+      live.add(injectiveKey('identity', typeName + 'id', value));
     }
     if (value.startsWith('arn:') && isOwnArnAttribute(type, name)) {
       if (!inputs.has(value)) live.add(injectiveKey(value));

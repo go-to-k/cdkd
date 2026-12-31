@@ -68,18 +68,33 @@ it('a stale IP on an instance cannot protect either segment of a released addres
   expect(deletedResourceIds([source])[0]!.ids).toEqual([ip, allocation, target.physicalId]);
 });
 
-it('the guardrail owns the ID in the version key only while it survives', () => {
+it.each([
+  ['Bedrock', 'Guardrail', 'GuardrailVersion', 'GuardrailIdentifier'],
+  ['Bedrock', 'Prompt', 'PromptVersion', 'PromptArn'],
+  ['Bedrock', 'Flow', 'FlowVersion', 'FlowArn'],
+  ['Bedrock', 'Flow', 'FlowAlias', 'FlowArn'],
+  ['VpcLattice', 'Service', 'Listener', 'ServiceIdentifier'],
+  ['VpcLattice', 'Service', 'ServiceNetworkServiceAssociation', 'ServiceIdentifier'],
+  ['VpcLattice', 'ServiceNetwork', 'ServiceNetworkServiceAssociation', 'ServiceNetworkIdentifier'],
+  ['VpcLattice', 'ServiceNetwork', 'ServiceNetworkVpcAssociation', 'ServiceNetworkIdentifier'],
+])('a surviving %s %s owns the ID reported by %s', (service, type, child, input) => {
   const id = 'abcd123';
-  const guardrailArn = 'arn:aws:bedrock:us-east-1:example:guardrail/' + id;
-  const parent = { resourceType: 'AWS::Bedrock::Guardrail', physicalId: guardrailArn, properties: {},
-    attributes: { GuardrailId: id, GuardrailArn: guardrailArn } };
-  const target = { resourceType: 'AWS::Bedrock::GuardrailVersion', physicalId: id + '|1',
-    properties: { GuardrailIdentifier: guardrailArn }, attributes: { GuardrailId: id, Version: '1' } };
+  const parentArn = `arn:aws:${service.toLowerCase()}:us-east-1:example:${type.toLowerCase()}/${id}`;
+  const childArn = parentArn + '/child';
+  const qualified = type === 'Guardrail';
+  const parent = { resourceType: `AWS::${service}::${type}`, physicalId: parentArn, properties: {},
+    attributes: qualified ? { GuardrailId: id, GuardrailArn: parentArn } : { Id: id, Arn: parentArn } };
+  const physicalId = child === 'GuardrailVersion' ? id + '|1' : child === 'FlowVersion' ? parentArn + '|1'
+    : child === 'FlowAlias' ? childArn + '|' + parentArn : childArn;
+  const target = { resourceType: `AWS::${service}::${child}`, physicalId,
+    properties: { [input]: parentArn }, attributes: { [type + 'Id']: id } };
   const row = { ...deleted, resourceType: target.resourceType };
   const source = report('S', { Target: target, Parent: parent }, [row]);
-  expect(deletedResourceIds([source])[0]!.ids).toEqual(['1', target.physicalId]);
+  expect(deletedResourceIds([source])[0]!.ids).toEqual([physicalId]);
   const both = report('S', source.state.resources, [row, { ...deleted, logicalId: 'Parent', resourceType: parent.resourceType }]);
   expect(deletedResourceIds([both])[0]!.ids).toContain(id);
+  const echo = { ...parent, properties: { Copy: id } };
+  expect(deletedResourceIds([report('S', { Target: target, Parent: echo }, [row])])[0]!.ids).toContain(id);
 });
 
 it('a URL cannot shield a deleted function by forwarding its qualified ARN under the same key', () => {
