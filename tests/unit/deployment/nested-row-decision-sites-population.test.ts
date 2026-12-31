@@ -41,6 +41,7 @@ const RULES: Record<string, { finds: (text: string) => boolean; floor: number }>
       'childMovedUnderSameRow',
       'checkNestedSsmNames',
       'nestedRowsHoldingSentText',
+      'nestedRowsHoldingUnsentProperties',
     ]),
     floor: 10,
   },

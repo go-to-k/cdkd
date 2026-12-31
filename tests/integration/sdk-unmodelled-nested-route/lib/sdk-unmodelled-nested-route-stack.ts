@@ -53,7 +53,18 @@ export class SdkUnmodelledNestedRouteStack extends cdk.Stack {
     });
     distribution.overrideLogicalId('NestedRouteDistribution');
 
+    // Its template is the same with and without the flag, so only the dropped flag can run it.
+    const child = new cdk.NestedStack(this, 'NestedRouteChild');
+    (child.node.defaultChild as cdk.CfnStack).overrideLogicalId('NestedRouteChild');
+    const childZone = new route53.CfnHostedZone(child, 'ChildZone', {
+      name: `cdkd-nested-route-child-${this.account}.internal`,
+    });
+    childZone.overrideLogicalId('ChildZone');
+
     if (phase.nested) {
+      childZone.addPropertyOverride('HostedZoneFeatures.ChangeGuardrails', [
+        { Name: 'NS_OCCLUSION_CHECK', Status: 'ENABLED' },
+      ]);
       zone.addPropertyOverride('HostedZoneFeatures.ChangeGuardrails', [
         { Name: 'NS_OCCLUSION_CHECK', Status: 'ENABLED' },
       ]);

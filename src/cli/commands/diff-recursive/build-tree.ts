@@ -73,12 +73,7 @@ import {
   nestedRowsHoldingSentText,
   nestedSentTextNote,
 } from '../../../deployment/nested-unsent-references.js';
-import {
-  nestedOutsideReadDeferredNote,
-  nestedOutsideReadUnprovenNote,
-  nestedRowsWithMovedOutsideReads,
-  outsideReadResolver,
-} from '../../../deployment/nested-outside-reads.js';
+import { previewNestedReads } from './nested-reads-preview.js';
 import { withLogMuted } from '../../../utils/log-mute.js';
 import { withTokensThroughParameter } from '../../../deployment/unsent-reference-heal.js';
 import type {
@@ -324,7 +319,7 @@ export async function buildDiffTree(args: {
     compareProperties: comparingQuietly(diffCalculator),
   });
   for (const row of sentTextRows) logger.info(nestedSentTextNote(row));
-  const outsideReads = await nestedRowsWithMovedOutsideReads({
+  const { outsideReads, unsentProperties, noteRowsLeft } = await previewNestedReads({
     template,
     resources: state.resources ?? {},
     stackName,
@@ -333,16 +328,11 @@ export async function buildDiffTree(args: {
     stackTags,
     assetRedirect,
     stateBackend,
-    readRecord: async (name, childRegion) =>
-      (await stateBackend.getState(name, childRegion, { readOnly: true }))?.state,
-    resolver: outsideReadResolver({
-      region,
-      cfnFallback,
-      producerLookup,
-      consumerAccount,
-      previewedSsm: ssmWriteLookup({ region, account: consumerAccount }, ssmWritesBefore),
-    }),
-    crossStack: crossStackPreview ? { crossStackPreview } : {},
+    cfnFallback,
+    producerLookup,
+    consumerAccount,
+    ssmWritesBefore,
+    crossStackPreview,
     calculator: diffCalculator,
     canonicalizeProperties,
   });
@@ -429,7 +419,11 @@ export async function buildDiffTree(args: {
           inheritSecretBearingTemplate: false,
           previewMaskedInputs: !isNestedChild,
           ...(ssmNameHeal && { ssmNameHeal }),
-          forcedNestedChildRuns: new Set([...(nestedSsmCheck?.forcedRows ?? []), ...sentTextRows]),
+          forcedNestedChildRuns: new Set([
+            ...(nestedSsmCheck?.forcedRows ?? []),
+            ...sentTextRows,
+            ...unsentProperties.forcedRows,
+          ]),
           outsideReadChildRuns: outsideReads.forcedRows,
           ...(unfinishedChildren && { unfinishedChildren }),
           ...(stackTags && { stackTags }),
@@ -461,11 +455,7 @@ export async function buildDiffTree(args: {
     trust,
   } = stackDiff;
   await planResent?.(changes, effectiveTemplate);
-  const left = (row: string): boolean => changes.get(row)?.changeType === 'NO_CHANGE';
-  for (const row of [...outsideReads.deferredRows].filter(left))
-    logger.info(nestedOutsideReadDeferredNote(row));
-  for (const row of [...outsideReads.unprovenRows].filter(left))
-    logger.info(nestedOutsideReadUnprovenNote(row));
+  noteRowsLeft(changes);
   for (const row of unfinishedChildren ?? []) {
     if (changes.get(row)?.nestedChildUnfinished === true) logger.info(unfinishedChildNote(row));
   }

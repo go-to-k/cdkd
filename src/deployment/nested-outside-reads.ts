@@ -14,7 +14,7 @@ import { readsParameterStore } from '../utils/parameter-types.js';
 import type { ResolverContext } from './intrinsic-resolver/context.js';
 import { IntrinsicFunctionResolver } from './intrinsic-function-resolver.js';
 import type { ChildTemplateLoader, NestedTemplate } from './masked-property-fingerprints.js';
-import { childTemplateLoader } from './nested-output-templates.js';
+import { declaresUnsentProperty, mayBeUnsentProperty } from './nested-unsent-properties.js';
 import { mayForceNestedRow, type NestedRecordReader } from './nested-ssm-name-check.js';
 import { numberParameterText } from './scalar-coerce.js';
 import { givenNumberTexts } from './scalar-spelling.js';
@@ -42,6 +42,14 @@ export interface NestedOutsideReadRows {
 type Verdict = 'same' | 'unproven' | 'moved';
 
 interface OutsideReadCheck {
+  /**
+   * `unsent`: looks instead for a property an SDK write left out and this run sends, because
+   * `--prefer-sdk-route` no longer names it.
+   */
+  subject?: 'outside' | 'unsent';
+  /** By stack name: the two subjects resolve a child's parameters and conditions once. */
+  contexts: Map<string, Promise<LevelContext>>;
+  loader: ChildTemplateLoader | undefined;
   region: string;
   readRecord: NestedRecordReader;
   stateBackend: S3StateBackend;
@@ -54,6 +62,8 @@ interface OutsideReadCheck {
   allowedUnsupportedProperties?: ReadonlySet<string> | undefined;
   assetRedirect: AssetRedirectMap | undefined;
 }
+
+type LevelContext = ResolverContext & Required<Pick<ResolverContext, 'template' | 'conditions'>>;
 
 interface Level {
   template: CloudFormationTemplate;
@@ -72,7 +82,6 @@ interface Level {
 export async function nestedRowsWithMovedOutsideReads(
   args: OutsideReadCheck &
     Level & {
-      nestedTemplates: Readonly<Record<string, string>> | undefined;
       /** Rows that run anyway. */
       alreadyForced?: ReadonlySet<string>;
     }
@@ -82,7 +91,7 @@ export async function nestedRowsWithMovedOutsideReads(
     unprovenRows: new Set(),
     deferredRows: new Set(),
   };
-  const loader = childTemplateLoader(args.nestedTemplates);
+  const { loader } = args;
   if (loader === undefined) return out;
   await Promise.all(
     recordedRows(args).map(async ([logicalId, record]) => {
@@ -96,6 +105,16 @@ export async function nestedRowsWithMovedOutsideReads(
     })
   );
   return out;
+}
+
+/**
+ * As `nestedRowsWithMovedOutsideReads`, for the rows below which a property was left unsent. Never
+ * force an unproven one: it would run the child again on every deploy.
+ */
+export async function nestedRowsHoldingUnsentProperties(
+  args: Omit<Parameters<typeof nestedRowsWithMovedOutsideReads>[0], 'subject'>
+): Promise<NestedOutsideReadRows> {
+  return nestedRowsWithMovedOutsideReads({ ...args, subject: 'unsent' });
 }
 
 export function outsideReadResolver(options: {
@@ -136,13 +155,14 @@ async function rowVerdict(
   const child = loader(logicalId);
   if (child === undefined || chain.has(child.identity)) return 'same';
   const below = new Set(chain).add(child.identity);
-  if (!readsOutsideBelow(child, record, below)) return 'same';
+  const unsent = check.subject === 'unsent';
+  if (!subjectBelow(check, child, record, below)) return 'same';
   const stackName = `${parent.stackName}~${logicalId}`;
   let state: StackState | null | undefined;
   try {
     state = await check.readRecord(stackName, check.region);
   } catch {
-    return 'moved';
+    return unsent ? 'unproven' : 'moved';
   }
   if (!state || !isReadableBag(state.resources)) return 'same';
   const level: Level = {
@@ -152,35 +172,47 @@ async function rowVerdict(
     resources: state.resources,
   };
   const passed = passedParameters(record);
-  const reads = outsideReadsOf(child.template, passed);
+  const reads = unsent
+    ? declaresUnsentProperty(child.template, check.allowedUnsupportedProperties, state.resources)
+      ? (): boolean => false
+      : undefined
+    : outsideReadsOf(child.template, passed);
   let own: Verdict = 'same';
   if (reads !== undefined) {
     const recorded = state;
     own = await withLogMuted(() => ownReadsVerdict(check, level, recorded, passed, reads)).catch(
-      () => (mentionsMask(passed) ? 'unproven' : 'moved')
+      () => (unsent || mentionsMask(passed) ? 'unproven' : 'moved')
     );
     if (own === 'moved') return own;
   }
   const rows = await Promise.all(
-    recordedRows(level).map(([id, row]) =>
-      rowVerdict(check, level, child.childTemplate, id, row, below)
-    )
+    recordedRows(level).map(async ([id, row]) => {
+      const verdict = await rowVerdict(check, level, child.childTemplate, id, row, below);
+      // The child's own run would leave such a row too, so running the child sends nothing.
+      const left = unsent && !mayForceNestedRow(row, level.template.Resources[id]);
+      return left && verdict === 'moved' ? 'unproven' : verdict;
+    })
   );
   if (rows.includes('moved')) return 'moved';
   return rows.includes('unproven') ? 'unproven' : own;
 }
 
-function readsOutsideBelow(
+function subjectBelow(
+  check: OutsideReadCheck,
   child: NestedTemplate,
   record: ResourceState | undefined,
   chain: ReadonlySet<string>
 ): boolean {
-  if (outsideReadsOf(child.template, record && passedParameters(record)) !== undefined) return true;
+  const own =
+    check.subject === 'unsent'
+      ? declaresUnsentProperty(child.template, check.allowedUnsupportedProperties)
+      : outsideReadsOf(child.template, record && passedParameters(record)) !== undefined;
+  if (own) return true;
   return Object.entries(child.template.Resources ?? {}).some(([id, resource]) => {
     if (resource?.Type !== NESTED_STACK_TYPE) return false;
     const next = child.childTemplate(id);
     if (next === undefined || chain.has(next.identity)) return false;
-    return readsOutsideBelow(next, undefined, new Set(chain).add(next.identity));
+    return subjectBelow(check, next, undefined, new Set(chain).add(next.identity));
   });
 }
 
@@ -400,13 +432,12 @@ function asRecordedMasks(
   return { value: recorded, unproven: reads(raw) };
 }
 
-async function ownReadsVerdict(
+async function levelContext(
   check: OutsideReadCheck,
   level: Level,
   state: StackState,
-  passed: Record<string, string>,
-  reads: ReadsOutside
-): Promise<Verdict> {
+  passed: Record<string, string>
+): Promise<LevelContext> {
   const { resolver, region } = check;
   const { stackName } = level;
   const template = structuredClone(level.template);
@@ -432,7 +463,24 @@ async function ownReadsVerdict(
     ...context,
     evaluateRefusedConditionSection: true,
   });
-  context.conditions = conditions;
+  return { ...context, template, conditions };
+}
+
+async function ownReadsVerdict(
+  check: OutsideReadCheck,
+  level: Level,
+  state: StackState,
+  passed: Record<string, string>,
+  reads: ReadsOutside
+): Promise<Verdict> {
+  const { resolver } = check;
+  let pending = check.contexts.get(level.stackName);
+  if (pending === undefined) {
+    pending = levelContext(check, level, state, passed);
+    check.contexts.set(level.stackName, pending);
+  }
+  const context = await pending;
+  const { template, conditions } = context;
   const unknown = conditionsOnHiddenParameters(template, passed);
   const holds: ConditionVerdict = (name) =>
     typeof name !== 'string' ? true : unknown.has(name) ? undefined : conditions[name] !== false;
@@ -458,7 +506,12 @@ async function ownReadsVerdict(
     const properties: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(declared.Properties ?? {})) {
       const live = selected(value, reads, holds);
-      if (!reads(live)) continue;
+      const considered =
+        check.subject === 'unsent'
+          ? record.provisionedBy !== 'cc-api' &&
+            mayBeUnsentProperty(declared.Type, key, live, check.allowedUnsupportedProperties)
+          : reads(live);
+      if (!considered) continue;
       if (selectsByUnknown(value, holds) || (await readsMaskedImport(value, holds, resolve))) {
         unproven = true;
         continue;
