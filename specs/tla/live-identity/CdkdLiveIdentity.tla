@@ -41,9 +41,27 @@
    which nothing reuses within the run.  NeverActs and NeverActsCarried (witnesses) say
    no act, and no act on a carried link, happens.
 
+   Where each step lives: a link is RecreatedLink
+   (rollback-journal-recreated-links.ts#RecreatedLink), written by a
+   re-create (revision-readers.ts#noteRecreatedCopy) and unioned into the
+   journal (s3-state-backend/rollback-journal.ts#addRollbackJournalEvidence,
+   #carryEvidence on a pop); `Paths` and `Vouches` are
+   recreated-copy-vouch.ts#vouches, the arm gate is
+   classify.ts#classifyRollbackOp; `Guard` is the delete's identity check
+   (recreated-copy-vouch.ts#assertCrossRunIdentitySent, from
+   delete-gate.ts#gatedDeleteSend) and, for a reversal, the live read before
+   it creates anything (replay-reverse-replacement.ts#replayReverseReplacement).
+   Reverse lets the state save land without the link; the code holds that
+   save until the link lands (more than the model needs for NoStaleAct).
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/rollback-executor/recreated-copy-vouch.ts
-     src/deployment/rollback-executor/plan/classify.ts *)
+     src/deployment/rollback-executor/plan/classify.ts
+     src/deployment/rollback-executor/revision-readers.ts
+     src/deployment/rollback-executor/delete-gate.ts
+     src/deployment/rollback-executor/replay-reverse-replacement.ts
+     src/state/s3-state-backend/rollback-journal.ts
+     src/types/rollback-journal-recreated-links.ts *)
 EXTENDS Naturals, FiniteSets, Sequences
 
 CONSTANTS LiveCheck, CompareRecord, ChainCheck, SameIdCheck,

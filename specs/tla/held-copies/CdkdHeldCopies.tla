@@ -46,7 +46,10 @@
    pop or drop (rollback-journal.ts `popRollbackJournalSegment`,
    `dropRollbackJournalSegments`) carries both onto the older segment, and a
    re-run after an interrupt loads them back with the segment
-   (`loadSegmentMoves`).
+   (`loadSegmentMoves`).  Assumed: evidence loaded so vouches as
+   CdkdLiveIdentity.tla says (#9741: an admitted type whose record carries
+   the link's identity, a done arm only on the reversal stamp); otherwise
+   the re-run skips the op and keeps the journal, outside this model.
 
    A mark is written when an op leaves the record on a copy of its generation:
    an op not undone (held, kept, left behind an unrestored dependency,
