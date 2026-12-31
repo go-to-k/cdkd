@@ -431,7 +431,7 @@ export function classifyRollbackOp(
       current.physicalId,
       current.provisionedBy ?? 'sdk'
     ) ||
-    // The reversal stamp, and an in-place revert's `maskedValuesLeft` (#9807), land only after a
+    // The reversal stamp, and an in-place revert's `maskedValuesLeft` (#9807, #9445), land only after a
     // save recorded the copy: state names it, and taking the step as done sends nothing to it (#9452).
     (action === 'skip-already-done' &&
       (op.reversal !== undefined || op.maskedValuesLeft !== undefined))

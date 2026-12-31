@@ -516,7 +516,10 @@ export async function replayRollbackUnbound(
       options.onOrphan,
       inlinePolicyWriters,
       // Note a move, and the restored record a reversal's stamp waits on, before the save.
-      (revertMayMoveRevision(op) || newCopyFate !== undefined || action === 'revert') &&
+      (revertMayMoveRevision(op) ||
+        newCopyFate !== undefined ||
+        action === 'revert' ||
+        action === 'restore-policies') &&
         afterOp !== undefined
         ? async (logicalId: string): Promise<void> => {
             if (logicalId === op.logicalId) {

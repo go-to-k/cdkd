@@ -280,6 +280,32 @@ describe('an in-place revert on a copy an earlier run re-created under the same 
     }, 60_000);
   }
 
+  for (const [kind, w] of [['revert', world], ['policy-only step', policyWorld]] as const) {
+    it(`a ${kind} on that copy whose save landed before the kill: the next re-run takes it as done`, async () => {
+      // Pop 1 is run 1's; run 2 dies after the save holding the restored record, before its pop.
+      const h = harness({ world: w(), createAnswers: D, killAfterPop: 1, killBeforePop: 2 });
+      await h.run();
+      await h.run().catch(() => undefined);
+      expect(h.saved().resources['T']?.properties).toEqual({ DisplayName: 'v1' });
+      const rerun = await h.run();
+      expect(skipsOf(rerun.warnings, 'T', D), 'the landed step was skipped as not vouched').toEqual([]);
+      expect(rerun.failed).toBe(false);
+      expect(h.journal.segments).toEqual([]);
+    }, 60_000);
+
+    it(`a ${kind} whose save landed but whose stamp did not: the re-run names why it skips`, async () => {
+      const h = harness({ world: w(), createAnswers: D, killAfterPop: 1, killBeforePop: 2 });
+      await h.run();
+      await h.run().catch(() => undefined);
+      for (const s of h.journal.segments) for (const op of s.operations) delete op.maskedValuesLeft;
+      const rerun = await h.run();
+      const skips = skipsOf(rerun.warnings, 'T', D);
+      expect(skips).toHaveLength(1);
+      expect(skips[0]).toContain('the record already holds what this update reverts to');
+      expect(h.journal.segments.length).toBeGreaterThan(0);
+    }, 60_000);
+  }
+
   // The reversal re-creates D's copy under a new id: the record moves to it, as on main.
   const D2 = 'role-d2';
   for (const reused of [false, true]) {

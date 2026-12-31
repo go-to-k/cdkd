@@ -1,5 +1,5 @@
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
-import { skipUnlessCrossRunIdentity } from './cross-run-identity-skip.js';
+import { noteRevertedCarriedCopy, skipUnlessCrossRunIdentity } from './cross-run-identity-skip.js';
 import {
   carriedCopyVouched,
   heldByAnother,
@@ -270,6 +270,7 @@ export async function replaySingle(
           stateResources[op.logicalId]!,
           op.previousState!
         );
+        noteRevertedCarriedCopy(op, stateResources[op.logicalId]!.physicalId);
         logger.info(
           safeMsg`  Rollback: ${safe(op.logicalId)} (${safe(op.resourceType)}) DeletionPolicy / UpdateReplacePolicy restored in state (no AWS call)`
         );
@@ -338,10 +339,14 @@ function recreatedSkipCause(
     if (heldByAnother(stateResources, op.logicalId, current)) {
       return 'another resource of the stack records the same id';
     }
+    const vouched = carriedCopyVouched(op, current, moves);
+    if (op.changeType === 'UPDATE' && !isReplacementOp(op) && vouched) {
+      return 'the record already holds what this update reverts to, and nothing journals that a run of this rollback restored that copy (ids are reused)';
+    }
     if (op.changeType === 'UPDATE' && !isReplacementOp(op)) {
       return 'an update compares its identity with AWS only for a type whose create returned it, and the record does not carry that identity (ids are reused)';
     }
-    return carriedCopyVouched(op, current, moves)
+    return vouched
       ? 'only a delete would compare its identity with AWS across runs, and this step sends none (ids are reused)'
       : 'the record does not carry the identity that copy was created with (ids are reused)';
   }

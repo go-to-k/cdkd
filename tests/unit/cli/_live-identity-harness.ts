@@ -13,6 +13,7 @@ import {
   dropRollbackJournalSegments,
   loadRollbackJournal,
   popRollbackJournalSegment,
+  rewriteRollbackJournalOperations,
 } from '../../../src/state/s3-state-backend/rollback-journal.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import { getLogger } from '../../../src/utils/logger.js';
@@ -378,6 +379,10 @@ export function harness(mocks: Mocks, opts: Options = {}) {
         dropRollbackJournalSegments: async (stack, region, drop) => {
           dies();
           return dropRollbackJournalSegments.call(journalStore as never, stack, region, drop);
+        },
+        rewriteRollbackJournalOperations: async (stack, region, rewrite) => {
+          dies();
+          return rewriteRollbackJournalOperations.call(journalStore as never, stack, region, rewrite);
         },
         setRollbackJournalFailedOperations: async () => undefined,
         deleteRollbackJournal: async () => {
