@@ -81,7 +81,7 @@ parses `manifest.json`; **context-providers/** resolves missing context.
   `Transform: [...]` AND nested `Fn::Transform: {...}` anywhere under
   `Resources` / `Outputs` / `Mappings` / `Conditions` / `Rules`, SKIPPING
   `Metadata` at any depth (CFn does not expand transforms there) and tolerating
-  malformed input so the malformed-template error surfaces downstream.
+  malformed input so its error surfaces downstream.
 - **macro-expander.ts** — the CFn round-trip
   ([docs/design/463-cfn-macros.md](../../docs/design/463-cfn-macros.md)). A
   transient `CreateChangeSet --change-set-type CREATE` auto-creates the stack in
@@ -91,12 +91,12 @@ parses `manifest.json`; **context-providers/** resolves missing context.
   name, ID and parameter values in as literals: a parameter cdkd cannot know
   (no `Default`, nested) or must mask (`NoEcho`) goes as a sentinel, which
   `transient-stack-values.ts` turns back into a `Ref` with the name and ID,
-  failing closed on any residue (#9319). Inline up to
+  failing closed on any residue (#9319); `hidden-decisions.ts` keeps every
+  function that chooses by such a value out of the transform (#9902). Inline up to
   51,200 bytes, `TemplateURL` up to 1 MB, refusal above; a still-macro-carrying
   expansion hard-errors. A changeset FAILED by an `AWS::EarlyValidation::*` hook
-  (deterministic once a template-NAMED resource exists, #6077) still serves the
-  Processed template, so it is read from the failed changeset; the #1151 retry
-  runs only when that changeset serves none.
+  (any once a template-NAMED resource exists, #6077) still serves the Processed
+  template; the retry runs only when none is served.
 - **validation-report.ts** - `cdkd validate` only: reads the plugins' findings
   from `validation-report.json`; annotations come from the manifest instead.
 - **stack-messages.ts** — `collectStackMessages` gathers `aws:cdk:error` /

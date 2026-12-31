@@ -10,6 +10,8 @@ import {
 import { displaySafe } from '../utils/display-safe.js';
 import { SynthesisError } from '../utils/error-handler.js';
 import { listNestedTemplateRows, MAX_NESTING_DEPTH } from '../utils/nested-template-cycle.js';
+import { declaresNoEcho } from '../deployment/noecho-declared.js';
+import { isSsmParameterType } from '../utils/parameter-types.js';
 import { containsMacro } from './macro-detector.js';
 import type { StackInfo } from './assembly-reader.js';
 
@@ -96,6 +98,69 @@ function rowParameterKeys(template: unknown, logicalId: string): string[] | 'unk
     : Object.keys(params);
 }
 
+type KnownValues = ReadonlyMap<string, string>;
+
+/** A stack's parameters whose value is already certain: what `given` holds, else the Default. */
+function parameterValuesOf(
+  template: unknown,
+  passed: ReadonlySet<string> | 'unknown',
+  given: KnownValues
+): Map<string, string> {
+  const values = new Map<string, string>();
+  const parameters = (template as { Parameters?: unknown } | undefined)?.Parameters;
+  if (parameters === null || typeof parameters !== 'object') return values;
+  for (const [name, definition] of Object.entries(parameters as Record<string, unknown>)) {
+    if (definition === null || typeof definition !== 'object') continue;
+    const { Default: fallback, Type: type } = definition as { Default?: unknown; Type?: unknown };
+    if (declaresNoEcho(definition) || typeof type !== 'string' || isSsmParameterType(type))
+      continue;
+    const value = given.get(name);
+    if (value !== undefined) values.set(name, value);
+    else if (passed !== 'unknown' && !passed.has(name)) {
+      if (typeof fallback === 'string' || typeof fallback === 'number') {
+        values.set(name, String(fallback));
+      }
+    }
+  }
+  return values;
+}
+
+function settledText(node: unknown, values: KnownValues): string | undefined {
+  if (typeof node === 'string') return node.includes('{{resolve:') ? undefined : node;
+  if (typeof node === 'number' || typeof node === 'boolean') return String(node);
+  if (Array.isArray(node)) {
+    const members = node.map((member) => settledText(member, values));
+    return members.some((m) => m === undefined) ? undefined : members.join(',');
+  }
+  if (node === null || typeof node !== 'object' || Object.keys(node).length !== 1) return undefined;
+  const { Ref: ref, 'Fn::Join': join } = node as { Ref?: unknown; 'Fn::Join'?: unknown };
+  if (typeof ref === 'string') return values.get(ref);
+  if (!Array.isArray(join) || typeof join[0] !== 'string' || !Array.isArray(join[1])) {
+    return undefined;
+  }
+  const parts = join[1].map((part) =>
+    Array.isArray(part) ? undefined : settledText(part, values)
+  );
+  return parts.some((p) => p === undefined) ? undefined : parts.join(join[0]);
+}
+
+function rowParameterValues(
+  template: unknown,
+  logicalId: string,
+  values: KnownValues
+): Map<string, string> {
+  const row = (template as { Resources?: Record<string, { Properties?: unknown }> } | undefined)
+    ?.Resources?.[logicalId];
+  const given = (row?.Properties as { Parameters?: Record<string, unknown> } | undefined)
+    ?.Parameters;
+  const out = new Map<string, string>();
+  for (const [name, node] of Object.entries(given ?? {})) {
+    const text = settledText(node, values);
+    if (text !== undefined) out.set(name, text);
+  }
+  return out;
+}
+
 function childPaths(
   template: unknown,
   templatePath: string
@@ -107,6 +172,24 @@ function childPaths(
     if (resolved.contained) out.push({ logicalId: row.logicalId, childPath: resolved.path });
   }
   return out;
+}
+
+/** Every nested template `template` names, also inside a loop its transform has not expanded. */
+function childPathsWritten(template: unknown, templatePath: string): string[] {
+  const dir = path.dirname(templatePath);
+  const found = new Set<string>();
+  const visit = (node: unknown): void => {
+    if (node === null || typeof node !== 'object') return;
+    const { Type: type, Metadata: metadata } = node as { Type?: unknown; Metadata?: unknown };
+    const asset = (metadata as Record<string, unknown> | null | undefined)?.['aws:asset:path'];
+    if (type === 'AWS::CloudFormation::Stack' && typeof asset === 'string') {
+      const resolved = resolveAssemblyPath(dir, asset);
+      if (resolved.contained) found.add(resolved.path);
+    }
+    Object.values(node).forEach(visit);
+  };
+  visit(template);
+  return [...found];
 }
 
 export function macroCarryingNestedTemplates(stack: Pick<StackInfo, 'nestedTemplates'>): string[] {
@@ -133,14 +216,31 @@ export async function expandNestedTemplateMacros(
   expand: (
     template: CloudFormationTemplate,
     templatePath: string,
-    passed: ReadonlySet<string> | 'unknown'
+    passed: ReadonlySet<string> | 'unknown',
+    values: ReadonlyMap<string, string>
   ) => Promise<CloudFormationTemplate>
 ): Promise<number> {
   let expandedCount = 0;
   const done = new Map<string, string>();
   const passedByPath = new Map<string, Set<string> | 'unknown'>();
-  const notePassed = (parent: unknown, logicalId: string, childPath: string): void => {
+  const valuesByPath = new Map<string, Map<string, string>>();
+  const notePassed = (
+    parent: unknown,
+    parentValues: KnownValues,
+    logicalId: string,
+    childPath: string
+  ): void => {
     const keys = rowParameterKeys(parent, logicalId);
+    const values =
+      keys === 'unknown'
+        ? new Map<string, string>()
+        : rowParameterValues(parent, logicalId, parentValues);
+    const other = valuesByPath.get(childPath);
+    // Two rows share one expanded copy, so only a value both pass is certain.
+    valuesByPath.set(
+      childPath,
+      other === undefined ? values : new Map([...values].filter(([k, v]) => other.get(k) === v))
+    );
     const known = passedByPath.get(childPath);
     if (keys === 'unknown' || known === 'unknown') {
       passedByPath.set(childPath, 'unknown');
@@ -149,31 +249,64 @@ export async function expandNestedTemplateMacros(
     passedByPath.set(childPath, new Set([...(known ?? []), ...keys]));
   };
 
-  const processFile = async (templatePath: string, depth: number): Promise<string> => {
+  const raw = new Map<string, CloudFormationTemplate | undefined>();
+  const read = (templatePath: string): CloudFormationTemplate | undefined => {
+    if (!raw.has(templatePath)) raw.set(templatePath, readTemplate(templatePath));
+    return raw.get(templatePath);
+  };
+  const seen = new Set<string>();
+  /** The templates below `paths`, every parent before its children. */
+  const parentsFirst = (paths: readonly string[], depth: number): string[] => {
+    const order: string[] = [];
+    const visit = (templatePath: string, at: number): void => {
+      if (at > MAX_NESTING_DEPTH || seen.has(templatePath)) return;
+      seen.add(templatePath);
+      if (templatePath.toLowerCase().endsWith(EXPANDED_TEMPLATE_SUFFIX)) {
+        throw new SynthesisError(
+          `Nested template ${displayAssemblyPath(templatePath)} ends in ${EXPANDED_TEMPLATE_SUFFIX}, ` +
+            `the name cdkd gives the macro-expanded copy of a nested template it writes beside the ` +
+            `original. Rename it in the cloud assembly; refusing to expand the nested templates.`
+        );
+      }
+      const children = childPathsWritten(read(templatePath), templatePath);
+      for (const childPath of children.reverse()) visit(childPath, at + 1);
+      order.unshift(templatePath);
+    };
+    for (const templatePath of [...paths].reverse()) visit(templatePath, depth);
+    return order;
+  };
+
+  const expandedByPath = new Map<string, CloudFormationTemplate>();
+  const expandOne = async (templatePath: string): Promise<string[]> => {
+    let template = read(templatePath);
+    const passed = passedByPath.get(templatePath);
+    if (passed === undefined) {
+      // No parent has it as a row after its own expansion, or not yet.
+      seen.delete(templatePath);
+      return [];
+    }
+    if (template === undefined) return [];
+    const given = valuesByPath.get(templatePath) ?? new Map<string, string>();
+    if (containsMacro(template)) {
+      template = await expand(template, templatePath, passed, given);
+      expandedCount++;
+      expandedByPath.set(templatePath, template);
+    }
+    const rows = childPaths(template, templatePath);
+    const values = parameterValuesOf(template, passed, given);
+    for (const { logicalId, childPath } of rows) notePassed(template, values, logicalId, childPath);
+    return rows.map(({ childPath }) => childPath);
+  };
+
+  const writeBack = (templatePath: string): string => {
     const memo = done.get(templatePath);
     if (memo !== undefined) return memo;
     done.set(templatePath, templatePath);
-    if (depth > MAX_NESTING_DEPTH) return templatePath;
-    if (templatePath.toLowerCase().endsWith(EXPANDED_TEMPLATE_SUFFIX)) {
-      throw new SynthesisError(
-        `Nested template ${displayAssemblyPath(templatePath)} ends in ${EXPANDED_TEMPLATE_SUFFIX}, ` +
-          `the name cdkd gives the macro-expanded copy of a nested template it writes beside the ` +
-          `original. Rename it in the cloud assembly; refusing to expand the nested templates.`
-      );
-    }
-    let template = readTemplate(templatePath);
+    const template = expandedByPath.get(templatePath) ?? raw.get(templatePath);
     if (template === undefined) return templatePath;
-
-    let changed = false;
-    if (containsMacro(template)) {
-      template = await expand(template, templatePath, passedByPath.get(templatePath) ?? 'unknown');
-      expandedCount++;
-      changed = true;
-    }
-    const rows = childPaths(template, templatePath);
-    for (const { logicalId, childPath } of rows) notePassed(template, logicalId, childPath);
-    for (const { logicalId, childPath } of rows) {
-      const next = await processFile(childPath, depth + 1);
+    let changed = expandedByPath.has(templatePath);
+    for (const { logicalId, childPath } of childPaths(template, templatePath)) {
+      const next = writeBack(childPath);
       if (next === childPath) continue;
       const row = (template.Resources as Record<string, { Metadata?: Record<string, unknown> }>)[
         logicalId
@@ -185,7 +318,6 @@ export async function expandNestedTemplateMacros(
       changed = true;
     }
     if (!changed) return templatePath;
-
     const expandedPath = writeExpandedTemplate(templatePath, template);
     done.set(templatePath, expandedPath);
     return expandedPath;
@@ -193,11 +325,18 @@ export async function expandNestedTemplateMacros(
 
   const top = stack.nestedTemplates;
   if (top === undefined) return 0;
+  const rootValues = parameterValuesOf(stack.template, new Set(), new Map());
   for (const [logicalId, templatePath] of Object.entries(top)) {
-    notePassed(stack.template, logicalId, templatePath);
+    notePassed(stack.template, rootValues, logicalId, templatePath);
+  }
+  // A template several parents share is expanded once, after each of them has said what it passes.
+  const queue = parentsFirst(Object.values(top), 1);
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    // A transform can add a row whose template the first walk did not see.
+    queue.push(...parentsFirst(await expandOne(next), 2));
   }
   for (const [logicalId, templatePath] of Object.entries(top)) {
-    const next = await processFile(templatePath, 1);
+    const next = writeBack(templatePath);
     if (next !== templatePath) top[logicalId] = next;
   }
   return expandedCount;

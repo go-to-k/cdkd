@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { liveHoldsFreshLeaves } from '../deploy-value-equality.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../types/state.js';
+import { settleDeployPolicies } from './deploy-flow/conditions.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import { withLogMuted } from '../../utils/log-mute.js';
 import { collecting, type SavedValue } from '../earlier-comparison.js';
@@ -186,7 +187,16 @@ async function bindEarlierRun(
           ),
           suppliedParameterTexts: { ...engine.options.parameters, ...passed?.parameters },
         });
-  const effective = engine.templateParser.filterResourcesByCondition(template, verdicts);
+  const effective = engine.templateParser.filterResourcesByCondition(
+    await settleDeployPolicies(run, {
+      stackName,
+      template,
+      currentState,
+      parameterValues: values,
+      conditions: verdicts,
+    }),
+    verdicts
+  );
   for (const each of [run, trimmed]) {
     if (each === undefined) continue;
     each.noEchoRun.constructPathTemplate = effective;

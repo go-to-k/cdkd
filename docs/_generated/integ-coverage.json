@@ -16746,6 +16746,7 @@
         "pcs-cluster-serial-create",
         "perf-cross-backend-check",
         "pipes-input-template-removal",
+        "policy-intrinsics",
         "profile-region-default",
         "rds-dbinstance-getatt-attributes",
         "rds-full-stack",
@@ -17241,6 +17242,10 @@
         ],
         "pipes-input-template-removal": [
           "l1"
+        ],
+        "policy-intrinsics": [
+          "l1",
+          "literal"
         ],
         "profile-region-default": [
           "l2",
