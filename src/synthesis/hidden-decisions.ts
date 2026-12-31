@@ -489,6 +489,38 @@ export function hideUnsettledDecisions(
     );
   };
 
+  /** Whether `node` can yield a `{{resolve:}}`, whose value CloudFormation inserts unescaped. */
+  const canYieldDynamicReference = (node: unknown): boolean => {
+    if (typeof node === 'string') return node.includes('{{resolve:');
+    if (Array.isArray(node)) return node.some(canYieldDynamicReference);
+    if (!isBag(node)) return false;
+    const [name, args] = intrinsicOf(node) ?? [];
+    if (name === 'Fn::Base64') return false;
+    if (name === 'Fn::FindInMap' && Array.isArray(args) && isBag(source['Mappings'])) {
+      const rows = typeof args[0] === 'string' ? source['Mappings'][args[0]] : source['Mappings'];
+      if (JSON.stringify(rows ?? '').includes('{{resolve:')) return true;
+    }
+    return Object.values(node).some(canYieldDynamicReference);
+  };
+
+  /** An `Fn::Join` as the `Fn::Sub` that keeps its literal pieces out of the escaped values. */
+  const asSub = (name: string, args: unknown): Bag | undefined => {
+    if (name !== 'Fn::Join' || !Array.isArray(args)) return undefined;
+    const [delimiter, items] = args as [unknown, unknown];
+    if (typeof delimiter !== 'string' || !Array.isArray(items)) return undefined;
+    if (!items.every(yieldsScalar)) return undefined;
+    const vars: Bag = {};
+    const pieces = items.map((item, i) => {
+      if (typeof item === 'string') return item;
+      vars[`Piece${i}`] = item;
+      return `\${Piece${i}}`;
+    });
+    const text = pieces.join(delimiter);
+    // A literal `${` would start a variable of its own.
+    const plain = text.split('${').length - 1 === Object.keys(vars).length;
+    return plain ? { 'Fn::Sub': [text, vars] } : undefined;
+  };
+
   /** A parameter the transform would escape into the JSON text around it. */
   const escapes = (name: string, scope: Scope): boolean => {
     const parameter = parameters.get(name);
@@ -596,6 +628,11 @@ export function hideUnsettledDecisions(
           holdsFunctionDecision(args, scope));
       if ((RESOLVED_BY_CDKD.has(name) && decides) || joinHolds) {
         if (scope.json > 0 && yieldsText(name, args)) {
+          if (scope.raw !== true && canYieldDynamicReference(node)) {
+            const spelled = asSub(name, args);
+            if (spelled !== undefined) return walk(spelled, scope, path);
+            refuse(`${name} in Fn::ToJsonString there can yield a {{resolve:...}} reference`, path);
+          }
           const inner = walk(args, data, path);
           return scope.raw === true
             ? { 'Fn::Sub': rawText(name, inner, scope, path) }

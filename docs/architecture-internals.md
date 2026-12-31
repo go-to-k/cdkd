@@ -743,8 +743,9 @@ a parent stack passes. `src/synthesis/hidden-decisions.ts` keeps each choice
 that reads one of those out of the transform, and the deploy resolves it with
 the real value. What only the transform can evaluate (an `Fn::ForEach`
 collection, `Fn::Length`, a list, or a number or boolean picked by
-`Fn::Select` or `Fn::FindInMap` inside `Fn::ToJsonString`) works when the parent
-passes a literal, and is refused otherwise.
+`Fn::Select` or `Fn::FindInMap` inside `Fn::ToJsonString`, or a `{{resolve:...}}`
+reference picked there) works when the parent passes a literal, and is refused
+otherwise.
 
 A value that `Fn::ToJsonString` places inside a JSON string and that only the
 deploy knows is escaped when the deploy resolves it, and the escaped spelling of

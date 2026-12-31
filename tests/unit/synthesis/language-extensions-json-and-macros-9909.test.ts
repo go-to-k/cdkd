@@ -277,6 +277,42 @@ describe('expanding with stand-in values', () => {
     expect(await outcome(t, [LE, SAM], 'MyApp-dev')).toMatchObject({ Q: { State: 'ON' } });
   });
 
+  it('never escapes a dynamic reference that only the deploy picks', async () => {
+    const TOKEN = '{{resolve:secretsmanager:pw}}';
+    const t = (value: unknown): Bag => ({
+      ...withResources({
+        Q: { Type: 'T', Properties: { V: { 'Fn::ToJsonString': { a: value } } } },
+      }),
+      Mappings: { ...(BASE['Mappings'] as Bag), S: { dev: { v: TOKEN }, prod: { v: 'x' } } },
+    });
+    const picked = { 'Fn::FindInMap': ['S', { Ref: 'Stage' }, 'v'] };
+    for (const value of [
+      picked,
+      { 'Fn::Join': ['-', ['u', picked]] },
+      { 'Fn::Select': [{ Ref: 'Size' }, [TOKEN, 'x']] },
+      { 'Fn::Join': ['${', [{ 'Fn::If': ['IsProd', TOKEN, 'x'] }, { Ref: 'Text' }]] },
+    ]) {
+      await expect(expand(t(value), [LE])).rejects.toThrow(/can yield a \{\{resolve:\.\.\.\}\} reference/);
+    }
+    for (const value of [
+      { 'Fn::If': ['IsProd', TOKEN, 'x'] },
+      { 'Fn::Join': ['-', [TOKEN, { Ref: 'Text' }]] },
+      { 'Fn::Sub': `${TOKEN}/\${Text}` },
+      { 'Fn::Join': ['-', [{ 'Fn::If': ['IsProd', TOKEN, 'x'] }, { Ref: 'Text' }]] },
+    ]) {
+      const expanded = await expand(t(value), [LE]);
+      expect(deployed(expanded)).toEqual(deployed(runMacros(t(value), [LE], REAL)));
+      const { Resources } = expanded;
+      const marked: string[] = [];
+      JSON.stringify(Resources, (key, node: unknown) => {
+        if (key.startsWith('cdkd-json-text')) marked.push(JSON.stringify(node));
+        return node;
+      });
+      expect(JSON.stringify(Resources)).toContain(TOKEN);
+      expect(marked.join()).not.toContain('{{resolve:');
+    }
+  });
+
   it('refuses a stand-in between two macros, and one SAM hashes into a logical ID', async () => {
     const json = withResources({
       Q: { Type: 'T', Properties: { V: { 'Fn::ToJsonString': { a: { Ref: 'Text' } } } } },
