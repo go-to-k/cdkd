@@ -16248,7 +16248,8 @@
           "literal"
         ],
         "rollback-launch-template-version": [
-          "l1"
+          "l1",
+          "literal"
         ],
         "rollback-lost-copy-settle": [
           "l2",

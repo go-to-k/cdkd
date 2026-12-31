@@ -4131,6 +4131,7 @@
         "rds-cluster-az-removal",
         "rds-cluster-endpoint-member-removal",
         "rds-dbinstance-getatt-attributes",
+        "rds-dbinstance-param-group-storage-optimization",
         "rds-dbinstance-snapshot-restore",
         "rds-fix-forward-orphan",
         "rds-late-applied-update",

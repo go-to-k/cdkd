@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import * as autoscaling from 'aws-cdk-lib/aws-autoscaling';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as msk from 'aws-cdk-lib/aws-msk';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as stepfunctions from 'aws-cdk-lib/aws-stepfunctions';
@@ -14,11 +15,14 @@ import type { Construct } from 'constructs';
  * covers: AWS::StepFunctions::StateMachine
  * covers: AWS::StepFunctions::StateMachineVersion
  * covers: AWS::SSM::Parameter
+ * covers: AWS::MSK::Configuration
+ * covers: AWS::SQS::Queue
  *
- * `LT_VERSION_HOPS` changes the launch template and the state machine in place.
- * `LT_VERSION_FAIL=true` adds a queue AWS refuses, after both and the group and before the instance
- * and the state machine version: those two are never touched. `LT_VERSION_ANOTHER=true` adds a new
- * reader of each and changes another property of the group. `LT_VERSION_TAG` tags the state machine,
+ * `LT_VERSION_HOPS` changes the launch template, the state machine and the MSK
+ * configuration in place.
+ * `LT_VERSION_FAIL=true` adds a queue AWS refuses, after everything it updates and before the
+ * instance and the state machine version: those two are never touched. `LT_VERSION_ANOTHER=true` adds a new
+ * reader of the first two and changes another property of the group. `LT_VERSION_TAG` tags the state machine,
  * which makes no revision.
  */
 export const EXPORT_NAME = 'cdkd-rollback-launch-template-version';
@@ -79,6 +83,15 @@ export class RollbackLaunchTemplateVersionStack extends cdk.Stack {
     };
     const version = new stepfunctions.CfnStateMachineVersion(this, 'SmVersion', published);
 
+    // The queue stands for an MSK cluster, whose `ConfigurationInfo.Revision` reads the same number.
+    const kafka = new msk.CfnConfiguration(this, 'Kafka', {
+      name: 'cdkd-rollback-launch-template-version',
+      serverProperties: `num.partitions=${hops}`,
+    });
+    const kafkaReader = new sqs.CfnQueue(this, 'KafkaReader', {
+      delaySeconds: cdk.Token.asNumber(kafka.getAtt('LatestRevision.Revision')),
+    });
+
     if (another) {
       new autoscaling.CfnAutoScalingGroup(this, 'NewAsg', {
         minSize: '0',
@@ -94,6 +107,7 @@ export class RollbackLaunchTemplateVersionStack extends cdk.Stack {
       const failing = new sqs.CfnQueue(this, 'FailingQueue', { messageRetentionPeriod: 10 });
       failing.addDependency(group);
       failing.addDependency(machine);
+      failing.addDependency(kafkaReader);
       instance.addDependency(failing);
       version.addDependency(failing);
     }

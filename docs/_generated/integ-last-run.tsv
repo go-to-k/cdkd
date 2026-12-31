@@ -602,11 +602,11 @@ rds-cluster-az-removal	2026-12-20T07:44:12Z	PASS	260	verify.sh	us-east-1, new fi
 rds-cluster-endpoint-member-removal	2026-12-30T12:00:22Z	PASS	1958	verify.sh	rc ok, orph clean (#9802)
 rds-dbcluster-pitr-restore	2026-12-23T00:46:29Z	PASS	426	verify.sh	rc ok, orph clean; #8955 at 496e3071a; own bucket
 rds-dbinstance-additional-storage-volumes	2026-11-29T08:26:55Z	PASS	2362	verify.sh	rc ok, orph clean; #7208 full sweep
-rds-dbinstance-backfill	2026-12-30T17:37:43Z	PASS	4995	verify.sh	PR 9801 at 60f36acf0d: rc ok, orph clean
+rds-dbinstance-backfill	2026-12-30T19:47:59Z	PASS	4847	verify.sh	us-east-1, #9866: replica promotion through the helper; rc ok, orph clean
 rds-dbinstance-backup-replication	2026-12-17T16:31:13Z	PASS	1829	verify.sh	rc ok, orph clean, phase 3c backup named
 rds-dbinstance-charset-timezone	2026-11-29T09:28:17Z	PASS	1064	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-getatt-attributes	2026-11-29T09:51:38Z	PASS	846	verify.sh	rc ok, orph clean; #7208 full sweep
-rds-dbinstance-param-group-storage-optimization	2026-12-25T15:46:27Z	PASS	989	verify.sh	us-east-1, PR 9321 981d36aeb; rc ok, orph clean
+rds-dbinstance-param-group-storage-optimization	2026-12-30T18:47:28Z	PASS	1158	verify.sh	us-east-1, #9866: phase 3b waited out 1 refused reboot; rc ok, orph clean
 rds-dbinstance-processor-features	2026-11-29T08:45:27Z	PASS	2108	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-snapshot-restore	2026-12-20T19:57:27Z	PASS	4779	verify.sh	rc ok, 5b rollback restored record only + plain removal OK, orph clean (#8765 at 439c46ac9)
 rds-express-cluster	2026-12-22T21:03:21Z	PASS	1688	verify.sh	rc ok, orph clean; #8939 at 01bb122f5; own bucket
@@ -671,7 +671,7 @@ rollback-explicit-name-rewrite	2026-12-30T08:45:10Z	PASS	107	verify.sh	rc ok, or
 rollback-failure-injection	2026-12-30T08:31:41Z	PASS	429	verify.sh	rc ok, orph clean (VM, #9738)
 rollback-inplace-revert-order	2026-12-30T08:19:11Z	PASS	162	verify.sh	rc ok, orph clean (VM, #9738)
 rollback-invalid-refusal	2026-12-30T08:23:21Z	PASS	694	verify.sh	rc ok, orph clean (VM, #9738)
-rollback-launch-template-version	2026-12-30T08:31:41Z	PASS	232	verify.sh	rc ok, orph clean (VM, #9738)
+rollback-launch-template-version	2026-12-30T18:01:25Z	PASS	418	verify.sh	us-east-1, #9863; rc ok, orph clean
 rollback-leftover-settings	2026-12-30T11:24:00Z	PASS	671	verify.sh	PR 9799 at 0d3b5ce7ad (us-west-2): rc ok, orph clean
 rollback-lost-copy-settle	2026-12-30T08:31:41Z	PASS	123	verify.sh	rc ok, orph clean (VM, #9738)
 rollback-masked-user-data	2026-12-30T08:19:11Z	PASS	61	verify.sh	rc ok, orph clean (VM, #9738)
