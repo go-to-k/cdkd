@@ -25,6 +25,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 
 cd "$(dirname "$0")"
 . ../revert-identity.sh
+. ../cr-log-groups.sh
 
 unset CDKD_TEST_OBSERVER
 
@@ -38,6 +39,7 @@ OBSERVER_PREFIX="cdkd/${OBSERVER_STACK}/${REGION}"
 CHILD_KEY="cdkd/${OBSERVER_STACK}~Source/${REGION}/state.json"
 CHILD_GROUP="/apps/${OBSERVER_STACK}"
 FROM_CHILD="/cdkd-integ/${OBSERVER_STACK}/from-child"
+SHARED_ZONE="/cdkd-integ/${OBSERVER_STACK}/shared-zone"
 OBSERVER_STARTED=false
 GROUP_NAME="/apps/${STACK}"
 ARN_REFERENCE_NAME="/cdkd-integ/${STACK}/arn"
@@ -64,6 +66,7 @@ cleanup() {
     if [ "${OBSERVER_STARTED}" = true ]; then
       CDKD_TEST_OBSERVER=true node "${LOCAL_DIST}" destroy "${OBSERVER_STACK}" \
         --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >/dev/null 2>&1
+      sweep_stack_lambda_log_groups "${OBSERVER_STACK}" "${REGION}"
     fi
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
@@ -315,7 +318,7 @@ child_arn() {
     jq -r --arg name "${CHILD_GROUP}" '.logGroups[] | select(.logGroupName == $name) | .arn'
 }
 CHILD_ARN="$(child_arn)"
-if ! jq -e --arg arn "${CHILD_ARN}" '.resources.Lookup.attributes.Arn == $arn' <<<"${OBSERVER_STATE}" >/dev/null; then
+if ! jq -e --arg arn "${CHILD_ARN}" '.resources.Lookup | .attributes.Arn == $arn and .physicalId == $arn' <<<"${OBSERVER_STATE}" >/dev/null; then
   echo "FAIL: the custom resource did not return the group ARN in its response" >&2
   exit 1
 fi
@@ -325,22 +328,43 @@ if [ -z "${CHILD_ARN}" ] || [ "$(child_value)" != "log=${CHILD_ARN}" ] ||
   echo "FAIL: the child output did not carry the log group ARN to the parent" >&2
   exit 1
 fi
+zone_value() {
+  aws ssm get-parameter --name "${SHARED_ZONE}" --region "${REGION}" --query Parameter.Value --output text
+}
+FIRST_SUBNET="$(jq -er '.resources.First.physicalId | select(startswith("subnet-"))' <<<"${OBSERVER_STATE}")"
+VPC_ID="$(jq -er '.resources.Network.physicalId | select(startswith("vpc-"))' <<<"${OBSERVER_STATE}")"
+ZONE_ID="$(jq -er '.resources.First.attributes.AvailabilityZoneId | select(length > 0)' <<<"${OBSERVER_STATE}")"
+if [ "$(zone_value)" != "${ZONE_ID}" ] ||
+  [ "$(jq -er '.resources.Second.attributes.AvailabilityZoneId' <<<"${OBSERVER_STATE}")" != "${ZONE_ID}" ]; then
+  echo "FAIL: the two subnets and the parameter do not share an availability zone ID" >&2
+  exit 1
+fi
+aws ec2 delete-subnet --subnet-id "${FIRST_SUBNET}" --region "${REGION}"
+aws ssm put-parameter --name "${SHARED_ZONE}" --value manual --overwrite --region "${REGION}" >/dev/null
+test "$(zone_value)" = manual
 aws logs delete-log-group --log-group-name "${CHILD_GROUP}" --region "${REGION}"
 aws ssm put-parameter --name "${FROM_CHILD}" --value manual --overwrite --region "${REGION}" >/dev/null
 CHILD_LOG="${LOG_DIR}/phase2d.log"
-revert_identity_snapshot "${CHILD_LOG}.before" "${OBSERVER_STACK}" FromChild
+revert_identity_snapshot "${CHILD_LOG}.before" "${OBSERVER_STACK}" FromChild SharedZone
 RC=0
 CDKD_TEST_OBSERVER=true node "${LOCAL_DIST}" drift "${OBSERVER_STACK}" --revert --yes \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${CHILD_LOG}" 2>&1 || RC=$?
 cat "${CHILD_LOG}"
-revert_identity_verify "${CHILD_LOG}.before" "${CHILD_LOG}.after" 1 "${CHILD_LOG}" expect-refusal
+revert_identity_verify "${CHILD_LOG}.before" "${CHILD_LOG}.after" 2 "${CHILD_LOG}" expect-refusal
 if [ "${RC}" -ne 2 ] || ! grep -qF 'FromChild (AWS::SSM::Parameter): refused to revert — its revert would send the id of ChildGroup (AWS::Logs::LogGroup)' "${CHILD_LOG}" ||
   [ "$(child_value)" != manual ]; then
   echo "FAIL: a forwarded ARN allowed a revert to the deleted ChildGroup" >&2
   exit 1
 fi
+if ! grep -qF 'First (AWS::EC2::Subnet): NOT reverted' "${CHILD_LOG}" || [ "$(zone_value)" != "${ZONE_ID}" ]; then
+  echo "FAIL: the independent revert did not restore the surviving subnet's shared zone ID" >&2
+  exit 1
+fi
 CDKD_TEST_OBSERVER=true node "${LOCAL_DIST}" destroy "${OBSERVER_STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+sweep_stack_lambda_log_groups "${OBSERVER_STACK}" "${REGION}"
+assert_gone "observer VPC survived destroy" aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}"
+assert_gone "zone parameter survived destroy" aws ssm get-parameter --name "${SHARED_ZONE}" --region "${REGION}"
 assert_gone "observer state survived destroy" aws s3api head-object \
   --bucket "${STATE_BUCKET}" --key "${OBSERVER_PREFIX}/state.json"
 assert_gone "observer bucket survived destroy" aws s3api head-bucket \

@@ -1,6 +1,5 @@
 import { writerStackLabel, type WriterRecord } from '../../../deployment/cross-stack-writers.js';
 import { isOwnArnAttribute } from '../../../deployment/intrinsic-resolver/getatt-refusals.js';
-import { isRecordedIdentityAttribute } from '../../../deployment/recorded-identity-attributes.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import { injectiveKey } from '../../../state/record-keys.js';
 import { hasOwnKey, ownValue } from '../../../utils/own-keys.js';
@@ -32,31 +31,46 @@ function stringLeaves(value: unknown, into: Set<string>): Set<string> {
 
 const isBareToken = (value: string): boolean => /^[A-Za-z]+$/.test(value) || /^[0-9]+$/.test(value);
 
-function recordIds(record: WriterRecord, status: 'live' | 'deleted'): Set<string> {
-  const ids = new Set<string>();
+function indexOwner(record: WriterRecord, live: Set<string>): void {
   const type = record.resourceType;
-  if (status === 'deleted') {
-    stringLeaves(record.attributes, ids);
-    stringLeaves(record.physicalId, ids);
-  } else if (!isCustomResourceType(type)) {
-    // Outputs, handler data and service responses can forward IDs absent from the inputs.
-    for (const [name, value] of Object.entries(record.attributes ?? {})) {
-      if (typeof value !== 'string' || !value) continue;
-      if (
-        value.startsWith('arn:')
-          ? isOwnArnAttribute(type, name)
-          : isRecordedIdentityAttribute(type, name)
-      ) {
-        ids.add(value);
-      }
+  // Handlers choose both Data and PhysicalResourceId. Either can forward a lookup result.
+  if (isCustomResourceType(type)) return;
+  const inputs = stringLeaves(record.properties, new Set());
+  stringLeaves(record.observedProperties, inputs);
+  const id = record.physicalId;
+  if (typeof id === 'string' && id && (!id.startsWith('arn:') || !inputs.has(id))) {
+    // A child such as a queue policy can use its parent's id as its own.
+    live.add(injectiveKey(type, id));
+    // A Lambda URL's FunctionArn can also be a live function's physical id.
+    if (id.startsWith('arn:'))
+      live.add(injectiveKey('arn', type.split('::').pop()!.toLowerCase() + 'arn', id));
+  }
+  for (const [name, value] of Object.entries(record.attributes ?? {})) {
+    if (typeof value !== 'string' || !value || inputs.has(value)) continue;
+    if (value.startsWith('arn:')) {
+      if (isOwnArnAttribute(type, name)) live.add(injectiveKey(value));
+    } else if (type !== 'AWS::CloudFormation::Stack') {
+      // Two subnets can share AvailabilityZoneId. A parameter's Value is not that field.
+      live.add(injectiveKey(type, name, value));
     }
   }
-  // An attribute can echo an input (SSM Value), including one taken with --accept.
-  const inputs = stringLeaves(record.properties, new Set());
-  if (status === 'live') stringLeaves(record.observedProperties, inputs);
-  for (const input of inputs) ids.delete(input);
-  if (status === 'live') stringLeaves(record.physicalId, ids);
-  return ids;
+}
+
+function deletedIds(record: WriterRecord, live: ReadonlySet<string>): string[] {
+  const type = record.resourceType;
+  const ids = new Set<string>();
+  for (const [name, value] of Object.entries(record.attributes ?? {})) {
+    if (
+      typeof value === 'string' &&
+      (live.has(injectiveKey(type, name, value)) ||
+        live.has(injectiveKey('arn', name.toLowerCase(), value)))
+    )
+      continue;
+    stringLeaves(value, ids);
+  }
+  stringLeaves(record.physicalId, ids);
+  for (const input of stringLeaves(record.properties, new Set())) ids.delete(input);
+  return [...ids].filter((id) => !live.has(injectiveKey(id)) && !live.has(injectiveKey(type, id)));
 }
 
 type RunReport = Pick<
@@ -75,7 +89,7 @@ export function deletedResourceIds(reports: readonly RunReport[]): DeletedResour
       report.outcomes.filter((o) => o.kind === 'deleted').map((o) => o.logicalId)
     );
     for (const [logicalId, record] of Object.entries(report.state.resources ?? {})) {
-      if (!gone.has(logicalId)) for (const id of recordIds(record, 'live')) live.add(id);
+      if (!gone.has(logicalId)) indexOwner(record, live);
     }
     if (!report.crossStackWriters) continue;
     // Other stacks load this same deleted row as a possible writer before drift is known.
@@ -85,7 +99,7 @@ export function deletedResourceIds(reports: readonly RunReport[]): DeletedResour
       )
     );
     for (const [key, record] of Object.entries(report.crossStackWriters.siblings)) {
-      if (!deletedWriters.has(key)) for (const id of recordIds(record, 'live')) live.add(id);
+      if (!deletedWriters.has(key)) indexOwner(record, live);
     }
   }
   const result: DeletedResourceIds[] = [];
@@ -93,7 +107,7 @@ export function deletedResourceIds(reports: readonly RunReport[]): DeletedResour
     const resources = report.state.resources ?? {};
     const record = hasOwnKey(resources, o.logicalId) ? resources[o.logicalId] : undefined;
     if (record === undefined) continue;
-    const ids = [...recordIds(record, 'deleted')].filter((id) => !live.has(id));
+    const ids = deletedIds(record, live);
     if (ids.length === 0) continue;
     result.push({
       heading: reportHeading(report as StackDriftReport),

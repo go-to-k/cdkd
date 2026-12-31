@@ -15,6 +15,22 @@ new UpdateDeletedOutsideStack(app, 'CdkdUpdateDeletedOutsideExample', {
 if (process.env['CDKD_TEST_OBSERVER'] === 'true') {
   const observer = new cdk.Stack(app, 'CdkdDeletedObserverExample', { env });
   new s3.CfnBucket(observer, 'ObserverBucket');
+  const vpc = new cdk.aws_ec2.CfnVPC(observer, 'Network', {
+    cidrBlock: '10.0.0.0/16',
+    tags: [{ key: 'Name', value: observer.stackName }],
+  });
+  const [first] = ['First', 'Second'].map((id, index) =>
+    new cdk.aws_ec2.CfnSubnet(observer, id, {
+      vpcId: vpc.ref,
+      availabilityZone: cdk.Fn.select(0, cdk.Fn.getAzs()),
+      cidrBlock: `10.0.${index}.0/24`,
+    })
+  );
+  new cdk.aws_ssm.CfnParameter(observer, 'SharedZone', {
+    name: `/cdkd-integ/${observer.stackName}/shared-zone`,
+    type: 'String',
+    value: first!.attrAvailabilityZoneId,
+  });
   const role = new cdk.aws_iam.Role(observer, 'LookupRole', {
     assumedBy: new cdk.aws_iam.ServicePrincipal('lambda.amazonaws.com'),
   });
@@ -30,7 +46,7 @@ exports.handler = (event, context) => {
   const prefix = context.invokedFunctionArn.split(':').slice(0, 5);
   prefix[2] = 'logs';
   const Arn = prefix.join(':') + ':log-group:/apps/${observer.stackName}:*';
-  response.send(event, context, response.SUCCESS, { Arn }, 'group-lookup');
+  response.send(event, context, response.SUCCESS, { Arn }, Arn);
 };`,
     },
   });

@@ -179,9 +179,10 @@ describe('a revert never sends a new reference to a resource deleted in the same
           attributes: { Inputs: [s.declared, s.baseline] },
           dependencies: deps,
         };
-        const live: Record<string, ResourceState> = s.liveHoldsId
-          ? { Parent: { physicalId: s.physicalId, resourceType: 'AWS::X::Parent', properties: {} } }
-          : {};
+        // A dependent can reuse the parent's physical id without owning it.
+        const live: Record<string, ResourceState> = {
+          Copy: { physicalId: s.physicalId, resourceType: s.liveHoldsId ? 'AWS::X::Gone' : 'AWS::X::Child', properties: {} },
+        };
         const outputs = { Exp: s.output };
         const imports =
           s.edge && s.where === 'import'

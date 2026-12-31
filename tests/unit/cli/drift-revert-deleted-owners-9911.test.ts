@@ -27,6 +27,35 @@ it('distinguishes a recorded role ID from a string copied by another resource', 
   }
 });
 
+it.each([
+  ['AWS::ElasticLoadBalancingV2::LoadBalancer', 'CanonicalHostedZoneID', 'ZEXAMPLE', 'DNSName'],
+  ['AWS::EC2::Subnet', 'AvailabilityZoneId', 'use1-az2', 'SubnetId'],
+])('keeps shared %s metadata distinct from a deleted endpoint', (resourceType, key, shared, unique) => {
+  const target = { resourceType, physicalId: 'first', properties: {}, attributes: { [key]: shared, [unique]: 'gone.example' } };
+  const other = { ...target, physicalId: 'second', attributes: { [key]: shared, [unique]: 'live.example' } };
+  const row = { ...deleted, resourceType };
+  const ids = (other: ResourceState) => deletedResourceIds([report('S', { Target: target, Other: other }, [row])])[0]!.ids;
+  expect(ids(other)).toEqual(['gone.example', 'first']);
+  expect(ids({ ...other, observedProperties: { Copy: shared } })).toContain(shared);
+  expect(ids({ ...other, resourceType: 'Custom::Lookup' })).toContain(shared);
+});
+
+it.each([
+  ['AWS::SQS::Queue', 'AWS::SQS::QueuePolicy', 'https://sqs.us-east-1.amazonaws.com/example/orders'],
+  ['AWS::SNS::Topic', 'AWS::SNS::TopicPolicy', 'arn:aws:sns:us-east-1:example:orders'],
+  ['AWS::Lambda::Function', 'AWS::Lambda::Url', 'arn:aws:lambda:us-east-1:example:function:orders'],
+  ['AWS::SecretsManager::Secret', 'AWS::SecretsManager::ResourcePolicy', 'arn:aws:secretsmanager:us-east-1:example:secret:orders'],
+])('a %s id used as the physical id of %s still names the deleted parent', (resourceType, childType, id) => {
+  const target = { resourceType, physicalId: resourceType === 'AWS::Lambda::Function' ? 'orders' : id,
+    properties: {}, attributes: id.startsWith('arn:') ? { Arn: id } : {} };
+  for (const input of [id, 'orders']) {
+    const child = { resourceType: childType, physicalId: id, properties: { Target: input } };
+    const source = report('S', { Target: target }, [{ ...deleted, resourceType }]);
+    source.crossStackWriters = { siblings: { child }, unreadableWriterStacks: [] };
+    expect(deletedResourceIds([source]).flatMap(row => row.ids)).toContain(id);
+  }
+});
+
 it('only a distinct owner can excuse a deleted identity across the reports and their writer snapshots', async () => {
   let checked = 0;
   for (const at of [region, 'us-west-2']) {
@@ -42,7 +71,12 @@ it('only a distinct owner can excuse a deleted identity across the reports and t
         ['nested', { attributes: { Arn: [arn] } }, true],
         ['own', { attributes: { Arn: arn } }, false],
         ['qualified', { attributes: { RoleArn: arn } }, false],
-        ['physical', { physicalId: arn, properties: { Target: [arn] } }, false],
+        ['physical', { physicalId: arn, properties: {} }, false],
+        ['physical input', { physicalId: arn, properties: { Target: [arn] } }, true],
+        ['handler id', { resourceType: 'Custom::Lookup', physicalId: arn }, true],
+        ['custom id', { resourceType: 'AWS::CloudFormation::CustomResource', physicalId: arn }, true],
+        ['borrowed', { resourceType: 'AWS::X::Child', physicalId: arn }, true],
+        ['malformed', { physicalId: [arn] as unknown as string }, true],
       ];
       for (const [source, fields, refuse] of cases) {
         const copy = { ...role('copy'), attributes: {}, ...fields };
@@ -72,5 +106,5 @@ it('only a distinct owner can excuse a deleted identity across the reports and t
       }
     }
   }
-  expect(checked).toBe(66);
+  expect(checked).toBe(96);
 });

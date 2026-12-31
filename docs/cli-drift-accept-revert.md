@@ -496,10 +496,11 @@ refused resource `⊘ ... NOT reverted` and names the deleted one.
 
 The check excludes a value AWS already holds at the same position, a value
 the deleted resource received in its own properties (a bucket policy's bucket
-name), and an identifier another live resource owns. The check recognizes
-physical IDs and attributes that identify the resource itself. A forwarded
-value, such as a nested stack output or a custom resource response, does
-not establish ownership.
+name), and an identifier another live resource owns. Two subnets can also
+share the same availability zone ID. The check recognizes a shared value
+in the same attribute of the same resource type. A queue policy using its
+queue's URL as a physical ID, a nested stack output, or a custom resource
+returning an ARN as data or as its physical ID does not establish ownership.
 
 For example, if a String parameter stored a log group's ARN and you changed
 it after deleting the group, `--revert` leaves the new value in place. This
