@@ -1,3 +1,5 @@
+import { withPendingRemovalReadds } from '../../../../src/deployment/deploy-engine/update-in-place/pending-removal-readds.js';
+import type { ResourceState } from '../../../../src/types/state.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import {
   CreatePipeCommand,
@@ -283,7 +285,7 @@ describe('toUpdateSourceParameters (issue #4423)', () => {
     it('unsettled: an undeclared live filter is cleared only when the recorded template declared one', async () => {
       const held = { SqsQueueParameters: { BatchSize: 10 }, FilterCriteria: filter };
       const next = { SqsQueueParameters: { BatchSize: 8 } };
-      const run = async (recorded: Record<string, unknown> | undefined, observed: object = held): Promise<unknown> => {
+      const run = async (recorded: Record<string, unknown>, observed: object = held): Promise<unknown> => {
         mockSend.mockReset();
         const accepted = new Date('2026-10-03T00:00:10.000Z');
         route({
@@ -297,14 +299,16 @@ describe('toUpdateSourceParameters (issue #4423)', () => {
           {
             unsettledProperties: new Set(['SourceParameters']),
             currentRecordObservedProperties: { SourceParameters: observed },
-            ...(recorded && { unsettledRecordedValues: recorded }),
+            ...withPendingRemovalReadds(
+              new Set(['SourceParameters']), { properties: recorded } as unknown as ResourceState, {}, undefined
+            ).context,
           }
         );
         return (sent(UpdatePipeCommand)[0]!.input.SourceParameters as Record<string, unknown>)['FilterCriteria'];
       };
       expect(await run({ SourceParameters: { SqsQueueParameters: { BatchSize: 10 } } })).toEqual(filter);
       expect(await run({ SourceParameters: held })).toEqual({ Filters: [] });
-      expect(await run(undefined)).toEqual({ Filters: [] });
+      expect(await run({ Name: 'p' })).toEqual(filter);
       // The unfinished deploy added the filter: AWS held none before.
       expect(
         await run({ SourceParameters: { SqsQueueParameters: { BatchSize: 10 } } }, { SqsQueueParameters: { BatchSize: 10 } })

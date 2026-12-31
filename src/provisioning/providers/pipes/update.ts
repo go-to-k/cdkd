@@ -328,11 +328,10 @@ function sourceParameterRestore(
   }
   if (context?.unsettledProperties?.has('SourceParameters') === true) {
     const observed = context.currentRecordObservedProperties?.['SourceParameters'];
-    const recorded = context.unsettledRecordedValues;
+    // Absent: the recorded template declared no SourceParameters.
+    const recorded = context.unsettledRecordedValues?.['SourceParameters'];
     const filterUndeclared =
-      recorded !== undefined &&
-      asRecord(recorded['SourceParameters'])?.['FilterCriteria'] === undefined &&
-      !isRedactedRecordedValue(recorded['SourceParameters']);
+      asRecord(recorded)?.['FilterCriteria'] === undefined && !isRedactedRecordedValue(recorded);
     return { arm: 'unsettled', observed, unknown, filterUndeclared, unread };
   }
   return undefined;
