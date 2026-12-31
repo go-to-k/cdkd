@@ -1806,6 +1806,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
             properties: {},
           } as unknown as CompletedOperation;
           const run = async (preview: typeof previewNestedChildRevert) => {
+            let childReads = 0;
             const getState = vi.fn(async (name: string) =>
               name === 'P~C' || name === 'P~C~N'
                 ? {
@@ -1819,6 +1820,14 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
                         name === 'P~C'
                           ? { N: { ...structuredClone(n.previousState!), properties: { Parameters: { P: 'new' } } } }
                           : {
+                              Y: {
+                                physicalId: 'y-1',
+                                resourceType: 'AWS::SNS::Topic',
+                                provisionedBy: 'sdk',
+                                properties: {},
+                                attributes: {},
+                                dependencies: [],
+                              },
                               X: {
                                 physicalId: 'x-1',
                                 resourceType: 'AWS::SNS::Topic',
@@ -1841,7 +1850,12 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
               getState,
               ...rollbackJournalFake({
                 loadRollbackJournal: vi.fn(async (name: string) =>
-                  name === 'P~C' ? segment(ops) : name === 'P~C~N' ? segment([x]) : null
+                  name === 'P~C'
+                    ? segment(ops)
+                    : name === 'P~C~N'
+                      ? // Each read of the child finds another journal: a subtree under the wrong row shows.
+                        segment([childReads++ === 0 ? x : { ...x, logicalId: 'Y', physicalId: 'y-1' }])
+                      : null
                 ) as never,
               }),
             } as never;
@@ -1851,6 +1865,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
           const ours = await run(previewNestedChildRevert);
           const mains = await run(mainPreviewNestedChildRevert as typeof previewNestedChildRevert);
           expect(mains.lines).toContain('nested stack P~C~N replays its own journal');
+          if (order === 'revert,revert') expect(mains.lines).toMatch(/X [^\n]*\n[^\n]*revert +N[^\n]*\n[^\n]*\n[^\n]*Y /);
           expect(ours).toEqual(mains);
         });
       }

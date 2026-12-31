@@ -28,10 +28,11 @@ export const newVisit = (name?: string): Visit => ({
  */
 export function rowKeys(phase: string, plan: readonly { op: { logicalId: string } }[]): string[] {
   const met = new Map<string, number>();
-  return plan.map(({ op }) => {
-    const n = met.get(op.logicalId) ?? 0;
-    met.set(op.logicalId, n + 1);
-    return `${phase}|${op.logicalId}#${n}`;
+  // A map key, never printed.
+  return plan.map(({ op: { logicalId: id } }) => {
+    const n = met.get(id) ?? 0;
+    met.set(id, n + 1);
+    return `${phase}|${id}#${n}`;
   });
 }
 
