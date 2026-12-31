@@ -405,25 +405,21 @@ function stripDoubt(s: Scenario, at: { stack: string; runId: string | undefined 
 }
 
 /**
- * The run drops a child's settled pending segment, carrying its proofs down past a newer one it
- * never replays, only once the child's pass warns of nothing: where it warned, the plan could not
- * know the drop would not happen, so it may name what the drop leaves.
+ * The run drops each parent run's settled pending child segments, carrying their proofs down, only
+ * if that run's pass warned of nothing, which the plan cannot know: it may name what a drop of an
+ * older one leaves while a newer segment that wrote the same id stays.
  */
-function dropDoubt(s: Scenario, at: { stack: string; runId: string | undefined }, id: string, log: readonly string[]): boolean {
+function dropDoubt(s: Scenario, at: { stack: string; runId: string | undefined }, id: string): boolean {
   if (!at.stack.includes('~')) return false;
-  if (!log.some((l) => l.startsWith(`WARN Nested stack ${at.stack}: `) && l.includes('skipped with a warning'))) return false;
   const segments = s.journals[at.stack]?.segments ?? [];
   const from = segments.findIndex((g) => g.runId === at.runId);
   const newer = from < 0 ? [] : segments.slice(from + 1);
   const wrote = (g: (typeof newer)[number]) => g.operations.some((op) => op.logicalId === id);
-  // The drop changes the verdict only where a dropped segment proved the id a newer kept one wrote.
-  // A displaced op always warns, so that segment never drops.
+  // A displaced op always warns, so that run's segments never drop.
+  const warns = (runId: string | undefined) =>
+    newer.some((g) => g.runId === runId && splitImportedOps(g.operations, g).displaced.length > 0);
   return newer.some(
-    (g, i) =>
-      g.reason === 'nested-pending-parent' &&
-      splitImportedOps(g.operations, g).displaced.length === 0 &&
-      wrote(g) &&
-      newer.slice(i + 1).some(wrote)
+    (g, i) => g.reason === 'nested-pending-parent' && !warns(g.runId) && wrote(g) && newer.slice(i + 1).some(wrote)
   );
 }
 
@@ -546,7 +542,7 @@ async function findings(s: Scenario): Promise<string[]> {
           (stack) =>
             stripDoubt(s, { ...blocks[i]!, stack }, m[1]!) ||
             moveDoubt(s, { ...blocks[i]!, stack }, m[1]!) ||
-            dropDoubt(s, { ...blocks[i]!, stack }, m[1]!, printed.errors)
+            dropDoubt(s, { ...blocks[i]!, stack }, m[1]!)
         )) {
         found.push(`phantom-newer-refusal ${m[1]} at ${at}`);
       }

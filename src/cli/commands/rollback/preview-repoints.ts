@@ -151,6 +151,10 @@ export function holdLabel(label: string, hold: PlannedHold | undefined): string 
   return label;
 }
 
+/** A planned segment by its timestamp and run: another run may share a timestamp. */
+export const plannedKey = (segment: Pick<RollbackJournalSegment, 'timestamp' | 'runId'>): string =>
+  `${segment.timestamp}|${segment.runId ?? ''}`;
+
 /**
  * The ids a child's newer segments wrote that its planned proofs may not cover at run time. A
  * proof an earlier pass saved counts only while the record still matches it, and the run drops a
@@ -161,7 +165,7 @@ export function holdLabel(label: string, hold: PlannedHold | undefined): string 
 export function childDoubts(
   all: readonly RollbackJournalSegment[],
   segment: RollbackJournalSegment,
-  planned: ReadonlyMap<number, RestoredRecords>,
+  planned: ReadonlyMap<string, RestoredRecords>,
   /** The failed ops the child's run replays, by segment: only those may it strip. */
   replayed: ReadonlyMap<RollbackJournalSegment, readonly { logicalId: string }[]>,
   records: Readonly<Record<string, ResourceState>>,
@@ -170,7 +174,7 @@ export function childDoubts(
 ): string[] {
   const at = all.indexOf(segment);
   const newer = all.slice(at + 1);
-  const saved = newer.filter((g) => !pass.includes(g) && planned.has(g.timestamp));
+  const saved = newer.filter((g) => !pass.includes(g) && planned.has(plannedKey(g)));
   // A displaced op always warns, so its pass never settles and its segments stay.
   const runs = [
     ...new Set(
@@ -192,7 +196,13 @@ export function childDoubts(
         );
   return [
     ...(journals === undefined
-      ? saved.flatMap((g) => g.operations.map((op) => op.logicalId))
+      ? [
+          ...newerIdsAsSaved(all, segment, planned, records, pass, saved, []),
+          ...saved.flatMap((g) => [
+            ...g.operations.map((op) => op.logicalId),
+            ...(g.supersededLogicalIds ?? []),
+          ]),
+        ]
       : journals.flatMap((drop) => [
           ...newerIdsAsSaved(all, segment, planned, records, pass, saved, drop),
         ])),
@@ -216,7 +226,7 @@ const MAX_DROP_RUNS = 6;
 function newerIdsAsSaved(
   all: readonly RollbackJournalSegment[],
   segment: RollbackJournalSegment,
-  planned: ReadonlyMap<number, RestoredRecords>,
+  planned: ReadonlyMap<string, RestoredRecords>,
   records: Readonly<Record<string, ResourceState>>,
   pass: readonly RollbackJournalSegment[],
   saved: readonly RollbackJournalSegment[],
@@ -224,7 +234,7 @@ function newerIdsAsSaved(
 ): Set<string> {
   let kept = all.map((g) => {
     const copy = structuredClone(g);
-    if (saved.includes(g)) copy.ownRestoredRecords = planned.get(g.timestamp)!;
+    if (saved.includes(g)) copy.ownRestoredRecords = planned.get(plannedKey(g))!;
     return { from: g, copy };
   });
   for (const runId of drop) {
@@ -245,7 +255,7 @@ function newerIdsAsSaved(
     kept.map((entry) => entry.copy),
     target,
     records,
-    (n) => (pass.includes(from.get(n)!) ? planned.get(n.timestamp) : undefined)
+    (n) => (pass.includes(from.get(n)!) ? planned.get(plannedKey(n)) : undefined)
   );
 }
 

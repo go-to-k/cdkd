@@ -297,9 +297,12 @@ export function planNamesRefusal(plan: string[], refusal: RunRefusal): boolean {
   const id = escape(refusal.reader);
   const row = new RegExp(`^\\s*- (?:\\([^)]*\\) )?(?:\\S+\\s+)?${id} \\(`);
   const line = new RegExp(`^ *(REFUSED|May be REFUSED at run time):.*\\b${id}\\b`);
+  // A child's refusal line printed after a grandchild's rows reads as the grandchild's.
   return plan.some(
     (l, i) =>
-      blocks[i]!.stack === refusal.stack &&
+      (blocks[i]!.stack === refusal.stack ||
+        (/^ *(REFUSED|May be REFUSED at run time):/.test(l) &&
+          blocks[i]!.stack.startsWith(`${refusal.stack}~`))) &&
       blocks[i]!.runId === refusal.runId &&
       (refusal.code === NEWER_READER
         ? /^ *(REFUSED|May be REFUSED at run time):/.test(l)

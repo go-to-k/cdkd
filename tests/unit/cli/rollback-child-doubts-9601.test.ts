@@ -29,8 +29,8 @@ describe('a child segment the run checks against the proofs it saved (#9601)', (
     const r2 = segment(2, 'nested-pending-parent', [update('K', k('k0'), k('k1'))]);
     const r3 = segment(3, 'no-rollback-failure', [update('K', k('k1'), k('k2'))]);
     const planned = new Map([
-      [2, proof('K', k('k0'))],
-      [3, proof('K', k('k1'))],
+      [`2|r2`, proof('K', k('k0'))],
+      [`3|r3`, proof('K', k('k1'))],
     ]);
     const doubts = childDoubts([r1, r2, r3], r1, planned, new Map(), { A: topic('new'), K: k('k0') }, [r1]);
     expect(doubts).toContain('K');
@@ -41,8 +41,19 @@ describe('a child segment the run checks against the proofs it saved (#9601)', (
     const r2 = segment(2, 'nested-pending-parent', [update('K', k('k0'), k('k1'))]);
     const r3 = segment(3, 'nested-pending-parent', [update('K', k('k1'), k('k2'))]);
     const planned = new Map([
-      [2, proof('K', k('k0'))],
-      [3, proof('K', k('k1'))],
+      [`2|r2`, proof('K', k('k0'))],
+      [`3|r3`, proof('K', k('k1'))],
+    ]);
+    const doubts = childDoubts([r1, r2, r3], r1, planned, new Map(), { A: topic('new'), K: k('k0') }, [r1]);
+    expect(doubts).toContain('K');
+  });
+
+  it('tells apart two runs that share a timestamp', () => {
+    const r2 = segment(2, 'nested-pending-parent', [update('K', k('k0'), k('k1'))]);
+    const r3 = { ...segment(2, 'nested-pending-parent', [update('K', k('k1'), k('k2'))]), runId: 'r3' };
+    const planned = new Map([
+      ['2|r2', proof('K', k('k0'))],
+      ['2|r3', proof('K', k('k1'))],
     ]);
     const doubts = childDoubts([r1, r2, r3], r1, planned, new Map(), { A: topic('new'), K: k('k0') }, [r1]);
     expect(doubts).toContain('K');
@@ -57,8 +68,8 @@ describe('a child segment the run checks against the proofs it saved (#9601)', (
     expect(splitImportedOps(r2.operations, r2).displaced).toHaveLength(1);
     const r3 = segment(3, 'no-rollback-failure', [update('K', k('k1'), k('k2'))]);
     const planned = new Map([
-      [2, proof('K', k('k0'))],
-      [3, proof('K', k('k1'))],
+      [`2|r2`, proof('K', k('k0'))],
+      [`3|r3`, proof('K', k('k1'))],
     ]);
     const doubts = childDoubts([r1, r2, r3], r1, planned, new Map(), { A: topic('new'), K: k('k0') }, [r1]);
     expect(doubts).not.toContain('K');

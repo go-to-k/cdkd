@@ -74,6 +74,7 @@ export {
 } from './preview-apply.js';
 import {
   childDoubts,
+  plannedKey,
   heldLabel,
   holdLabel,
   keeps,
@@ -540,9 +541,9 @@ function rowsAtStart(
 }
 
 /** By child, what each segment this preview already planned (by timestamp) puts back. */
-const PLANNED = new WeakMap<RevisionMoves, Map<number, RestoredRecords>>();
+const PLANNED = new WeakMap<RevisionMoves, Map<string, RestoredRecords>>();
 
-function plannedSegments(moves: RevisionMoves): Map<number, RestoredRecords> {
+function plannedSegments(moves: RevisionMoves): Map<string, RestoredRecords> {
   let planned = PLANNED.get(moves);
   if (planned === undefined) {
     planned = new Map();
@@ -673,9 +674,9 @@ async function previewChildPass(
     // As the revert does: a newer parent run's child segment it does not replay still binds.
     const planned = plannedSegments(revisionMoves);
     loadNewerSegmentMoves(revisionMoves, journal?.segments ?? [], segments, view, (segment) =>
-      planned.has(segment.timestamp)
+      planned.has(plannedKey(segment))
     );
-    for (const segment of segments) planned.set(segment.timestamp, {});
+    for (const segment of segments) planned.set(plannedKey(segment), {});
     let childGate = CHILD_GATE.get(revisionMoves);
     if (childGate === undefined) {
       CHILD_GATE.set(revisionMoves, (childGate = new PlannedGate()));
@@ -693,13 +694,13 @@ async function previewChildPass(
       for (const op of childOps.imported) lines.push(`    ${importedOpLabel(op)}`);
       for (const op of childOps.displaced) lines.push(`    ${displacedOpLabel(op, segments[s]!)}`);
       const newer = (journal?.segments ?? []).filter(
-        (segment, at, all) => at > all.indexOf(segments[s]!) && planned.has(segment.timestamp)
+        (segment, at, all) => at > all.indexOf(segments[s]!) && planned.has(plannedKey(segment))
       );
       const unsure = proofsInDoubt(
         Object.assign(
           {},
           segments[s]!.restoredRecords,
-          ...newer.flatMap((n) => [n.restoredRecords, planned.get(n.timestamp)])
+          ...newer.flatMap((n) => [n.restoredRecords, planned.get(plannedKey(n))])
         ),
         newer,
         view
@@ -715,7 +716,7 @@ async function previewChildPass(
           ...copiesBeside(undefined, journal ?? undefined, segments[s]!, kept),
         });
       const newerIds = newerJournalIds(journal?.segments ?? [], segments[s]!, view, (newer) =>
-        planned.get(newer.timestamp)
+        planned.get(plannedKey(newer))
       );
       const mayLeave = newerRetainedCreates(
         newer.map((n) => ({
@@ -739,7 +740,7 @@ async function previewChildPass(
         hitBy(new Set([...newerIds, ...unsure, ...doubted]), mayLeave);
       let undecided = parentUndecided || CHILD_UNDECIDED.has(revisionMoves);
       const revertedNow = (journal?.segments ?? [])
-        .filter((segment) => planned.has(segment.timestamp))
+        .filter((segment) => planned.has(plannedKey(segment)))
         .flatMap((segment) => (segment.failedOperations ?? []).map((op) => op.logicalId));
       // A move may rewrite a record a newer proof names: every id a newer segment wrote counts.
       const wroteNewer = (journal?.segments ?? [])
@@ -980,7 +981,7 @@ async function previewChildPass(
           ? undefined
           : restoredByReplay(segments[s]!, view)
       );
-      if (proof !== undefined) planned.set(segments[s]!.timestamp, proof);
+      if (proof !== undefined) planned.set(plannedKey(segments[s]!), proof);
     }
     for (const op of failed.left)
       lines.push(`      - ${childFailedOpLeftWarning(op, childStackName)}`);
