@@ -245,23 +245,26 @@ export function propertiesToRecord(
   return markWrittenFromDeployedTemplate(markSameGenerationBag(written));
 }
 
-/** An older cdkd recorded a nested member its SDK write never sent. */
+/**
+ * An older cdkd recorded a nested member its SDK write never sent. Returns the input itself when
+ * nothing applies, so a malformed container still reaches the check that refuses it.
+ */
 export function withoutUnsentNestedMembers(
   resources: Record<string, ResourceState>
 ): Record<string, ResourceState> {
-  return Object.fromEntries(
-    Object.entries(resources).map(([logicalId, record]) => {
-      const bag = record?.properties as unknown;
-      if (record?.provisionedBy === 'cc-api' || bag === null || typeof bag !== 'object') {
-        return [logicalId, record];
-      }
-      const properties = withoutSdkUnmodelledNestedMembers(
-        record.resourceType,
-        bag as Record<string, unknown>
-      );
-      return [logicalId, properties === bag ? record : { ...record, properties }];
-    })
-  );
+  let next = resources;
+  for (const [logicalId, record] of Object.entries(resources ?? {})) {
+    const bag = record?.properties as unknown;
+    if (record?.provisionedBy === 'cc-api' || bag === null || typeof bag !== 'object') continue;
+    const properties = withoutSdkUnmodelledNestedMembers(
+      record.resourceType,
+      bag as Record<string, unknown>
+    );
+    if (properties === bag) continue;
+    if (next === resources) next = { ...resources };
+    next[logicalId] = { ...record, properties };
+  }
+  return next;
 }
 
 /** Always returns both keys, so a spread clears a policy the user removed. */

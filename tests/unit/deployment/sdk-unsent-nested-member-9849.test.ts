@@ -5,7 +5,10 @@ import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { validateAndBuildGraph } from '../../../src/deployment/deploy-engine/deploy-flow/validate.js';
-import { propertiesToRecord } from '../../../src/deployment/deploy-engine/record-shape.js';
+import {
+  propertiesToRecord,
+  withoutUnsentNestedMembers,
+} from '../../../src/deployment/deploy-engine/record-shape.js';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import {
   SDK_UNMODELLED_NESTED_PATHS,
@@ -257,6 +260,18 @@ describe('a hosted zone over successive deploys', () => {
     await deploy(zone('b', FEATURES));
     expect(ccUpdate).toHaveBeenCalledTimes(1);
     expect(ccUpdate.mock.calls[0]![4]).toEqual(zone('a'));
+  });
+});
+
+describe('withoutUnsentNestedMembers', () => {
+  it.each([
+    ['a malformed list', []],
+    ['null', null],
+    ['a null record', { Res: null }],
+    ['a record without properties', { Res: { resourceType: 'AWS::Route53::HostedZone' } }],
+    ['no declared member', { Res: { resourceType: 'AWS::SQS::Queue', properties: {} } }],
+  ])('hands back %s itself', (_label, resources) => {
+    expect(withoutUnsentNestedMembers(resources as never)).toBe(resources);
   });
 });
 
