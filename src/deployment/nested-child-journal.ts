@@ -838,7 +838,7 @@ async function revertNestedChildScoped(args: {
                           options
                         )
                     ));
-                  guards.noteRemaining(below?.remainingFailedOps);
+                  guards.noteRemaining(below);
                   if (below && !saver.persisted()) await save();
                   if (
                     below &&
@@ -855,6 +855,7 @@ async function revertNestedChildScoped(args: {
                       result: below,
                       entries: failedOps.entries,
                       logger,
+                      markLeft: guards.markLeft(segment),
                     });
                   }
                   const replayed = await withPrintingSecrets(

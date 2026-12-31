@@ -101,7 +101,13 @@ export async function updateWithRollbackRetry(
   previousSettled = false
 ): Promise<ResourceUpdateResult | undefined> {
   const [, , resourceType, recordedDesired, recordedPrevious, context] = args;
-  await currentAttemptGuard()?.admit({ logicalId: args[0], physicalId: args[1], kind: 'update' });
+  await currentAttemptGuard()?.admit({
+    logicalId: args[0],
+    physicalId: args[1],
+    resourceType,
+    kind: 'update',
+    properties: [recordedDesired, recordedPrevious],
+  });
   const desired = await convertReplayedScalars(resourceType, recordedDesired, [
     secrets,
     logOnlyNeedles,

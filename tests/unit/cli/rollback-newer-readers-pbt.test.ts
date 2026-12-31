@@ -9,6 +9,7 @@
  *
  * Replay a failure with the `{ seed, path, endOnFailure: true }` fast-check prints.
  */
+import { appendFileSync } from 'node:fs'; // DEBUG
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import fc from 'fast-check';
 import { rollbackJournalFake } from '../_rollback-journal-fake.js';
@@ -65,7 +66,7 @@ const calls = vi.hoisted(() => ({
   revision: (): number => 0,
   /** The last guard built, with its segment's revision. */
   guard: null as null | { revision: number; remaining: () => readonly unknown[] },
-  held: null as null | ((revision: number) => void),
+  held: null as null | ((revision: number, target: string) => void),
   /** Whether the run has died: a hold a dead write raises is the death, not a decision. */
   dead: (): boolean => false,
   /** A hold where an entry's record masks or leaves unsettled a key it compares. */
@@ -140,7 +141,7 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
             calls.matched++;
             if (retired()) calls.retired?.(revision);
             if (actual.isAttemptHold(error) && !calls.dead()) {
-              calls.held?.(revision);
+              calls.held?.(revision, target.logicalId);
               if (undecidable()) calls.undecidable?.(revision);
             }
             throw error;
@@ -220,6 +221,8 @@ interface Spec {
   refuseDelete: boolean[];
   /** Ids whose first in-place update AWS refuses. */
   refuseUpdate: boolean[];
+  /** Ids whose first in-place update AWS applies all but `Revision` of, and says so. */
+  partialUpdate?: boolean[];
   revertFailed: boolean;
   /**
    * The first rollback runs after `split` deploys and dies after `at` writes (to AWS, state or the
@@ -286,6 +289,7 @@ const spec: fc.Arbitrary<Spec> = fc.integer({ min: 3, max: 6 }).chain((ids) =>
     orphan: perId(ids, 5),
     refuseDelete: perId(ids, 6),
     refuseUpdate: perId(ids, 6),
+    partialUpdate: perId(ids, 6),
     revertFailed: fc.boolean(),
     assigned: fc.boolean(),
     crash: fc.option(
@@ -617,7 +621,7 @@ const write = (gate: Gate): void => {
   gate.writes++;
 };
 
-function install(w: World, refused: Set<string>, refusedUpdates: Set<string>, gate: Gate) {
+function install(w: World, refused: Set<string>, refusedUpdates: Set<string>, gate: Gate, partialUpdates = new Set<string>()) {
   const store = {
     journal: null as RollbackJournal | null,
   };
@@ -655,7 +659,19 @@ function install(w: World, refused: Set<string>, refusedUpdates: Set<string>, ga
           })
         );
       }
-      w.live.set(physicalId, sentOnto(w.live.get(physicalId), properties, previous));
+      const was = w.live.get(physicalId);
+      if (partialUpdates.delete(physicalId)) {
+        const sent = sentOnto(was, properties, previous);
+        w.live.set(physicalId, { ...sent, Revision: was?.['Revision'] });
+        return {
+          physicalId,
+          wasReplaced: false,
+          attributes: { Arn: arnOf(physicalId) },
+          outcome: 'partial' as const,
+          reason: 'test: Revision was not applied',
+        };
+      }
+      w.live.set(physicalId, sentOnto(was, properties, previous));
       return {
         physicalId,
         wasReplaced: false,
@@ -917,7 +933,9 @@ async function runWorld(
   s: Spec,
   baseAt?: number,
   twinAt?: number,
-  readMode: 'live' | 'denied' | 'empty' = 'live'
+  readMode: 'live' | 'denied' | 'empty' = 'live',
+  /** Then takes the exit each hold names, `--orphan` of its write, until nothing is held. */
+  exit = false
 ) {
   const base = baseAt !== undefined;
   vi.clearAllMocks();
@@ -932,6 +950,13 @@ async function runWorld(
     harmedAt: new Set<number>(),
     /** The revisions where the guard held a write, and where a read of AWS retired an entry. */
     heldAt: new Set<number>(),
+    /** The writes held, by logical id, and what the exit rounds found and still held. */
+    heldTargets: new Set<string>(),
+    exitFindings: [] as string[],
+    exitHeld: false,
+    /** Live copies no record names: at the run's end, and once the exit leaves no journal. */
+    unrecorded: [] as string[],
+    unrecordedOnExit: [] as string[],
     retiredAt: new Set<number>(),
     /** The revisions where a hold fell on a masked or unsettled key. */
     undecidableAt: new Set<number>(),
@@ -952,12 +977,13 @@ async function runWorld(
     );
   const refused = copies(s.refuseDelete);
   const refusedUpdates = copies(s.refuseUpdate);
+  const partialUpdates = copies(s.partialUpdate ?? []);
   const gate: Gate = {
     writes: 0,
     at: s.crash == null ? Infinity : s.crash.at,
     dead: false,
   };
-  const { store, box } = install(w, refused, refusedUpdates, gate);
+  const { store, box } = install(w, refused, refusedUpdates, gate, partialUpdates);
   store.journal = {
     journalVersion: 1,
     stackName: 'S',
@@ -1033,8 +1059,11 @@ async function runWorld(
   };
   calls.revision = revisionNow;
   calls.guard = null;
-  calls.guardOff = base ? () => revisionNow() === baseAt : null;
-  calls.held = (revision) => out.heldAt.add(revision);
+  calls.guardOff = base ? () => baseAt === Infinity || revisionNow() === baseAt : null;
+  calls.held = (revision, target) => {
+    out.heldAt.add(revision);
+    out.heldTargets.add(target);
+  };
   calls.dead = () => gate.dead;
   calls.undecidable = (revision) => out.undecidableAt.add(revision);
   calls.retired = (revision) => out.retiredAt.add(revision);
@@ -1064,6 +1093,7 @@ async function runWorld(
       w.refusedCalls.clear();
       w.calledIds.clear();
       const known = failedAfter(revisionNow(), args.stateResources);
+      if (process.env['CDKD_ORACLE_DEBUG'] !== undefined) appendFileSync(process.env['CDKD_ORACLE_DEBUG'], JSON.stringify({ at: revisionNow(), base, records: Object.fromEntries(Object.entries(args.stateResources).map(([k, r]) => [k, { pid: r.physicalId, props: r.properties, deps: r.dependencies, unsettled: (r as {unsettledProperties?: unknown}).unsettledProperties }])), live: Object.fromEntries(w.live), known: [...known.keys()] }) + '\n');
       pending = {
         known,
         args,
@@ -1081,6 +1111,14 @@ async function runWorld(
     }
   };
   const orphan = [...orphaned];
+  const unrecorded = (): string[] => {
+    const saved = box.saved as { resources: Record<string, ResourceState>; supersededResources?: { state?: ResourceState }[] };
+    const recorded = new Set([
+      ...Object.values(saved.resources).map((r) => r.physicalId),
+      ...(saved.supersededResources ?? []).map((e) => e.state?.physicalId),
+    ]);
+    return [...w.live.keys()].filter((id) => !recorded.has(id));
+  };
   const rollback = async () => {
     try {
       await rollbackCommand('S', {
@@ -1118,6 +1156,23 @@ async function runWorld(
       } as RollbackJournal;
       if (segments.length > 0) await rollback();
     }
+    out.unrecorded = unrecorded();
+    for (let round = 0; exit && round <= s.ids; round++) {
+      const named = [...out.heldTargets].filter((id) => !orphan.includes(id));
+      out.exitHeld = named.length > 0;
+      if ((store.journal?.segments.length ?? 0) === 0) {
+        // No journal left, so the exit is the deploy: it needs every live copy in state.
+        out.exitHeld = false;
+        // `--orphan` leaves a copy out of state by design.
+        const orphanedBy = (id: string) => orphan.includes(/\/(R\d+)-\d+$/.exec(id)?.[1] ?? '');
+        out.unrecordedOnExit = unrecorded().filter((id) => !orphanedBy(id));
+      }
+      if (!out.exitHeld) break;
+      orphan.push(...named);
+      const before = out.findings.length;
+      await rollback();
+      out.exitFindings.push(...out.findings.slice(before));
+    }
   } finally {
     calls.on = null;
     calls.guardOff = null;
@@ -1128,6 +1183,11 @@ async function runWorld(
     calls.guard = null;
   }
   out.ran = w.built.length >= 2;
+  if (process.env['CDKD_ORACLE_DEBUG'] !== undefined) {
+    const err = (getLogger().error as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
+    const info = (getLogger().info as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
+    appendFileSync(process.env['CDKD_ORACLE_DEBUG'], '\n' + JSON.stringify({ baseAt, twinAt, readMode, out: { ...out, refusedAt: [...out.refusedAt], harmedAt: [...out.harmedAt], heldAt: [...out.heldAt], heldTargets: [...out.heldTargets], orphanFinal: orphan, retiredAt: [...out.retiredAt], preflightHarm: [...out.preflightHarm] }, built: w.built.map(b => ({ runId: b.runId, ops: b.operations.map(o => `${o.changeType}:${o.logicalId}:${o.physicalId}${(o as {wasReplaced?: boolean}).wasReplaced ? ':repl' : ''}`), failed: b.failedOperations })), info, warn: warnings(), err }, null, 1) + '\n');
+  }
   return out;
 }
 
@@ -1209,6 +1269,20 @@ async function check(s: Spec): Promise<void> {
     }
     findings.push(`run-${revision} is held where the guard-off run harms nothing there`);
   }
+  // Every hold names an exit: `--orphan` of the held write clears it, and nothing is harmed after.
+  if (real.heldAt.size > 0) {
+    reach.exitChecks++;
+    const exited = await runWorld(s, undefined, undefined, 'live', true);
+    findings.push(...exited.exitFindings.map((finding) => `after --orphan of the held writes: ${finding}`));
+    if (exited.exitHeld) findings.push('a hold stays after --orphan of every write it named');
+    // Then the deploy is the exit: a copy it cannot settle must be one main leaves too.
+    if (exited.unrecordedOnExit.length > 0) {
+      const main = new Set((await runWorld(s, Infinity)).unrecorded);
+      for (const id of exited.unrecordedOnExit) {
+        if (!main.has(id)) findings.push(`${id} is live in no record once the holds are taken out`);
+      }
+    }
+  }
   expect(findings).toEqual([]);
   expect(calls.readOnUnmatched).toBe(0);
 }
@@ -1228,6 +1302,7 @@ const reach = {
   retireChecks: 0,
   maskedResidual: 0,
   preflightHarm: 0,
+  exitChecks: 0,
   reads: 0,
   guardReads: 0,
   died: 0,
@@ -1343,6 +1418,24 @@ describe('cdkd rollback: the newer-reader pre-flight and the attempt guard again
     const admits = calls.matched;
     await check({"ids":4,"reads":[[],[true],[true,true],[true,true,true]],"absent":[true,true,true,false],"deploys":[[{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"create","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false}],[{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"update","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":true,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false}]],"orphan":[true,false,true,false],"refuseDelete":[true,true,true,true],"refuseUpdate":[true,true,true,true],"revertFailed":false,"assigned":false,"crash":{"split":1,"at":2}} as Spec);
     expect(calls.matched).toBeGreaterThan(admits);
+  });
+
+  // A `--revert-failed` revert AWS applies only part of leaves its attempt to the older segment,
+  // so the older revert of what it reads is held.
+  it('holds an older write under a newer revert that did not land whole', async () => {
+    const matched = calls.matched;
+    // prettier-ignore
+    await check({"ids": 2, "reads": [[], [true]], "absent": [false, false], "deploys": [[{"kind": "update", "failed": true, "partial": true, "unsettled": false, "masked": false, "extra": 0, "applied": true, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "none", "failed": true, "partial": false, "unsettled": false, "masked": false, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}], [{"kind": "none", "failed": true, "partial": false, "unsettled": false, "masked": false, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "update", "failed": true, "partial": true, "unsettled": false, "masked": false, "extra": 0, "applied": true, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}]], "orphan": [false, false], "refuseDelete": [false, false], "refuseUpdate": [false, false], "partialUpdate": [false, true], "revertFailed": true, "assigned": false, "crash": null} as Spec);
+    expect(calls.matched).toBeGreaterThan(matched);
+  });
+
+  // A create-first reversal re-creates the old copy, then the delete of the new one is held: both
+  // copies stay in state, so the deploy that converges the stack settles them.
+  it('keeps both copies in state when a create-first reversal is held at the new copy', async () => {
+    const exits = reach.exitChecks;
+    // prettier-ignore
+    await check({"ids":5,"reads":[[],[true],[true,true],[true,true,true],[true,true,true,true]],"absent":[true,true,false,true,false],"deploys":[[{"kind":"replace","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":false,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"replace","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":false,"deleteFirst":true,"madeCopy":false,"noReads":false}],[{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"update","failed":true,"partial":true,"unsettled":true,"masked":true,"extra":0,"applied":true,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":true},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false}]],"orphan":[false,true,true,true,false],"refuseDelete":[true,true,true,true,true],"refuseUpdate":[true,true,true,true,true],"revertFailed":false,"assigned":false,"crash":null} as Spec);
+    expect(reach.exitChecks).toBeGreaterThan(exits);
   });
 
   // Worlds an earlier design of #9838 got wrong. A read retires an entry where AWS holds the

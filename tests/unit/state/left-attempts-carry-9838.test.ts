@@ -7,14 +7,20 @@ import {
   addRollbackJournalEvidence,
   dropRollbackJournalSegments,
   popRollbackJournalSegment,
+  markRollbackJournalSuperseded,
   reduceRollbackJournalToFailedOperations,
 } from '../../../src/state/s3-state-backend/rollback-journal.js';
+import { stripFailedOpsJournal } from '../../../src/cli/commands/rollback/deferred-readers.js';
+import { dropHandledChildFailedOps } from '../../../src/deployment/nested-child-failed-ops.js';
 import { carrySupersededIds } from '../../../src/state/s3-state-backend/shared.js';
 import {
   leftAttemptOf,
   mayHoldAttemptOnRecord,
 } from '../../../src/deployment/rollback-executor/left-attempts.js';
-import { leftByReplay } from '../../../src/deployment/rollback-executor/segment-attempt-guard.js';
+import {
+  leftByReplay,
+  unprovenMarker,
+} from '../../../src/deployment/rollback-executor/segment-attempt-guard.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction/pairs.js';
 import {
   parseRollbackJournal,
@@ -138,6 +144,88 @@ describe('carrying left attempts', () => {
     await popRollbackJournalSegment.call(backend, 'S', 'us-east-1');
     expect(segments()).toHaveLength(1);
     expect(segments()[0]!.leftAttempts).toEqual([ENTRY]);
+  });
+
+  it('a deploy that wrote a resource drops its entries: its record is current again', async () => {
+    const other = { ...ENTRY, logicalId: 'O', physicalId: 'o-1' };
+    const { backend, segments } = store([segment(1, { leftAttempts: [ENTRY, other] }), segment(2)]);
+    await markRollbackJournalSuperseded.call(backend, 'S', 'us-east-1', ['Q']);
+    expect(segments()[0]!.leftAttempts).toEqual([other]);
+    const kept = failed({ logicalId: 'K', physicalId: 'k-1', previousState: { ...failed().previousState!, physicalId: 'k-1' } });
+    const reduced = store([segment(1, { failedOperations: [kept], leftAttempts: [ENTRY, other] })]);
+    await reduceRollbackJournalToFailedOperations.call(reduced.backend, 'S', 'us-east-1', (op: FailedOperation) => op.logicalId === 'K', ['O']);
+    expect(reduced.segments()[0]!.leftAttempts).toEqual([ENTRY]);
+  });
+
+  it('a revert sent that did not land whole is saved on the segment below before the strip drops it', async () => {
+    const below = segment(1);
+    const above = { ...segment(2), failedOperations: [failed()] };
+    const saved: unknown[] = [];
+    const backend = { addRollbackJournalEvidence: async (...a: unknown[]) => void saved.push(a) };
+    const mark = unprovenMarker(backend, { journal: { segments: [below, above] as never }, stackName: 'S', region: 'us-east-1' }, above as never);
+    const order: string[] = [];
+    const op = above.failedOperations[0]!;
+    await stripFailedOpsJournal(
+      {
+        segment: above,
+        writable: () => true,
+        markLeft: async (ops) => (order.push('mark'), mark(ops)),
+        set: async (ops) => void order.push(`set:${ops.length}`),
+        logger: { warn: () => {} },
+        stackName: 'S',
+        region: 'us-east-1',
+      },
+      [],
+      [op]
+    );
+    expect(order).toEqual(['mark', 'set:0']);
+    expect((below as { leftAttempts?: unknown }).leftAttempts).toEqual([ENTRY]);
+    expect(saved).toHaveLength(1);
+  });
+
+  it('a revert not landed whole whose mark cannot be saved stays journaled', async () => {
+    const op = failed();
+    const sets: number[] = [];
+    await stripFailedOpsJournal(
+      {
+        segment: { failedOperations: [op] },
+        writable: () => true,
+        markLeft: async () => false,
+        set: async (ops) => void sets.push(ops.length),
+        logger: { warn: () => {} },
+        stackName: 'S',
+        region: 'us-east-1',
+      },
+      [],
+      [op]
+    );
+    expect(sets).toEqual([]);
+  });
+
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])('a nested child drops a revert not landed whole only once its mark is saved (%s)', async (saved, drops) => {
+    const op = failed();
+    const seg = { ...segment(2), failedOperations: [op] } as RollbackJournalSegment;
+    let dropped = 0;
+    const marked: unknown[] = [];
+    await dropHandledChildFailedOps({
+      stateBackend: {
+        dropRollbackJournalFailedOperations: async () => (dropped++, 1),
+        rewriteRollbackJournalFailedOperations: async () => 0,
+      } as never,
+      childStackName: 'P~C',
+      region: 'us-east-1',
+      segment: { ...seg, operations: [] },
+      ops: [op],
+      result: { remainingFailedOps: [], unprovenReverts: [op] } as never,
+      entries: new Map([[op, [JSON.stringify(op)]]]),
+      logger: { warn: () => {} },
+      markLeft: async (ops) => (marked.push(ops), saved),
+    });
+    expect(marked).toEqual([[op]]);
+    expect(dropped).toBe(drops);
   });
 
   it('a pop of a segment with nothing left carries nothing', async () => {

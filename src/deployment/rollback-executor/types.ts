@@ -325,6 +325,8 @@ export interface RollbackPlanItem extends PlannedRoute {
  */
 export interface FailedOpReplayResult extends RollbackReplayResult {
   remainingFailedOps: FailedOperation[];
+  /** Reverts sent that did not land whole: AWS may still hold part of the attempt. */
+  unprovenReverts?: FailedOperation[];
   leftInPlace: number;
   skippedOps?: FailedOperation[];
   deletedOutsideOps?: FailedOperation[];

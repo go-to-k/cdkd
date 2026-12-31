@@ -12,6 +12,7 @@ import { safe } from './messages.js';
 import { maskedFailureText } from './failed-line.js';
 import { addRecordNames, createOpMasker } from './names.js';
 import type { RollbackExecutorContext, RollbackReplayResult } from './types.js';
+import { currentAttemptGuard } from './attempt-guard.js';
 
 /**
  * Run only after completed-op replay; before it, records may be the failed deploy's, so pass
@@ -109,16 +110,21 @@ async function restoreOne(
     if (provisionedBy !== 'sdk') {
       throw new Error('AWS::IAM::Policy is not routed to its SDK provider');
     }
-    await provider.create(
-      holder.logicalId,
-      'AWS::IAM::Policy',
-      {
-        PolicyName: holder.policyName,
-        PolicyDocument: holder.document,
-        [POLICY_LIST_FIELDS[kind]]: [holder.principal],
-      },
-      { maskSecrets: masker.mask }
-    );
+    const properties = {
+      PolicyName: holder.policyName,
+      PolicyDocument: holder.document,
+      [POLICY_LIST_FIELDS[kind]]: [holder.principal],
+    };
+    await currentAttemptGuard()?.admit({
+      logicalId: holder.logicalId,
+      physicalId: undefined,
+      resourceType: 'AWS::IAM::Policy',
+      kind: 'update',
+      properties: [properties],
+    });
+    await provider.create(holder.logicalId, 'AWS::IAM::Policy', properties, {
+      maskSecrets: masker.mask,
+    });
   } catch (error) {
     logger.warn(
       maskedFailureText(

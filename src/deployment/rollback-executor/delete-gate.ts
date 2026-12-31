@@ -340,6 +340,8 @@ export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAn
       await currentAttemptGuard()?.admit({
         logicalId: target.logicalId,
         physicalId: target.physicalId,
+        resourceType: req.resourceType,
+        properties: [target.properties],
         kind: 'delete',
       });
     } catch (error) {

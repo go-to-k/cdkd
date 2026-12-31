@@ -5,8 +5,11 @@ import {
   isAttemptHold,
   withAttemptGuard,
   setScopedAttemptGuard,
+  type AdmitTarget,
   type AttemptGuard,
 } from '../../../src/deployment/rollback-executor/attempt-guard.js';
+import { replayOrphanRetain } from '../../../src/deployment/rollback-executor/replay-orphan-delete.js';
+import { replayFailedCreateRetain } from '../../../src/deployment/rollback-executor/replay-failed-create-retain.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource/read-state.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction/pairs.js';
@@ -98,17 +101,17 @@ describe('attemptGuard (#9838)', () => {
 
   it('reads nothing for a write no entry names', async () => {
     const { guard, reads } = setup();
-    await expect(guard.admit({ logicalId: 'Other', physicalId: 'o-1', kind: 'update' })).resolves.toBe('none');
+    await expect(guard.admit({ logicalId: 'Other', physicalId: 'o-1', resourceType: TYPE, kind: 'update' })).resolves.toBe('none');
     expect(reads).toEqual([]);
     expect(guard.remaining()).toHaveLength(1);
   });
 
   it.each([
-    ['its own copy', { logicalId: 'Q', physicalId: 'q-1', kind: 'update' as const }],
-    ['what its attempt read', { logicalId: 'R', physicalId: 'r-1', kind: 'delete' as const }],
-    ['a create of what it read', { logicalId: 'R', physicalId: undefined, kind: 'create' as const }],
-    ['a move off its own copy', { logicalId: 'Q', physicalId: 'q-1', kind: 'move' as const }],
-    ['its own record under another id spelling', { logicalId: 'Q', physicalId: 'q|composite', kind: 'update' as const }],
+    ['its own copy', { logicalId: 'Q', physicalId: 'q-1', resourceType: TYPE, kind: 'update' as const }],
+    ['what its attempt read', { logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'delete' as const }],
+    ['a create of what it read', { logicalId: 'R', physicalId: undefined, resourceType: TYPE, kind: 'create' as const }],
+    ['a move off its own copy', { logicalId: 'Q', physicalId: 'q-1', resourceType: TYPE, kind: 'move' as const }],
+    ['its own record under another id spelling', { logicalId: 'Q', physicalId: 'q|composite', resourceType: TYPE, kind: 'update' as const }],
   ])('reads AWS once for a write to %s, saves the retirement, then lets it go', async (_what, target) => {
     const { guard, reads, order, persisted } = setup();
     await expect(guard.admit(target)).resolves.toBe('admitted');
@@ -121,23 +124,49 @@ describe('attemptGuard (#9838)', () => {
     expect(reads).toEqual(['q-1']);
   });
 
+  it('a copy is its type and id: another type under the same id or logical id is not it', async () => {
+    const { guard, reads } = setup({ entries: [entry({ reads: [] })] });
+    for (const target of [
+      { logicalId: 'Other', physicalId: 'q-1', resourceType: 'AWS::SNS::Topic', kind: 'update' as const },
+      { logicalId: 'Q', physicalId: 'q-9', resourceType: 'AWS::SNS::Topic', kind: 'delete' as const },
+    ]) {
+      await expect(guard.admit(target)).resolves.toBe('none');
+    }
+    expect(reads).toEqual([]);
+  });
+
+  it.each([
+    ['AWS::IAM::Policy', { Roles: ['my-role'] }],
+    ['AWS::IAM::RolePolicy', { RoleName: 'my-role' }],
+  ])("matches a write to %s by the role it writes to, reading the role's copy", async (type, props) => {
+    const ROLE = 'AWS::IAM::Role';
+    const { guard, reads } = setup({
+      entries: [entry({ logicalId: 'Role', physicalId: 'my-role', resourceType: ROLE, reads: [] })],
+      records: { Role: record({ physicalId: 'my-role', resourceType: ROLE }) },
+    });
+    await expect(
+      guard.admit({ logicalId: 'Pol', physicalId: undefined, resourceType: type, kind: 'delete', properties: [props] })
+    ).resolves.toBe('admitted');
+    expect(reads).toEqual(['my-role']);
+  });
+
   it("matches a write to what the record's dependencies name", async () => {
     const { guard, reads } = setup({
       entries: [entry({ reads: [] })],
       records: { Q: record({ dependencies: ['D'] }) },
     });
-    await expect(guard.admit({ logicalId: 'D', physicalId: 'd-1', kind: 'update' })).resolves.toBe('admitted');
+    await expect(guard.admit({ logicalId: 'D', physicalId: 'd-1', resourceType: TYPE, kind: 'update' })).resolves.toBe('admitted');
     expect(reads).toEqual(['q-1']);
   });
 
   it('matches every write when the attempt read anything', async () => {
     const { guard } = setup({ entries: [entry({ reads: '*' })], live: { V: 'new', K: 'k' } });
-    await held(guard.admit({ logicalId: 'Any', physicalId: 'a-1', kind: 'update' }));
+    await held(guard.admit({ logicalId: 'Any', physicalId: 'a-1', resourceType: TYPE, kind: 'update' }));
   });
 
   it("a move of a reader's dependency keeps its copy live: no match", async () => {
     const { guard, reads } = setup();
-    await expect(guard.admit({ logicalId: 'R', physicalId: 'r-1', kind: 'move' })).resolves.toBe('none');
+    await expect(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'move' })).resolves.toBe('none');
     expect(reads).toEqual([]);
   });
 
@@ -145,7 +174,7 @@ describe('attemptGuard (#9838)', () => {
     for (const records of [{}, { Q: record({ physicalId: 'q-2' }) }, { Q: record({ resourceType: 'AWS::SNS::Topic' }) }] as Record<string, ResourceState>[]) {
       const { guard, reads, persisted } = setup({ records });
       expect(guard.remaining()).toEqual([]);
-      await expect(guard.admit({ logicalId: 'R', physicalId: 'r-1', kind: 'update' })).resolves.toBe('admitted');
+      await expect(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' })).resolves.toBe('admitted');
       expect(reads).toEqual([]);
       expect(persisted).toEqual([]);
     }
@@ -158,12 +187,12 @@ describe('attemptGuard (#9838)', () => {
       records: { Q: record({ properties: { Tags: tags } }) },
       live: { Tags: [...tags, { Key: 'aws:cloudformation:stack-name', Value: 'S' }] },
     });
-    await expect(guard.admit({ logicalId: 'R', physicalId: 'r-1', kind: 'update' })).resolves.toBe('admitted');
+    await expect(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' })).resolves.toBe('admitted');
   });
 
   it('retires an entry whose copy AWS says is gone', async () => {
     const { guard } = setup({ live: RESOURCE_NOT_FOUND });
-    await expect(guard.admit({ logicalId: 'R', physicalId: 'r-1', kind: 'update' })).resolves.toBe('admitted');
+    await expect(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' })).resolves.toBe('admitted');
     expect(guard.remaining()).toEqual([]);
   });
 
@@ -171,6 +200,7 @@ describe('attemptGuard (#9838)', () => {
     ['AWS holds another value on a key the attempt sent', { live: { V: 'new', K: 'k' } }],
     ['AWS omits a key the attempt sent', { live: { K: 'k' } }],
     ['the read is refused', { read: () => Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDeniedException' })) }],
+    ['the read throws a not-found error rather than answering the typed not-found', { read: () => Promise.reject(Object.assign(new Error('gone?'), { name: 'ResourceNotFoundException' })) }],
     ['the read answers nothing', { live: 'not an object' }],
     ['the record masks the key', { records: { Q: record({ properties: { V: SECRET_MASK } }) }, live: { V: SECRET_MASK } }],
     ['the key is unsettled', { records: { Q: record({ unsettledProperties: ['V'] } as Partial<ResourceState>) } }],
@@ -182,15 +212,23 @@ describe('attemptGuard (#9838)', () => {
     ['the retirement cannot be saved', { persist: () => Promise.reject(new Error('S3 down')) }],
   ])('holds the write when %s', async (_what, opts) => {
     const { guard } = setup(opts);
-    const error = await held(guard.admit({ logicalId: 'R', physicalId: 'r-1', kind: 'update' }));
+    const error = await held(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' }));
     expect(error.message).toContain('`cdkd deploy S`');
     expect(error.message).toContain('`cdkd rollback S --orphan R`');
     expect(guard.remaining()).toHaveLength(1);
   });
 
+  it('says a value no read can compare clears only by a deploy that writes it or leaving the write out', async () => {
+    const { guard } = setup({ entries: [entry({ keys: '*' })] });
+    const error = await held(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' }));
+    expect(error.message).toContain('no read of AWS can compare');
+    expect(error.message).toContain('`cdkd deploy S`');
+    expect(error.message).toContain('`cdkd rollback S --orphan R`');
+  });
+
   it('names the top-level stack as the way out in a nested child', async () => {
     const { guard } = setup({ live: { V: 'new' }, nestedChild: true });
-    const error = await held(guard.admit({ logicalId: 'R', physicalId: 'r-1', kind: 'update' }));
+    const error = await held(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' }));
     expect(error.message).toContain('Re-deploy the top-level stack');
     expect(error.message).not.toContain('--orphan');
   });
@@ -206,14 +244,37 @@ describe('attemptGuard (#9838)', () => {
         order.push('persist-end');
       },
     });
-    const first = guard.admit({ logicalId: 'R', physicalId: 'r-1', kind: 'update' });
-    const second = guard.admit({ logicalId: 'Q', physicalId: 'q-1', kind: 'update' });
+    const first = guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' });
+    const second = guard.admit({ logicalId: 'Q', physicalId: 'q-1', resourceType: TYPE, kind: 'update' });
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(order).toEqual(['persist-start']);
     release();
     await expect(first).resolves.toBe('admitted');
     await expect(second).resolves.toBe('none');
     expect(reads).toEqual(['q-1']);
+  });
+});
+
+describe('a Retain rollback that drops a record asks the guard first', () => {
+  const holding = (seen: AdmitTarget[]): AttemptGuard => ({
+    admit: async (target) => {
+      seen.push(target);
+      throw Object.assign(new Error('held'), { held: true });
+    },
+    remaining: () => [],
+  });
+
+  it.each([
+    ['a completed CREATE', (stateResources: Record<string, ResourceState>) =>
+      replayOrphanRetain({ op: { logicalId: 'Q', resourceType: TYPE, changeType: 'CREATE', physicalId: 'q-1' }, stateResources } as never)],
+    ['a failed CREATE', (stateResources: Record<string, ResourceState>) =>
+      replayFailedCreateRetain({ op: { logicalId: 'Q', resourceType: TYPE, changeType: 'CREATE', physicalId: 'q-1' }, stateResources } as never)],
+  ])('%s keeps its record when the guard holds', async (_what, run) => {
+    const stateResources = { Q: record() };
+    const seen: AdmitTarget[] = [];
+    await expect(withAttemptGuard(holding(seen), () => run(stateResources))).rejects.toThrow('held');
+    expect(seen).toEqual([{ logicalId: 'Q', physicalId: 'q-1', resourceType: TYPE, kind: 'move' }]);
+    expect(stateResources.Q).toBeDefined();
   });
 });
 

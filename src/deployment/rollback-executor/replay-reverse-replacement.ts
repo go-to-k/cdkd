@@ -364,11 +364,13 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
   } else {
     refuseUnrecordableRetainedKey(s.readersOnNewCopy?.(true), op.logicalId, current);
   }
-  // A kept new copy moves the record without a send.
+  // Before any side effect: a kept new copy moves the record, a deleted one is asked as a delete.
   await currentAttemptGuard()?.admit({
     logicalId: op.logicalId,
     physicalId: current.physicalId,
-    kind: 'move',
+    resourceType: current.resourceType,
+    kind: rollbackRetainsNewResource(current) ? 'move' : 'delete',
+    properties: [current.properties],
   });
   logger.info(
     `  Rollback: Reversing replacement of ${safe(op.logicalId)} ` +

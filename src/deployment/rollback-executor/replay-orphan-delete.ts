@@ -98,6 +98,7 @@ export async function replayOrphanRetain(s: ReplayOpScope): Promise<void> {
     await currentAttemptGuard()?.admit({
       logicalId: op.logicalId,
       physicalId: record.physicalId,
+      resourceType: record.resourceType,
       kind: 'move',
     });
   }

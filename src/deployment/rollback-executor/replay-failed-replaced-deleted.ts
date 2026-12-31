@@ -348,6 +348,7 @@ export async function recreateFailedReplacedDeleted(
   await currentAttemptGuard()?.admit({
     logicalId: op.logicalId,
     physicalId: op.physicalId,
+    resourceType: oldType,
     kind: 'create',
   });
   await awaitPendingLambdaFunctionsReferencedBy(op.logicalId, oldType, createProps());

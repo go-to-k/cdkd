@@ -32,7 +32,10 @@ export type AdmitKind = 'update' | 'delete' | 'create' | 'move';
 export interface AdmitTarget {
   logicalId: string;
   physicalId: string | undefined;
+  resourceType: string;
   kind: AdmitKind;
+  /** The bags an IAM policy write names its principals in, both sides of an update. */
+  properties?: readonly (Record<string, unknown> | undefined)[];
 }
 
 /** `none`: no entry names the target; `admitted`: each one that did was dropped or retired. */
@@ -48,15 +51,49 @@ export interface AttemptGuard {
 const own = <T>(bag: Readonly<Record<string, T>>, id: string): T | undefined =>
   Object.hasOwn(bag, id) ? bag[id] : undefined;
 
+/** IAM writes that change a principal's copy: the policy type, then its principal keys. */
+const PRINCIPALS: Readonly<Record<string, readonly (readonly [key: string, type: string])[]>> = {
+  'AWS::IAM::Policy': [
+    ['Roles', 'AWS::IAM::Role'],
+    ['Users', 'AWS::IAM::User'],
+    ['Groups', 'AWS::IAM::Group'],
+  ],
+  'AWS::IAM::ManagedPolicy': [
+    ['Roles', 'AWS::IAM::Role'],
+    ['Users', 'AWS::IAM::User'],
+    ['Groups', 'AWS::IAM::Group'],
+  ],
+  'AWS::IAM::RolePolicy': [['RoleName', 'AWS::IAM::Role']],
+  'AWS::IAM::UserPolicy': [['UserName', 'AWS::IAM::User']],
+  'AWS::IAM::GroupPolicy': [['GroupName', 'AWS::IAM::Group']],
+};
+
+/** The principals' copies a write to an IAM policy changes: `type|name`. */
+function principalCopies(target: AdmitTarget): Set<string> {
+  const out = new Set<string>();
+  for (const [key, type] of PRINCIPALS[target.resourceType] ?? []) {
+    for (const bag of target.properties ?? []) {
+      const named = bag?.[key];
+      for (const name of Array.isArray(named) ? named : [named]) {
+        if (typeof name === 'string' && name !== '') out.add(`${type}|${name}`);
+      }
+    }
+  }
+  return out;
+}
+
 /** Whether a write to `target` may change what `entry`'s copy holds or reads. */
 function matches(
   entry: LeftAttempt,
   target: AdmitTarget,
   records: Readonly<Record<string, ResourceState>>
 ): boolean {
-  // An entry left live names its copy in its record: a write under another id spelling still hits.
-  if (target.logicalId === entry.logicalId) return true;
-  if (target.physicalId !== undefined && target.physicalId === entry.physicalId) return true;
+  // A copy is its type and id; the record under the entry's logical id names it under any spelling.
+  if (target.resourceType === entry.resourceType) {
+    if (target.logicalId === entry.logicalId) return true;
+    if (target.physicalId !== undefined && target.physicalId === entry.physicalId) return true;
+  }
+  if (principalCopies(target).has(`${entry.resourceType}|${entry.physicalId}`)) return true;
   // A move keeps the copy live: what a reader reads in AWS stays as it is.
   if (target.kind === 'move') return false;
   if (entry.reads === '*' || entry.reads.includes(target.logicalId)) return true;
@@ -104,13 +141,15 @@ function notingGone(provider: ResourceProvider): {
  * masked, dynamic-reference, unsettled or unrecorded key, a refused, failed or partial read proves
  * nothing.
  */
+type HeldVerdict = 'held' | 'gone' | 'differs' | 'uncomparable' | 'unreadable';
+
 async function recordHeldOn(
   entry: LeftAttempt,
   record: ResourceState,
   registry: Pick<ProviderRegistry, 'getProviderFor'>
-): Promise<boolean> {
+): Promise<HeldVerdict> {
   const recorded = record.properties ?? {};
-  if (entry.keys === '*' || entry.keys.length === 0) return false;
+  if (entry.keys === '*' || entry.keys.length === 0) return 'uncomparable';
   const keys = entry.keys;
   const unsettled = unsettledPropertiesOf(record);
   if (
@@ -122,11 +161,11 @@ async function recordHeldOn(
         unsettled.has(key)
     )
   ) {
-    return false;
+    return 'uncomparable';
   }
   try {
     const routed = routedProvider(record, registry);
-    if (routed === undefined) return false;
+    if (routed === undefined) return 'unreadable';
     const { provider, gone } = notingGone(routed);
     const live = await readLive(
       {
@@ -139,8 +178,9 @@ async function recordHeldOn(
       },
       new Set(keys)
     );
-    if (live === 'unreadable' && gone()) return true;
-    if (live === 'unreadable' || live === undefined) return false;
+    // Only the provider's typed not-found: a refused or throttled read throws.
+    if (live === 'unreadable' && gone()) return 'gone';
+    if (live === 'unreadable' || live === undefined) return 'unreadable';
     const cmp = await sentValueComparator(
       provider,
       record.resourceType,
@@ -148,15 +188,16 @@ async function recordHeldOn(
       recorded
     );
     const sent = sentDesiredOf(cmp, recorded);
-    return keys.every(
+    const held = keys.every(
       (key) =>
         Object.hasOwn(live, key) &&
         !sentValueUnheld(cmp, key, recorded, sent, live, record.physicalId) &&
         // Tags compare as a subset; an attempt may have added one the record lacks.
         (!MERGE_SEMANTICS_KEYS.has(key) || tagsHeld(withoutAwsTags(live[key]), recorded[key]))
     );
+    return held ? 'held' : 'differs';
   } catch {
-    return false;
+    return 'unreadable';
   }
 }
 
@@ -180,14 +221,14 @@ function holdError(
   const what =
     target.physicalId === entry.physicalId
       ? safeMsg`${shownLogicalId(entry.logicalId)}, whose copy may still hold part of a newer deploy's failed update`
-      : safeMsg`${shownLogicalId(target.logicalId)}, which ${shownLogicalId(entry.logicalId)} reads while it may still hold part of a newer deploy's failed update`;
+      : safeMsg`${shownLogicalId(target.logicalId)}, which touches ${shownLogicalId(entry.logicalId)} while that may still hold part of a newer deploy's failed update`;
   return markNonRetryable(
     new CdkdError(
       `The rollback did not change ${what}: ${why}. ` +
         (nestedChild
           ? 'Re-deploy the top-level stack to converge it; its success sets the journal aside.'
           : safeMsg`Run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} to converge the stack, ` +
-            safeMsg`or ${proseQuoted(cdkdRemedy('cdkd rollback', stackName, '--orphan', target.logicalId), '`')} to leave it as it is.`),
+            safeMsg`or, while the rollback journal names it, ${proseQuoted(cdkdRemedy('cdkd rollback', stackName, '--orphan', target.logicalId), '`')} to leave it as it is.`),
       ROLLBACK_NEWER_ATTEMPT_HELD
     )
   );
@@ -233,9 +274,15 @@ export function attemptGuard(args: {
       if (args.pending.has(entry.logicalId)) {
         throw hold('a Cloud Control request for it may still be in progress');
       }
-      if (!(await recordHeldOn(entry, record, args.registry))) {
-        throw hold('a read of AWS did not show it holds what its record names');
+      const verdict = await recordHeldOn(entry, record, args.registry);
+      if (verdict === 'uncomparable') {
+        throw hold(
+          'its record names a value no read of AWS can compare (a secret, a dynamic reference, a value cdkd has not confirmed, or keys the attempt sent that cdkd did not record), so only a deploy that writes it, or leaving this write out, clears this'
+        );
       }
+      if (verdict === 'differs')
+        throw hold('a read of AWS shows it holds something other than its record names');
+      if (verdict === 'unreadable') throw hold('cdkd could not read it from AWS');
       const left = entries.filter((e) => e !== entry);
       try {
         await args.persist(left);

@@ -150,6 +150,8 @@ export async function dropHandledChildFailedOps(args: {
   result: FailedOpReplayResult;
   entries: NestedChildFailedOps['entries'];
   logger: { warn: (message: string) => void };
+  /** Saves the reverts the drop removes that did not land whole; `false` keeps them journaled. */
+  markLeft?: (ops: readonly FailedOperation[]) => Promise<boolean>;
 }): Promise<void> {
   const { childStackName, region, segment, ops, result, entries } = args;
   const completedRemain = segment.operations.length > 0;
@@ -174,6 +176,10 @@ export async function dropHandledChildFailedOps(args: {
         !keptAfterHandled(op, settleOnly, completedRemain)
     )
   );
+  const unproven = handled.filter((op) => result.unprovenReverts?.includes(op));
+  if (unproven.length > 0 && (await args.markLeft?.(unproven)) !== true) {
+    handled.splice(0, handled.length, ...handled.filter((op) => !unproven.includes(op)));
+  }
   if (handled.length === 0) return;
   const gone = new Set(handled.flatMap((op) => entries.get(op) ?? []));
   try {

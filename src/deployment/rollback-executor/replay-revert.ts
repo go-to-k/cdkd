@@ -279,6 +279,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
   await currentAttemptGuard()?.admit({
     logicalId: op.logicalId,
     physicalId: current.physicalId,
+    resourceType: current.resourceType,
     kind: 'move',
   });
   if (keepAsSuperseded && readers !== undefined) {
@@ -710,6 +711,8 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   await currentAttemptGuard()?.admit({
     logicalId: op.logicalId,
     physicalId: current.physicalId,
+    resourceType: current.resourceType,
+    properties: [current.properties],
     kind: 'update',
   });
   await ctx.beforeRevert?.(op.logicalId);

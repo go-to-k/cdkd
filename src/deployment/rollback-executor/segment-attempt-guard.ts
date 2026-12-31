@@ -89,6 +89,39 @@ export function nestedLeftAttempts(
   );
 }
 
+/**
+ * Saves onto the segment below `segment` the reverts it sent that did not land whole, before the
+ * strip drops them; `false` keeps them journaled.
+ */
+export function unprovenMarker(
+  backend: LeftAttemptsWriter,
+  run: Pick<Parameters<typeof segmentAttemptGuard>[1], 'journal' | 'stackName' | 'region'>,
+  segment: RollbackJournalSegment
+): (ops: readonly FailedOperation[]) => Promise<boolean> {
+  return async (ops) => {
+    const below = run.journal.segments[run.journal.segments.indexOf(segment) - 1];
+    const left = leftAttemptsOf(ops, segment.failedOperations ?? ops);
+    if (left.length === 0) return true;
+    if (below === undefined) return false;
+    const merged = mergeLeftAttempts(below.leftAttempts, left);
+    try {
+      await backend.addRollbackJournalEvidence(
+        run.stackName,
+        run.region,
+        { leftAttempts: merged },
+        {
+          timestamp: below.timestamp,
+          ...(typeof below.runId === 'string' && { runId: below.runId }),
+        }
+      );
+    } catch {
+      return false;
+    }
+    setLeftAttempts(below, merged);
+    return true;
+  };
+}
+
 /** What a replayed segment leaves the older ones: entries not retired, and its failed ops not reverted. */
 export function leftByReplay(
   guard: AttemptGuard | undefined,
@@ -124,10 +157,16 @@ export function nestedAttemptGuards(
       current = { entries, guard };
       setScopedAttemptGuard(guard);
     },
-    /** The failed ops a pass of this segment sent and left unreverted. */
-    noteRemaining(ops: readonly FailedOperation[] | undefined): void {
-      for (const op of ops ?? []) remaining.add(op);
+    /** The failed ops a pass of this segment sent and left unreverted, or reverted unproven. */
+    noteRemaining(
+      result:
+        | { remainingFailedOps: FailedOperation[]; unprovenReverts?: FailedOperation[] }
+        | undefined
+    ): void {
+      for (const op of result?.remainingFailedOps ?? []) remaining.add(op);
+      for (const op of result?.unprovenReverts ?? []) remaining.add(op);
     },
+    markLeft: (segment: RollbackJournalSegment) => unprovenMarker(backend, run, segment),
     /** After `segment`'s replay ended clean: what it leaves the older ones. */
     end(segment: RollbackJournalSegment, sent: readonly FailedOperation[] | undefined): void {
       if (current === undefined) return;

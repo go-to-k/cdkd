@@ -110,6 +110,7 @@ export async function replayMovedIdReadopt(
   await currentAttemptGuard()?.admit({
     logicalId: op.logicalId,
     physicalId: current.physicalId,
+    resourceType: current.resourceType,
     kind: 'move',
   });
   stateResources[op.logicalId] = withNameGenerationReached(

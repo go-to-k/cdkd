@@ -352,6 +352,7 @@ export async function reduceRollbackJournalToFailedOperations(
     count += failed.length;
   }
   journal.segments = kept;
+  dropLeftAttemptsOn(journal, supersededLogicalIds);
   settleCopiesVersion(journal);
   await keepLeavingKeys(this, stackName, region, held, journal);
   if (kept.length === 0) {
@@ -557,6 +558,15 @@ export async function popRollbackJournalSegment(
   return journal.segments.length;
 }
 
+/** A deploy that wrote these ids made their records current: no attempt is left under them. */
+function dropLeftAttemptsOn(journal: RollbackJournal, logicalIds: readonly string[]): void {
+  const written = new Set(logicalIds);
+  for (const segment of journal.segments) {
+    const left = segment.leftAttempts?.filter((entry) => !written.has(entry.logicalId));
+    if (left !== undefined) setLeftAttempts(segment, left);
+  }
+}
+
 export async function markRollbackJournalSuperseded(
   this: S3StateBackend,
   stackName: string,
@@ -568,6 +578,7 @@ export async function markRollbackJournalSuperseded(
   const newest = journal?.segments[journal.segments.length - 1];
   if (!journal || !newest) return;
   addSupersededIds(newest, logicalIds);
+  dropLeftAttemptsOn(journal, logicalIds);
   await this.putRawObject(
     this.getRollbackJournalKey(stackName, region),
     JSON.stringify(journal, null, 2)

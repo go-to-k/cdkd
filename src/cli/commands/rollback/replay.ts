@@ -31,7 +31,6 @@ import {
   withReplaySegmentStart,
 } from '../../../deployment/stack-access-keys.js';
 import { applyCrossPrefixScan } from '../../../state/cross-prefix-stack-scan.js';
-import { CrossPrefixGuard } from '../../../state/stack-registry.js';
 import { retainedCopiesKeeper } from '../../../deployment/rollback-executor/retained-copies.js';
 import {
   cdkdRemedy,
@@ -40,15 +39,12 @@ import {
   proseQuoted,
 } from '../../../utils/pasteable-command.js';
 import { resolvePendingCloudControlRequests } from '../../../deployment/cc-pending-requests.js';
-import { AwsClients } from '../../../utils/aws-clients.js';
 import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
 import { forwardSigtermToSigint } from '../../../utils/interrupt-signals.js';
 import { CdkdError, PartialFailureError } from '../../../utils/error-handler.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
-import {
-  loadProviderClasses,
-  registerAllProviders,
-} from '../../../provisioning/register-providers.js';
+import { registerAllProviders } from '../../../provisioning/register-providers.js';
+import type { RollbackReplayContext } from './replay-context.js';
 import { withNestedStackContext } from '../../../provisioning/nested-stack-context.js';
 import {
   dropSettledNestedJournals,
@@ -130,8 +126,6 @@ import {
   ledgerForStack,
   withCreateTokenLedger,
 } from '../../../provisioning/providers/create-token-ledger.js';
-import type { StateSetup } from '../state.js';
-import type { ConsoleLogger } from '../../../utils/logger.js';
 import {
   rerunRollback,
   backendErrorText,
@@ -144,7 +138,6 @@ import {
   confirm,
   failedRollbackTail,
 } from './render.js';
-import type { RollbackOptions } from './options.js';
 import {
   refuseDivergentRecordRegionForRollback,
   declineRefusedRewrite,
@@ -152,7 +145,10 @@ import {
 } from './guards.js';
 import { printRollbackPlanSegments } from './preview.js';
 import { rollbackOutcomeError } from './outcome.js';
-import { segmentAttemptGuard } from '../../../deployment/rollback-executor/segment-attempt-guard.js';
+import {
+  segmentAttemptGuard,
+  unprovenMarker,
+} from '../../../deployment/rollback-executor/segment-attempt-guard.js';
 import { withAttemptGuard } from '../../../deployment/rollback-executor/attempt-guard.js';
 import { carryLeftAttempts } from '../../../deployment/rollback-executor/left-attempts.js';
 import {
@@ -185,18 +181,6 @@ import {
   displacedKeyRecorder,
   keptAccessKeyWriter,
 } from '../../../deployment/retained-readoption.js';
-
-export interface RollbackReplayContext {
-  providerClasses: Awaited<ReturnType<typeof loadProviderClasses>>;
-  setup: StateSetup;
-  options: RollbackOptions;
-  logger: ConsoleLogger;
-  stackName: string;
-  region: string;
-  crossPrefixScan: ReturnType<CrossPrefixGuard['full']>;
-  finalSnapshotClients: AwsClients;
-  skipConfirmation: boolean;
-}
 
 /** A user delete strips only keys no cdkd state in the bucket records; a kept one never. */
 export function runRollbackReplay(ctx: RollbackReplayContext): Promise<void> {
@@ -759,6 +743,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                   const failedJournal: FailedOpsJournal = {
                     segment,
                     writable: () => !declinedRewrite,
+                    markLeft: unprovenMarker(setup.stateBackend, guardRun, segment),
                     saved: () => stateSaved && !displacedUnsaved,
                     set: failedOpsSetter(setup.stateBackend, stackName, region, evidence.saveReads),
                     logger,
@@ -817,7 +802,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                         failedToReplay,
                         failedResult,
                         completedOps
-                      )
+                      ),
+                      failedResult.unprovenReverts
                     );
                     if (failedResult.interrupted) {
                       return {
