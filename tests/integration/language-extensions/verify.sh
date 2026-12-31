@@ -394,7 +394,7 @@ for record in ${NESTED_RECORDS}; do
     *SamFirst*) NESTED_ROLES="${NESTED_ROLES} $(role_of "${record}" TickRole)" ;;
   esac
 done
-if [ "$(wc -w <<<"${NESTED_ROLES}")" -ne 2 ]; then
+if [ "$(wc -w <<<"${NESTED_ROLES}" | tr -d ' ')" -ne 2 ]; then
   echo "FAIL: expected the roles of two nested SAM functions, got:${NESTED_ROLES}" >&2
   exit 1
 fi

@@ -1,6 +1,7 @@
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { IntrinsicResolutionRefusalError } from '../../utils/error-handler.js';
 import { filledUnescaped } from '../../utils/json-text-mark.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { dynamicReferenceTokens } from '../secret-redaction.js';
 import type { CachedDynamicReference, ResolverContext } from './support.js';
@@ -47,7 +48,7 @@ export function refuseUnescapedReference(
     new IntrinsicResolutionRefusalError(
       'Refusing to put the current value of a secret reference into a recorded JSON document: the ' +
         'value holds a quote, a backslash or a control character, and the record does not say ' +
-        'whether it must be escaped there. Run cdkd deploy for the stack of that record, which ' +
+        `whether it must be escaped there. Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} for the stack of that record, which ` +
         'writes the document from the template, or give the secret a value without those characters.'
     )
   );

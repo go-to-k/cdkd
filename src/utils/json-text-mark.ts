@@ -30,6 +30,24 @@ export function subVariableText(variable: string, value: string): string {
   return escapeJsonText(value, jsonTextDepth(variable));
 }
 
+/** What an `Fn::Sub` variable stands for, with the literal pieces `piecesOf` knows escaped. */
+export function subVariableNode(
+  variables: unknown,
+  variable: string,
+  piecesOf: (node: unknown) => readonly string[] | undefined
+): unknown {
+  const known = typeof variables === 'object' && variables !== null && !Array.isArray(variables);
+  if (!known || !Object.hasOwn(variables, variable)) return { Ref: variable };
+  const node = (variables as Record<string, unknown>)[variable];
+  const pieces = piecesOf(node);
+  if (pieces === undefined) return node;
+  const parts = pieces.flatMap((piece, at) => [
+    ...(at === 0 ? [] : [{ Ref: variable }]),
+    subVariableText(variable, piece),
+  ]);
+  return { 'Fn::Join': ['', parts] };
+}
+
 /** Whether `template` holds a node only cdkd's own deploy escapes. */
 export function holdsJsonTextNode(template: unknown): boolean {
   if (template === null || typeof template !== 'object') return false;
