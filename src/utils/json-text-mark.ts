@@ -68,13 +68,43 @@ export function isJsonDocument(text: string): boolean {
   }
 }
 
+/** Each JSON object or array `text` holds, itself included, but none inside another one. */
+export function jsonDocumentsIn(text: string): string[] {
+  const found: string[] = [];
+  for (let start = 0; start < text.length; start++) {
+    if (text[start] !== '{' && text[start] !== '[') continue;
+    const document = text.slice(start, closingAt(text, start) + 1);
+    if (!isJsonDocument(document)) continue;
+    found.push(document);
+    start += document.length - 1;
+  }
+  return found;
+}
+
+/** Where the bracket at `start` closes, brackets inside JSON strings apart. */
+function closingAt(text: string, start: number): number {
+  let depth = 0;
+  let quoted = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i]!;
+    if (quoted && c === '\\') i++;
+    else if (c === '"') quoted = !quoted;
+    else if (!quoted && (c === '{' || c === '[')) depth++;
+    else if (!quoted && (c === '}' || c === ']') && --depth === 0) return i;
+  }
+  return -1;
+}
+
 /**
- * Whether filling the references `document` holds wrote a character JSON must escape. Such a
- * document does not say whether its writer escaped the value.
+ * Whether filling the references `text` holds wrote a character JSON must escape into a JSON
+ * document there. Such a document does not say whether its writer escaped the value.
  */
-export function filledUnescaped(document: string, filled: string): boolean {
-  if (document === filled) return false;
+export function filledUnescaped(text: string, filled: string): boolean {
+  if (text === filled) return false;
   // eslint-disable-next-line no-control-regex
-  const special = (text: string): number => text.match(/["\\\u0000-\u001f]/g)?.length ?? 0;
-  return special(document) !== special(filled) && isJsonDocument(document);
+  const special = (s: string): number => s.match(/["\\\u0000-\u001f]/g)?.length ?? 0;
+  return (
+    special(text) !== special(filled) &&
+    jsonDocumentsIn(text).some((document) => document.includes('{{resolve:'))
+  );
 }

@@ -475,11 +475,10 @@ export function injectRetainAndRewriteTemplateUrl(
 
 /** CloudFormation does not escape the values cdkd's own expansion of `Fn::ToJsonString` left. */
 export function refuseCdkdOnlyJsonText(template: unknown, stackName: string): void {
-  const resources = (template as { Resources?: unknown } | undefined)?.Resources;
-  const at = Object.entries({
-    ...(resources as object | undefined),
-    Outputs: (template as { Outputs?: unknown } | undefined)?.Outputs,
-  }).find(([, value]) => holdsJsonTextNode(value))?.[0];
+  const { Resources, Outputs } = (template ?? {}) as { Resources?: object; Outputs?: unknown };
+  const at = [...Object.entries(Resources ?? {}), ['Outputs', Outputs] as const].find(([, value]) =>
+    holdsJsonTextNode(value)
+  )?.[0];
   if (at === undefined) return;
   throw new Error(
     `cdkd export: ${quotedOrNotShown(at)} of stack ${quotedOrNotShown(stackName)} uses ` +

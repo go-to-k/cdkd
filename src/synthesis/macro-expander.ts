@@ -42,6 +42,7 @@ import {
 import { containsMacro, enumerateMacros } from './macro-detector.js';
 import { declaresNoEcho } from '../deployment/noecho-declared.js';
 import {
+  fixedSentinelToken,
   newSentinelToken,
   numberSentinel,
   numberSentinelPrefix,
@@ -49,9 +50,10 @@ import {
   stringSentinel,
   type TransientValue,
 } from './transient-stack-values.js';
-import { nameStack } from './stack-identity.js';
+import { type Alias, renameReads, restoreNames, restoreReads } from './renamed-reads.js';
 import { type Bag, isBag, namesReadBy } from './template-reads.js';
 import { displayAssemblyPath } from '../utils/assembly-path.js';
+import { defineOwnKey } from '../utils/own-keys.js';
 import { ambientClientDefaults } from '../utils/ambient-client-defaults.js';
 import { displayAwsMessage, displayIdent, displaySafe, safeMsg } from '../utils/display-safe.js';
 import { withPasteableAwsProfile } from '../utils/pasteable-aws-profile.js';
@@ -177,9 +179,15 @@ async function expandMacrosAttempt(
     const { includeAsset } = opts;
     const others = otherMacros(template, macros);
     const settles = others !== undefined;
-    const token = newSentinelToken(others === 'alone' ? undefined : template);
-    const identity = others === 'alone' ? undefined : nameStack(template, opts.stackName, token);
-    const source = identity?.template ?? template;
+    const token = newSentinelToken();
+    // The stack's own name and ID never change, nor may a logical ID a macro derives from them.
+    const fixed =
+      others === undefined || others === 'alone'
+        ? token
+        : fixedSentinelToken([template, ...(opts.nestedValues?.values() ?? [])]);
+    const sent = buildParameterValues(template, opts.nested, opts.nestedValues, macros, token);
+    const source = renameUnknownReads(template, opts.stackName, macros, others, sent, token, fixed);
+    const { parameters, sentinels, unsettled, declared } = sent;
     const staged =
       includeAsset === undefined || !stateBucket
         ? source
@@ -209,22 +217,9 @@ async function expandMacrosAttempt(
               return undefined;
             }
           });
-    const { parameters, sentinels, unsettled, declared } = buildParameterValues(
-      source,
-      opts.nested,
-      opts.nestedValues,
-      others,
-      token
-    );
-    for (const { name, ref } of identity?.parameters ?? []) {
-      const sentinel = sentinels.find((s) => s.ref === name);
-      if (sentinel !== undefined) sentinel.ref = ref;
-      // CloudFormation knows both, so it settles what reads them.
-      unsettled.set(name, {});
-      declared.set(name, { Type: 'String', NoEcho: true });
-    }
-    if (others !== 'alone') refuseDerivedIds(source, macros, unsettled, others);
-    const hidden = settles ? hideUnsettledDecisions(staged, unsettled, token, others) : undefined;
+    const hidden = settles
+      ? hideUnsettledDecisions(staged, unsettled, fixed, others, token)
+      : undefined;
     const body = (hidden?.template ?? staged) as Record<string, unknown>;
     const serialized = JSON.stringify(
       declared.size === 0
@@ -234,12 +229,7 @@ async function expandMacrosAttempt(
             Parameters: { ...(body['Parameters'] as object), ...Object.fromEntries(declared) },
           }
     );
-    const standIns =
-      others === 'alone'
-        ? []
-        : [...unknownNamesRead(source, (source as Bag)['Resources'], unsettled)].map(
-            (name) => identity?.parameters.find((p) => p.name === name)?.ref ?? name
-          );
+    const standIns = others === 'alone' ? [] : [...new Set(unknownNamesRead(source, unsettled))];
     const heldBack =
       standIns.length === 0
         ? []
@@ -344,7 +334,7 @@ async function expandMacrosAttempt(
         )
         .catch(() => undefined);
       const rawReason = desc?.StatusReason ?? 'unknown (DescribeChangeSet failed)';
-      const reason = displayAwsMessage(rawReason);
+      const reason = displayAwsMessage(restoreNames(rawReason, sent.aliases));
       const status = displaySafe(desc?.Status ?? 'UNKNOWN');
       const failure = withEarlyValidationVerdict(
         new MacroExpansionError(
@@ -419,16 +409,17 @@ async function expandMacrosAttempt(
     const guid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.exec(
       transientStackId ?? ''
     )?.[0];
-    // First: what it puts back still names the stack's identity by parameter.
+    // First: what it puts back still names the aliases.
     const shown = hidden?.restore(expanded) ?? expanded;
-    const visible = identity?.restore(shown) ?? shown;
+    const visible = restoreReads(shown, sent.aliases);
     const restored = restoreTransientValues(visible, transientStackName, sentinels, [
       transientStackName.slice(TRANSIENT_STACK_PREFIX.length),
       ...(guid !== undefined ? [guid] : []),
       token,
+      fixed,
       numberSentinelPrefix(token).slice(1),
     ]);
-    return restoreDeclarations(template, restored, declared);
+    return restoreDeclarations(template, restored, sent);
   } finally {
     // DeleteStack on a REVIEW_IN_PROGRESS stack cascades to its changesets; an explicit
     // DeleteChangeSet first can race on DELETE_PENDING.
@@ -488,83 +479,89 @@ function otherMacros(template: unknown, macros: readonly string[]): OtherMacros 
 
 /** What `node` reads whose value cdkd does not know; CloudFormation hides a `NoEcho` one too. */
 function unknownNamesRead(
-  template: unknown,
-  node: unknown,
+  template: Bag,
   unsettled: ReadonlyMap<string, UnsettledParameter>
 ): string[] {
-  const conditions = (template as Bag)['Conditions'];
-  return [...namesReadBy(node, isBag(conditions) ? conditions : {})].filter(
-    (name) => unsettled.has(name) && unsettled.get(name)?.noEcho !== true
-  );
+  const conditions = template['Conditions'];
+  return [...namesReadBy(template['Resources'], isBag(conditions) ? conditions : {})]
+    .filter((name) => unsettled.has(name) && unsettled.get(name)?.noEcho !== true)
+    .map((name) => unsettled.get(name)?.ref ?? name);
 }
-
-/** What the SAM transform hashes into the logical ID of a deployment or a version. */
-const HASHED_BY_SAM: Record<string, readonly string[]> = {
-  'AWS::Serverless::Api': [
-    'DefinitionBody',
-    'Auth',
-    'Cors',
-    'GatewayResponses',
-    'Models',
-    'BinaryMediaTypes',
-  ],
-  'AWS::Serverless::Function': ['CodeUri', 'InlineCode', 'ImageUri'],
-};
 
 /**
- * CloudFormation gives SAM the value, so a new one makes a new deployment or version. A stand-in
- * would keep the ID, and the change would never be published.
+ * Where another macro runs too, keeps `AWS::LanguageExtensions` from settling what reads a value
+ * cdkd does not know. A macro that runs after it is shown the alias in every place: the name of an
+ * alias for a parameter differs on each run, so a logical ID derived from it never goes stale.
  */
-function refuseDerivedIds(
+function renameUnknownReads(
   template: unknown,
+  stackName: string | undefined,
   macros: readonly string[],
-  unsettled: ReadonlyMap<string, UnsettledParameter>,
-  others: OtherMacros | undefined
-): void {
-  // SAM reads what the template says when it runs first, for CloudFormation too.
-  if (others === undefined || macros.indexOf(SAM) < macros.indexOf(LANGUAGE_EXTENSIONS)) return;
-  const resources = (template as Bag)['Resources'];
-  for (const [id, resource] of Object.entries(isBag(resources) ? resources : {})) {
-    const { Type: type, Properties: properties } = isBag(resource) ? resource : {};
-    if (typeof type !== 'string' || !Object.hasOwn(HASHED_BY_SAM, type) || !isBag(properties))
-      continue;
-    const versions = type === 'AWS::Serverless::Function';
-    if (versions && properties['AutoPublishAlias'] === undefined) continue;
-    const all = versions && properties['AutoPublishAliasAllProperties'] !== undefined;
-    for (const property of all ? Object.keys(properties) : HASHED_BY_SAM[type]!) {
-      const [name] = unknownNamesRead(template, properties[property], unsettled);
-      if (name === undefined) continue;
-      throw new MacroExpansionError(
-        `cdkd cannot expand ${displayIdent(`Resources.${id}.Properties.${property}`)}: it reads ` +
-          `${displayIdent(name)}, whose value cdkd does not know before the deploy. ${SAM} derives a ` +
-          `logical ID from that property, so a later change of the value would not be published. ` +
-          `Pass a literal value from the parent stack, or list ${SAM} before ${LANGUAGE_EXTENSIONS}.`
-      );
+  others: OtherMacros | undefined,
+  sent: SentParameters,
+  token: string,
+  fixed: string
+): Bag {
+  const source = template as Bag;
+  if (others === undefined || (others === 'alone' && stackName === undefined)) return source;
+  const everywhere =
+    others === 'before-others' ||
+    (others === 'between' && macros.indexOf(SAM) > macros.indexOf(LANGUAGE_EXTENSIONS));
+  const unknown = [...sent.unsettled].filter(([, parameter]) => parameter.noEcho !== true);
+  const aliases: Alias[] =
+    others === 'alone'
+      ? []
+      : [
+          { name: `CdkdStackName${fixed}`, ref: 'AWS::StackName' },
+          { name: `CdkdStackId${fixed}`, ref: 'AWS::StackId' },
+          ...unknown.map(([ref]) => ({ name: `${ref}Cdkd${token}`, ref })),
+        ];
+  const { template: renamed, used } = renameReads(source, aliases, stackName, everywhere);
+  for (const { name, ref } of used) {
+    let sentinel = sent.sentinels.find((s) => s.ref === ref)?.sentinel;
+    if (sentinel === undefined) {
+      sentinel = stringSentinel(fixed, ref);
+      sent.sentinels.push({ sentinel, ref });
     }
+    sent.parameters.push({ ParameterKey: name, ParameterValue: sentinel });
+    sent.unsettled.set(name, { ...sent.unsettled.get(ref), ref });
+    sent.declared.set(name, { Type: 'String', ...sent.declared.get(ref), NoEcho: true });
   }
+  sent.aliases = used;
+  const dropped = new Set(everywhere ? used.map(({ ref }) => ref) : []);
+  sent.parameters = sent.parameters.filter(({ ParameterKey }) => !dropped.has(ParameterKey));
+  for (const name of dropped) {
+    sent.unsettled.delete(name);
+    sent.declared.delete(name);
+  }
+  const { Parameters: own } = source;
+  const declared = Object.entries(isBag(own) ? own : {}).filter(([name]) => !dropped.has(name));
+  if (used.length > 0) {
+    renamed['Parameters'] = Object.fromEntries([...declared, ...sent.declared]);
+  }
+  return renamed;
 }
 
-/** Puts back the declaration of each parameter the expansion was sent another one of. */
+/** Puts back the declaration of each parameter the expansion was sent another one of, or none. */
 function restoreDeclarations(
   original: unknown,
   expanded: CloudFormationTemplate,
-  declared: ReadonlyMap<string, unknown>
+  sent: SentParameters
 ): CloudFormationTemplate {
-  const parameters = expanded.Parameters as Record<string, unknown> | undefined;
-  if (declared.size === 0 || parameters === undefined) return expanded;
-  const own = ((original as { Parameters?: unknown }).Parameters ?? {}) as Record<string, unknown>;
-  const restored = Object.entries(parameters).flatMap(([name, definition]) =>
-    !declared.has(name)
-      ? [[name, definition] as const]
-      : Object.hasOwn(own, name)
-        ? [[name, own[name]] as const]
-        : []
-  );
-  const { Parameters: _sent, ...rest } = expanded;
+  if (sent.declared.size === 0) return expanded;
+  const { Parameters: after, ...rest } = expanded as unknown as Bag;
+  const { Parameters: declared } = original as Bag;
+  const own = isBag(declared) ? declared : {};
+  const restored: Bag = {};
+  for (const [name, definition] of Object.entries(isBag(after) ? after : {})) {
+    const ref = sent.aliases.find((alias) => alias.name === name)?.ref ?? name;
+    if (!sent.declared.has(name)) defineOwnKey(restored, name, definition);
+    else if (Object.hasOwn(own, ref)) defineOwnKey(restored, ref, own[ref]);
+  }
   return {
     ...rest,
-    ...(restored.length > 0 && { Parameters: Object.fromEntries(restored) }),
-  } as CloudFormationTemplate;
+    ...(Object.keys(restored).length > 0 && { Parameters: restored }),
+  } as unknown as CloudFormationTemplate;
 }
 
 interface SentParameters {
@@ -572,7 +569,8 @@ interface SentParameters {
   sentinels: TransientValue[];
   unsettled: Map<string, UnsettledParameter>;
   /** What is sent in place of the template's own declaration. */
-  declared: Map<string, unknown>;
+  declared: Map<string, Bag>;
+  aliases: readonly Alias[];
 }
 
 /**
@@ -585,7 +583,7 @@ function buildParameterValues(
   template: unknown,
   nested: ReadonlySet<string> | 'unknown' | undefined,
   nestedValues: ReadonlyMap<string, string> | undefined,
-  others: OtherMacros | undefined,
+  macros: readonly string[],
   token: string
 ): SentParameters {
   const sent: SentParameters = {
@@ -593,7 +591,16 @@ function buildParameterValues(
     sentinels: [],
     unsettled: new Map(),
     declared: new Map(),
+    aliases: [],
   };
+  const at = macros.indexOf(LANGUAGE_EXTENSIONS);
+  // `AWS::LanguageExtensions` writes a value into JSON text as it is, a custom macro may escape it.
+  const writer =
+    at < 0
+      ? 'escaped'
+      : macros.length === 1 || macros.every((macro, i) => i === at || (macro === SAM && i < at))
+        ? undefined
+        : 'unclear';
   const params = (template as { Parameters?: unknown } | null | undefined)?.Parameters;
   if (!params || typeof params !== 'object' || Array.isArray(params)) return sent;
   for (const [key, def] of Object.entries(params as Record<string, unknown>)) {
@@ -615,20 +622,18 @@ function buildParameterValues(
         type === 'Number'
           ? numberSentinel(token, sent.sentinels.length)
           : stringSentinel(token, key);
-      // Only another macro writes one into a JSON string: `AWS::LanguageExtensions` meets a marker.
-      const escape = others !== 'alone' && (passed || !hasDefault || needsEscape(fallback));
+      const escape = passed || !hasDefault || needsEscape(fallback) ? writer : undefined;
       sent.sentinels.push({
         sentinel,
         ref: key,
         ...(list && { list: true }),
-        ...(escape && { escape: true }),
+        ...(escape !== undefined && { escape }),
       });
       sent.unsettled.set(key, { ...(noEcho && { noEcho: true }), ...(list && { list: true }) });
       sent.parameters.push({ ParameterKey: key, ParameterValue: sentinel });
     } else {
       sent.parameters.push({ ParameterKey: key, ParameterValue: known });
     }
-    const hides = noEcho || (known === undefined && others !== undefined && others !== 'alone');
     sent.declared.set(key, {
       Type:
         type === 'Number' || (type === 'List<Number>' && known !== undefined)
@@ -636,7 +641,7 @@ function buildParameterValues(
           : list
             ? 'CommaDelimitedList'
             : 'String',
-      ...(hides && { NoEcho: true }),
+      ...(noEcho && { NoEcho: true }),
     });
   }
   return sent;

@@ -238,6 +238,17 @@ There are three:
 In every case you can also export the stack without that resource and adopt it
 into CloudFormation by hand.
 
+## A value cdkd escapes in `Fn::ToJsonString`
+
+In a stack that uses `AWS::LanguageExtensions`, a value that only the deploy
+knows, such as a resource's `Ref` a parent stack passes, cannot be escaped while
+the template is expanded. cdkd escapes it during the deploy. CloudFormation would
+not do that with the exported template, so the export refuses the stack and names
+the resource, or `Outputs`.
+
+Pass a literal value from the parent stack, or build the document without
+`Fn::ToJsonString`. Then deploy and export again.
+
 ## A damaged state record
 
 The export reads two maps in the state record: the record's `resources`, and

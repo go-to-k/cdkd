@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { MacroExpansionError } from '../utils/error-handler.js';
 import { displayIdent } from '../utils/display-safe.js';
 import { defineOwnKey } from '../utils/own-keys.js';
-import { isJsonDocument, jsonTextNode } from '../utils/json-text-mark.js';
+import { isJsonDocument, jsonDocumentsIn, jsonTextNode } from '../utils/json-text-mark.js';
 
 /**
  * A value the transient expansion stack holds in place of the deploy's own, and the reference
@@ -14,17 +14,17 @@ export interface TransientValue {
   ref: string;
   /** Stands for a whole list, sent as its only member. */
   list?: boolean;
-  /** A macro that wrote the value into a JSON string escaped it, so the deploy must. */
-  escape?: boolean;
+  /** Whether whoever wrote the value into a JSON string escaped it, so that the deploy must. */
+  escape?: 'escaped' | 'unclear';
 }
 
-/**
- * `repeatedFor`: another macro may derive a logical ID from what it reads, so the token of a
- * template is the same on every run, whatever else changes in it.
- */
-export function newSentinelToken(repeatedFor?: unknown): string {
-  if (repeatedFor === undefined) return randomBytes(8).toString('hex');
-  const text = JSON.stringify(repeatedFor) ?? '';
+export function newSentinelToken(): string {
+  return randomBytes(8).toString('hex');
+}
+
+/** The same on every run, whatever else changes in the template; `not` is what it stands beside. */
+export function fixedSentinelToken(not: unknown): string {
+  const text = JSON.stringify(not) ?? '';
   for (let seed = 0; ; seed++) {
     const token = createHash('sha256').update(`cdkd${seed}`).digest('hex').slice(0, 16);
     if (!text.includes(token)) return token;
@@ -59,7 +59,7 @@ interface Matcher {
   pattern: RegExp;
   ref: string;
   list?: boolean;
-  escape?: boolean;
+  escape?: 'escaped' | 'unclear';
 }
 
 function buildMatchers(stackName: string, values: readonly TransientValue[]): Matcher[] {
@@ -68,7 +68,7 @@ function buildMatchers(stackName: string, values: readonly TransientValue[]): Ma
       pattern: new RegExp(escapeRegExp(v.sentinel), 'g'),
       ref: v.ref,
       ...(v.list === true && { list: true }),
-      ...(v.escape === true && { escape: true }),
+      ...(v.escape !== undefined && { escape: v.escape }),
     })),
     { pattern: stackIdPattern(stackName), ref: 'AWS::StackId' },
     { pattern: new RegExp(escapeRegExp(stackName), 'g'), ref: 'AWS::StackName' },
@@ -102,7 +102,7 @@ function restoreString(text: string, matchers: readonly Matcher[]): unknown {
   const inJson = isJsonDocument(text);
   const nodes = pieces.map((p) => {
     if (typeof p === 'string') return p;
-    return inJson && p.escape === true ? jsonTextNode({ Ref: p.ref }, 1) : { Ref: p.ref };
+    return inJson && p.escape !== undefined ? jsonTextNode({ Ref: p.ref }, 1) : { Ref: p.ref };
   });
   return nodes.length === 1 ? nodes[0] : { 'Fn::Join': ['', nodes] };
 }
@@ -140,11 +140,16 @@ function refuseUnplaceable(
         `literal list from the parent stack.`
     );
   }
-  if (!held.some((p) => p.escape === true) || !isJsonDocument(text)) return;
-  const nested = strings(JSON.parse(text)).filter(isJsonDocument);
-  const hit = split(sub ? text : nested.join('\n'), matchers).find(
-    (p): p is Matcher => typeof p !== 'string' && p.escape === true
-  );
+  if (!held.some((p) => p.escape !== undefined)) return;
+  const inJson = (within: string): Matcher | undefined =>
+    split(within, matchers).find(
+      (p): p is Matcher => typeof p !== 'string' && p.escape !== undefined
+    );
+  const whole = isJsonDocument(text);
+  const written = whole ? inJson(text) : inJson(jsonDocumentsIn(text).join('\n'));
+  if (written === undefined) return;
+  const nested = whole ? strings(JSON.parse(text)).filter(isJsonDocument) : [];
+  const hit = !whole || sub || written.escape === 'unclear' ? written : inJson(nested.join('\n'));
   if (hit === undefined) return;
   throw new MacroExpansionError(
     `Macro expansion wrote parameter ${displayIdent(hit.ref)} into the JSON document at ` +

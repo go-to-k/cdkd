@@ -33,6 +33,7 @@ SAM_STACK="CdkdIntegLangExtSam"
 NESTED_STACK="CdkdIntegLangExtNested"
 export CDKD_INTEG_LANGEXT_SECRET="cdkd-integ-langext-source-$(date +%s)-$$"
 SOURCE_SECRET_ARN=""
+FUNCTIONS="${SAM_STACK}-tick ${NESTED_STACK}-tick ${NESTED_STACK}-aliased"
 # A quote and a backslash: Fn::ToJsonString must escape both.
 PASSWORD='cdkd-integ-"quoted"\back'
 REGION="${AWS_REGION:-us-east-1}"
@@ -61,9 +62,11 @@ cleanup() {
       node "${LOCAL_DIST}" state destroy "${s}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     done
   fi
-  if [ -n "${SOURCE_SECRET_ARN}" ]; then
-    aws secretsmanager delete-secret --region "${REGION}" --secret-id "${SOURCE_SECRET_ARN}" --force-delete-without-recovery >/dev/null 2>&1
-  fi
+  # The name is this run's own, and finds a secret whose create was interrupted.
+  aws secretsmanager delete-secret --region "${REGION}" --secret-id "${SOURCE_SECRET_ARN:-${CDKD_INTEG_LANGEXT_SECRET}}" --force-delete-without-recovery >/dev/null 2>&1
+  for f in ${FUNCTIONS}; do
+    aws logs delete-log-group --region "${REGION}" --log-group-name "/aws/lambda/${f}" >/dev/null 2>&1
+  done
   # Both carry DeletionPolicy Retain, so no destroy deletes them.
   aws ssm delete-parameter --region "${REGION}" --name "/${STACK}/kept" >/dev/null 2>&1
   aws ssm delete-parameter --region "${REGION}" --name "/${STACK}/child-kept" >/dev/null 2>&1
@@ -456,6 +459,9 @@ for p in "/${STACK}/kept" "/${STACK}/child-kept"; do
 done
 for record in ${RECORDS}; do
   assert_gone "state ${record}/${REGION}/state.json still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${record}/${REGION}/state.json"
+done
+for f in ${FUNCTIONS}; do
+  assert_gone "log group /aws/lambda/${f} exists, so ${f} ran" aws logs describe-log-streams --region "${REGION}" --log-group-name "/aws/lambda/${f}"
 done
 echo "    queues, parameters and state gone"
 

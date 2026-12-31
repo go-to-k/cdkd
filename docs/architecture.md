@@ -286,7 +286,10 @@ Measured comparisons with CloudFormation are in [Benchmarks](benchmarks.md).
   a literal (`AWS::LanguageExtensions` does) has each one turned back into a
   reference. cdkd refuses the deploy when one lands in a key, or only part of
   one remains, such as a custom macro's cut of the stack ID, or when a list or
-  a value inside nested JSON cannot be put back.
+  a value inside JSON text cannot be put back.
+- When `AWS::Serverless` hashes a parameter whose value only the deploy knows
+  into the ID of a function version or an API deployment, each deploy publishes
+  a new one. Pass a literal from the parent stack to avoid it.
 
 ## Related
 

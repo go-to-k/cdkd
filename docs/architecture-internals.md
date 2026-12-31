@@ -745,7 +745,9 @@ the real value. What only the transform can evaluate (an `Fn::ForEach`
 collection, `Fn::Length`, a list, or a number or boolean picked by
 `Fn::Select` or `Fn::FindInMap` inside `Fn::ToJsonString`, or a `{{resolve:...}}`
 reference picked there) works when the parent passes a literal, and is refused
-otherwise.
+otherwise. A choice counts as a possible number or boolean unless every value it
+can yield is text, a mapping's `DefaultValue` included. A loop over the
+top-level stack's own name is settled, because that name is known.
 
 A value that `Fn::ToJsonString` places inside a JSON string and that only the
 deploy knows is escaped when the deploy resolves it, and the escaped spelling of
@@ -757,9 +759,10 @@ literals for the document's other parameters.
 
 State keeps a JSON document with the secret references in it, but not whether
 `Fn::ToJsonString` wrote it. So `cdkd drift`, a rollback and a cross-stack read
-refuse to fill such a document with a value that needs escaping, unless it is the
-version the deploy used. `cdkd export` refuses a template that still holds a
-value cdkd escapes itself, because CloudFormation would not escape it.
+refuse to fill such a document, or one inside a longer text, with
+[a value that needs escaping](cli-drift-secrets.md#a-rotated-secret-inside-a-json-document),
+unless it is the version the deploy used. `cdkd export` refuses
+[a template that still holds a value cdkd escapes itself](cli-export-blocks.md#a-value-cdkd-escapes-in-fntojsonstring).
 
 Every transform receives the literal values a parent stack passes. A value cdkd
 does not know goes as a stand-in, under a declaration without the constraints
@@ -768,15 +771,20 @@ only when the deploy uses the same name: the template's own `Default`. A name
 from a parent stack is read when the child deploys.
 
 When another transform runs with `AWS::LanguageExtensions`, it sees what
-CloudFormation shows it. The top-level stack name is known, so a condition on it
+CloudFormation shows it. One that runs first receives the template as written.
+For one that runs later, the top-level stack name is known, so a condition on it
 is settled before `AWS::Serverless` reads the template. A decision on a value
-passed by a parent stack cannot be settled there. A transform that runs later
-gets a stand-in for it, and if it refuses that, the error names the value.
+passed by a parent stack cannot be settled there: the transform gets a stand-in
+for it, and if it refuses that, the error names the value. A stand-in is also
+refused when transforms run on both sides of `AWS::LanguageExtensions`.
+
 `AWS::Serverless` derives the logical ID of an API deployment or a published
-version from what it reads, so cdkd refuses a stand-in there when it runs after
-`AWS::LanguageExtensions`: a later change of the value would not be published. A
-stand-in is also refused when transforms run on both sides of
-`AWS::LanguageExtensions`.
+version from what it reads. The stand-in for a parameter differs on each run, so
+such an ID differs too: a nested stack that puts a value only the deploy knows
+into a function's code location publishes a version on each deploy, and never
+keeps an old one live. Pass a literal from the parent stack to publish only on a
+change. The stack's own name and ID never change, and neither does an ID derived
+from them.
 
 ### Nested stacks
 

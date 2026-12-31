@@ -143,6 +143,20 @@ The drift keeps being reported.
 `--revert` fetches the secret first, so the resource receives the secret
 value. It does not receive the `{{resolve:...}}` text.
 
+### A rotated secret inside a JSON document
+
+State keeps a JSON document with the reference in it, such as
+`{"user":"app","password":"{{resolve:...}}"}`, but not whether the template
+escaped the value there: `Fn::ToJsonString` does for some values, and `Fn::Sub`
+never does. When the secret now holds a quote, a backslash or a control
+character, cdkd cannot tell which text AWS should hold, so drift does not compare
+the property and `--revert` does not send it. The same applies to a rollback and
+to another stack that reads the document from an output. The secret version the
+last deploy used is not affected.
+
+Run `cdkd deploy` for the stack, which writes the document from the template, or
+give the secret a value without those characters.
+
 ### Finding out whether state holds a secret in plaintext
 
 `cdkd drift` does not answer that question. Use

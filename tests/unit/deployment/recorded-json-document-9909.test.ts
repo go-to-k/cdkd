@@ -33,7 +33,12 @@ const REF = '{{resolve:secretsmanager:pw}}';
 const V1 = 'a1b2c3d4-0000-1111-2222-333333333333';
 const V2 = 'b1b2c3d4-0000-1111-2222-333333333333';
 const DOCUMENT = `{"user":"u","pw":"${REF}"}`;
-const provenance = (version: string) => ({ [REF]: { region: 'us-east-1', versions: [version] } });
+const OTHER = '{{resolve:secretsmanager:other}}';
+const TWO_REGIONS = 'two';
+const provenance = (version: string): Record<string, unknown> =>
+  version === TWO_REGIONS
+    ? { [REF]: { region: 'us-east-1' }, [OTHER]: { region: 'eu-west-1' } }
+    : { [REF]: { region: 'us-east-1', versions: [version] } };
 
 const record = (value: string, version: string | undefined) => ({
   physicalId: 'p',
@@ -115,6 +120,15 @@ describe.each(Object.entries(READERS))('a recorded JSON document filled by %s', 
     expect(error).toContain('cdkd deploy');
   });
 
+  it.each([`CFG={"pw":"${REF}"}`, `a {} "[" {"x":["${REF}"]} b`])(
+    'is refused inside a longer text too (%s)',
+    async (text) => {
+      await expect(read(text)).rejects.toThrow(/recorded JSON document/);
+      expect(await read(text, V2)).toBe(text.replace(REF, 'pa"ss\\word'));
+      expect(await read(`curl -u "${REF}" [x]`)).toBe('curl -u "pa"ss\\word" [x]');
+    }
+  );
+
   it('takes the value the deploy wrote, as it wrote it', async () => {
     expect(await read(DOCUMENT, V2)).toBe('{"user":"u","pw":"pa"ss\\word"}');
   });
@@ -129,5 +143,13 @@ describe.each(Object.entries(READERS))('a recorded JSON document filled by %s', 
   it('refuses a moved value, or uses the version it was deployed with', async () => {
     if (name === 'drift') await expect(read(DOCUMENT, V1)).rejects.toThrow(/recorded JSON/);
     else expect(await read(DOCUMENT, V1)).toBe('{"user":"u","pw":"plain-password"}');
+  });
+
+
+  it('is refused where its references are read in two Regions', async () => {
+    await expect(read(`{"a":"${REF}","b":"${OTHER}"}`, TWO_REGIONS)).rejects.toThrow(
+      /recorded JSON document/
+    );
+    expect(await read(`a ${REF} b ${OTHER}`, TWO_REGIONS)).toBe('a pa"ss\\word b pa"ss\\word');
   });
 });

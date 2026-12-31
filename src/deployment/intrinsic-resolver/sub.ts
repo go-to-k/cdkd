@@ -285,9 +285,7 @@ export async function resolveSub(
         const secrets = context.recordedSecretValues;
         if (
           secrets !== undefined &&
-          (secret ||
-            record?.substitutions.some((substitution) => substitution.secret) === true ||
-            holdsShortSecret(replacement, secrets, context.inheritedSecrets))
+          (secret || holdsShortSecret(replacement, secrets, context.inheritedSecrets))
         ) {
           noteSecretEscaped(secrets);
         }

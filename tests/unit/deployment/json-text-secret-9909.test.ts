@@ -30,6 +30,9 @@ vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
+import { escapesSecret, noteSecretEscaped, withConsumptionScope } from '../../../src/deployment/secret-redaction/consumed-references.js';
+import { foldRecording, openRecordingScope } from '../../../src/deployment/secret-redaction/recording.js';
+import { intrinsicLeafResolutionOf } from '../../../src/deployment/secret-redaction/pairs.js';
 import { jsonTextNode } from '../../../src/utils/json-text-mark.js';
 
 const EXPR = '{{resolve:secretsmanager:prod/child/db:SecretString:password::}}';
@@ -232,5 +235,75 @@ describe('Fn::Sub over a value inside a JSON string', () => {
   it('refuses a list there, and leaves other variables alone', async () => {
     await expect(resolve(jsonTextNode({ Ref: 'L' }, 1), { L: ['a', 'b'] })).rejects.toThrow(/list/);
     expect(await resolve({ 'Fn::Sub': ['${V}', { V: { Ref: 'P' } }] }, { P: 'a"b' })).toBe('a"b');
+  });
+});
+
+describe('what the resolver records of an escaped value', () => {
+  it('claims no position inside it, and prints none of it', async () => {
+    lines.length = 0;
+    const node = jsonTextNode({ 'Fn::Join': ['', [{ Ref: 'P' }, '|x"']] }, 1);
+    const bag = new Map<string, string>();
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const text = await resolver.resolve(node, {
+      template: { Parameters: { P: { Type: 'String', NoEcho: true } }, Resources: {} },
+      resources: {},
+      parameters: { P: QUOTED },
+      recordedSecretValues: bag,
+    } as never);
+    expect(text).toBe(escaped(`${QUOTED}|x"`));
+    const { input, substitutions, complete, parameterSpans } = intrinsicLeafResolutionOf(bag, node)!;
+    expect({ input, substitutions, complete, parameterSpans }).toEqual({
+      input: text,
+      substitutions: [],
+      complete: false,
+      parameterSpans: [],
+    });
+    const logged = lines.filter((line) => line.startsWith('Resolved Fn::Sub'));
+    expect(logged.length).toBeGreaterThan(0);
+    for (const line of logged) expect(line).toBe('Resolved Fn::Sub: ***');
+  });
+
+  it('takes no public value for a secret', async () => {
+    lines.length = 0;
+    const node = { 'Fn::Base64': jsonTextNode({ Ref: 'P' }, 1) };
+    const bag = new Map([[QUOTED, EXPR]]);
+    await new IntrinsicFunctionResolver('us-east-1').resolve(node, {
+      template: { Parameters: { P: { Type: 'String' } }, Resources: {} },
+      resources: {},
+      parameters: { P: 'a"b' },
+      recordedSecretValues: bag,
+    } as never);
+    expect([...bag.keys()]).toEqual([QUOTED]);
+    expect(lines.filter((line) => line.startsWith('Resolved Fn::Sub')).join()).not.toContain('***');
+  });
+
+  it('masks a short secret an attribute echoes', async () => {
+    const node = jsonTextNode({ 'Fn::GetAtt': ['R', 'Echo'] }, 1);
+    for (const [secret, echoes] of [['Z"', true], ['Q"', false]] as const) {
+      const bag = new Map([[secret, EXPR]]);
+      await withConsumptionScope(node, async () =>
+        new IntrinsicFunctionResolver('us-east-1').resolve(node, {
+          template: { Resources: { R: { Type: 'Custom::R', Properties: {} } } },
+          resources: {
+            R: { physicalId: 'r', resourceType: 'Custom::R', properties: {}, attributes: { Echo: 'aaZ"b' } },
+          },
+          parameters: {},
+          recordedSecretValues: bag,
+        } as never)
+      );
+      expect(escapesSecret(bag, node)).toBe(echoes);
+    }
+  });
+
+  it('is known to every bag the recording reaches', async () => {
+    const pass = new Map<string, string>();
+    const carried = { 'secret-consumption': 'carry' } as never;
+    const scope = openRecordingScope(pass, carried).secrets;
+    const node = {};
+    await withConsumptionScope(node, async () => noteSecretEscaped(scope));
+    expect(escapesSecret(pass, node)).toBe(true);
+    const into = new Map<string, string>();
+    foldRecording(pass, into, carried);
+    expect(escapesSecret(into, node)).toBe(true);
   });
 });

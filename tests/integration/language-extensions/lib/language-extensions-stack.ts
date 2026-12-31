@@ -212,7 +212,12 @@ function tick(scope: Construct, name: string, enabled: unknown): void {
       Events: {
         Hourly: {
           Type: 'Schedule',
-          Properties: { Name: `${name}-hourly`, Schedule: 'rate(1 hour)', Enabled: enabled },
+          // An invocation during the run would leave a log group no stack owns.
+          Properties: {
+            Name: `${name}-hourly`,
+            Schedule: 'cron(0 0 1 1 ? 2099)',
+            Enabled: enabled,
+          },
         },
       },
     },

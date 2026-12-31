@@ -185,6 +185,11 @@ const withResources = (resources: Bag): Bag => ({
   Resources: { Other: { Type: 'T' }, ...resources },
 });
 
+const MAPPED: Bag = {
+  L: { a: { n: [1, 2], s: ['t', 'u'], p: 1 }, b: { n: [3, 4], s: ['v', 'w"'], p: 2 } },
+  S: { a: { k: 'text' } },
+};
+
 /** `undefined` where cdkd stops with an error instead. */
 async function outcome(
   template: Bag,
@@ -313,34 +318,53 @@ describe('expanding with stand-in values', () => {
     }
   });
 
-  it('refuses a stand-in between two macros, and one SAM hashes into a logical ID', async () => {
+  it('refuses a stand-in between two macros', async () => {
     const json = withResources({
       Q: { Type: 'T', Properties: { V: { 'Fn::ToJsonString': { a: { Ref: 'Text' } } } } },
     });
     await expect(expand(json, [SAM, LE, 'Custom'])).rejects.toThrow(
       /read by a transform before and one after it/
     );
-    const resource = (Type: string, Properties: Bag): Bag => withResources({ Q: { Type, Properties } });
-    const api = resource('AWS::Serverless::Api', { DefinitionBody: { x: { Ref: 'Stage' } } });
-    const code = { CodeUri: { Bucket: 'b', Key: { Ref: 'Stage' } } };
-    const versioned = resource('AWS::Serverless::Function', { ...code, AutoPublishAlias: 'live' });
-    const plain = resource('AWS::Serverless::Function', code);
-    for (const t of [api, versioned]) {
-      await expect(expand(t, [LE, SAM])).rejects.toThrow(/later change of the value would not be published/);
-      await expand(t, [LE, SAM], undefined, { Stage: 'prod' });
-      await expand(t, [SAM, LE]);
-    }
-    await expand(plain, [LE, SAM]);
   });
 
   it.each<[string, unknown]>([
     ['numbers', { 'Fn::Select': [{ Ref: 'Size' }, [80, 443]] }],
     ['booleans', { 'Fn::Select': [{ Ref: 'Size' }, [true, false]] }],
     ['a branch of numbers', { 'Fn::Select': [{ Ref: 'Size' }, [{ 'Fn::If': ['IsFixed', 1, 2] }, 'a']] }],
-  ])('refuses a member of a list of %s the expansion cannot pick in a JSON document', async (_n, value) => {
-    const t = withResources({ Q: { Type: 'T', Properties: { V: { 'Fn::ToJsonString': { value } } } } });
+    ['a list a branch picks', { 'Fn::Select': [{ Ref: 'Size' }, { 'Fn::If': ['IsFixed', [80, 443], [3, 4]] }] }],
+    ['a list a mapping holds', { 'Fn::Select': [{ Ref: 'Size' }, { 'Fn::FindInMap': ['L', 'a', 'n'] }] }],
+    ['a list a mapping defaults to', { 'Fn::Select': [{ Ref: 'Size' }, { 'Fn::FindInMap': ['L', 'b', 's', { DefaultValue: [1, 2] }] }] }],
+    ['a nested pick', { 'Fn::Select': [{ Ref: 'Size' }, [{ 'Fn::Select': [{ Ref: 'Size' }, [1, 2]] }, 'a']] }],
+    ['a length', { 'Fn::Select': [{ Ref: 'Size' }, [{ 'Fn::Length': [1, 2] }, 'a']] }],
+    ['a numeric default', { 'Fn::FindInMap': ['S', 'a', { Ref: 'Size' }, { DefaultValue: 80 }] }],
+    ['a branch as default', { 'Fn::FindInMap': ['S', 'a', { Ref: 'Size' }, { DefaultValue: { 'Fn::If': ['IsFixed', 80, 'x'] } }] }],
+    ['a mapped number', { 'Fn::FindInMap': ['L', { Ref: 'Stage' }, 'p'] }],
+  ])('refuses %s the expansion cannot pick in a JSON document', async (_n, value) => {
+    const t = {
+      ...withResources({ Q: { Type: 'T', Properties: { V: { 'Fn::ToJsonString': { value } } } } }),
+      Mappings: MAPPED,
+    };
     await expect(expand(t, [LE])).rejects.toThrow(/Fn::ToJsonString there holds a function/);
-    expect(await outcome(t, [LE], undefined, { Size: '1' })).toBeDefined();
+    const known = { Size: '1', Stage: 'a' };
+    const got = deployed(await expand(t, [LE], undefined, known));
+    expect(got).toEqual(deployed(runMacros(t, [LE], { ...REAL, ...known })));
+  });
+
+  it.each<[string, unknown]>([
+    ['a list a branch picks', { 'Fn::Select': [{ Ref: 'Size' }, { 'Fn::If': ['IsFixed', ['a', 'b"'], ['c', 'd']] }] }],
+    ['a text beside a mapped number', { 'Fn::Select': [0, { 'Fn::FindInMap': ['L', { Ref: 'Tier' }, 's', { DefaultValue: ['x"'] }] }] }],
+    ['a mapped list', { 'Fn::Select': [{ Ref: 'Size' }, { 'Fn::FindInMap': ['L', 'b', 's', { DefaultValue: ['x', 'y'] }] }] }],
+    ['a split text', { 'Fn::Select': [{ Ref: 'Size' }, { 'Fn::Split': ['c', { Ref: 'Text' }] }] }],
+    ['a text default', { 'Fn::FindInMap': ['S', 'a', { Ref: 'Size' }, { DefaultValue: 'd"' }] }],
+  ])('escapes the member of %s the deploy picks', async (_n, value) => {
+    const t = {
+      ...withResources({ Q: { Type: 'T', Properties: { V: { 'Fn::ToJsonString': { value } } } } }),
+      Mappings: MAPPED,
+    };
+    const real = { ...REAL, Size: '1' };
+    const { Resources } = simulate(await expand(t, [LE]), { values: real, transform: false });
+    const { Resources: wanted } = simulate(runMacros(t, [LE], real), { values: real, transform: false });
+    expect(Resources).toEqual(wanted);
   });
 
   it('leaves a variable the template names itself unescaped', async () => {
@@ -356,22 +380,95 @@ describe('expanding with stand-in values', () => {
     await expect(expand(t, [LE])).rejects.toThrow(/nest deeper than 9/);
   });
 
-  it('hands the other macro the same text on every run, whatever else the template holds', async () => {
-    const t = withResources({
-      Q: { Type: 'Serverless', Properties: { Enabled: true, V: { 'Fn::If': ['IsProd', { Ref: 'AWS::StackId' }, 'b'] } } },
+  describe('what a macro that hashes its input derives', () => {
+    const queue = (properties: Bag): Bag =>
+      withResources({ Q: { Type: 'Serverless', Properties: { Enabled: true, ...properties } } });
+    const hash = async (
+      template: Bag,
+      order: readonly string[],
+      name?: string,
+      known?: Record<string, string>
+    ): Promise<unknown> =>
+      ((await expand(template, order, name, known)) as { Resources: { Q: Bag } }).Resources.Q['Metadata'];
+    const ORDERS = [[SAM], [LE, SAM], [SAM, LE]];
+    const VALUES: Record<string, unknown> = {
+      whole: { Ref: 'Stage' },
+      'part of a text': { 'Fn::Sub': 'x/${Stage}' },
+      'a mapping row': { 'Fn::FindInMap': ['M', { Ref: 'Stage' }, 'v'] },
+      'a branch': { 'Fn::If': ['IsProd', 'a', 'b'] },
+    };
+
+    it.each(ORDERS.flatMap((order) => Object.keys(VALUES).map((shape) => ({ order, shape }))))(
+      'never goes stale over an unknown value, and is stable over a known one ($order, $shape)',
+      async ({ order, shape }) => {
+        const t = queue({ V: VALUES[shape] });
+        const known = { Stage: 'prod' };
+        expect(await hash(t, order, 'MyApp', known)).toEqual(await hash(t, order, 'MyApp', known));
+        const [first, second] = [await hash(t, order, 'MyApp'), await hash(t, order, 'MyApp')];
+        // CloudFormation shows a macro that runs first the function, whatever its value is.
+        if (order[0] === LE) expect(second).not.toEqual(first);
+      }
+    );
+
+    it.each(ORDERS)('does not change with the name or ID of a stack (%s, %s)', async (...order) => {
+      const orders = order.filter((macro) => macro !== undefined);
+      for (const V of [
+        { Ref: 'AWS::StackId' },
+        { 'Fn::Sub': '${AWS::StackName}-x' },
+        { 'Fn::Select': [0, { 'Fn::Split': ['-', { Ref: 'AWS::StackName' }] }] },
+        { 'Fn::If': ['IsMe', { Ref: 'AWS::StackId' }, 'b'] },
+      ]) {
+        const t = queue({ V });
+        const first = await hash(t, orders);
+        expect(await hash(t, orders)).toEqual(first);
+        const { Resources, Parameters } = t as Record<string, Bag>;
+        const added = {
+          ...t,
+          Parameters: { New: { Type: 'String' }, ...Parameters },
+          Resources: { New: { Type: 'T', Properties: { V: { Ref: 'Stage' } } }, ...Resources },
+        };
+        expect(await hash(added, orders)).toEqual(first);
+      }
     });
-    for (const order of [[LE, SAM], [SAM, LE]]) {
-      const hash = async (template: Bag): Promise<unknown> =>
-        ((await expand(template, order)) as { Resources: { Q: Bag } }).Resources.Q['Metadata'];
-      const resources = t['Resources'] as Bag;
-      const added = {
-        ...t,
-        Parameters: { New: { Type: 'String' }, ...(t['Parameters'] as Bag) },
-        Resources: { New: { Type: 'T', Properties: { V: { Ref: 'Stage' } } }, ...resources },
+
+    /** What cdkd 0.388 handed a macro that runs first: the text of the template. */
+    it.each([[[SAM]], [[SAM, LE]]])('keeps the IDs of an app whose macro runs first (%s)', async (order) => {
+      const properties = {
+        DefinitionBody: {
+          info: { title: { Ref: 'AWS::StackName' }, id: { 'Fn::Sub': '${AWS::StackId}/${Stage}' } },
+          uri: { 'Fn::Join': ['', ['arn:', { Ref: 'AWS::StackName' }, { Ref: 'Stage' }]] },
+          secret: { Ref: 'Secret' },
+        },
       };
-      const first = await hash(t);
-      expect(await hash(t)).toEqual(first);
-      expect(await hash(added)).toEqual(first);
+      const expected = createHash('sha256').update(JSON.stringify(properties)).digest('hex');
+      for (const name of ['MyApp', undefined]) {
+        expect(await hash(queue(properties), order, name)).toEqual({ hash: expected });
+      }
+    });
+  });
+
+  it('refuses a loop over an item the deploy picks', async () => {
+    const pick = { 'Fn::Select': [{ Ref: 'Size' }, ['a', 'b']] };
+    const t = withResources({
+      'Fn::ForEach::L': ['N', ['x', pick], { 'Q${N}': { Type: 'T', Properties: {} } }],
+    });
+    await expect(expand(t, [LE])).rejects.toThrow(/its Fn::ForEach collection/);
+  });
+
+  it('leaves a variable of Fn::Sub that hides a parameter', async () => {
+    const V = { 'Fn::Sub': ['${Stage}', { Stage: 'own' }] };
+    const t = withResources({ Q: { Type: 'T', Properties: { V } } });
+    for (const order of [[LE], [LE, SAM], [SAM, LE]]) {
+      expect(await expand(t, order)).toMatchObject({ Resources: { Q: { Properties: { V: 'own' } } } });
     }
+  });
+
+  it('settles a loop over the known stack name', async () => {
+    const t = withResources({
+      'Fn::ForEach::L': ['N', [{ Ref: 'AWS::StackName' }], { 'Q${N}': { Type: 'T', Properties: { V: { Ref: 'N' } } } }],
+    });
+    const expanded = await expand(t, [LE], 'MyApp');
+    expect(expanded).toMatchObject({ Resources: { QMyApp: { Properties: { V: 'MyApp' } } } });
+    await expect(expand(t, [LE])).rejects.toThrow(/AWS::StackName/);
   });
 });

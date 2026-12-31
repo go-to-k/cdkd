@@ -1,4 +1,3 @@
-import { subVariableText } from '../../utils/json-text-mark.js';
 import {
   nestedOutputReadersOf,
   spelledReferencesVerdict,
@@ -419,7 +418,7 @@ function composedTexts(source: unknown): unknown {
     const names = subPlaceholders(text);
     if (names.every((name) => Object.hasOwn(values, name) && isText(values[name]))) {
       return text.replace(/\$\{([^}]*)\}/g, (whole, name: string) =>
-        Object.hasOwn(values, name) ? subVariableText(name, String(values[name])) : whole
+        Object.hasOwn(values, name) ? String(values[name]) : whole
       );
     }
   }

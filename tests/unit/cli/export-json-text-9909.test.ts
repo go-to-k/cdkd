@@ -42,5 +42,7 @@ describe('cdkd export of a template cdkd escapes values in', () => {
     expect(build(plain, holding(marked))).toThrow(/Param.*Root~Child.*Pass a literal value/s);
     expect(build(holding(marked), plain)).toThrow(/Param.*stack.*Root/s);
     expect(build({ ...plain, Outputs: { O: { Value: marked } } }, plain)).toThrow(/Outputs/);
+    const named = { Resources: { Outputs: holding(marked).Resources.Param }, Outputs: {} };
+    expect(build(named, plain)).toThrow(/Outputs/);
   });
 });
