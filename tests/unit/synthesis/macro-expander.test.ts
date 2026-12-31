@@ -483,14 +483,13 @@ describe('expandMacros — happy path', () => {
         ['Function', 'DeploymentPreference.Enabled'],
         ['Function', 'DeploymentPreference.Type'],
         ['Api', 'BinaryMediaTypes'],
-        ['Api', 'Domain.DomainName'],
-        ['Api', 'Domain.Route53.HostedZoneId'],
-        ['HttpApi', 'Domain.DomainName'],
         ['LayerVersion', 'LayerName'],
       ];
       const LATER: [string, string][] = [
-        ['Api', 'StageName'],
-        ['Api', 'Domain.Route53.IpV6'],
+        ...['Api', 'HttpApi', 'WebSocketApi'].flatMap((type): [string, string][] => [
+          [type, 'Domain.BasePath'],
+          [type, 'Domain.Route53.IpV6'],
+        ]),
         ['HttpApi', 'CorsConfiguration'],
         ['HttpApi', 'CorsConfiguration.AllowCredentials'],
         ['LayerVersion', 'ContentUri.Key'],
@@ -514,6 +513,27 @@ describe('expandMacros — happy path', () => {
         const at = (order: unknown) => serverless(type, put(path, { Ref: 'P' }), order);
         expect(await warnedOf(at([LE_NAME, SAM]))).toHaveLength(1);
         expect(await warnedOf(at(SAM))).toEqual([]);
+      });
+
+      it.each([[SAM], [LE_NAME, SAM], [SAM, LE_NAME]])('sends a domain the same stand-in on every run (%s, %s)', async (...order) => {
+        const Parameters = { P: { Type: 'Number' }, Q: { Type: 'CommaDelimitedList' } };
+        const Domain = { DomainName: { Ref: 'P' }, SecurityPolicy: { 'Fn::Select': [0, { Ref: 'Q' }] } };
+        const sent = async () => {
+          const tpl = { ...serverless('Api', { Domain }, order.filter(Boolean)), Parameters };
+          const { calls, run } = await expandWith(tpl as never, () => one('x'));
+          await run();
+          const { values, body } = sentOf(calls);
+          const of = (ref: string) =>
+            Object.keys(values).filter((k) => k.startsWith(`${ref}Cdkd`)).map((k) => [k, values[k], body.Parameters[k]]);
+          return { constant: [...of('P'), ...of('Q')], own: values['P'] };
+        };
+        const [first, second] = [await sent(), await sent()];
+        expect(first.constant.map(([, , declared]) => declared)).toEqual([
+          { Type: 'String', NoEcho: true },
+          { Type: 'CommaDelimitedList', NoEcho: true },
+        ]);
+        expect(second.constant).toEqual(first.constant);
+        expect(second.own).not.toBe(first.own);
       });
 
       it('warns of the Enabled of a schedule, not of a queue', async () => {
@@ -550,6 +570,8 @@ describe('expandMacros — happy path', () => {
           DeploymentPreference: { Type: 'AllAtOnce', Role: { Ref: 'P' } },
         };
         expect(await warnedOf(serverless('Function', properties, order))).toEqual([]);
+        const Named = { DomainName: { Ref: 'P' }, Route53: { HostedZoneId: { Ref: 'P' }, HostedZoneName: { Ref: 'P' } } };
+        expect(await warnedOf(serverless('Api', { StageName: { Ref: 'P' }, Domain: Named }, order))).toEqual([]);
         const Auth = { Authorizers: { A: { UserPoolArn: { Ref: 'P' } } } };
         const Domain = { 'Fn::Transform': { Name: 'AWS::Include', Parameters: { Location: 's3://b/k' } } };
         expect(await warnedOf(serverless('Api', { Auth, Domain, StageName: 's' }, order))).toEqual([]);

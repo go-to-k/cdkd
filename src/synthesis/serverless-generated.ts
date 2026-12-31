@@ -3,11 +3,6 @@ import { type Found, serverlessPlaces, SNIPPET, valuesAt } from './serverless-au
 
 type Members = Readonly<Record<string, readonly string[]>>;
 
-const DOMAIN = [
-  'Domain.DomainName',
-  'Domain.Route53.HostedZoneId',
-  'Domain.Route53.HostedZoneName',
-];
 /**
  * Members, measured with the translator, whose value `AWS::Serverless` reads to choose what it
  * generates or to derive a logical ID, and which it takes in silence where the value is a stand-in.
@@ -19,15 +14,15 @@ const READS: Members = {
     'DeploymentPreference.Enabled',
     'DeploymentPreference.Type',
   ],
-  Api: ['BinaryMediaTypes', ...DOMAIN],
-  HttpApi: DOMAIN,
+  Api: ['BinaryMediaTypes'],
   LayerVersion: ['LayerName', 'Description', 'LicenseInfo'],
 };
 /** Those it reads this way only where another transform ran before it. */
 const READS_LATER: Members = {
   Function: ['Events.*:Schedule.Properties.Enabled'],
-  Api: ['StageName', 'Domain.Route53.IpV6'],
-  HttpApi: ['StageName', 'CorsConfiguration.AllowCredentials', 'Domain.Route53.IpV6'],
+  Api: ['Domain.BasePath', 'Domain.Route53.IpV6'],
+  HttpApi: ['CorsConfiguration.AllowCredentials', 'Domain.BasePath', 'Domain.Route53.IpV6'],
+  WebSocketApi: ['Domain.BasePath', 'Domain.Route53.IpV6'],
   LayerVersion: [
     'ContentUri',
     'CompatibleArchitectures',

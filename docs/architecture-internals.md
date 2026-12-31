@@ -779,8 +779,8 @@ transform gets a stand-in for it, and if it refuses that, the error names the
 value. When the transform accepts the stand-in, it may still have generated
 something else than it would for the real value. So cdkd warns when a custom
 macro met one, or when `AWS::Serverless` met one in a property it reads to choose
-what it generates or to name it, such as `Tracing`, `DeploymentPreference.Type`,
-`Domain.DomainName` or `Domain.Route53.HostedZoneId`. A value that is only copied
+what it generates or to name it, such as `Tracing`, `DeploymentPreference.Type`
+or a layer's `LayerName`. A value that is only copied
 gives no warning. A stand-in is also refused when transforms run on both sides of
 `AWS::LanguageExtensions`.
 
@@ -810,6 +810,12 @@ into a function's code location publishes a version on each deploy, and never
 keeps an old one live. Pass a literal from the parent stack to publish only on a
 change. The stack's own name and ID never change, and neither does an ID derived
 from them.
+
+A custom domain and its Route 53 records must outlive a deploy, so what
+`AWS::Serverless` reads under `Domain` of an API gets a stand-in that is the same
+on every run. The logical IDs stay, and a new `HostedZoneId` or certificate
+reaches the resource as an ordinary property change. `BasePath` is the exception:
+an unknown value there is refused or gives a warning.
 
 ### Nested stacks
 

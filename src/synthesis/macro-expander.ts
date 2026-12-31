@@ -59,6 +59,7 @@ import {
   restoreReads,
 } from './renamed-reads.js';
 import { serverlessAuth } from './serverless-auth.js';
+import { renameDomainReads } from './serverless-domain.js';
 import { serverlessReads } from './serverless-generated.js';
 import { ANY_NAME, type Bag, isBag, namesReadBy } from './template-reads.js';
 import { displayAssemblyPath } from '../utils/assembly-path.js';
@@ -191,7 +192,7 @@ async function expandMacrosAttempt(
     const token = newSentinelToken();
     // The stack's own name and ID never change, nor may a logical ID a macro derives from them.
     const fixed =
-      others === undefined || others === 'alone'
+      !macros.includes(SAM) && (others === undefined || others === 'alone')
         ? token
         : fixedSentinelToken([template, ...(opts.nestedValues?.values() ?? [])]);
     const sent = buildParameterValues(template, opts.nested, opts.nestedValues, macros, token);
@@ -596,30 +597,39 @@ function renameUnknownReads(
   token: string,
   fixed: string
 ): Bag {
-  const source = template as Bag;
-  if (others === undefined || (others === 'alone' && stackName === undefined)) return source;
+  const unknown = [...sent.unsettled].filter(([, parameter]) => parameter.noEcho !== true);
+  const constant = unknown.map(([ref]) => ({ name: `${ref}Cdkd${fixed}`, ref }));
+  const domains = macros.includes(SAM)
+    ? renameDomainReads(template as Bag, constant)
+    : { template: template as Bag, used: [] };
+  const source = domains.template;
+  const settles = others !== undefined && (others !== 'alone' || stackName !== undefined);
+  if (!settles && domains.used.length === 0) return source;
   const everywhere =
     others === 'before-others' ||
     (others === 'between' && macros.indexOf(SAM) > macros.indexOf(LANGUAGE_EXTENSIONS));
-  const unknown = [...sent.unsettled].filter(([, parameter]) => parameter.noEcho !== true);
   const aliases: Alias[] =
-    others === 'alone'
+    others === 'alone' || !settles
       ? []
       : [
           { name: `CdkdStackName${fixed}`, ref: 'AWS::StackName' },
           { name: `CdkdStackId${fixed}`, ref: 'AWS::StackId' },
           ...unknown.map(([ref]) => ({ name: `${ref}Cdkd${token}`, ref })),
         ];
-  const { template: renamed, used } = renameReads(source, aliases, stackName, everywhere);
+  const { template: renamed, used } = settles
+    ? renameReads(source, aliases, stackName, everywhere)
+    : { template: { ...source }, used: [] };
+  used.push(...domains.used);
   for (const { name, ref } of used) {
-    let sentinel = sent.sentinels.find((s) => s.ref === ref)?.sentinel;
-    if (sentinel === undefined) {
-      sentinel = stringSentinel(fixed, ref);
-      sent.sentinels.push({ sentinel, ref });
-    }
+    const own = sent.sentinels.find((s) => s.ref === ref);
+    const constant = own === undefined || name.endsWith(fixed);
+    const sentinel = constant ? stringSentinel(fixed, ref) : own.sentinel;
+    if (constant) sent.sentinels.push({ ...own, sentinel, ref });
     sent.parameters.push({ ParameterKey: name, ParameterValue: sentinel });
     sent.unsettled.set(name, { ...sent.unsettled.get(ref), ref });
-    sent.declared.set(name, { Type: 'String', ...sent.declared.get(ref), NoEcho: true });
+    const declared = sent.declared.get(ref);
+    const Type = constant && declared?.['Type'] === 'Number' ? 'String' : declared?.['Type'];
+    sent.declared.set(name, { Type: Type ?? 'String', NoEcho: true });
   }
   sent.aliases = used;
   // The declarations a macro is handed under the template's own names stay beside the aliases.

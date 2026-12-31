@@ -10,6 +10,7 @@ import {
   subNames,
 } from './template-reads.js';
 import { parkedReads } from './parked-reads.js';
+import { isDomainPath } from './serverless-domain.js';
 import { jsonTextNode, MAX_JSON_TEXT_DEPTH } from '../utils/json-text-mark.js';
 import { yieldsText } from './yields-text.js';
 import { defineOwnKey } from '../utils/own-keys.js';
@@ -311,7 +312,8 @@ export function hideUnsettledDecisions(
     const own = JSON.stringify([path, entry]);
     const text = others === 'alone' ? own : `${own}${parkedReads(own, source, known)}`;
     const varies = varying.some((c) => isLoopKey(c) || own.includes(JSON.stringify(c)));
-    const key = varies ? `${fresh}${text}` : text;
+    const perRun = varies ? `${fresh}${text}` : text;
+    const key = isDomainPath(path) ? text.replaceAll(fresh, '') : perRun;
     let id: string;
     let salt = 0;
     do {

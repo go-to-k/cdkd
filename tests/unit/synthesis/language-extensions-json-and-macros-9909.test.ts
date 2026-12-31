@@ -32,7 +32,31 @@ const TRICKY = 'a"b\\c\nd';
 let failure: string | undefined;
 
 /** Acts on what it reads, as SAM does: a flag must be a boolean or a function; an ID is a hash. */
-function serverless(template: Bag): Bag {
+function serverless(template: Bag, values: Bag): Bag {
+  const declared = (template['Parameters'] ?? {}) as Record<string, Bag>;
+  // SAM resolves a parameter, but for one that is `NoEcho`.
+  const settle = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(settle);
+    if (node === null || typeof node !== 'object') return node;
+    const { Ref } = node as Bag;
+    const plain = typeof Ref === 'string' && declared[Ref] !== undefined && declared[Ref]['NoEcho'] !== true;
+    if (plain) return values[Ref];
+    return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, settle(v)]));
+  };
+  const idOf = (value: unknown) => createHash('sha256').update(JSON.stringify(value) ?? '').digest('hex').slice(0, 10);
+  const generated: [string, Bag][] = [];
+  const Globals = template['Globals'] as Record<string, Bag> | undefined;
+  for (const [id, { Type, Properties }] of Object.entries(template['Resources'] as Record<string, Bag>)) {
+    const [, type] = /^AWS::Serverless::(\w+)$/.exec(String(Type)) ?? [];
+    if (type === undefined) continue;
+    const { Domain, CodeUri, AutoPublishAlias } = settle({ ...Globals?.[type], ...(Properties as Bag) }) as Record<string, Bag>;
+    if (AutoPublishAlias !== undefined) generated.push([`${id}Version${idOf(CodeUri)}`, { CodeUri }]);
+    if (Domain === undefined) continue;
+    const { DomainName, Route53, AccessAssociation } = Domain as Record<string, Bag>;
+    const zone = Route53?.['HostedZoneId'] ?? Route53?.['HostedZoneName'];
+    generated.push([`Domain${idOf(DomainName)}`, { Domain }], [`Records${idOf(zone)}`, { zone }]);
+    generated.push([`Access${idOf(AccessAssociation)}`, {}], [`${id}Deployment${idOf(Domain)}`, {}]);
+  }
   const resources = Object.entries(template['Resources'] as Record<string, Bag>).map(([id, r]) => {
     if (r['Type'] !== 'Serverless') return [id, r];
     const { Enabled, ...properties } = r['Properties'] as Bag;
@@ -42,13 +66,13 @@ function serverless(template: Bag): Bag {
     const hash = createHash('sha256').update(JSON.stringify(properties)).digest('hex');
     return [id, { ...r, Type: 'T', Properties: { ...properties, State: Enabled ? 'ON' : 'OFF' }, Metadata: { hash } }];
   });
-  return { ...template, Resources: Object.fromEntries(resources) as Bag };
+  return { ...template, Resources: { ...Object.fromEntries(resources), ...Object.fromEntries(generated) } as Bag };
 }
 
 const runMacros = (template: Bag, order: readonly string[], values: Bag): Bag => {
   const { Transform: _transform, ...body } = template;
   return order.reduce<Bag>(
-    (t, macro) => (macro === SAM ? serverless(t) : simulate(t, { values, transform: true })),
+    (t, macro) => (macro === SAM ? serverless(t, values) : simulate(t, { values, transform: true })),
     body
   );
 };
@@ -480,6 +504,86 @@ describe('expanding with stand-in values', () => {
       const t = queue({ V: { 'Fn::Sub': '${AWS::StackId}-x' } });
       const order = ['Custom', LE, SAM];
       expect(await hash(t, order, "MyApp")).toEqual(await hash(t, order, "MyApp"));
+    });
+
+    describe('the domain of an API', () => {
+      const APIS = ['Api', 'HttpApi', 'WebSocketApi'];
+      const MEMBERS = [
+        'DomainName',
+        'CertificateArn',
+        'SecurityPolicy',
+        'Route53.HostedZoneId',
+        'Route53.HostedZoneName',
+        'AccessAssociation.VpcEndpointId',
+      ];
+      const put = (path: string, value: unknown): Bag =>
+        path.split('.').reduceRight<unknown>((inner, key) => ({ [key]: inner }), value) as Bag;
+      const generatedOf = async (template: Bag, order: readonly string[]): Promise<[string, unknown][]> => {
+        const { Resources } = (await expand(template, order, 'MyApp')) as { Resources: Bag };
+        return Object.entries(Resources).filter(([id]) => /^(Domain|Records|Access|\w+(Version|Deployment))[0-9a-f]{10}$/.test(id));
+      };
+      const api = (type: string, Domain: Bag, more: Bag = {}): Bag =>
+        withResources({ A: { Type: `AWS::Serverless::${type}`, Properties: { Domain } }, ...more });
+      const READS = [
+        { Ref: 'Stage' },
+        { Ref: 'Size' },
+        { 'Fn::Sub': '${Stage}.example.com' },
+        { 'Fn::Select': [0, { Ref: 'Names' }] },
+        { 'Fn::If': ['IsProd', { Ref: 'Stage' }, 'b'] },
+      ];
+
+      it.each(ORDERS.flatMap((order) => MEMBERS.map((member) => ({ order, member }))))(
+        'keeps its logical IDs over an unknown $member ($order)',
+        async ({ order, member }) => {
+          for (const type of APIS) {
+            for (const read of READS) {
+              const t = api(type, put(member, read));
+              const first = await generatedOf(t, order);
+              expect(first).toHaveLength(4);
+              expect(await generatedOf(t, order)).toEqual(first);
+            }
+            const Domain = put(member, { Ref: 'Stage' });
+            const shared = { ...withResources({ A: { Type: `AWS::Serverless::${type}`, Properties: {} } }), Globals: { [type]: { Domain } } };
+            const first = await generatedOf(shared, order);
+            expect(first).toHaveLength(4);
+            expect(await generatedOf(shared, order)).toEqual(first);
+          }
+        }
+      );
+
+      it.each(ORDERS.map((order) => ({ order })))('restores the reads it names ($order)', async ({ order }) => {
+        const Domain = { DomainName: { Ref: 'Stage' }, CertificateArn: { Ref: 'Size' }, Route53: { HostedZoneId: { Ref: 'Tier' } } };
+        const found = new Map((await generatedOf(api('Api', Domain), order)).map(([id, v]) => [id.slice(0, 6), v]));
+        expect(found.get('Domain')).toEqual({ Domain });
+        expect(found.get('Record')).toEqual({ zone: { Ref: 'Tier' } });
+      });
+
+      it.each(ORDERS.map((order) => ({ order })))('tells two parameters apart ($order)', async ({ order }) => {
+        const of = async (name: string) =>
+          (await generatedOf(api('Api', { DomainName: { Ref: name } }), order)).find(([id]) => id.startsWith('Domain'))![0];
+        expect(await of('Stage')).not.toBe(await of('Tier'));
+      });
+
+      it.each(ORDERS.map((order) => ({ order })))(
+        'still publishes a version for the same parameter in CodeUri ($order)',
+        async ({ order }) => {
+          const CodeUri = { Bucket: 'b', Key: { Ref: 'Stage' } };
+          const t = api('Api', { DomainName: { Ref: 'Stage' } }, { F: { Type: 'AWS::Serverless::Function', Properties: { CodeUri, AutoPublishAlias: 'live' } } });
+          const [first, second] = [await generatedOf(t, order), await generatedOf(t, order)];
+          const version = ([id]: [string, unknown]) => id.startsWith('FVersion');
+          expect(second.filter((r) => !version(r))).toEqual(first.filter((r) => !version(r)));
+          expect(second.find(version)![0]).not.toBe(first.find(version)![0]);
+          expect(second.find(version)![1]).toEqual({ CodeUri });
+        }
+      );
+
+      it('leaves a base path and the domain of another resource to each run', async () => {
+        const deployment = async (t: Bag) => (await generatedOf(t, [LE, SAM])).find(([id]) => /Deployment/.test(id))![0];
+        const base = api('Api', { BasePath: { Ref: 'Stage' } });
+        expect(await deployment(base)).not.toBe(await deployment(base));
+        const other = withResources({ A: { Type: 'AWS::Serverless::Other', Properties: { Domain: { DomainName: { Ref: 'Stage' } } } } });
+        expect(await deployment(other)).not.toBe(await deployment(other));
+      });
     });
 
     /** What cdkd 0.388 handed a macro that runs first: the text of the template. */
