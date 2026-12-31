@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { childDoubts } from '../../../src/cli/commands/rollback/preview-repoints.js';
 import { restoredFingerprint } from '../../../src/state/newer-ids.js';
-import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
+import { splitImportedOps, type RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const topic = (tag: string): ResourceState =>
@@ -36,15 +36,31 @@ describe('a child segment the run checks against the proofs it saved (#9601)', (
     expect(doubts).toContain('K');
   });
 
-  it('drops the newer parent segment first, as the run pops it', () => {
+  it('doubts what a drop of one parent run leaves while a newer one stays', () => {
+    // r3's pass warns and stays; r2's drops: r3's proof names k1 while r2 put K back to k0.
     const r2 = segment(2, 'nested-pending-parent', [update('K', k('k0'), k('k1'))]);
     const r3 = segment(3, 'nested-pending-parent', [update('K', k('k1'), k('k2'))]);
-    const r4 = segment(4, 'no-rollback-failure', [update('Z', topic('z0'), topic('z1'))]);
     const planned = new Map([
       [2, proof('K', k('k0'))],
       [3, proof('K', k('k1'))],
     ]);
-    const doubts = childDoubts([r1, r2, r3, r4], r1, planned, new Map(), { A: topic('new'), K: k('k0') }, [r1]);
+    const doubts = childDoubts([r1, r2, r3], r1, planned, new Map(), { A: topic('new'), K: k('k0') }, [r1]);
+    expect(doubts).toContain('K');
+  });
+
+  it('keeps a segment whose displaced op always warns', () => {
+    const z = topic('z0');
+    const r2 = {
+      ...segment(2, 'nested-pending-parent', [update('K', k('k0'), k('k1')), update('Z', z, topic('z1'))]),
+      importedResources: [{ logicalId: 'Z', physicalId: 'z-other', resourceType: 'AWS::SNS::Topic' }],
+    } as unknown as RollbackJournalSegment;
+    expect(splitImportedOps(r2.operations, r2).displaced).toHaveLength(1);
+    const r3 = segment(3, 'no-rollback-failure', [update('K', k('k1'), k('k2'))]);
+    const planned = new Map([
+      [2, proof('K', k('k0'))],
+      [3, proof('K', k('k1'))],
+    ]);
+    const doubts = childDoubts([r1, r2, r3], r1, planned, new Map(), { A: topic('new'), K: k('k0') }, [r1]);
     expect(doubts).not.toContain('K');
   });
 });

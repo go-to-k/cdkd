@@ -7,6 +7,7 @@
  * and creates as they are.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
+import { splitImportedOps } from '../../../src/types/rollback-journal.js';
 
 const hooks = vi.hoisted(() => ({
   printPlan: true,
@@ -416,7 +417,14 @@ function dropDoubt(s: Scenario, at: { stack: string; runId: string | undefined }
   const newer = from < 0 ? [] : segments.slice(from + 1);
   const wrote = (g: (typeof newer)[number]) => g.operations.some((op) => op.logicalId === id);
   // The drop changes the verdict only where a dropped segment proved the id a newer kept one wrote.
-  return newer.some((g, i) => g.reason === 'nested-pending-parent' && wrote(g) && newer.slice(i + 1).some(wrote));
+  // A displaced op always warns, so that segment never drops.
+  return newer.some(
+    (g, i) =>
+      g.reason === 'nested-pending-parent' &&
+      splitImportedOps(g.operations, g).displaced.length === 0 &&
+      wrote(g) &&
+      newer.slice(i + 1).some(wrote)
+  );
 }
 
 /** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */

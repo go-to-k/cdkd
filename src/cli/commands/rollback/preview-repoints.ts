@@ -13,13 +13,16 @@ import {
   type PlannedRepoints,
 } from './preview-holds.js';
 import { safe } from './render.js';
-import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
+import {
+  splitImportedOps,
+  type RestoredRecords,
+  type RollbackJournalSegment,
+} from '../../../types/rollback-journal.js';
 import {
   NESTED_PENDING_PARENT_REASON,
   newerJournalIds,
 } from '../../../deployment/nested-child-journal.js';
 import { carrySupersededIds } from '../../../state/s3-state-backend/shared.js';
-import type { RestoredRecords } from '../../../types/rollback-journal.js';
 import {
   leftNewCopies,
   noteLeftCopies,
@@ -150,10 +153,10 @@ export function holdLabel(label: string, hold: PlannedHold | undefined): string 
 
 /**
  * The ids a child's newer segments wrote that its planned proofs may not cover at run time. A
- * proof an earlier pass saved counts only while the record still matches it, and once its parent's
- * segment settles with no warning the run drops a planned pending segment and carries its proofs
- * down: the run's own check over both journals it may hold. And the run strips a failed op whose
- * revert lands before the pop.
+ * proof an earlier pass saved counts only while the record still matches it, and the run drops a
+ * parent segment's planned pending segments, carrying their proofs down, only once that pass
+ * warned of nothing: the run's own check over every journal it may hold. And the run strips a
+ * failed op whose revert lands before the pop.
  */
 export function childDoubts(
   all: readonly RollbackJournalSegment[],
@@ -165,10 +168,34 @@ export function childDoubts(
   /** The segments this pass replays: their proofs are the run's in memory, never dropped yet. */
   pass: readonly RollbackJournalSegment[]
 ): string[] {
-  const newer = all.slice(all.indexOf(segment) + 1);
+  const at = all.indexOf(segment);
+  const newer = all.slice(at + 1);
+  const saved = newer.filter((g) => !pass.includes(g) && planned.has(g.timestamp));
+  // A displaced op always warns, so its pass never settles and its segments stay.
+  const runs = [
+    ...new Set(
+      saved
+        .filter((g) => g.reason === NESTED_PENDING_PARENT_REASON)
+        .map((g) => g.runId)
+        .filter((runId) =>
+          saved.every(
+            (g) => g.runId !== runId || splitImportedOps(g.operations, g).displaced.length === 0
+          )
+        )
+    ),
+  ].reverse();
+  const journals =
+    runs.length > MAX_DROP_RUNS
+      ? undefined
+      : Array.from({ length: 2 ** runs.length }, (_, bits) =>
+          runs.filter((_, b) => bits & (2 ** b))
+        );
   return [
-    ...newerIdsAsSaved(all, segment, planned, records, pass, false),
-    ...newerIdsAsSaved(all, segment, planned, records, pass, true),
+    ...(journals === undefined
+      ? saved.flatMap((g) => g.operations.map((op) => op.logicalId))
+      : journals.flatMap((drop) => [
+          ...newerIdsAsSaved(all, segment, planned, records, pass, saved, drop),
+        ])),
     // A failed op voids a proof only on an id a newer segment completed or this one supersedes.
     ...newer.flatMap((n) =>
       (replayed.get(n) ?? [])
@@ -182,54 +209,43 @@ export function childDoubts(
   ];
 }
 
-/** As the run's journal once each newer parent segment popped, then its newer-resource check. */
+/** Past this many parent runs whose drop is decided at run time, every id they wrote is in doubt. */
+const MAX_DROP_RUNS = 6;
+
+/** As the run's journal once `drop`'s parent segments popped (newest first) and settled. */
 function newerIdsAsSaved(
   all: readonly RollbackJournalSegment[],
   segment: RollbackJournalSegment,
   planned: ReadonlyMap<number, RestoredRecords>,
   records: Readonly<Record<string, ResourceState>>,
   pass: readonly RollbackJournalSegment[],
-  dropped: boolean
+  saved: readonly RollbackJournalSegment[],
+  drop: readonly (string | undefined)[]
 ): Set<string> {
-  const at = all.indexOf(segment);
-  const saved = new Set(
-    all.filter((g, i) => i > at && !pass.includes(g) && planned.has(g.timestamp))
-  );
   let kept = all.map((g) => {
     const copy = structuredClone(g);
-    if (saved.has(g)) copy.ownRestoredRecords = planned.get(g.timestamp)!;
+    if (saved.includes(g)) copy.ownRestoredRecords = planned.get(g.timestamp)!;
     return { from: g, copy };
   });
-  // Newest parent segment first, each drop its own pass over the journal, as the run's pops.
-  const runs = dropped
-    ? [
-        ...new Set(
-          [...saved]
-            .reverse()
-            .filter((g) => g.reason === NESTED_PENDING_PARENT_REASON)
-            .map((g) => g.runId)
-        ),
-      ]
-    : [];
-  for (const runId of runs) {
+  for (const runId of drop) {
     const next: typeof kept = [];
     for (const entry of kept) {
-      const drop =
-        saved.has(entry.from) &&
+      const dropped =
+        saved.includes(entry.from) &&
         entry.from.runId === runId &&
         entry.from.reason === NESTED_PENDING_PARENT_REASON;
-      if (drop) carrySupersededIds(entry.copy, next.at(-1)?.copy);
+      if (dropped) carrySupersededIds(entry.copy, next.at(-1)?.copy);
       else next.push(entry);
     }
     kept = next;
   }
   const target = kept.find((entry) => entry.from === segment)!.copy;
-  const inPass = new Map(kept.map((entry) => [entry.copy, entry.from]));
+  const from = new Map(kept.map((entry) => [entry.copy, entry.from]));
   return newerJournalIds(
     kept.map((entry) => entry.copy),
     target,
     records,
-    (n) => (pass.includes(inPass.get(n)!) ? planned.get(n.timestamp) : undefined)
+    (n) => (pass.includes(from.get(n)!) ? planned.get(n.timestamp) : undefined)
   );
 }
 
