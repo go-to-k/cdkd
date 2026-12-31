@@ -12,7 +12,7 @@ import { reachedWaits, type Fn } from './_provider-wait-walk.js';
 
 /** The read helpers of `status-read-again.ts`, or a helper built on the same predicates. */
 const READS_AGAIN =
-  /\b(reads\s*\.next|readsStatusAgain|isTransientReadFailure|isTransientServerError|isTransientRead|\w+ForPoll)\(/;
+  /\b(reads\s*\.next|readsStatusAgain|isTransientReadFailure|isTransientServerError|isTransientRead|isTransientFsxError|\w+ForPoll)\(/;
 
 const CLASSES = {
   /** Reads the status again on a transient failure, within its own limit. */
@@ -78,6 +78,7 @@ const CLASSES = {
     'providers/eventbridge-archive-provider.ts#pollUntilSettled',
     'providers/firehose/core.ts#waitForActive',
     'providers/firehose/encryption.ts#waitForEncryption',
+    'providers/fsx-filesystem/aliases.ts#waitForAliases',
     'providers/fsx-filesystem/aliases.ts#waitForNoAdministrativeAction',
     'providers/fsx-filesystem/lifecycle.ts#waitForFileSystemAvailable',
     'providers/fsx-filesystem/lifecycle.ts#waitForUpdateActionComplete',
@@ -177,7 +178,6 @@ const CLASSES = {
     'providers/ecs/service-create.ts#drainingNameWait',
     'providers/ecs/unassumed-roles.ts#unassumedRolesOf',
     'providers/elbv2/load-balancer.ts#waitForCapacityReservationProvisioned',
-    'providers/fsx-filesystem/aliases.ts#waitForAliases',
     'providers/glue/crawler.ts#stopCrawlerAndWait',
     'providers/glue/trigger.ts#waitForTriggerDeactivated',
     'providers/iam-role/delete.ts#settledInstanceProfiles',

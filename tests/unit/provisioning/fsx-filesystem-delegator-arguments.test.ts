@@ -133,7 +133,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['createdResourceExists', 'lifecycle', 'fileSystemExists', 2],
   ['findCreatedSince', 'lifecycle', 'fileSystemsCreatedSince', 2],
   ['readFileSystemForIdentity', 'lifecycle', 'readFileSystemForIdentity', 1],
-  ['describeForPoll', 'lifecycle', 'describeForPoll', 3],
+  ['describeForPoll', 'lifecycle', 'describeForPoll', 2],
   ['waitForFileSystemAvailable', 'lifecycle', 'waitForFileSystemAvailable', 4],
   ['waitForUpdateActionComplete', 'lifecycle', 'waitForUpdateActionComplete', 7],
   ['waitForFileSystemDeleted', 'lifecycle', 'waitForFileSystemDeleted', 4],

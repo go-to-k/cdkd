@@ -95,20 +95,20 @@ export async function modifyDbInstanceWhenAvailable(
         if (Date.now() - startTime + delay >= budgetMs) {
           if (opts.isRefusal !== undefined) {
             throw new Error(
-              `AWS kept refusing the ${action} as the ${noun} being busy, and cdkd stopped retrying after ${String(refusals)} ${refusals === 1 ? 'refusal' : 'refusals'}; it last read status '${lastStatus ?? 'unknown'}'. Re-run the ${command} once the ${noun} has settled${deadlineBound ? ', or with a longer --resource-timeout' : ''}`,
+              `AWS kept refusing the ${action} as the ${noun} being busy, and cdkd stopped retrying after ${String(refusals)} ${refusals === 1 ? 'refusal' : 'refusals'}; it last read status '${lastStatus ?? 'unknown'}'${reads.note()}. Re-run the ${command} once the ${noun} has settled${deadlineBound ? ', or with a longer --resource-timeout' : ''}`,
               { cause: error }
             );
           }
           if (isPasswordBeingModifiedRefusal(error)) {
             throw new Error(
-              `AWS refused the ${action} because it is still applying an earlier change of the master user password; re-run the ${command} once the ${noun} has settled${deadlineBound ? ', or with a longer --resource-timeout' : ''}`,
+              `AWS refused the ${action} because it is still applying an earlier change of the master user password${reads.note()}; re-run the ${command} once the ${noun} has settled${deadlineBound ? ', or with a longer --resource-timeout' : ''}`,
               { cause: error }
             );
           }
           throw new Error(
             deadlineBound
-              ? `AWS refused the ${action} because ${subject} not in the 'available' state, and the resource timeout leaves no more time to wait for it; re-run the ${command} once the ${noun} is 'available', or with a longer --resource-timeout`
-              : `AWS refused the ${action} because ${subject} not in the 'available' state, and it did not return to 'available' within ${String(Math.max(1, Math.round(capMs / 60_000)))} minutes; re-run the ${command} once the ${noun} is 'available'`,
+              ? `AWS refused the ${action} because ${subject} not in the 'available' state, and the resource timeout leaves no more time to wait for it${reads.note()}; re-run the ${command} once the ${noun} is 'available', or with a longer --resource-timeout`
+              : `AWS refused the ${action} because ${subject} not in the 'available' state, and it did not return to 'available' within ${String(Math.max(1, Math.round(capMs / 60_000)))} minutes${reads.note()}; re-run the ${command} once the ${noun} is 'available'`,
             { cause: error }
           );
         }

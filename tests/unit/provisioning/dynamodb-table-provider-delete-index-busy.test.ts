@@ -307,7 +307,7 @@ describe('DynamoDBTable delete retry on the index-busy refusal (issue #1931)', (
       expect(stub.deletes()).toBe(2);
       expect(stub.describes()).toBe(2);
       expect(warnings().filter((w) => w.includes('DescribeTable failed'))).toHaveLength(0);
-      expect(debugs().some((d) => d.includes('DescribeTable throttled while waiting'))).toBe(true);
+      expect(debugs().some((d) => d.includes('DescribeTable got no answer while waiting'))).toBe(true);
     }
   );
 

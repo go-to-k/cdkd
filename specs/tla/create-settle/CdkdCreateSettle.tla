@@ -31,7 +31,8 @@
                or set, never a propagation one)
 
      Throttled a status read of the settle gets no answer (go-to-k/cdkd#9884).
-               status-read-again.ts#waitReads reads again (RereadsThrottled) until
+               status-read-again.ts#waitReads, or the catch of
+               pipes/settle.ts#waitForSettled, reads again (RereadsThrottled) until
                the wait's own limit, ReadLimit reads here; FALSE is the waits of
                main before #9884, where the first one ended the create and left
                the accepted resource behind.  Stands for every provider wait

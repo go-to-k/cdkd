@@ -79,7 +79,7 @@ function attachmentsLimit(logicalId: string, cluster: string) {
   return {
     deadline: clusterAttachmentsWait.now() + maxWaitSeconds * 1000,
     // Non-retryable: an engine retry would re-run this same wait.
-    timedOut: (note: string): ProvisioningError =>
+    attachmentsTimeout: (note: string): ProvisioningError =>
       markNonRetryable(
         new ProvisioningError(
           `ECS cluster ${logicalIdShown(logicalId)}'s capacity provider attachments were still ${IN_PROGRESS} after ${maxWaitSeconds}s${note}. ` +
@@ -98,7 +98,7 @@ export async function waitForClusterAttachments(
   cluster: string,
   log: MaskedLogSinks
 ): Promise<Cluster | undefined> {
-  const { deadline, timedOut } = attachmentsLimit(logicalId, cluster);
+  const { deadline, attachmentsTimeout } = attachmentsLimit(logicalId, cluster);
   const watch = startInterruptWatch(`ECS cluster ${logicalId} attachments wait`);
   const reads = waitReads(log, `ECS cluster ${logicalId} attachments`);
   let delay = 1_000;
@@ -107,7 +107,7 @@ export async function waitForClusterAttachments(
       const described = await reads.next(() => describeAttachments(client, cluster));
       if (!reads.failed && described?.attachmentsStatus !== IN_PROGRESS) return described;
       if (clusterAttachmentsWait.now() >= deadline) {
-        throw timedOut(reads.note());
+        throw attachmentsTimeout(reads.note());
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
       log.debug(`ECS cluster ${log.value(cluster)} attachments ${IN_PROGRESS}; waiting ${delay}ms`);
@@ -171,7 +171,7 @@ export async function waitForOwnCapacityProviderPut(
     const watch = startInterruptWatch(`ECS cluster ${logicalId} attachments wait`);
     try {
       const reads = waitReads(log, `ECS cluster ${logicalId} attachments`);
-      const { deadline, timedOut } = attachmentsLimit(logicalId, cluster);
+      const { deadline, attachmentsTimeout } = attachmentsLimit(logicalId, cluster);
       for (let read = 0; ;) {
         const status = await reads.next(() => attachmentsStatus(client, cluster));
         if (status === IN_PROGRESS) {
@@ -179,7 +179,7 @@ export async function waitForOwnCapacityProviderPut(
           break;
         }
         if (reads.failed) {
-          if (clusterAttachmentsWait.now() >= deadline) throw timedOut(reads.note());
+          if (clusterAttachmentsWait.now() >= deadline) throw attachmentsTimeout(reads.note());
         } else if (status !== 'UPDATE_FAILED') {
           return;
         } else if (read++ >= OWN_PUT_GRACE_READS) {

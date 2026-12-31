@@ -64,15 +64,26 @@ function failureName(error: unknown): string {
   return named ?? 'no answer';
 }
 
+/**
+ * For a wait's timeout error. Only the failure's name: AWS's text or a `cause` would make the
+ * engine send the accepted write again.
+ */
+export function failedReadNote(error: unknown): string {
+  return error === undefined ? '' : ` (last status read failed: ${failureName(error)})`;
+}
+
+/** The unanswered reads in a row of one wait whose poll keeps its own predicate. */
+export interface FailedReads {
+  count: number;
+  error?: unknown;
+}
+
 export interface WaitReads {
   /** `undefined` with `failed` set when AWS did not answer for now; any other error is thrown. */
   next<T>(read: () => Promise<T>): Promise<T | undefined>;
   /** Whether the latest read got no answer: an `undefined` status then says nothing. */
   readonly failed: boolean;
-  /**
-   * For the wait's timeout error: names the latest read's failure. Only its name: AWS's text or a
-   * `cause` would make the engine send the accepted write again.
-   */
+  /** `failedReadNote` of the latest read. */
   note(): string;
 }
 
@@ -83,7 +94,7 @@ export function waitReads(
   mask: (text: string) => string = (text) => text
 ): WaitReads {
   const sink = { debug: (message: string) => logger.debug(mask(message)) };
-  let failure: string | undefined;
+  let failure: unknown;
   return {
     async next(read) {
       try {
@@ -93,13 +104,13 @@ export function waitReads(
       } catch (error) {
         failure = undefined;
         if (!readsStatusAgain(error, sink, what)) throw error;
-        failure = failureName(error);
+        failure = error;
         return undefined;
       }
     },
     get failed() {
       return failure !== undefined;
     },
-    note: () => (failure === undefined ? '' : ` (last status read failed: ${failure})`),
+    note: () => failedReadNote(failure),
   };
 }

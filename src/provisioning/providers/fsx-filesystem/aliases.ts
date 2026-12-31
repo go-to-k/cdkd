@@ -20,6 +20,7 @@ import {
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { deadlineRetrySleep, deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { failedReadNote, type FailedReads } from '../../status-read-again.js';
 
 /** Disassociate and wait before associating (50-alias limit); never run the two concurrently. */
 export async function applyAliasDelta(
@@ -108,7 +109,7 @@ export async function waitForNoAdministrativeAction(
   resourceType: string,
   deadline: number
 ): Promise<void> {
-  const transientState = { count: 0 };
+  const transientState: FailedReads = { count: 0 };
   let running: string[] = [];
   while (Date.now() < deadline) {
     const fs = await this.describeForPoll(physicalId, transientState);
@@ -122,7 +123,7 @@ export async function waitForNoAdministrativeAction(
     await deadlineSleep(this.pollIntervalMs);
   }
   throw new ProvisioningError(
-    safeMsg`Timed out waiting for FSx FileSystem ${physicalId} administrative actions (${running.join(', ') || 'unknown'}) to finish before changing its DNS aliases (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min). Re-deploy once they complete.`,
+    safeMsg`Timed out waiting for FSx FileSystem ${physicalId} administrative actions (${running.join(', ') || 'unknown'}) to finish before changing its DNS aliases (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min)${failedReadNote(transientState.error)}. Re-deploy once they complete.`,
     resourceType,
     logicalId,
     physicalId
@@ -189,15 +190,15 @@ export async function waitForAliases(
   const transitionLifecycle = target === 'AVAILABLE' ? 'CREATING' : 'DELETING';
   const seenTransition = new Set<string>();
   const failedReads = new Map<string, number>();
-  let transient = 0;
+  let unanswered: unknown;
   while (Date.now() < deadline) {
     let aliases: Alias[];
     try {
       aliases = await this.describeAliases(physicalId);
-      transient = 0;
+      unanswered = undefined;
     } catch (error) {
-      if (!isTransientFsxError(error) || transient >= 5) throw error;
-      transient += 1;
+      if (!isTransientFsxError(error)) throw error;
+      unanswered = error;
       await deadlineRetrySleep(this.pollIntervalMs, error);
       continue;
     }
@@ -230,7 +231,7 @@ export async function waitForAliases(
     await deadlineSleep(this.pollIntervalMs);
   }
   throw new ProvisioningError(
-    safeMsg`Timed out waiting for FSx FileSystem ${physicalId} DNS aliases ${names.join(', ')} to be ${target} (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min)`,
+    safeMsg`Timed out waiting for FSx FileSystem ${physicalId} DNS aliases ${names.join(', ')} to be ${target} (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min)${failedReadNote(unanswered)}`,
     resourceType,
     logicalId,
     physicalId

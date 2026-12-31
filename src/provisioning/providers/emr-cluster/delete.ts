@@ -20,7 +20,11 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { CREATE_READY_STATES, TERMINAL_STATES, emrClusterProtectionSite } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
-import { isTransientReadFailure } from '../../status-read-again.js';
+import {
+  isTransientReadFailure,
+  failedReadNote,
+  type FailedReads,
+} from '../../status-read-again.js';
 
 export async function deleteImpl(
   this: EMRClusterProvider,
@@ -169,14 +173,14 @@ export async function deleteOnce(
 export async function describeForPoll(
   this: EMRClusterProvider,
   clusterId: string,
-  transientState: { count: number },
-  maxConsecutiveTransient = 5
+  transientState: FailedReads
 ): Promise<Cluster | undefined> {
   try {
     const response = await this.getClient().send(
       new DescribeClusterCommand({ ClusterId: clusterId })
     );
     transientState.count = 0;
+    transientState.error = undefined;
     return response.Cluster;
   } catch (error) {
     const name = error instanceof Error ? error.name : '';
@@ -191,8 +195,9 @@ export async function describeForPoll(
       /rate exceeded|too many requests|throttl|timed? ?out|ECONNRESET|EPIPE|socket hang up/i.test(
         msg
       );
-    if (transient && transientState.count < maxConsecutiveTransient) {
+    if (transient) {
       transientState.count += 1;
+      transientState.error = error;
       this.logger.debug(
         `Transient DescribeCluster error while polling ${clusterId} (${transientState.count} in a row): ${msg} — retrying`
       );
@@ -210,7 +215,7 @@ export async function waitForClusterReady(
   mask?: MaskerFn
 ): Promise<Cluster> {
   const startTime = Date.now();
-  const transientState = { count: 0 };
+  const transientState: FailedReads = { count: 0 };
 
   while (Date.now() - startTime < sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs)) {
     const cluster = await this.describeForPoll(clusterId, transientState);
@@ -240,7 +245,7 @@ export async function waitForClusterReady(
   }
 
   throw new ProvisioningError(
-    `Timed out waiting for EMR Cluster ${clusterId} to reach WAITING/RUNNING (${Math.round(sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs) / 60000)} min)`,
+    `Timed out waiting for EMR Cluster ${clusterId} to reach WAITING/RUNNING (${Math.round(sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs) / 60000)} min)${failedReadNote(transientState.error)}`,
     resourceType,
     logicalId,
     clusterId
@@ -255,12 +260,12 @@ export async function waitForClusterTerminated(
   mask?: MaskerFn
 ): Promise<void> {
   const startTime = Date.now();
-  const transientState = { count: 0 };
+  const transientState: FailedReads = { count: 0 };
 
   while (Date.now() - startTime < sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs)) {
     let cluster: Cluster | undefined;
     try {
-      cluster = await this.describeForPoll(clusterId, transientState, Number.POSITIVE_INFINITY);
+      cluster = await this.describeForPoll(clusterId, transientState);
     } catch (error) {
       if (error instanceof InvalidRequestException) return;
       const cause = error instanceof Error ? error : undefined;

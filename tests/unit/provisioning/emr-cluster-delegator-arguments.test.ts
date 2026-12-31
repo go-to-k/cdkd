@@ -88,7 +88,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['applyTagDiff', 'update', 'applyTagDiff', 5],
   ['delete', 'delete', 'deleteImpl', 5],
   ['deleteOnce', 'delete', 'deleteOnce', 5],
-  ['describeForPoll', 'delete', 'describeForPoll', 3],
+  ['describeForPoll', 'delete', 'describeForPoll', 2],
   ['waitForClusterReady', 'delete', 'waitForClusterReady', 4],
   ['waitForClusterTerminated', 'delete', 'waitForClusterTerminated', 4],
   ['buildAttributes', 'read-state', 'buildAttributes', 1],
