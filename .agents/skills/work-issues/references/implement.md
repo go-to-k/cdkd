@@ -93,8 +93,9 @@ done                                                               # RIGHT
   item; only item 3 may move, to a same-run PR
   (`Class-closure-test: none — <that PR>`), never `next` reason (b) (#8215):
   1. **The mechanism changed**, so the class cannot occur: decide on the
-     property that separates the cases (provenance, not value), not on a
-     list of known bad inputs.
+     property that separates the cases (provenance, not value), not a list
+     of known bad inputs. Where only the call site knows, make its choice a
+     REQUIRED argument (#9892).
   2. **Both comparison sides normalized** wherever an artifact of the
      mechanism could still surface, through ONE shared helper.
   3. **A generated invariant test over the class's input space** (write
@@ -102,8 +103,7 @@ done                                                               # RIGHT
      alone; a broken mechanism must fail cases neither instance covered. Several
      entry points: drive EACH one's input selection, not the core (#7339). A
      rollback case runs `replayRollback` (`replayFailedOperations` for the failed
-     resource), as a guessed provider call can be the wrong one: a Route 53
-     record rename is undone by a create, not an update (#9727).
+     resource), never a guessed provider call (#9727).
 - A defect this lane is NOT fixing gets FILED (§5-f).
 
 ### 5-c. The fix itself
