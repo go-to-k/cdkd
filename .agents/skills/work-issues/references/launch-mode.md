@@ -66,11 +66,12 @@ the lane branch.
 **The outer tool renames too, so `show-ref` before the restore is mandatory
 rather than defensive** — Orca derives a workspace branch name from a session's
 FIRST PROMPT and can rename a tree out from under a recorded value
-(go-to-k/cdkd#2413). Recovery from EITHER rename is the reflog:
+(go-to-k/cdkd#2413). The reflog names EITHER rename. The outer tool's: use the
+NEW name (its latest) as `LAUNCH_BRANCH`. Your own: re-create the old one:
 
 ```bash
-git reflog --all --date=iso | grep -i 'Branch: renamed'   # the old name + its sha
-git branch <LAUNCH_BRANCH> <that sha>                     # re-create, then §9 restores
+git reflog --all --date=iso | grep -i 'Branch: renamed'   # old name, new name, sha
+git branch <LAUNCH_BRANCH> <that sha>                     # YOUR rename only: re-create, then §9 restores
 ```
 
 Run that BEFORE §9's `git branch -D <lane>`: a branch's reflog is deleted with
@@ -110,7 +111,7 @@ IN-PLACE runs in a worktree someone else created — ONE launch tree (row 1):
 | 3 | For a lane in THIS tree, the claim names the tree checked out here (by basename) plus the branch §5 WILL create in it — never `LAUNCH_BRANCH`, which belongs to the outer tool | §4 |
 | 4 | Create no worktree for a lane in THIS tree; after confirming the tree is YOURS, branch IN PLACE off `origin/main` — ALWAYS, not only when the tree is detached or its PR has merged — and never commit onto `LAUNCH_BRANCH` | §5 |
 | 5 | Remove no worktree you stand in: a lane that removes the tree it runs in deletes its own cwd; a sibling this run created is yours to remove (row 1). Cleanup of the TREE belongs to whoever created it | §9 |
-| 6 | Switch back to `LAUNCH_BRANCH` **as-is** — no pull, no rebase, no fast-forward — and delete only the branches THIS run created; detach only when `LAUNCH_BRANCH` was empty at probe time or is now gone | §9 |
+| 6 | Switch back to `LAUNCH_BRANCH` **as-is** — no pull, no rebase, no fast-forward — and delete only the branches THIS run created; detach only when `LAUNCH_BRANCH` was empty at probe time or is gone and was not renamed | §9 |
 | 7 | `main` is checked out in the main checkout, so the post-merge `git checkout main && git pull` cannot run here — pull through `git -C "<MAIN_CHECKOUT>"`, and rebuild there too | §9 |
 | 8 | The retro branch is created in THIS tree, so the `LAUNCH_BRANCH` restore is the run's LAST step — after the retro PR merges, not in §9's per-lane cleanup | §10-d |
 | 9 | Serial lanes SHARE this tree's `integ-destroy` marker, which is per-worktree, so lane 2 inherits lane 1's. Its `hash: diff` scope narrows that but does not close it, and a marker measured on lane 1's stack says nothing about lane 2's: run the integ per LANE | §8 |

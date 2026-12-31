@@ -319,7 +319,7 @@ literal (`<LANE_TREE>`, `<LAUNCH_BRANCH>`: `launch-mode.md`'s probe), and every
 in parallel with the pull above moved the main checkout off `main` (#5595).
 
 ```bash
-git -C "<LANE_TREE>" show-ref --verify --quiet refs/heads/<LAUNCH_BRANCH> || echo 'gone -> use the fallback'
+git -C "<LANE_TREE>" show-ref --verify --quiet refs/heads/<LAUNCH_BRANCH> || echo 'gone -> renamed? (launch-mode.md); else the fallback'
 DIRTY=$(git -C "<LANE_TREE>" status --porcelain)
 [ -z "$DIRTY" ] || echo 'dirty -> commit or stash first, then re-run this block'
 [ -z "$DIRTY" ] \
@@ -337,8 +337,8 @@ ACROSS; unchained, a FAILED switch still runs the `-D`. The delete is PLURAL
 PR reads `MERGED`.
 
 Fallback — INSTEAD of the block above, ONLY when `LAUNCH_BRANCH` was empty at
-probe time (launched detached) or is now gone. Keep it chained: after a failed
-`fetch`, `switch --detach` lands on a STALE `origin/main`.
+probe time (launched detached) or is gone and was not renamed. Keep it chained:
+after a failed `fetch`, `switch --detach` lands on a STALE `origin/main`.
 
 ```bash
 git -C "<LANE_TREE>" fetch origin \
