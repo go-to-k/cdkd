@@ -26,6 +26,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
   fi
 }
 cd "$(dirname "$0")"
+. ../s3-versions.sh
 
 STACK="CdkdIntegLangExt"
 REGION="${AWS_REGION:-us-east-1}"
@@ -308,4 +309,9 @@ done
 echo "    queues, parameters and state gone"
 
 trap - EXIT INT TERM
+# The state bucket is versioned, so old records stay readable after the destroy.
+for record in ${RECORDS}; do
+  s3_purge_prefix_versions "${STATE_BUCKET}" "cdkd/${record}/" all || true
+  s3_assert_versions_swept "${STATE_BUCKET}" "cdkd/${record}/" "language-extensions state teardown of ${record}"
+done
 echo "[verify] PASS — language-extensions"
