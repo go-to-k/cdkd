@@ -1,6 +1,9 @@
 import { onRecordedCopy } from '../../../deployment/rollback-executor/replay-revert.js';
 import { restoredOnUpdatedId } from '../../../deployment/rollback-executor/replay-retry.js';
-import { UPDATABLE_IDENTIFIER_FIELDS } from '../../../provisioning/cloud-control/moved-identifier.js';
+import {
+  identifierAfterUpdateWith,
+  snapshotIdentifierFields,
+} from '../../../provisioning/cloud-control/moved-identifier.js';
 import { crossRunIdentities } from '../../../deployment/rollback-executor/recreated-copy-vouch.js';
 import { movedIdLeftForCleanup } from '../../../deployment/rollback-executor/plan/classify.js';
 import {
@@ -8,6 +11,7 @@ import {
   withPreviousPolicies,
   type RollbackPlanItem,
   type FailedOpPlanItem,
+  type FailedOperation,
   type CompletedOperation,
 } from '../../../deployment/rollback-executor.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -104,12 +108,24 @@ export function applyPlanToPreview(
   }
 }
 
-/** Cloud Control answers a revert of a moved identifier with the id its restored fields build. */
-function revertedFailedRecord(prev: ResourceState, current: ResourceState): ResourceState {
+/** The run's revert moves a Cloud Control identifier the restored fields change, as its update does. */
+function revertedFailedRecord(
+  op: FailedOperation,
+  prev: ResourceState,
+  current: ResourceState
+): ResourceState {
   const restored = restoredOnUpdatedId(prev, current);
-  return prev.provisionedBy === 'cc-api' && UPDATABLE_IDENTIFIER_FIELDS.has(prev.resourceType)
-    ? { ...restored, physicalId: prev.physicalId }
-    : restored;
+  if (restored.provisionedBy !== 'cc-api') return restored;
+  const after = identifierAfterUpdateWith(
+    {
+      resourceType: restored.resourceType,
+      physicalId: current.physicalId,
+      previous: op.attemptedProperties ?? current.properties ?? {},
+      desired: prev.properties ?? {},
+    },
+    snapshotIdentifierFields(restored.resourceType)
+  );
+  return after?.kind === 'moved' ? { ...restored, physicalId: after.id } : restored;
 }
 
 export function applyFailedPlanToPreview(
@@ -144,7 +160,7 @@ export function applyFailedPlanToPreview(
           previewState[op.logicalId] =
             current === undefined
               ? op.previousState
-              : revertedFailedRecord(op.previousState, current);
+              : revertedFailedRecord(op, op.previousState, current);
         }
         break;
       default:
