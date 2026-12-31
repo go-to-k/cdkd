@@ -22,6 +22,8 @@ export interface StackSpec {
   nSeg: number;
   x?: { seg: number; mode: XMode; recreateOld: boolean };
   g?: { seg: number; already: boolean };
+  /** C: a copy only an earlier run re-created (#9741), its link vouched by the identity or not. */
+  c?: { seg: number; vouched: boolean; act: 'create' | 'update'; reader: boolean };
   a?: { seg: number };
   b?: { seg: number; dep: 'A' | 'X' | 'none' };
   r?: {
@@ -83,6 +85,14 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
       })
     ),
     g: opt(fc.record({ seg: seg(nSeg), already: fc.boolean() })),
+    c: opt(
+      fc.record({
+        seg: seg(nSeg),
+        vouched: fc.boolean(),
+        act: fc.constantFrom<'create' | 'update'>('create', 'update'),
+        reader: fc.boolean(),
+      })
+    ),
     a: opt(fc.record({ seg: seg(nSeg) })),
     b: opt(fc.record({ seg: seg(nSeg), dep: fc.constantFrom<'A' | 'X' | 'none'>('A', 'X', 'none') })),
     r: opt(
@@ -291,6 +301,61 @@ function buildStack(
       properties: { Revision: 2 },
       previousState: jd(1, 1),
     } as never);
+  }
+  if (spec.c) {
+    const C = id('C');
+    const role = (physicalId: string, tag: string, roleId: string): ResourceState => ({
+      physicalId,
+      resourceType: 'AWS::IAM::Role',
+      properties: { Description: tag },
+      attributes: { RoleId: roleId },
+      dependencies: [],
+      provisionedBy: 'sdk',
+    });
+    const copy = `${lower('C')}-copy-1`;
+    resources[C] = role(copy, 'new', 'AROACOPYONE');
+    const last = segments.length - 1;
+    const carried = segments[last]!;
+    carried.recreatedCopies = { ...carried.recreatedCopies, [C]: { [`${lower('C')}-0`]: copy } };
+    if (spec.c.vouched) {
+      carried.recreatedLinks = {
+        ...carried.recreatedLinks,
+        [C]: [{ from: `${lower('C')}-0`, to: copy, identity: 'AROACOPYONE' }],
+      };
+    }
+    segments[spec.c.seg]!.operations.push(
+      (spec.c.act === 'create'
+        ? {
+            logicalId: C,
+            changeType: 'CREATE',
+            resourceType: 'AWS::IAM::Role',
+            provisionedBy: 'sdk',
+            physicalId: `${lower('C')}-0`,
+            properties: { Description: 'new' },
+          }
+        : {
+            logicalId: C,
+            changeType: 'UPDATE',
+            resourceType: 'AWS::IAM::Role',
+            provisionedBy: 'sdk',
+            physicalId: `${lower('C')}-0`,
+            properties: { Description: 'new' },
+            previousState: role(`${lower('C')}-0`, 'new', 'AROAORIGINAL'),
+          }) as never
+    );
+    if (spec.c.reader && spec.c.seg < last) {
+      const D = id('D');
+      resources[D] = { ...topic(`${lower('D')}-1`, 'new', [C]) };
+      segments[last]!.operations.push({
+        logicalId: D,
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SNS::Topic',
+        provisionedBy: 'sdk',
+        physicalId: `${lower('D')}-1`,
+        properties: { Tag: 'new' },
+        previousState: topic(`${lower('D')}-1`, 'old', [C]),
+      } as never);
+    }
   }
   if (spec.a) {
     const A = id('A');

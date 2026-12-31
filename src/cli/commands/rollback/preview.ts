@@ -11,6 +11,8 @@ import {
   nameTakenCreateNote,
 } from '../../../deployment/rollback-executor/plan/name-taken-create.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
+import { linkStop, linkStopItems, takeChildStop } from './preview-link-stops.js';
+import { childListed, rowsAtStart } from './preview-listed-rows.js';
 import {
   nestedChildStackName,
   newerJournalIds,
@@ -18,10 +20,6 @@ import {
 } from '../../../deployment/nested-child-journal.js';
 import { isNestedRecordName } from '../../../state/nested-stack-name.js';
 import { orphanReaders } from '../../../deployment/rollback-executor/plan.js';
-import {
-  dropHeldSuperseded,
-  supersededResourcesOf,
-} from '../../../deployment/superseded-resources.js';
 import {
   PlannedRepoints,
   predictHolds,
@@ -129,6 +127,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
 }
 
 async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promise<void> {
+  // A stop a child noted in a pass its parent left early must not reach this one.
+  takeChildStop();
   const {
     journal,
     logger,
@@ -393,6 +393,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       orphanLogicalIds,
       replayMovesOf(moves)
     );
+    const linkStops = linkStopItems(plan, planStateView, replayMovesOf(moves));
     gate.noteCompleted(planStateView, completedOps.replay, segment.failedOperations);
     const held = predictHolds({
       plan,
@@ -492,6 +493,9 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       planStateView,
       options.skipFinalSnapshot === true
     );
+    // Main's rows stay shown past the stop, each as the run's to decide.
+    if (linkStop(linkStops, undecided, walk.recording, (line) => logger.info(line)))
+      undecided = true;
     // A segment the run fails is never popped: what it leaves binds no older one.
     if (
       !failedPlanFails &&
@@ -517,28 +521,6 @@ const CHILD_REPOINTS = new WeakMap<RevisionMoves, PlannedRepoints>();
 const CHILD_GATE = new WeakMap<RevisionMoves, PlannedGate>();
 /** By child, whether its revert has written yet (preview-holds.ts `wrote`). */
 const CHILD_WROTE = new WeakMap<RevisionMoves, { value: boolean }>();
-
-/** By child, the listed copies as its revert grows them across parent segments. */
-const CHILD_LISTED = new WeakMap<RevisionMoves, SupersededResourceRecord[]>();
-
-function childListed(
-  rows: readonly SupersededResourceRecord[] | undefined,
-  moves: RevisionMoves,
-  records: Record<string, ResourceState>
-): SupersededResourceRecord[] {
-  let listed = CHILD_LISTED.get(moves);
-  if (listed === undefined) CHILD_LISTED.set(moves, (listed = rowsAtStart(rows, records)));
-  return listed;
-}
-
-function rowsAtStart(
-  rows: readonly SupersededResourceRecord[] | undefined,
-  records: Record<string, ResourceState>
-): SupersededResourceRecord[] {
-  const host = { supersededResources: [...(rows ?? [])] };
-  dropHeldSuperseded(host, records);
-  return supersededResourcesOf(host);
-}
 
 /** By child, what each segment this preview already planned (by timestamp) puts back. */
 const PLANNED = new WeakMap<RevisionMoves, Map<string, RestoredRecords>>();
@@ -846,6 +828,7 @@ async function previewChildPass(
         replayMovesOf(revisionMoves),
         { outputsPublished: true }
       );
+      const linkStops = linkStopItems(childPlan, view, replayMovesOf(revisionMoves));
       childGate.noteCompleted(view, childOps.replay, segments[s]!.failedOperations);
       const held = predictHolds({
         plan: childPlan,
@@ -982,6 +965,10 @@ async function previewChildPass(
           : restoredByReplay(segments[s]!, view)
       );
       if (proof !== undefined) planned.set(plannedKey(segments[s]!), proof);
+      if (linkStop(linkStops, undecided, walk.recording, (l) => lines.push(l), true)) {
+        undecided = true;
+        CHILD_UNDECIDED.add(revisionMoves);
+      }
     }
     for (const op of failed.left)
       lines.push(`      - ${childFailedOpLeftWarning(op, childStackName)}`);

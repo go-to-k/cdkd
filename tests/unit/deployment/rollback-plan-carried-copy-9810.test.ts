@@ -1,0 +1,98 @@
+/**
+ * The plan of a rollback whose record holds a copy only an earlier run re-created: the run skips
+ * an unvouched copy, keeps the segment journaled and goes no further; a vouched one is deleted.
+ */
+import { describe, it, expect } from 'vite-plus/test';
+import { planText, type Journal } from './_repoint-plan-harness.js';
+import type { CompletedOperation } from '../../../src/deployment/rollback-executor/types.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+const role = (physicalId: string, tag: string, roleId: string): ResourceState => ({
+  physicalId,
+  resourceType: 'AWS::IAM::Role',
+  properties: { Description: tag },
+  attributes: { RoleId: roleId },
+  dependencies: [],
+  provisionedBy: 'sdk',
+});
+
+const topic = (physicalId: string, tag: string): ResourceState => ({
+  physicalId,
+  resourceType: 'AWS::SNS::Topic',
+  properties: { Tag: tag },
+  attributes: {},
+  dependencies: [],
+  provisionedBy: 'sdk',
+});
+
+const topicUpdate = (logicalId: string): CompletedOperation =>
+  ({
+    logicalId,
+    changeType: 'UPDATE',
+    resourceType: 'AWS::SNS::Topic',
+    provisionedBy: 'sdk',
+    physicalId: `${logicalId}-1`,
+    properties: { Tag: 'new' },
+    previousState: topic(`${logicalId}-1`, 'old'),
+  }) as unknown as CompletedOperation;
+
+function journal(vouched: boolean, act: 'create' | 'update'): Journal {
+  const op = (
+    act === 'create'
+      ? {
+          logicalId: 'C',
+          changeType: 'CREATE',
+          resourceType: 'AWS::IAM::Role',
+          provisionedBy: 'sdk',
+          physicalId: 'c-0',
+          properties: { Description: 'new' },
+        }
+      : {
+          logicalId: 'C',
+          changeType: 'UPDATE',
+          resourceType: 'AWS::IAM::Role',
+          provisionedBy: 'sdk',
+          physicalId: 'c-0',
+          properties: { Description: 'new' },
+          previousState: role('c-0', 'new', 'AROAORIGINAL'),
+        }
+  ) as unknown as CompletedOperation;
+  return {
+    segments: [
+      { ops: [topicUpdate('O')] },
+      {
+        ops: [op],
+        extra: {
+          recreatedCopies: { C: { 'c-0': 'c-copy-1' } },
+          ...(vouched && {
+            recreatedLinks: { C: [{ from: 'c-0', to: 'c-copy-1', identity: 'AROACOPYONE' }] },
+          }),
+        },
+      },
+    ],
+    state: { C: role('c-copy-1', 'new', 'AROACOPYONE'), O: topic('O-1', 'new') },
+  };
+}
+
+const segmentOf = (shown: string, n: number): string =>
+  shown.split(/\n(?=\s*Segment \d)/).find((b) => new RegExp(`^\\s*Segment ${n}\\b`).test(b)) ?? '';
+
+describe('plan of a copy only an earlier rollback run re-created', () => {
+  it('an unvouched copy of a CREATE: the plan shows the skip and that the run stops there', async () => {
+      const shown = await planText(journal(false, 'create'));
+      expect(segmentOf(shown, 2)).toMatch(/^\s*- skip\s+C \(/m);
+      expect(segmentOf(shown, 2)).toMatch(
+        /^ *STOPS here: the run skips C on a copy only an earlier run re-created/m
+      );
+      // The older segment the run never reaches is the run's to decide, never a sure revert.
+      expect(segmentOf(shown, 1)).toMatch(/decided at run time/);
+  });
+
+  it('a vouched copy of a CREATE: the plan deletes it and the walk goes on', async () => {
+    const shown = await planText(journal(true, 'create'));
+    expect(segmentOf(shown, 2)).toMatch(/^\s*- delete\S*\s+C \(/m);
+    expect(shown).not.toMatch(/STOPS here|May stop here/);
+    expect(segmentOf(shown, 1)).not.toMatch(/decided at run time/);
+    expect(segmentOf(shown, 1)).toMatch(/^\s*- revert\s+O \(/m);
+  });
+});

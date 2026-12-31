@@ -181,6 +181,13 @@ In order, the command does the following:
    these predictions, and lists their rows at their worst case. A nested
    stack it would not read is named as decided at run time, without a
    preview.
+
+   An op the rollback skips because only an earlier, interrupted run
+   re-created its copy keeps that segment in the journal, and the rollback
+   undoes no older segment. The plan says `STOPS here` after that segment, or
+   `May stop here at run time` when an earlier row decides it, and shows every
+   older op as `decided at run time`. A nested stack's stop fails its parent's
+   segment the same way.
 4. **Asks for confirmation.** `--force` or `-y` skips the prompt.
 5. **Undoes the segments**, newest first. cdkd saves the state record after
    each operation and removes a segment from the journal once the segment

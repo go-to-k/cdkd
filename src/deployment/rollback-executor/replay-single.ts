@@ -315,6 +315,22 @@ export async function replaySingle(
   }
 }
 
+/**
+ * Whether the replay skips `op` on a copy a re-create link names and keeps the step journaled:
+ * the run goes no further (`takeLinkSkips`).
+ */
+export function skipKeepsLinkedCopy(
+  action: string,
+  op: CompletedOperation,
+  stateResources: Record<string, ResourceState>,
+  moves: ReplayMoves | undefined
+): boolean {
+  if (action !== 'skip-mismatch' || !Object.hasOwn(stateResources, op.logicalId)) return false;
+  const current = stateResources[op.logicalId]!;
+  if (moves?.heldCopy?.(op.logicalId, current.physicalId) === true) return false;
+  return recreatedSkipCause(moves, op, current, stateResources) !== undefined;
+}
+
 /** Why a skip leaves a copy a re-create link names; undefined: the generic line. */
 function recreatedSkipCause(
   moves: ReplayMoves | undefined,
