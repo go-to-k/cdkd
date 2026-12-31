@@ -51,6 +51,7 @@ export async function releaseReadoptedNewCopy(
         resourceType: current.resourceType,
         properties: current.properties,
         provisionedBy: current.provisionedBy,
+        dependencies: current.dependencies,
       },
       registry: s.movedIdCleanups,
       provider,

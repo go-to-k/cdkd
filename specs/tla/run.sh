@@ -272,9 +272,9 @@ BUG_CONFIGS="$BUG_CONFIGS ecs-drain/D-prefix:NoStuckDrain"
 # response-url/CdkdResponseUrl.tla (#9785).
 CI_CONFIGS="$CI_CONFIGS response-url/U"
 BUG_CONFIGS="$BUG_CONFIGS response-url/U-prefix:NoLostAnswer response-url/U-stop-first:NoLostAnswer response-url/U-placeholder:NoErasedAnswer"
-# dependent-release/CdkdDependentRelease.tla (#9820, recurrence of #7874; W-always: the long budget for every refusal; W-named: once anything naming it went).
+# dependent-release/CdkdDependentRelease.tla (#9820, recurrence of #7874; W-always: the long budget for every refusal; W-named: once anything naming it went; W-9887-prefix: a wording no list holds, failed at once).
 CI_CONFIGS="$CI_CONFIGS dependent-release/W"
-BUG_CONFIGS="$BUG_CONFIGS dependent-release/W-prefix:NoLeftover dependent-release/W-always:NoLongWaitOnStandingHold dependent-release/W-named:NoLongWaitOnStandingHold"
+BUG_CONFIGS="$BUG_CONFIGS dependent-release/W-prefix:NoLeftover dependent-release/W-9887-prefix:NoLeftover dependent-release/W-always:NoLongWaitOnStandingHold dependent-release/W-named:NoLongWaitOnStandingHold"
 # deadline-retry/CdkdDeadlineRetry.tla (#8836).
 CI_CONFIGS="$CI_CONFIGS deadline-retry/D"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-prefix:NoAttemptAfterTimeout"

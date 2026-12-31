@@ -913,6 +913,7 @@ export async function runCleanupEntries(
           resourceType: sent.resourceType,
           properties: sent.properties,
           provisionedBy: sent.provisionedBy,
+          dependencies: sent.dependencies,
           record: sent,
           ...(Object.hasOwn(stateResources, logicalId) && { restored: stateResources[logicalId] }),
         },
