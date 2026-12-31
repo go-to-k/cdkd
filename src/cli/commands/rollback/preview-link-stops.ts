@@ -1,20 +1,36 @@
 import type { RollbackPlanItem } from '../../../deployment/rollback-executor.js';
 import type { ReplayMoves } from '../../../deployment/rollback-executor/plan/classify.js';
+import { readsCrossRunIdentity } from '../../../deployment/rollback-executor/replay-reverse-replacement.js';
 import { skipKeepsLinkedCopy } from '../../../deployment/rollback-executor/replay-single.js';
 import type { ResourceState } from '../../../types/state.js';
 import { safe } from './render.js';
 
-/** The rows the run skips on a copy a re-create link names, keeping the step: it goes no further. */
+type Stop = 'sure' | 'may';
+
+export interface LinkStops {
+  /** Rows the run skips on a copy a re-create link names, keeping the step: it goes no further. */
+  sure: RollbackPlanItem[];
+  /** Reversals whose AWS identity read decides whether the run stops there. */
+  may: RollbackPlanItem[];
+}
+
 export function linkStopItems(
   plan: readonly RollbackPlanItem[],
   view: Record<string, ResourceState>,
   moves: ReplayMoves
-): RollbackPlanItem[] {
-  return plan.filter((item) => skipKeepsLinkedCopy(item.action, item.op, view, moves));
+): LinkStops {
+  return {
+    sure: plan.filter((item) => skipKeepsLinkedCopy(item.action, item.op, view, moves)),
+    may: plan.filter(
+      (item) =>
+        item.action.startsWith('reverse-replacement') &&
+        Object.hasOwn(view, item.op.logicalId) &&
+        readsCrossRunIdentity(item.op.logicalId, view[item.op.logicalId]!.physicalId)
+    ),
+  };
 }
 
-export function linkStopLine(items: readonly RollbackPlanItem[], sure: boolean): string {
-  const ids = items.map((item) => safe(item.op.logicalId)).join(', ');
+function linkStopLine(ids: string, sure: boolean): string {
   if (ids === '') {
     return sure
       ? "    STOPS here: a nested stack's revert above stops, so this segment fails and no older one is rolled back"
@@ -25,33 +41,48 @@ export function linkStopLine(items: readonly RollbackPlanItem[], sure: boolean):
     : `    May stop here at run time: if the run skips ${ids} on a copy only an earlier run re-created, it keeps this segment journaled and rolls back no older one`;
 }
 
+const stronger = (a: Stop | undefined, b: Stop | undefined): Stop | undefined =>
+  a === 'sure' || b === 'sure' ? 'sure' : (a ?? b);
+
 /**
- * Where the run stops on such a skip, or on a child's (whose parent's segment then fails): shown by
- * the overlay alone, so main's walk is unchanged.
+ * Where the run stops after this segment: on such a skip, or on a child's (whose parent's segment
+ * then fails). Shown by the overlay alone, so main's walk is unchanged.
  */
 export function linkStop(
-  items: readonly RollbackPlanItem[],
+  stackName: string,
+  stops: LinkStops,
   undecided: boolean,
   recording: boolean,
-  emit: (line: string) => void,
-  child = false
-): 'sure' | 'may' | undefined {
-  const stop = items.length > 0 ? (undecided ? 'may' : 'sure') : takeChildStop();
-  if (stop === undefined || recording) return undefined;
-  emit(linkStopLine(items, stop === 'sure'));
-  if (child) noteChildStop(stop === 'sure');
-  return stop;
+  emit: (line: string) => void
+): Stop | undefined {
+  const child = takeChildStop(stackName);
+  if (recording) return undefined;
+  const ids = (items: readonly RollbackPlanItem[]) =>
+    items.map((item) => safe(item.op.logicalId)).join(', ');
+  const own: Stop | undefined =
+    stops.sure.length > 0 ? (undecided ? 'may' : 'sure') : stops.may.length > 0 ? 'may' : undefined;
+  if (own !== undefined) {
+    emit(linkStopLine(ids(stops.sure.length > 0 ? stops.sure : stops.may), own === 'sure'));
+  } else if (child !== undefined) emit(linkStopLine('', child === 'sure'));
+  return stronger(own, child);
 }
 
-/** A child that stopped: its parent's segment fails, so the parent goes no further either. */
-let childStop: 'sure' | 'may' | undefined;
+/** By nested stack, the stop its revert reaches: its parent's segment then fails. */
+const CHILD_STOPS = new Map<string, Stop>();
 
-export function noteChildStop(sure: boolean): void {
-  if (childStop !== 'sure') childStop = sure ? 'sure' : 'may';
+export function noteChildStop(childStackName: string, stop: Stop | undefined): void {
+  if (stop === undefined) return;
+  CHILD_STOPS.set(childStackName, stronger(CHILD_STOPS.get(childStackName), stop)!);
 }
 
-export function takeChildStop(): 'sure' | 'may' | undefined {
-  const stop = childStop;
-  childStop = undefined;
+/** The stops of `stackName`'s own nested stacks, taken; every stop when `stackName` is undefined. */
+export function takeChildStop(stackName?: string): Stop | undefined {
+  let stop: Stop | undefined;
+  for (const [name, s] of [...CHILD_STOPS]) {
+    const parent = name.slice(0, name.lastIndexOf('~'));
+    if (stackName !== undefined && parent !== stackName) continue;
+    CHILD_STOPS.delete(name);
+    stop = stronger(stop, s);
+  }
   return stop;
 }

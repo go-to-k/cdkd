@@ -538,8 +538,10 @@ async function findings(s: Scenario): Promise<string[]> {
     const blocks = planBlocks(printed.plan);
     // Past a stop the plan names, a run that skipped on a re-created copy never got there.
     const linkSkipped = printed.errors.some((l) => l.includes('which a run of this rollback re-created from this resource, but'));
+    // Only the stack's older segments: the rest of a parent's segment still replays after a child stops.
     const stopAt = printed.plan.findIndex((l) => /^ *(STOPS here|May stop here at run time):/.test(l));
-    const unreached = (i: number) => linkSkipped && stopAt >= 0 && i > stopAt;
+    const topSegment = (i: number) => printed.plan.slice(0, i + 1).filter((l) => /^ {2}Segment \d/.test(l)).length;
+    const unreached = (i: number) => linkSkipped && stopAt >= 0 && topSegment(i) > topSegment(stopAt);
     for (const [i, l] of printed.plan.entries()) {
       const m = newerRefusal.exec(l);
       const at = m && `${blocks[i]!.stack}|${blocks[i]!.runId}|${m[1]}`;

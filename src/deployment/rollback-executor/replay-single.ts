@@ -173,11 +173,8 @@ export async function replaySingle(
           );
           return;
         }
-        const why =
-          current === undefined
-            ? undefined
-            : recreatedSkipCause(movedView, op, current, stateResources);
-        if (current !== undefined && why !== undefined) {
+        if (current !== undefined && skipKeepsLinkedCopy(action, op, stateResources, movedView)) {
+          const why = recreatedSkipCause(movedView, op, current, stateResources)!;
           noteLinkSkip(ctx, op.logicalId);
           // Only a CREATE's rollback would have deleted the copy; never suggest deleting a live one.
           const next =

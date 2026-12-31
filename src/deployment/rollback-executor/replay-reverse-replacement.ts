@@ -155,6 +155,11 @@ const REREAD_VERDICTS: ReadonlySet<ReplacedSurvivorVerdict> = new Set([
 const CROSS_RUN_IDENTITY_SKIP_CAUSE =
   'AWS no longer answers the identity of the copy an earlier run of this rollback re-created (ids are reused)';
 
+/** Whether the reversal reads AWS for an identity an earlier run's link vouched on: a miss stops the run. */
+export function readsCrossRunIdentity(logicalId: string, physicalId: string): boolean {
+  return crossRunIdentities(logicalId, physicalId) !== undefined;
+}
+
 export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> {
   const {
     op,
@@ -327,7 +332,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
   // An earlier run's link allows this reversal: AWS must answer the identity it vouched on before
   // anything is created.
   if (
-    crossRunIdentities(op.logicalId, current.physicalId) !== undefined &&
+    readsCrossRunIdentity(op.logicalId, current.physicalId) &&
     !crossRunIdentityMatches(
       op.logicalId,
       current.physicalId,

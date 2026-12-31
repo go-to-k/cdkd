@@ -95,4 +95,54 @@ describe('plan of a copy only an earlier rollback run re-created', () => {
     expect(segmentOf(shown, 1)).not.toMatch(/decided at run time/);
     expect(segmentOf(shown, 1)).toMatch(/^\s*- revert\s+O \(/m);
   });
+
+  it('a reversal of a copy an earlier run vouched on: the plan says the run may stop there', async () => {
+    const shown = await planText({
+      segments: [
+        { ops: [topicUpdate('O')] },
+        {
+          ops: [
+            {
+              logicalId: 'C',
+              changeType: 'UPDATE',
+              resourceType: 'AWS::IAM::Role',
+              provisionedBy: 'sdk',
+              physicalId: 'c-new',
+              wasReplaced: true,
+              properties: { Description: 'new' },
+              previousState: role('c-old', 'old', 'AROAOLD'),
+            } as unknown as CompletedOperation,
+          ],
+          extra: {
+            recreatedCopies: { C: { 'c-new': 'c-copy-1' } },
+            recreatedLinks: { C: [{ from: 'c-new', to: 'c-copy-1', identity: 'AROACOPYONE' }] },
+          },
+        },
+      ],
+      state: { C: role('c-copy-1', 'new', 'AROACOPYONE'), O: topic('O-1', 'new') },
+    });
+    expect(segmentOf(shown, 2)).toMatch(/^\s*- reverse-replace\s+C \(/m);
+    expect(segmentOf(shown, 2)).toMatch(/^ *May stop here at run time: if the run skips C /m);
+    expect(segmentOf(shown, 1)).toMatch(/decided at run time/);
+  });
+});
+
+describe('a nested stack\'s stop reaches only its own parent', () => {
+  it('a sibling, and the stopped stack\'s own older segments, take no stop', async () => {
+    const { linkStop, noteChildStop, takeChildStop } = await import(
+      '../../../src/cli/commands/rollback/preview-link-stops.js'
+    );
+    takeChildStop();
+    const none = { sure: [], may: [] };
+    const lines: string[] = [];
+    noteChildStop('S~A', 'sure');
+    expect(linkStop('S~B', none, false, false, (l) => lines.push(l))).toBeUndefined();
+    expect(linkStop('S~A', none, false, false, (l) => lines.push(l))).toBeUndefined();
+    expect(lines).toEqual([]);
+    expect(linkStop('S', none, false, false, (l) => lines.push(l))).toBe('sure');
+    expect(lines).toEqual([
+      "    STOPS here: a nested stack's revert above stops, so this segment fails and no older one is rolled back",
+    ]);
+    expect(linkStop('S', none, false, false, (l) => lines.push(l))).toBeUndefined();
+  });
 });

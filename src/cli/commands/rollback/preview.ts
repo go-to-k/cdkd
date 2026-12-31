@@ -11,7 +11,7 @@ import {
   nameTakenCreateNote,
 } from '../../../deployment/rollback-executor/plan/name-taken-create.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
-import { linkStop, linkStopItems, takeChildStop } from './preview-link-stops.js';
+import { linkStop, linkStopItems, noteChildStop, takeChildStop } from './preview-link-stops.js';
 import { childListed, rowsAtStart } from './preview-listed-rows.js';
 import {
   nestedChildStackName,
@@ -494,7 +494,11 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       options.skipFinalSnapshot === true
     );
     // Main's rows stay shown past the stop, each as the run's to decide.
-    if (linkStop(linkStops, undecided, walk.recording, (line) => logger.info(line)))
+    if (
+      linkStop(stackName, linkStops, undecided || itemTail, walk.recording, (line) =>
+        logger.info(line)
+      )
+    )
       undecided = true;
     // A segment the run fails is never popped: what it leaves binds no older one.
     if (
@@ -666,6 +670,7 @@ async function previewChildPass(
       childGate.startWith(childState.state.supersededResources ?? []);
     }
     walk.silence(repoints, childGate);
+    let ownStop: 'sure' | 'may' | undefined;
     for (let s = segments.length - 1; s >= 0; s--) {
       loadSegmentMoves(revisionMoves, segments[s]!);
       repoints.nextSegment();
@@ -965,11 +970,16 @@ async function previewChildPass(
           : restoredByReplay(segments[s]!, view)
       );
       if (proof !== undefined) planned.set(plannedKey(segments[s]!), proof);
-      if (linkStop(linkStops, undecided, walk.recording, (l) => lines.push(l), true)) {
+      const stop = linkStop(childStackName, linkStops, undecided || itemTail, walk.recording, (l) =>
+        lines.push(l)
+      );
+      if (stop !== undefined) {
         undecided = true;
         CHILD_UNDECIDED.add(revisionMoves);
+        ownStop = ownStop === 'sure' ? ownStop : stop;
       }
     }
+    noteChildStop(childStackName, ownStop);
     for (const op of failed.left)
       lines.push(`      - ${childFailedOpLeftWarning(op, childStackName)}`);
     if (lines.length === 1) lines.push('        (nothing to undo)');
