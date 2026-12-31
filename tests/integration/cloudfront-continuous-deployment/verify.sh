@@ -107,7 +107,7 @@ aws cloudfront update-distribution --id "${PRIMARY}" --if-match "$(jq -r .ETag <
   --distribution-config "$(jq -c '.DistributionConfig | .CacheTagConfig = {HeaderName: "x-cdkd-old"}' <<<"${RAW}")" >/dev/null
 GOT="$(dist_field "${PRIMARY}" CacheTagConfig.HeaderName)"
 expect_eq "${GOT}" "x-cdkd-old" "premise: the header set outside the template"
-run_rc 0 "Phase 1b refresh" "${LOCAL_DIST}" state refresh-observed "${STACK}" --yes
+run_rc 0 "Phase 1b accept" "${LOCAL_DIST}" drift "${STACK}" --accept --yes
 CDKD_TEST_REMOVAL=true CDKD_TEST_FAIL=true run_rc 1 "Phase 1b" "${LOCAL_DIST}" deploy "${STACK}" --yes
 grep -qE 'Primary \(AWS::CloudFront::Distribution\) updated' "${OUT}" \
   || fail "premise: the failed deploy did not update the primary first"
@@ -117,7 +117,7 @@ expect_eq "${GOT}" "x-cdkd-old" "Phase 1b: the header after the rollback"
 RAW="$(aws cloudfront get-distribution-config --id "${PRIMARY}" --output json)"
 aws cloudfront update-distribution --id "${PRIMARY}" --if-match "$(jq -r .ETag <<<"${RAW}")" \
   --distribution-config "$(jq -c '.DistributionConfig | del(.CacheTagConfig)' <<<"${RAW}")" >/dev/null
-run_rc 0 "Phase 1b second refresh" "${LOCAL_DIST}" state refresh-observed "${STACK}" --yes
+run_rc 0 "Phase 1b second accept" "${LOCAL_DIST}" drift "${STACK}" --accept --yes
 
 echo "==> Phase 2: add the staging distribution and its policy"
 run_rc 0 "Phase 2" "${LOCAL_DIST}" deploy "${STACK}" --yes

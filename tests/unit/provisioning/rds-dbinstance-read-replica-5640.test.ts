@@ -600,6 +600,45 @@ describe('RDS DBInstance read replica (go-to-k/cdkd#5640)', () => {
   });
 
   describe('update', () => {
+    it.each([
+      ['sends the promotion again when RDS refused it as not available', false, 2],
+      ['does not repeat a promotion RDS had taken when only its answer was lost', true, 1],
+    ])('%s (#9866)', async (_name, taken, sends) => {
+      const answer = mockSend.getMockImplementation()!;
+      let refusals = 1;
+      mockSend.mockImplementation((command: { constructor: { name: string }; input: Input }) => {
+        if (command.constructor.name === 'PromoteReadReplicaCommand' && refusals-- > 0) {
+          if (taken) replicaSource = undefined;
+          return Promise.reject(
+            Object.assign(new Error('Instance db-1 is not currently in the available state.'), {
+              name: 'InvalidDBInstanceStateFault',
+            })
+          );
+        }
+        return answer(command);
+      });
+      const { SourceDBInstanceIdentifier: _source, ...promoted } = REPLICA;
+      await update({ ...promoted, BackupRetentionPeriod: 7 }, REPLICA);
+      expect(sent('PromoteReadReplicaCommand')).toHaveLength(sends);
+      expect(sent('ModifyDBInstanceCommand')).toHaveLength(1);
+    });
+
+    it('fails at once when RDS refuses the promotion for a reason no wait ends', async () => {
+      const answer = mockSend.getMockImplementation()!;
+      mockSend.mockImplementation((command: { constructor: { name: string }; input: Input }) =>
+        command.constructor.name === 'PromoteReadReplicaCommand'
+          ? Promise.reject(
+              Object.assign(new Error('DB Instance is not a read replica'), {
+                name: 'InvalidDBInstanceStateFault',
+              })
+            )
+          : answer(command)
+      );
+      const { SourceDBInstanceIdentifier: _source, ...promoted } = REPLICA;
+      await expect(update(promoted, REPLICA)).rejects.toThrow();
+      expect(sent('PromoteReadReplicaCommand')).toHaveLength(1);
+    });
+
     it('promotes the replica when the template removes the source, before the ModifyDBInstance', async () => {
       const { SourceDBInstanceIdentifier: _source, ...promoted } = REPLICA;
       await update(

@@ -24,6 +24,7 @@ import {
   derivedAttrRows,
   movedAttrLifetime,
 } from '../../../src/analyzer/diff-calculator/moved-attr-lifetime.js';
+import { UNMEASURED_IN_PLACE_ATTRS } from '../../../src/analyzer/diff-calculator/in-place-cc-derived-attrs.generated.js';
 import { UPDATABLE_IDENTIFIER_FIELDS } from '../../../src/provisioning/cloud-control/moved-identifier.js';
 import {
   heldVersionSources,
@@ -551,9 +552,22 @@ describe('the attributes a revert keeps (#9140)', () => {
   );
   const isKept = (type: string, attribute: string): boolean =>
     (OWNER_VERSION_ATTRS[type] ?? []).includes(attribute);
+  // No rule settles these, so `derivedAttrRows` leaves them out.
+  const unmeasuredVersions = Object.entries(UNMEASURED_IN_PLACE_ATTRS).flatMap(([type, attributes]) =>
+    attributes
+      .filter((attribute) => /version|revision|generation/i.test(attribute))
+      .map((attribute) => ({ type, attribute }))
+  );
 
   it('names only attributes whose earlier value stays usable', () => {
-    const known = new Set(staysUsable.map((row) => `${row.type}.${row.attribute}`));
+    const known = new Set(
+      [
+        ...staysUsable,
+        ...unmeasuredVersions.filter(
+          (row) => movedAttrLifetime(row.type, row.attribute, 'generated') === 'stays-usable'
+        ),
+      ].map((row) => `${row.type}.${row.attribute}`)
+    );
     const kept = Object.entries(OWNER_VERSION_ATTRS).flatMap(([type, attributes]) =>
       attributes.map((attribute) => `${type}.${attribute}`)
     );
@@ -562,6 +576,35 @@ describe('the attributes a revert keeps (#9140)', () => {
 
   it('names no type whose identifier an update can move', () => {
     expect(Object.keys(OWNER_VERSION_ATTRS).filter((type) => UPDATABLE_IDENTIFIER_FIELDS.has(type))).toEqual([]);
+  });
+
+  // Not versions a reader can pin: a version-of-a-version type replaces or never moves, an engine or
+  // software version is the service's, a revision's description and time name no revision, a scaling plan's
+  // version is part of its id, and the S3 Files number is only the token its next update must send.
+  it('leaves exactly the reviewed version attributes no rule settles', () => {
+    const left = unmeasuredVersions
+      .filter((row) => !isKept(row.type, row.attribute))
+      .map((row) => `${row.type}.${row.attribute}`)
+      .sort();
+    expect(left).toMatchInlineSnapshot(`
+      [
+        "AWS::Athena::WorkGroup.WorkGroupConfiguration.EngineVersion.EffectiveEngineVersion",
+        "AWS::Athena::WorkGroup.WorkGroupConfigurationUpdates.EngineVersion.EffectiveEngineVersion",
+        "AWS::AutoScalingPlans::ScalingPlan.ScalingPlanVersion",
+        "AWS::IoT::SoftwarePackageVersion.PackageVersionArn",
+        "AWS::Lex::BotVersion.BotVersion",
+        "AWS::MSK::Configuration.LatestRevision.CreationTime",
+        "AWS::MSK::Configuration.LatestRevision.Description",
+        "AWS::OpenSearchService::Domain.ServiceSoftwareOptions.CurrentVersion",
+        "AWS::OpenSearchService::Domain.ServiceSoftwareOptions.NewVersion",
+        "AWS::RDS::CustomDBEngineVersion.DBEngineVersionArn",
+        "AWS::S3Files::FileSystem.SynchronizationConfiguration.LatestVersionNumber",
+        "AWS::SageMaker::ImageVersion.ImageVersionArn",
+        "AWS::SageMaker::ImageVersion.Version",
+        "AWS::Wisdom::MessageTemplateVersion.MessageTemplateVersionArn",
+        "AWS::Wisdom::MessageTemplateVersion.MessageTemplateVersionNumber",
+      ]
+    `);
   });
 
   // A new row fails here until it is added to OWNER_VERSION_ATTRS or reviewed into this list: a version

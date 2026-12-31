@@ -5,6 +5,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
 import { errorNamed, readGlobalAbsence } from '../resource-absence.js';
 import type {
+  MirroredMember,
   ResourceProvider,
   UpdateContext,
   ResourceCreateResult,
@@ -33,6 +34,7 @@ import {
   canonicalizeDriftProperties,
   canonicalizeUnsettledProperties,
   getDriftUnorderedPaths,
+  getMirroredMembers,
   getAttribute,
   importImpl,
 } from './cloudfront-distribution/read-state.js';
@@ -141,6 +143,13 @@ export class CloudFrontDistributionProvider implements ResourceProvider {
     _properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType, _properties);
+  }
+
+  getMirroredMembers(
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): Promise<MirroredMember[]> {
+    return getMirroredMembers.call(this, resourceType, properties);
   }
 
   canonicalizeDriftProperties(

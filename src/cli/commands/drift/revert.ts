@@ -93,7 +93,7 @@ import {
   humanTextSink,
   printRevertPlan,
   confirmPrompt,
-  runWithConcurrency,
+  runInDependencyOrder,
   revertCommandLine,
 } from './plan.js';
 
@@ -541,8 +541,16 @@ async function runRevert(
             report.stackName,
             report.region
           ).then((journal) => sentByFailedUpdates(report.state, journal?.segments)));
-        const tasks = driftedOutcomes.map(
-          (outcome) => () =>
+        const dependenciesOf = (id: string): readonly string[] => {
+          const { resources } = report.state;
+          const dependencies = hasOwnKey(resources, id) ? resources[id]?.dependencies : undefined;
+          return Array.isArray(dependencies)
+            ? dependencies.filter((d) => typeof d === 'string')
+            : [];
+        };
+        const tasks = driftedOutcomes.map((outcome) => ({
+          id: outcome.logicalId,
+          run: () =>
             withPrintingSecrets(
               secretNamePrintingBag(outcome.logicalId, report.state.resources),
               async () => {
@@ -565,13 +573,13 @@ async function runRevert(
                   unsetKeys: unsetKeys.get(outcome),
                 });
               }
-            )
-        );
+            ),
+        }));
 
         await withJournaledBaselines(
           report.state,
           () => loadJournalRetryingThrottles(stateBackend, report.stackName, report.region),
-          () => runWithConcurrency(tasks, concurrency)
+          () => runInDependencyOrder(tasks, dependenciesOf, concurrency)
         );
 
         if (

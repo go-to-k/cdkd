@@ -84,6 +84,7 @@ import {
   getDriftUnorderedPaths,
   canonicalizeDriftPair,
   canonicalizeDriftProperties,
+  unsettledValueSettled,
   readListener,
   attachTags,
 } from './elbv2/read-state.js';
@@ -737,6 +738,15 @@ export class ELBv2Provider implements ResourceProvider {
     properties: Record<string, unknown>
   ): Record<string, unknown> {
     return canonicalizeDriftProperties.call(this, resourceType, properties);
+  }
+
+  unsettledValueSettled(
+    resourceType: string,
+    name: string,
+    desired: Record<string, unknown>,
+    live: unknown
+  ): boolean | undefined {
+    return unsettledValueSettled(resourceType, name, desired, live);
   }
 
   canonicalizeDriftPair(

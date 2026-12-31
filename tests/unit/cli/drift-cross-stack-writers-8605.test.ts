@@ -360,6 +360,47 @@ describe('revert refusals see writers in other stacks', () => {
     expect([...otherStackTypesNaming(report, 'Missing')]).toEqual([]);
   });
 
+  it.each(['AWS::ApiGateway', 'AWS::ApiGatewayV2'])(
+    'counts a %s Deployment as a writer of a stage only when it declares StageName (#9845)',
+    (service) => {
+      const resourceType = `${service}::Deployment`;
+      const report = (properties: unknown) =>
+        ({
+          state: stateOf({
+            R: { resourceType: `${service}::Stage`, physicalId: 'prod', properties: {} },
+            D: { resourceType, properties },
+          }),
+          crossStackWriters: crossStackWriters({
+            [injectiveKey('Cons', 'W')]: { resourceType, properties: { ...(properties as object), Description: 'prod' } },
+          }),
+        }) as Parameters<typeof stackResourceTypes>[0] & Parameters<typeof otherStackTypesNaming>[0];
+      const writes = (properties: unknown) => stackResourceTypes(report(properties)).has(resourceType);
+      expect([{ RestApiId: 'a' }, { StageName: 'prod' }, { StageName: '***' }, undefined].map(writes)).toEqual([
+        false,
+        true,
+        true,
+        true,
+      ]);
+      expect(otherStackTypesNaming(report({ RestApiId: 'a' }), 'R').has(resourceType)).toBe(false);
+      const declared = report({ StageName: 'prod' });
+      expect(otherStackTypesNaming(declared, 'R').has(resourceType)).toBe(true);
+      // Either form of the id: only the same stage of the same API is the deployment's.
+      const api = resourceType === 'AWS::ApiGateway::Deployment' ? 'RestApiId' : 'ApiId';
+      const stage = declared.state.resources['R']!;
+      stage.properties = { [api]: 'api1', StageName: 'prod' };
+      stage.properties = { [api]: 'api1', StageName: '***' };
+      expect(otherStackTypesNaming(declared, 'R').has(resourceType)).toBe(true);
+      stage.properties = { [api]: 'api1', StageName: 'prod' };
+      for (const [id, physicalId] of [['api1', 'prod'], ['api2', 'prod'], ['api1', 'api1|prod'], ['api2', 'api1|prod']] as const) {
+        stage.physicalId = physicalId;
+        declared.crossStackWriters!.siblings = {
+          [injectiveKey('Cons', 'W')]: { resourceType, properties: { [api]: id, StageName: 'prod' } },
+        };
+        expect(otherStackTypesNaming(declared, 'R').has(resourceType)).toBe(id === 'api1');
+      }
+    }
+  );
+
   it('refuses a writable type beside an unreadable stack, and only then', () => {
     const report = { crossStackWriters: crossStackWriters({}, ['Broken']) };
     expect(unreadableWriterRevertRefusal({ resourceType: 'AWS::IAM::Role' }, report)).toMatch(

@@ -45,8 +45,9 @@ cleanup() {
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  if [ -n "${STATE_BUCKET:-}" ]; then
-    aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
+  if [ -n "${STATE_BUCKET:-}" ] && ! (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"); then
+    echo "WARN: cleanup: ${STACK} is not fully destroyed; its state is kept, so re-run 'cdkd destroy ${STACK}'" >&2
+  elif [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/rollback-journal.json" >/dev/null 2>&1
   fi
@@ -157,9 +158,44 @@ if [ "${DRIFT_RC}" != "0" ]; then
   exit 1
 fi
 
+echo "==> Phase 3b: an update beside a pending parameter reboots although RDS refuses at first (go-to-k/cdkd#9866)"
+CDKD_TEST_UPDATE=true CDKD_TEST_STATIC=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes
+APPLY=""
+for _ in $(seq 1 30); do
+  APPLY="$(db_field 'DBParameterGroups[0].ParameterApplyStatus')"
+  if [ "${APPLY}" = "pending-reboot" ]; then break; fi
+  sleep 10
+done
+if [ "${APPLY}" != "pending-reboot" ]; then
+  echo "FAIL: premise: Phase 3b: the static parameter left the group '${APPLY}', want 'pending-reboot'" >&2
+  exit 1
+fi
+DEPLOY_LOG="$(mktemp)"
+set +e
+CDKD_TEST_UPDATE=true CDKD_TEST_STATIC=true CDKD_TEST_INSIGHTS=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose >"${DEPLOY_LOG}" 2>&1
+INSIGHTS_RC=$?
+set -e
+grep -E "Rebooting DBInstance|reboot refused|InvalidDBInstanceState|Failed" "${DEPLOY_LOG}" | sed 's/^/    | /' || true
+GROUP="$(db_field 'DBParameterGroups[0].DBParameterGroupName' | tr '[:upper:]' '[:lower:]')"
+APPLY="$(db_field 'DBParameterGroups[0].ParameterApplyStatus')"
+INSIGHTS="$(db_field PerformanceInsightsEnabled)"
+if [ "${INSIGHTS_RC}" != "0" ] || [ "${GROUP}" != "${PG_B}" ] || [ "${APPLY}" != "in-sync" ] || [ "${INSIGHTS}" != "True" ]; then
+  echo "FAIL: Phase 3b: exit / live group / apply status / Performance Insights are '${INSIGHTS_RC}' / '${GROUP}' / '${APPLY}' / '${INSIGHTS}', want '0' / '${PG_B}' / 'in-sync' / 'True'" >&2
+  exit 1
+fi
+REFUSED="$(grep -c "reboot refused as not 'available'" "${DEPLOY_LOG}" || true)"
+if [ "${REFUSED}" = "0" ]; then
+  echo "FAIL: premise: Phase 3b: RDS took the first reboot; the run does not reach the wait under test" >&2
+  exit 1
+fi
+rm -f "${DEPLOY_LOG}"
+echo "    ok: Phase 3b: in-sync, Performance Insights on, ${REFUSED} refused reboot(s) waited out"
+
 echo "==> Phase 4: remove the parameter group, which RDS keeps attached (go-to-k/cdkd#9325)"
 set +e
-CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+CDKD_TEST_UPDATE=true CDKD_TEST_STATIC=true CDKD_TEST_INSIGHTS=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 REMOVAL_RC=$?
 set -e

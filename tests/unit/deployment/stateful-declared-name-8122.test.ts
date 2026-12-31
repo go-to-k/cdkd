@@ -96,7 +96,7 @@ describe('the hint table covers every stateful type the schema names', () => {
 });
 
 describe('the hint table never decides a refusal, proof or deletion', () => {
-  it('is imported by the two refusals and the collision message alone', () => {
+  it('is imported by the two refusals, the collision message and what --accept keeps alone', () => {
     const hintTable = join(
       repoRoot,
       'src/deployment/deploy-engine/update-replace/declared-name.js'
@@ -117,6 +117,8 @@ describe('the hint table never decides a refusal, proof or deletion', () => {
     };
     walk(join(repoRoot, 'src'));
     expect(importers.sort()).toEqual([
+      // Only makes `drift --accept` keep a recorded attribute, with a warning.
+      join('src', 'cli', 'commands', 'drift', 'accept-attributes.ts'),
       // Only words the collision error, after the holder proof has decided.
       join('src', 'deployment', 'deploy-engine', 'update-replace', 'create-first.ts'),
       join('src', 'deployment', 'deploy-engine', 'update-replace', 'preflight.ts'),

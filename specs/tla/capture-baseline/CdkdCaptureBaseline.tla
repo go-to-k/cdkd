@@ -83,7 +83,8 @@
                one to the template's own value is accepted, as at any declared key.
                AWS also chooses some members again when a write sends their property
                without them (repicked-members.ts; PicksFollowed).
-               Which members mirror is outside the model
+               #withMirroredEntries does the same where a list names another
+               property's entries.  Which members mirror is outside the model
      Import    import/observed-capture.ts#captureObservedForImportedResources a migrated row's deployed
                properties (and a plain row's kept keys, a kept record's
                earlier baseline) against the import's read

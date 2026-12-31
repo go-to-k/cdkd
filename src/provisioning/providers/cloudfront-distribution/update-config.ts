@@ -421,4 +421,21 @@ export function completeRequiredUpdateFields(
       fillBehavior(cb)
     );
   }
+
+  // CreateDistribution accepts an error response without these two; UpdateDistribution refuses it.
+  const errorResponses = config['CustomErrorResponses'];
+  if (isRecord(errorResponses) && Array.isArray(errorResponses['Items'])) {
+    config['CustomErrorResponses'] = {
+      ...errorResponses,
+      Items: (errorResponses['Items'] as unknown[]).map((item) =>
+        isRecord(item)
+          ? {
+              ...item,
+              ResponsePagePath: item['ResponsePagePath'] ?? '',
+              ResponseCode: item['ResponseCode'] ?? '',
+            }
+          : item
+      ),
+    };
+  }
 }
