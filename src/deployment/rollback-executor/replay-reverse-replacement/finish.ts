@@ -514,7 +514,9 @@ export async function finishReverseReplacement(
     if (
       recordSuperseded &&
       superseded.heldForCredentialReaders === undefined &&
-      s.readersOnNewCopy?.(true).keptUntilCleanup?.({ release, keep: report }) === true
+      s
+        .readersOnNewCopy?.(true)
+        .keptUntilCleanup?.({ physicalId: current.physicalId, release, keep: report }) === true
     ) {
       return;
     }

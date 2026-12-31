@@ -17,8 +17,9 @@ function setup(readers: Record<string, Partial<NewCopyReaders>>) {
     (op) => ({ blocking: [], settled: [], ...readers[op.logicalId] }),
     () => run.saved
   );
-  const take = (op: CompletedOperation, then?: () => void): boolean =>
+  const take = (op: CompletedOperation, then?: () => void, physicalId = op.physicalId): boolean =>
     kept.take(op, {
+      physicalId,
       release: async () => {
         run.released.push(op.logicalId);
         then?.();
@@ -114,5 +115,14 @@ describe('a new copy kept until the moved-id cleanup (#9886)', () => {
     t.readers.Y = {};
     await t.settle();
     expect(t.run).toMatchObject({ released: ['X'], kept: ['Y: the rollback was interrupted before its delete'] });
+  });
+
+  // #9741: a carried re-create moved the kept copy off the op's id; its listed row is that copy's.
+  it('defers the cleanup for the kept copy at its own id, not the op\'s', () => {
+    const t = setup({ X: waitsForR });
+    expect(t.take(X, undefined, 'x-recreated')).toBe(true);
+    const row = (physicalId: string) => ({ logicalId: 'X', supersededAt: 1, state: { physicalId } }) as never;
+    expect(t.queue.awaitsCleanup?.(row('x-recreated'))).toBe(true);
+    expect(t.queue.awaitsCleanup?.(row('x-new'))).toBe(false);
   });
 });
