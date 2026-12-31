@@ -30,6 +30,8 @@ const DECISIONS: Readonly<Record<string, string>> = {
     'rewrites the baseline from an out-of-band read: keeps the own-write key list',
   'src/cli/commands/drift/revert-deploy-sent.ts':
     'a copy for the drift comparator, never saved (go-to-k/cdkd#9789)',
+  'src/cli/commands/drift/revert-own-order.ts':
+    'moves list elements inside the same bag (go-to-k/cdkd#9858); keys unchanged',
   'src/provisioning/providers/elbv2/oidc-secret.ts':
     'removes one member (an older capture of an OIDC client secret) from the same bag: keeps the key list',
   'src/cli/commands/drift/revert.ts':

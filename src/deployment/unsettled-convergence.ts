@@ -44,7 +44,7 @@ import {
   withoutAwsFilledMembers,
   withoutFilledInEntries,
 } from './aws-filled-members.js';
-import { foldedAsDrift } from './shown-spelling.js';
+import { foldedAsDrift, inOwnOrder } from './shown-spelling.js';
 import {
   type FailedPosition,
   failedPositions,
@@ -575,10 +575,13 @@ export function sentValueUnheld(
     ).length > 0;
   if (!differs(sent[name], live[name])) return false;
   if (earlier === undefined) return true;
-  const own = withoutFilledInEntries(live[name], sent[name], {
-    ...earlier,
-    declared: desired[name],
-  });
+  const own = inOwnOrder(
+    cmp.resourceType,
+    name,
+    sent[name],
+    withoutFilledInEntries(live[name], sent[name], { ...earlier, declared: desired[name] }),
+    earlier
+  );
   if (!differs(sent[name], own)) return false;
   // What the fold for sending leaves out was still declared.
   if (!isDeepStrictEqual(desired[name], sentDesired[name])) return true;
