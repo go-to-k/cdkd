@@ -26,6 +26,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
   fi
 }
 cd "$(dirname "$0")"
+. ../s3-versions.sh
 
 STACK="CdkdIntegLangExt"
 REGION="${AWS_REGION:-us-east-1}"
@@ -52,6 +53,9 @@ cleanup() {
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
+  # Both carry DeletionPolicy Retain, so no destroy deletes them.
+  aws ssm delete-parameter --region "${REGION}" --name "/${STACK}/kept" >/dev/null 2>&1
+  aws ssm delete-parameter --region "${REGION}" --name "/${STACK}/child-kept" >/dev/null 2>&1
   set -eu
 }
 
@@ -136,6 +140,31 @@ if [ "$(ssm_value "/${STACK}/token")" != "token=${TOKEN}" ]; then
   exit 1
 fi
 
+KEPT="$(ssm_value "/${STACK}/kept")"
+CHILD_KEPT="$(ssm_value "/${STACK}/child-kept")"
+if [ "${KEPT}" != "mine" ] || [ "${CHILD_KEPT}" != "prod|extra" ]; then
+  echo "FAIL: #9902: conditions on AWS::StackName and nested parameters gave '${KEPT}' and '${CHILD_KEPT}', expected 'mine' and 'prod|extra'" >&2
+  exit 1
+fi
+
+for z in a b; do
+  GOT="$(ssm_value "/${STACK}/zone-${z}")"
+  if [ "${GOT}" != "${z}-/${STACK}/prod-only" ]; then
+    echo "FAIL: #9902: the looped item ${z} holds '${GOT}', expected '${z}-/${STACK}/prod-only'" >&2
+    exit 1
+  fi
+done
+LOOKED="$(ssm_value "/${STACK}/looked")"
+if [ "${LOOKED}" != "looked|${STACK}" ]; then
+  echo "FAIL: #9902: /${STACK}/looked holds '${LOOKED}', expected 'looked|${STACK}'" >&2
+  exit 1
+fi
+DOCUMENT="$(ssm_value "/${STACK}/document")"
+if [ "${DOCUMENT}" != "{\"zones\":2,\"level\":\"high\",\"other\":\"/${STACK}/prod-only\",\"stack\":\"${REGION}\"}" ]; then
+  echo "FAIL: #9902: the child's JSON document is ${DOCUMENT}" >&2
+  exit 1
+fi
+
 ROOT_STATE="$(state_json "${STACK}")"
 if grep -q "${TOKEN}" <<<"${ROOT_STATE}"; then
   echo "FAIL: #9319: the NoEcho parameter's value is stored in ${STACK}'s state in the clear" >&2
@@ -148,6 +177,16 @@ FROM_PARENT="$(ssm_value "${FROM_PARENT_NAME}")" || {
 }
 CHILD_ROW="ChildNestedStackChildNestedStackResourceC40294CA"
 CHILD_RECORD="${STACK}~${CHILD_ROW}"
+state_json "${CHILD_RECORD}" | node -e '
+  const { outputs, resources } = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  const [stack] = process.argv.slice(1);
+  for (const z of ["a", "b"]) {
+    const [out, policy] = [outputs[`Out${z}`], resources[`Zone${z}`].updateReplacePolicy];
+    if (out !== `${z}-/${stack}/prod-only` || policy !== "Retain") {
+      console.error(`FAIL: #9902: looped output ${z} is ${out}, recorded policy ${JSON.stringify(policy)}`);
+      process.exit(1);
+    }
+  }' "${STACK}"
 child_own_name() { # the physical name of the child's OwnName parameter, from the child's record
   local json
   json="$(state_json "${CHILD_RECORD}")" || return 1
@@ -252,8 +291,17 @@ node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --regio
 for q in Alpha Gamma anchor; do
   assert_gone "queue ${STACK}-${q} still exists after destroy" aws sqs get-queue-url --region "${REGION}" --queue-name "${STACK}-${q}"
 done
-for p in "/${STACK}/summary" "/${STACK}/token" "${FROM_PARENT_NAME}" "${OWN_NAME}"; do
+for p in "/${STACK}/summary" "/${STACK}/token" "${FROM_PARENT_NAME}" "${OWN_NAME}" \
+  "/${STACK}/zone-a" "/${STACK}/zone-b" "/${STACK}/document" "/${STACK}/looked" "/${STACK}/prod-only"; do
   assert_gone "parameter ${p} still exists after destroy" aws ssm get-parameter --region "${REGION}" --name "${p}"
+done
+for p in "/${STACK}/kept" "/${STACK}/child-kept"; do
+  ssm_value "${p}" >/dev/null || {
+    echo "FAIL: #9902: ${p} has DeletionPolicy Retain in the deployed stack, but the destroy deleted it" >&2
+    exit 1
+  }
+  aws ssm delete-parameter --region "${REGION}" --name "${p}"
+  assert_gone "parameter ${p} still exists after its own delete" aws ssm get-parameter --region "${REGION}" --name "${p}"
 done
 for record in ${RECORDS}; do
   assert_gone "state ${record}/${REGION}/state.json still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${record}/${REGION}/state.json"
@@ -261,4 +309,9 @@ done
 echo "    queues, parameters and state gone"
 
 trap - EXIT INT TERM
+# The state bucket is versioned, so old records stay readable after the destroy.
+for record in ${RECORDS}; do
+  s3_purge_prefix_versions "${STATE_BUCKET}" "cdkd/${record}/${REGION}/" all || true
+  s3_assert_versions_swept "${STATE_BUCKET}" "cdkd/${record}/${REGION}/" "language-extensions state teardown of ${record}"
+done
 echo "[verify] PASS — language-extensions"
