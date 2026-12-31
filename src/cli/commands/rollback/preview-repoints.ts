@@ -150,12 +150,14 @@ export function holdLabel(label: string, hold: PlannedHold | undefined): string 
 export function childDoubts(
   all: readonly RollbackJournalSegment[],
   segment: RollbackJournalSegment,
-  planned: ReadonlyMap<number, unknown>
+  planned: ReadonlyMap<number, unknown>,
+  /** The failed ops the child's run replays, by segment: only those may it strip. */
+  replayed: ReadonlyMap<RollbackJournalSegment, readonly { logicalId: string }[]>
 ): string[] {
   const newer = all.slice(all.indexOf(segment) + 1);
   return newer.flatMap((n) => [
     ...(planned.has(n.timestamp) ? [] : n.operations.map((op) => op.logicalId)),
-    ...(n.failedOperations ?? []).map((op) => op.logicalId),
+    ...(replayed.get(n) ?? []).map((op) => op.logicalId),
   ]);
 }
 

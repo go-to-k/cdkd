@@ -2214,4 +2214,95 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
       });
     });
   });
+
+  describe('a newer rollback that puts a reader back clears the older segment it would stop', () => {
+    const rec = (
+      physicalId: string,
+      resourceType: string,
+      properties: Record<string, unknown>,
+      dependencies: string[] = []
+    ): ResourceState =>
+      ({ physicalId, resourceType, provisionedBy: 'sdk', properties, attributes: {}, dependencies }) as ResourceState;
+    const upd = (
+      logicalId: string,
+      resourceType: string,
+      physicalId: string,
+      before: Record<string, unknown>,
+      after: Record<string, unknown>,
+      dependencies: string[] = []
+    ) =>
+      ({
+        logicalId,
+        changeType: 'UPDATE',
+        resourceType,
+        provisionedBy: 'sdk',
+        physicalId,
+        properties: after,
+        previousState: rec(physicalId, resourceType, before, dependencies),
+      }) as unknown as CompletedOperation;
+    const STACK = 'AWS::CloudFormation::Stack';
+    const sub = (raw: boolean) => ({ TopicArn: 'topic-arn', RawMessageDelivery: raw });
+    const child = {
+      segments: [
+        {
+          timestamp: 1,
+          runId: 'r1',
+          reason: 'nested-pending-parent',
+          initialDeploy: false,
+          operations: [upd('Topic', 'AWS::SNS::Topic', 'topic-arn', { DisplayName: 'first' }, { DisplayName: 'second' })],
+        },
+        {
+          timestamp: 2,
+          runId: 'r2',
+          reason: 'nested-pending-parent',
+          initialDeploy: false,
+          operations: [upd('Subscription', 'AWS::SNS::Subscription', 'sub-arn', sub(false), sub(true), ['Topic'])],
+        },
+      ],
+    };
+    const childState = {
+      version: 10,
+      stackName: 'S~Child',
+      region: 'us-east-1',
+      outputs: {},
+      lastModified: 0,
+      resources: {
+        Topic: rec('topic-arn', 'AWS::SNS::Topic', { DisplayName: 'second' }),
+        Subscription: rec('sub-arn', 'AWS::SNS::Subscription', sub(true), ['Topic']),
+      },
+    };
+    // Each failed deploy's failed create seeds the run's delete registry: every row after it is the run's.
+    const failing = {
+      logicalId: 'FailingQueue',
+      changeType: 'CREATE',
+      resourceType: 'AWS::SQS::Queue',
+      provisionedBy: 'sdk',
+    } as unknown as FailedOperation;
+    const childRow = (from: string, to: string) =>
+      upd('Child', STACK, 'child-arn', { Parameters: { P: from } }, { Parameters: { P: to } });
+
+    it('shows no newer-resource refusal the run does not make (#9601)', async () => {
+      const backend = {
+        getState: vi.fn(async (name: string) => (name === 'S~Child' ? { state: structuredClone(childState) } : null)),
+        ...rollbackJournalFake({
+          loadRollbackJournal: vi.fn(async (name: string) => (name === 'S~Child' ? structuredClone(child) : null)) as never,
+        }),
+      };
+      const shown = await planText(
+        {
+          segments: [
+            { ops: [childRow('a', 'b')], failed: [failing], extra: { runId: 'r1' } },
+            { ops: [childRow('b', 'c')], failed: [failing], extra: { runId: 'r2' } },
+          ],
+          state: { Child: rec('child-arn', STACK, { Parameters: { P: 'c' } }) },
+        },
+        backend
+      );
+      // The gate leaves the child's rows to the run, and the run reverts both: the newer rollback
+      // puts Subscription back before the older segment's check reads it.
+      expect(shown).toMatch(/\(decided at run time\) Subscription /);
+      expect(shown).toMatch(/- revert +Topic \(AWS::SNS::Topic\)/);
+      expect(shown).not.toContain('Not rolling back this journal segment');
+    });
+  });
 });

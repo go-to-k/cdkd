@@ -181,6 +181,7 @@ import {
   planNamesDeleteOfKind,
   planNamesDelete,
   planLeavesStackToRun,
+  planBlocks,
   planNamesRefusal,
   planNamesRefusalReader,
   type Outcome,
@@ -333,6 +334,20 @@ const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
 /** Survey-mode counts: how many scenarios reached each outcome. */
 const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0 };
 
+/**
+ * A child's newer segment replays a failed op of this id: whether the run strips it before the older
+ * segment's check reads it depends on which parent run replays it, so the plan holds it in doubt.
+ */
+function childDoubt(s: Scenario, at: { stack: string; runId: string | undefined }, id: string): boolean {
+  const segments = s.journals[at.stack]?.segments ?? [];
+  const from = segments.findIndex((g) => g.runId === at.runId);
+  return (
+    at.stack.includes('~') &&
+    from >= 0 &&
+    segments.slice(from + 1).some((g) => (g.failedOperations ?? []).some((op) => op.logicalId === id))
+  );
+}
+
 /** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */
 async function findings(s: Scenario): Promise<string[]> {
   const printed = await runCommand(s, true);
@@ -431,6 +446,31 @@ async function findings(s: Scenario): Promise<string[]> {
       !planNamesRefusalReader(printed.plan, refusal)
     ) {
       found.push(`refusal-reader-differs ${detail} at ${stack}/${runId}`);
+    }
+  }
+  // A newer-reader refusal the plan names where the run refuses nothing and main's plan names none:
+  // the overlay's markers may add worst cases, never a check of its own that the run does not make.
+  const newerRefusal = /^ *(?:REFUSED|May be REFUSED at run time): Not rolling back this journal segment: (\S+?), which a newer deploy wrote/;
+  const mainBlocks = planBlocks(main.lines);
+  const mainNames = new Set(
+    main.lines.flatMap((l, i) => {
+      const m = newerRefusal.exec(l);
+      return m ? [`${mainBlocks[i]!.stack}|${mainBlocks[i]!.runId}|${m[1]}`] : [];
+    })
+  );
+  if (printed.refused.length === 0) {
+    const blocks = planBlocks(printed.plan);
+    for (const [i, l] of printed.plan.entries()) {
+      const m = newerRefusal.exec(l);
+      const at = m && `${blocks[i]!.stack}|${blocks[i]!.runId}|${m[1]}`;
+      if (at && !mainNames.has(at) && !childDoubt(s, blocks[i]!, m[1]!)) {
+        found.push(`phantom-newer-refusal ${m[1]} at ${at}`);
+      }
+      // A refusal the plan states as sure, with no worst case above it, is one the run makes.
+      const sure = /^ *REFUSED: /.test(l) || /^ *- \(REFUSED\) (\S+) /.exec(l);
+      if (sure && !/\(decided at run time\)/.test(printed.plan[i - 1] ?? '')) {
+        found.push(`phantom-sure-refusal ${(/\(REFUSED\) (\S+)/.exec(l) ?? [])[1] ?? 'segment'} at ${blocks[i]!.stack}|${blocks[i]!.runId}`);
+      }
     }
   }
   const key = (o: Outcome) =>

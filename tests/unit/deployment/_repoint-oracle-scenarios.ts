@@ -53,6 +53,11 @@ export interface StackSpec {
   /** A segment's `leftLiveReads`: a stopped pass saved a copy it left live that reads B. */
   saved?: { seg: number };
   prevDeps?: { seg: number; reader: 'B' | 'R'; to: 'restore' | 'remove' };
+  /**
+   * Stacked in-place updates: an older segment updates U, a newer one S, which reads U. The newer
+   * rollback puts S back unless `drift`, where S's record is neither copy (#9601).
+   */
+  su?: { older: number; newer: number; drift: boolean };
   /** Per segment: the nested Child row it journals, if any. */
   rows: Array<RowSpec | null>;
   child?: StackSpec;
@@ -108,6 +113,7 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
       { arbitrary: fc.constant(undefined), weight: 7 },
       { arbitrary: fc.record({ seg: seg(nSeg) }), weight: 1 }
     ),
+    su: opt(fc.record({ older: seg(nSeg), newer: seg(nSeg), drift: fc.boolean() })),
     prevDeps: opt(
       fc.record({
         seg: seg(nSeg),
@@ -422,6 +428,38 @@ function buildStack(
       physicalId: `${lower('F')}-${spec.f.different === true ? 'd1' : '1'}`,
       attemptedProperties: { Tag: 'new' },
       ...(spec.f.recovered === true && { physicalIdRecoveredFromError: true }),
+    } as never);
+  }
+  if (spec.su && spec.su.older < spec.su.newer) {
+    const [U, S] = [id('U'), id('S')];
+    const u = `${lower('U')}-1`;
+    resources[U] = topic(u, 'new');
+    segments[spec.su.older]!.operations.push({
+      logicalId: U,
+      changeType: 'UPDATE',
+      resourceType: T,
+      provisionedBy: 'sdk',
+      physicalId: u,
+      properties: { Tag: 'new' },
+      previousState: topic(u, 'old'),
+    } as never);
+    const sRecord = (raw: string): ResourceState => ({
+      physicalId: `${lower('S')}-1`,
+      resourceType: PLAIN,
+      properties: { Target: u, Raw: raw },
+      attributes: {},
+      dependencies: [U],
+      provisionedBy: 'sdk',
+    });
+    resources[S] = sRecord(spec.su.drift ? 'other' : 'new');
+    segments[spec.su.newer]!.operations.push({
+      logicalId: S,
+      changeType: 'UPDATE',
+      resourceType: PLAIN,
+      provisionedBy: 'sdk',
+      physicalId: `${lower('S')}-1`,
+      properties: { Target: u, Raw: 'new' },
+      previousState: sRecord('old'),
     } as never);
   }
   const childRuns: string[] = [];

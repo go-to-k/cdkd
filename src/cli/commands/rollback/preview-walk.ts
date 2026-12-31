@@ -14,12 +14,15 @@ export interface Visit {
   readonly rechecks: Map<number, FailedOpPlanItem[]>;
   /** By row of this visit, the child preview main's walk made from it. */
   readonly children: Map<string, Visit>;
+  /** By segment, what main's walk proved that segment's replay puts back. */
+  readonly proofs: Map<number, unknown>;
 }
 
 export const newVisit = (name?: string): Visit => ({
   ...(name !== undefined && { name }),
   rechecks: new Map(),
   children: new Map(),
+  proofs: new Map(),
 });
 
 /**
@@ -79,6 +82,17 @@ export class PlanWalk {
     const out = await ask();
     this.visit.rechecks.set(segment, out);
     return out;
+  }
+
+  /**
+   * What a segment's replay puts back, as main's walk proves it: the overlay's markers say what the
+   * run decides, never what an older segment's check reads.
+   */
+  proof<T>(segment: number, make: () => T | undefined): T | undefined {
+    if (!this.recording) return this.visit.proofs.get(segment) as T | undefined;
+    const proved = make();
+    if (proved !== undefined) this.visit.proofs.set(segment, proved);
+    return proved;
   }
 
   /** A child's state and journal reads, made once by main's walk; the overlay settles alike. */

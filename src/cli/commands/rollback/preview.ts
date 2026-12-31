@@ -216,11 +216,8 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       });
     // Only the message and this check take the ones in doubt: an older segment decides them anew.
     const sureHit = hitBy(newerIds);
-    // The run strips a failed op its revert lands before the pop, so what it wrote may be newer.
     const newerHit =
-      sureHit ??
-      hitBy(newerIds, mayLeave) ??
-      hitBy(new Set([...newerIds, ...unsure, ...popped.failed]), mayLeave);
+      sureHit ?? hitBy(newerIds, mayLeave) ?? hitBy(new Set([...newerIds, ...unsure]), mayLeave);
     // A move may change what this segment's ops or a newer segment's resources read, and rewrite a
     // record a proof names, so the check's verdict is the run's: show it as possible, and from here
     // every op's worst case.
@@ -486,7 +483,9 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
     }
     // What a row the run decides leaves is not known here. Main's own verdict: a move only adds lines.
     const restored = mainUndecided ? {} : restoredByReplay(segment, planStateView);
-    popped = newerIdsLeftBy(segment, newerIds, popped, restored);
+    // As the run pops it: the failed ops it replayed are stripped from the segment first.
+    const left = (segment.failedOperations ?? []).filter((op) => !failedToReplay.includes(op));
+    popped = newerIdsLeftBy({ ...segment, failedOperations: left }, newerIds, popped, restored);
   }
 }
 
@@ -707,7 +706,7 @@ async function previewChildPass(
         [childState.state.resources, view]
       );
       const sureHit = hitBy(newerIds);
-      const doubted = childDoubts(journal?.segments ?? [], segments[s]!, planned);
+      const doubted = childDoubts(journal?.segments ?? [], segments[s]!, planned, failed.replay);
       const newerHit =
         sureHit ??
         hitBy(newerIds, mayLeave) ??
@@ -950,9 +949,12 @@ async function previewChildPass(
             plannedFailure(item, skipFinalSnapshot, item.op.properties)
         );
       if (!fails) markPlannedLeft(revisionMoves, childPlan, held, view, segments[s]!);
-      if (!parentUndecided && !CHILD_UNDECIDED.has(revisionMoves)) {
-        planned.set(segments[s]!.timestamp, restoredByReplay(segments[s]!, view));
-      }
+      const proof = walk.proof(s, () =>
+        parentUndecided || CHILD_UNDECIDED.has(revisionMoves)
+          ? undefined
+          : restoredByReplay(segments[s]!, view)
+      );
+      if (proof !== undefined) planned.set(segments[s]!.timestamp, proof);
     }
     for (const op of failed.left)
       lines.push(`      - ${childFailedOpLeftWarning(op, childStackName)}`);
