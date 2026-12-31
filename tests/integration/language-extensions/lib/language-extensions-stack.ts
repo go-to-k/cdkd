@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
@@ -9,6 +10,10 @@ import type { Construct } from 'constructs';
 // covers: AWS::SecretsManager::Secret
 // covers: AWS::Lambda::Function
 // covers: AWS::Events::Rule
+// covers: AWS::Cognito::UserPool
+// covers: AWS::ApiGateway::RestApi
+// covers: AWS::ApiGateway::Deployment
+// covers: AWS::ApiGateway::Stage
 // Fn::ForEach cannot be written through constructs: it is a key under Resources.
 class ChildStack extends cdk.NestedStack {
   _toCloudFormation(): unknown {
@@ -287,5 +292,40 @@ export class LanguageExtensionsNestedStack extends cdk.Stack {
       expression: cdk.Fn.conditionEquals(stage.valueAsString, 'never'),
     });
     tick(samFirst, name, cdk.Fn.conditionIf(never.logicalId, true, false));
+
+    // Created by this deploy too: SAM writes the authorizer from a stand-in for the pool's ARN.
+    const pool = new cognito.UserPool(this, 'Pool', { removalPolicy: cdk.RemovalPolicy.DESTROY });
+    (pool.node.defaultChild as cognito.CfnUserPool).overrideLogicalId('Pool');
+    const guarded = new cdk.NestedStack(this, 'Guarded', { parameters: { PoolArn: pool.userPoolArn } });
+    guarded.templateOptions.transforms = ['AWS::Serverless-2016-10-31'];
+    const poolArn = new cdk.CfnParameter(guarded, 'PoolArn', { type: 'String' });
+    const integration = {
+      type: 'mock',
+      requestTemplates: { 'application/json': '{"statusCode": 200}' },
+      responses: { default: { statusCode: '200' } },
+    };
+    new cdk.CfnResource(guarded, 'GuardedApi', {
+      type: 'AWS::Serverless::Api',
+      properties: {
+        Name: `${name}-guarded`,
+        StageName: 'test',
+        DefinitionBody: {
+          swagger: '2.0',
+          info: { title: `${name}-guarded`, version: '1.0' },
+          paths: {
+            '/guarded': {
+              get: {
+                responses: { '200': { description: 'ok' } },
+                'x-amazon-apigateway-integration': integration,
+              },
+            },
+          },
+        },
+        Auth: {
+          DefaultAuthorizer: 'Pool',
+          Authorizers: { Pool: { UserPoolArn: poolArn.valueAsString } },
+        },
+      },
+    });
   }
 }

@@ -1,6 +1,6 @@
 import { type Bag, intrinsicOf, isBag } from './template-reads.js';
 
-const WRITES_TEXT = new Set([
+export const WRITES_TEXT: ReadonlySet<string> = new Set([
   'Ref',
   'Fn::GetAtt',
   'Fn::ImportValue',
@@ -40,7 +40,7 @@ function membersAreText(list: unknown, mappings: Bag): boolean {
 }
 
 /** Checks each value a mapping can answer, and what stands in for a missing one. */
-function mappedAre(
+export function mappedAre(
   [map, top, second, options]: readonly unknown[],
   mappings: Bag,
   accepts: (value: unknown) => boolean,

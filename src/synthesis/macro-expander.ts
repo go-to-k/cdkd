@@ -188,7 +188,7 @@ async function expandMacrosAttempt(
         ? token
         : fixedSentinelToken([template, ...(opts.nestedValues?.values() ?? [])]);
     const sent = buildParameterValues(template, opts.nested, opts.nestedValues, macros, token);
-    if (macros.includes(SAM)) refuseUnknownAuth(template as Bag, sent.unsettled);
+    if (macros.includes(SAM)) refuseUnknownAuth(template as Bag, sent.unsettled, macros[0] === SAM);
     const source = renameUnknownReads(template, opts.stackName, macros, others, sent, token, fixed);
     const { parameters, sentinels, unsettled, declared } = sent;
     const staged =
@@ -498,10 +498,16 @@ function unknownNamesRead(
 /** `AWS::Serverless` can generate an open endpoint where it meets a function in these places. */
 function refuseUnknownAuth(
   template: Bag,
-  unsettled: ReadonlyMap<string, UnsettledParameter>
+  unsettled: ReadonlyMap<string, UnsettledParameter>,
+  first: boolean
 ): void {
-  const conditions = isBag(template['Conditions']) ? template['Conditions'] : {};
-  for (const { path, value } of serverlessAuth(template)) {
+  const { Parameters: declared, Conditions } = template;
+  const conditions = isBag(Conditions) ? Conditions : {};
+  const isList = (name: string): boolean => {
+    const own = isBag(declared) ? declared[name] : undefined;
+    return isBag(own) && holdsList(String(own['Type']));
+  };
+  for (const { path, value } of serverlessAuth(template, { first, isList })) {
     const name = [...namesReadBy(value, conditions)].find((read) => unsettled.has(read));
     if (name === undefined) continue;
     throw new MacroExpansionError(

@@ -106,7 +106,7 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-role_of() { # usage: role_of <record name> <logical id> -> the role's name
+id_of() { # usage: id_of <record name> <logical id> -> the physical ID, a role's name for a role
   local json
   json="$(state_json "$1")" || return 1
   node -e '
@@ -353,7 +353,7 @@ if [ "${RULE_STATE}" != "DISABLED" ]; then
   echo "FAIL: #9910: the schedule is ${RULE_STATE}; its Enabled condition settles to false" >&2
   exit 1
 fi
-SAM_ROLE="$(role_of "${SAM_STACK}" TickRole)"
+SAM_ROLE="$(id_of "${SAM_STACK}" TickRole)"
 SAM_OUT="$(CDKD_TEST_UPDATE=true deploy_logged "${SAM_STACK}")"
 if ! grep -q 'No changes detected' <<<"${SAM_OUT}"; then
   printf '%s\n' "${SAM_OUT}" >&2
@@ -390,15 +390,36 @@ if [ "${RULE_STATE}" != "ENABLED" ]; then
   echo "FAIL: #9910: the schedule is ${RULE_STATE}; SAM runs before the condition is settled, so CloudFormation enables it" >&2
   exit 1
 fi
+POOL_ID="$(id_of "${NESTED_STACK}" Pool)"
+API_ID=""
 NESTED_ROLES=""
 for record in ${NESTED_RECORDS}; do
   case "${record}" in
-    *Aliased*) NESTED_ROLES="${NESTED_ROLES} $(role_of "${record}" AliasingRole)" ;;
-    *SamFirst*) NESTED_ROLES="${NESTED_ROLES} $(role_of "${record}" TickRole)" ;;
+    *Aliased*) NESTED_ROLES="${NESTED_ROLES} $(id_of "${record}" AliasingRole)" ;;
+    *SamFirst*) NESTED_ROLES="${NESTED_ROLES} $(id_of "${record}" TickRole)" ;;
+    *Guarded*) API_ID="$(id_of "${record}" GuardedApi)" ;;
   esac
 done
 if [ "$(wc -w <<<"${NESTED_ROLES}" | tr -d ' ')" -ne 2 ]; then
   echo "FAIL: expected the roles of two nested SAM functions, got:${NESTED_ROLES}" >&2
+  exit 1
+fi
+if [ -z "${API_ID}" ]; then
+  echo "FAIL: no record of the nested API among: ${NESTED_RECORDS}" >&2
+  exit 1
+fi
+POOLS="$(aws apigateway get-authorizers --region "${REGION}" --rest-api-id "${API_ID}" --query 'items[].providerARNs[]' --output text)"
+case "${POOLS}" in
+  arn:*:userpool/"${POOL_ID}") ;;
+  *)
+    echo "FAIL: #9910: the authorizer trusts '${POOLS}', expected the pool ${POOL_ID} the parent created" >&2
+    exit 1
+    ;;
+esac
+RESOURCE_ID="$(aws apigateway get-resources --region "${REGION}" --rest-api-id "${API_ID}" --query "items[?path=='/guarded'].id" --output text)"
+AUTH_TYPE="$(aws apigateway get-method --region "${REGION}" --rest-api-id "${API_ID}" --resource-id "${RESOURCE_ID}" --http-method GET --query authorizationType --output text)"
+if [ "${AUTH_TYPE}" != "COGNITO_USER_POOLS" ]; then
+  echo "FAIL: #9910: GET /guarded is authorized by ${AUTH_TYPE}, expected COGNITO_USER_POOLS" >&2
   exit 1
 fi
 node "${LOCAL_DIST}" destroy "${NESTED_STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -408,6 +429,8 @@ done
 for f in aliased tick; do
   assert_gone "function ${NESTED_STACK}-${f} still exists after destroy" aws lambda get-function --region "${REGION}" --function-name "${NESTED_STACK}-${f}"
 done
+assert_gone "API ${API_ID} still exists after destroy" aws apigateway get-rest-api --region "${REGION}" --rest-api-id "${API_ID}"
+assert_gone "user pool ${POOL_ID} still exists after destroy" aws cognito-idp describe-user-pool --region "${REGION}" --user-pool-id "${POOL_ID}"
 assert_gone "rule ${NESTED_STACK}-hourly still exists after destroy" aws events describe-rule --region "${REGION}" --name "${NESTED_STACK}-hourly"
 for p in source from-source; do
   assert_gone "parameter /${NESTED_STACK}/${p} still exists after destroy" aws ssm get-parameter --region "${REGION}" --name "/${NESTED_STACK}/${p}"
@@ -415,7 +438,7 @@ done
 for record in ${NESTED_RECORDS}; do
   assert_gone "state ${record} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${record}/${REGION}/state.json"
 done
-echo "    the child read its parent's SSM parameter; alias prod; schedule ENABLED; stack gone"
+echo "    the child read its parent's SSM parameter; alias prod; schedule ENABLED; the API asks the parent's pool; stack gone"
 
 echo "==> Phase 6: destroy ${STACK}"
 RECORDS="$(state_prefixes "${STACK}" | tr -d '/')"

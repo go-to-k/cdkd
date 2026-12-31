@@ -7,6 +7,9 @@
  * the `fc.assert` parameters below.
  */
 import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import fc from 'fast-check';
 
@@ -19,6 +22,7 @@ vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => ({
 }));
 
 import { expandMacros } from '../../../src/synthesis/macro-expander.js';
+import { expandNestedTemplateMacros } from '../../../src/synthesis/nested-macro-expansion.js';
 import { simulate } from './_language-extensions-sim.js';
 
 type Bag = Record<string, unknown>;
@@ -90,11 +94,14 @@ const BASE: Bag = {
   },
 };
 
+const NESTED = new Set(['Stage', 'Text', 'Size', 'Names', 'Secret', 'Tier', 'Path']);
+
 async function expand(
   template: Bag,
   order: readonly string[],
   stackName?: string,
-  known: Record<string, string> = {}
+  known: Record<string, string> = {},
+  nested: ReadonlySet<string> | 'unknown' = NESTED
 ): Promise<Bag> {
   let processed: Bag | undefined;
   failure = undefined;
@@ -126,7 +133,7 @@ async function expand(
     {
       region: 'us-east-1',
       cfnClient: cfnClient as never,
-      nested: new Set(['Stage', 'Text', 'Size', 'Names', 'Secret', 'Tier', 'Path']),
+      nested,
       nestedValues: new Map(Object.entries(known)),
       ...(stackName !== undefined && { stackName }),
     }
@@ -553,6 +560,221 @@ describe('expanding with stand-in values', () => {
       const Cors = { 'Fn::If': ['IsProd', { Cors: {} }, { Ref: 'AWS::NoValue' }] };
       expect(await expand({ ...BASE, ...auth(FN, { FunctionUrlConfig: Cors }) }, [SAM])).toBeDefined();
       expect(await expand({ ...BASE, ...PLACES['an API']!(P) }, [LE])).toBeDefined();
+    });
+
+    const member = (path: string, value: unknown): unknown =>
+      path
+        .split('.')
+        .reduceRight<unknown>((inner, key) => (key === '[]' ? [inner] : { [key]: inner }), value);
+    const apiAuth = (path: string, value: unknown): Bag =>
+      auth('AWS::Serverless::Api', { Auth: member(path, value) });
+    const ORDERS = [[SAM], [LE, SAM], [SAM, LE], ['Custom', SAM]];
+    const POLICY = ['IpRange', 'AwsAccount', 'IntrinsicVpc', 'IntrinsicVpce'].flatMap((name) => [
+      `ResourcePolicy.${name}Whitelist`,
+      `ResourcePolicy.${name}Blacklist`,
+    ]);
+    const LISTS = ['Authorizers.A.AuthorizationScopes', 'AuthorizationScopes', ...POLICY];
+    const GRAPHQL = [
+      'UserPool.UserPoolId',
+      'UserPool.AwsRegion',
+      'UserPool.AppIdClientRegex',
+      'OpenIDConnect.Issuer',
+      'OpenIDConnect.ClientId',
+      'LambdaAuthorizer.AuthorizerUri',
+    ];
+    const IDENTITY = ['Headers', 'QueryStrings', 'StageVariables', 'Context'].map(
+      (name) => `Authorizers.A.Identity.${name}`
+    );
+    const STATEMENT = 'ResourcePolicy.CustomStatements.[]';
+    const settled = ({ Globals, ...t }: Bag): unknown => {
+      const Resources = { ...(t['Resources'] as Bag), Globals: { Type: 'G', Properties: { Globals } } };
+      return simulate({ ...t, Resources }, { values: REAL, transform: false })['Resources'];
+    };
+
+    it.each([
+      'Authorizers.A.UserPoolArn',
+      'Authorizers.A.UserPoolArn.[]',
+      'Authorizers.A.FunctionArn',
+      'Authorizers.A.FunctionInvokeRole',
+      'Authorizers.A.IdentitySource',
+      'Authorizers.A.Identity.Header',
+      'Authorizers.A.Identity.ValidationExpression',
+      'Authorizers.A.Identity.ReauthorizeEvery',
+      'Authorizers.A.JwtConfiguration.issuer',
+      'Authorizers.A.JwtConfiguration.audience',
+      'Authorizers.A.JwtConfiguration.audience.[]',
+      ...LISTS.map((path) => `${path}.[]`),
+      `${STATEMENT}.Principal.AWS`,
+      `${STATEMENT}.Resource`,
+      `${STATEMENT}.Action.[]`,
+      'UsagePlan.UsagePlanName',
+      'UsagePlan.Description',
+      'UsagePlan.Quota.Limit',
+      'UsagePlan.Quota.Period',
+      'UsagePlan.Throttle.RateLimit',
+      'UsagePlan.Throttle.BurstLimit',
+      ...GRAPHQL,
+      ...GRAPHQL.map((path) => `Additional.[].${path}`),
+    ])('is kept over an unknown value AWS::Serverless only copies: %s', async (path) => {
+      const Mappings = { M: { prod: { v: 1 }, dev: { v: 2 } } };
+      const values = [
+        P,
+        { Ref: 'Size' },
+        { Ref: 'Secret' },
+        { 'Fn::Sub': 'x${Stage}' },
+        { 'Fn::Join': ['/', ['x', P]] },
+        { 'Fn::If': ['IsProd', 100, P] },
+        { 'Fn::Select': [0, { Ref: 'Names' }] },
+        { 'Fn::FindInMap': ['M', P, 'v'] },
+      ];
+      const places = [
+        (v: unknown): Bag => apiAuth(path, v),
+        (v: unknown): Bag => auth(FN, event(member(path, v))),
+        (v: unknown): Bag => ({ Globals: { Api: { Auth: member(path, v) } }, Resources: {} }),
+      ];
+      for (const order of [[SAM], [LE, SAM], [SAM, LE]]) {
+        for (const at of places) {
+          for (const value of values) {
+            const t = at(value);
+            const got = await expand({ ...BASE, Mappings, ...t }, order);
+            expect(settled({ ...got, Mappings }), JSON.stringify(value)).toEqual(settled({ ...BASE, Mappings, ...t }));
+          }
+        }
+      }
+    });
+
+    it.each([
+      'DefaultAuthorizer',
+      'Authorizer',
+      'ApiKeyRequired',
+      'EnableIamAuthorizer',
+      'InvokeRole',
+      'AddDefaultAuthorizerToCorsPreflight',
+      'Type',
+      'Unheard',
+      'UsagePlan',
+      'UsagePlan.CreateUsagePlan',
+      'Authorizers',
+      'Authorizers.A',
+      'Authorizers.A.FunctionPayloadType',
+      'Authorizers.A.DisableFunctionDefaultPermissions',
+      'Authorizers.A.Identity',
+      'Authorizers.A.JwtConfiguration',
+      'ResourcePolicy',
+      'ResourcePolicy.SourceVpcWhitelist.[]',
+      'ResourcePolicy.SourceVpcBlacklist.[]',
+      'ResourcePolicy.CustomStatements',
+      STATEMENT,
+    ])('is refused over an unknown value that decides it: %s', async (path) => {
+      for (const order of ORDERS) {
+        await expect(expand({ ...BASE, ...apiAuth(path, P) }, order)).rejects.toThrow(/reads parameter "?Stage/);
+      }
+    });
+
+    it.each([...LISTS, ...IDENTITY, ...IDENTITY.map((path) => `${path}.[]`), 'Authorizers.A.UserPoolArn'])(
+      'takes an unknown list only where AWS::Serverless reads the parameter itself: %s',
+      async (path) => {
+        const at = (value: unknown): Bag => ({ ...BASE, Mappings: { L: { prod: { v: ['a'] } } }, ...apiAuth(path, value) });
+        const value = path.endsWith('[]') ? P : { Ref: 'Names' };
+        for (const order of [[SAM], [SAM, LE]]) expect(await expand(at(value), order)).toBeDefined();
+        await expect(expand(at(value), [LE, SAM])).rejects.toThrow(/reads parameter "?(Names|Stage)/);
+        for (const list of [{ 'Fn::Split': [',', P] }, { 'Fn::FindInMap': ['Absent', P, 'v'] }, { 'Fn::FindInMap': ['L', P, 'v'] }]) {
+          await expect(expand(at(list), [LE, SAM])).rejects.toThrow(/reads parameter "?Stage/);
+        }
+      }
+    );
+
+    it('takes an unknown list in any order where AWS::Serverless copies one', async () => {
+      const Names = { Ref: 'Names' };
+      const Condition = { IpAddress: { 'aws:SourceIp': Names }, StringEquals: { 'aws:SourceVpc': P } };
+      const statement = { Effect: 'Allow', Principal: '*', Action: Names, Resource: Names, Condition };
+      for (const order of ORDERS) {
+        for (const t of [apiAuth('Authorizers.A.JwtConfiguration.audience', Names), apiAuth(STATEMENT, statement)]) {
+          expect((await expand({ ...BASE, ...t }, order))['Resources']).toEqual(t['Resources']);
+        }
+      }
+    });
+
+    it('is refused where an unknown value decides that a copied member is there', async () => {
+      const none = { Ref: 'AWS::NoValue' };
+      const pool = { UserPoolArn: P };
+      const cases: Bag[] = [
+        apiAuth('Authorizers.A', { 'Fn::If': ['IsProd', pool, none] }),
+        apiAuth('Authorizers', { 'Fn::If': ['IsProd', { A: pool }, none] }),
+        apiAuth('Authorizers.A.UserPoolArn', { 'Fn::If': ['IsProd', P, none] }),
+        apiAuth('Authorizers.A.UserPoolArn', { 'Fn::If': ['IsProd', ['a'], 'b'] }),
+        apiAuth('Authorizers.A.UserPoolArn', { 'Fn::If': ['IsProd', { 'Fn::Select': [0, [none]] }, 'b'] }),
+        apiAuth('Authorizers', { 'Fn::ForEach::L': ['N', { Ref: 'Names' }, { 'A${N}': { UserPoolArn: 'x' } }] }),
+        auth('AWS::Serverless::Api', { 'Fn::If': ['IsProd', { Auth: { Authorizers: { A: pool } } }, {}] }),
+      ];
+      for (const t of cases) {
+        for (const order of ORDERS) {
+          await expect(expand({ ...BASE, ...t }, order), JSON.stringify(t)).rejects.toThrow(/reads parameter/);
+        }
+      }
+    });
+
+    it('holds the pool a parent makes in the authorizer of its child', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cdkd-9913-'));
+      try {
+        const child = join(dir, 'child.json');
+        const securityOf = (t: Bag): unknown => (t['Resources'] as Record<string, Bag>)['Api'];
+        const Api = {
+          Type: 'AWS::Serverless::Api',
+          Properties: {
+            StageName: 's',
+            Auth: { DefaultAuthorizer: 'Pool', Authorizers: { Pool: { UserPoolArn: { Ref: 'PoolArn' } } } },
+          },
+        };
+        for (const order of [[SAM], [SAM, LE], [LE, SAM]]) {
+          const template = { Transform: order, Parameters: { PoolArn: { Type: 'String' } }, Resources: { Api } };
+          writeFileSync(child, JSON.stringify(template));
+          const seen: { passed: unknown; values: unknown }[] = [];
+          let expanded: Bag | undefined;
+          const parent = {
+            Resources: {
+              Pool: { Type: 'AWS::Cognito::UserPool' },
+              Child: {
+                Type: 'AWS::CloudFormation::Stack',
+                Properties: { Parameters: { PoolArn: { 'Fn::GetAtt': ['Pool', 'Arn'] } } },
+              },
+            },
+          };
+          await expandNestedTemplateMacros(
+            { template: parent, stackName: 'Parent', nestedTemplates: { Child: child } },
+            async (t, _path, passed, values) => {
+              seen.push({ passed, values });
+              const { Transform: _transform, ...body } = t as unknown as Bag;
+              expanded = await expand(body, order, undefined, Object.fromEntries(values), passed);
+              return expanded as never;
+            }
+          );
+          expect(seen).toEqual([{ passed: new Set(['PoolArn']), values: new Map() }]);
+          expect(securityOf(expanded!)).toEqual(Api);
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('does not concern what else AWS::Serverless reads', async () => {
+      const Properties = {
+        CodeUri: { Bucket: P, Key: P },
+        Role: P,
+        Timeout: { Ref: 'Size' },
+        Environment: { Variables: { A: P } },
+        VpcConfig: { SubnetIds: { Ref: 'Names' }, SecurityGroupIds: [P] },
+        Policies: [{ SQSSendMessagePolicy: { QueueName: P } }],
+        Events: { Q: { Type: 'SQS', Properties: { Queue: P } } },
+      };
+      const DefinitionBody = { swagger: '2.0', info: { title: P }, paths: { '/p': { get: { uri: P } } } };
+      const Resources = {
+        F: { Type: FN, Properties },
+        Api: { Type: 'AWS::Serverless::Api', Properties: { StageName: P, DefinitionBody } },
+      };
+      for (const order of ORDERS) {
+        expect((await expand({ ...BASE, Resources }, order))['Resources']).toEqual(Resources);
+      }
     });
   });
 });

@@ -782,9 +782,21 @@ value. A stand-in is also refused when transforms run on both sides of
 `AWS::LanguageExtensions`.
 
 A stand-in could make `AWS::Serverless` leave an endpoint open. So cdkd refuses
-one, and a `NoEcho` parameter, under `Auth` of an API, of a function's event or
-of `Globals`, and at `FunctionUrlConfig.AuthType`. Pass a literal from the parent
+one, and a `NoEcho` parameter, at `FunctionUrlConfig.AuthType` and under `Auth`
+of an API, of a function's event or of `Globals`. Pass a literal from the parent
 stack to a parameter without `NoEcho`, or write the value in the template.
+
+Members under `Auth` that `AWS::Serverless` only copies take any value, so an
+authorizer can name a user pool or function the parent stack creates in the same
+deploy: `UserPoolArn`, `FunctionArn`, `FunctionInvokeRole`, `IdentitySource`,
+`JwtConfiguration`, `Identity.Header`, `ValidationExpression`,
+`ReauthorizeEvery`, scopes, the entries of `ResourcePolicy` lists other than
+`SourceVpcWhitelist` and `SourceVpcBlacklist`, custom policy statements, the name
+and numbers of a usage plan, and the user pool, issuer or function of a GraphQL
+API. A whole list passed through one parameter, and the `Headers` or
+`QueryStrings` of an `Identity`, work where `AWS::Serverless` is the first
+transform. A condition on an unknown value may choose between two values of such
+a member, not whether the member is there.
 
 `AWS::Serverless` derives the logical ID of an API deployment or a published
 version from what it reads. The stand-in for a parameter differs on each run, so
