@@ -7,6 +7,7 @@ import {
   acceptedCreateOnlyDropsEvidence,
   withoutSdkUnwiredProperties,
 } from '../../provisioning/property-coverage.js';
+import { withoutSdkUnmodelledNestedMembers } from '../../provisioning/sdk-unmodelled-nested-paths.js';
 import { acceptedCreateOnlyDropsOf, type ResourceState } from '../../types/state.js';
 import type { CloudFormationTemplate, EffectivePropertiesResult } from '../../types/resource.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
@@ -242,6 +243,25 @@ export function propertiesToRecord(
       ? withoutSdkUnwiredProperties(resourceType, desiredProperties)
       : desiredProperties;
   return markWrittenFromDeployedTemplate(markSameGenerationBag(written));
+}
+
+/** An older cdkd recorded a nested member its SDK write never sent. */
+export function withoutUnsentNestedMembers(
+  resources: Record<string, ResourceState>
+): Record<string, ResourceState> {
+  return Object.fromEntries(
+    Object.entries(resources).map(([logicalId, record]) => {
+      const bag = record?.properties as unknown;
+      if (record?.provisionedBy === 'cc-api' || bag === null || typeof bag !== 'object') {
+        return [logicalId, record];
+      }
+      const properties = withoutSdkUnmodelledNestedMembers(
+        record.resourceType,
+        bag as Record<string, unknown>
+      );
+      return [logicalId, properties === bag ? record : { ...record, properties }];
+    })
+  );
 }
 
 /** Always returns both keys, so a spread clears a policy the user removed. */

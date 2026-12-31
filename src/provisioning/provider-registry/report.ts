@@ -70,6 +70,9 @@ export function reportSdkUnwiredDecisions(
       ...new Set([...autoRoutedDrops, ...unrecognizedRoute, ...valueRouted.map((v) => v.property)]),
     ].sort((a, b) => a.localeCompare(b));
 
+    const heldOnCc =
+      provisionedBy === 'cc-api' &&
+      findSdkUnmodelledNestedProperties(resourceType, previousProperties).length > 0;
     if (autoRouted.length > 0) {
       const unroutable = this.ccRouteUnavailableReason(resourceType);
       if (unroutable !== undefined) {
@@ -101,8 +104,8 @@ export function reportSdkUnwiredDecisions(
       const message =
         `${logicalId} (${resourceType}): routing via Cloud Control API ` +
         `(${reasons} — CC API will ` +
-        `forward the full property map.${unrecognizedNote} Override via ` +
-        `--prefer-sdk-route ${overrideHint}.)`;
+        `forward the full property map.${unrecognizedNote}` +
+        (heldOnCc ? ')' : ` Override via --prefer-sdk-route ${overrideHint}.)`);
       if (provisionedBy === 'cc-api') {
         this.logger.debug(message);
       } else {
@@ -111,9 +114,6 @@ export function reportSdkUnwiredDecisions(
     }
 
     const keptOnSdk = stickyCc || autoRouted.length > 0 ? [] : valueRoutes.filter((v) => v.allowed);
-    const heldOnCc =
-      provisionedBy === 'cc-api' &&
-      findSdkUnmodelledNestedProperties(resourceType, previousProperties).length > 0;
     if (keptOnSdk.length > 0 && heldOnCc) {
       const list = keptOnSdk.map((v) => v.property).join(', ');
       this.logger.warn(

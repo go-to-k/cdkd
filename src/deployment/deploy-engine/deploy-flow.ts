@@ -73,6 +73,7 @@ import { UNTRIMMED_COMPARISON_FAILED } from '../padded-comparison.js';
 import { warnUnprovenHeldKeys } from './held-noecho.js';
 import { parametersForConditions, resolveDeployParameters } from './deploy-flow/parameters.js';
 import { evaluateDeployConditions } from './deploy-flow/conditions.js';
+import { withoutUnsentNestedMembers } from './record-shape.js';
 import { validateAndBuildGraph } from './deploy-flow/validate.js';
 import { comparingQuietly } from '../earlier-comparison.js';
 import { recordedDigestsOf } from '../nested-output-digests.js';
@@ -188,6 +189,8 @@ export async function doDeployWithPrefetch(
     const loadedRecord = snapshotLoadedRecord(currentState, currentStateData?.bodyText);
     // Before the journal copies any record: an older cdkd may have stored a sibling's secret.
     currentState.resources = stateWithoutRedactedSiblingMembers(currentState).resources;
+    // Also before the journal: a rollback must remove a member this deploy is the first to send.
+    currentState.resources = withoutUnsentNestedMembers(currentState.resources);
     // The raw body may hold pre-scrub plaintext: keep it only in the snapshot.
     if (currentStateData) delete currentStateData.bodyText;
     if (!engine.options.parentStackInfo) {

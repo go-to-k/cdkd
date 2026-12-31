@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { validateAndBuildGraph } from '../../../src/deployment/deploy-engine/deploy-flow/validate.js';
 import { propertiesToRecord } from '../../../src/deployment/deploy-engine/record-shape.js';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import {
@@ -160,13 +161,21 @@ describe('a hosted zone over successive deploys', () => {
     ccUpdate.mockReset().mockResolvedValue(written);
   });
 
-  async function deploy(properties: Bag, flag: string[] = []): Promise<ResourceState> {
+  async function deploy(
+    properties: Bag,
+    flag: string[] = [],
+    others: CloudFormationTemplate['Resources'] = {},
+    options: Record<string, unknown> = {}
+  ): Promise<ResourceState> {
     const registry = new ProviderRegistry();
     registry.register(ZONE, {
       create: vi.fn().mockResolvedValue(written),
       update: sdkUpdate,
       delete: vi.fn(),
       getAttribute: vi.fn(),
+    } as never);
+    registry.register('AWS::SQS::Queue', {
+      create: vi.fn().mockRejectedValue(new Error('refused')),
     } as never);
     const cc = registry.getCloudControlProvider();
     vi.spyOn(cc, 'update').mockImplementation(ccUpdate);
@@ -188,9 +197,9 @@ describe('a hosted zone over successive deploys', () => {
       new DagBuilder(),
       new DiffCalculator(),
       registry,
-      { dryRun: false },
+      { dryRun: false, ...options },
       'us-east-1'
-    ).deploy('stack', templateOf(ZONE, properties));
+    ).deploy('stack', { Resources: { ...templateOf(ZONE, properties).Resources, ...others } });
     return state!.resources['Res']!;
   }
 
@@ -227,6 +236,20 @@ describe('a hosted zone over successive deploys', () => {
     expect(removed.properties).toEqual(zone('b'));
   });
 
+  it('rolls back the first send of a member an older cdkd recorded as sent', async () => {
+    await deploy(zone('a', FEATURES), FLAG);
+    state!.resources['Res']!.properties = zone('a', FEATURES);
+
+    const failing = {
+      Bad: { Type: 'AWS::SQS::Queue', DependsOn: 'Res', Properties: { QueueName: 'q' } },
+    };
+    await expect(deploy(zone('a', FEATURES), [], failing)).rejects.toThrow();
+    expect(ccUpdate).toHaveBeenCalledTimes(2);
+    expect(ccUpdate.mock.calls[1]![3]).toEqual(zone('a'));
+    expect(ccUpdate.mock.calls[1]![4]).toEqual(zone('a', FEATURES));
+    expect(state!.resources['Res']!.properties).toEqual(zone('a'));
+  });
+
   it('gives Cloud Control the member when a record of an older cdkd holds it and another property changes', async () => {
     await deploy(zone('a', FEATURES), FLAG);
     state!.resources['Res']!.properties = zone('a', FEATURES);
@@ -234,5 +257,29 @@ describe('a hosted zone over successive deploys', () => {
     await deploy(zone('b', FEATURES));
     expect(ccUpdate).toHaveBeenCalledTimes(1);
     expect(ccUpdate.mock.calls[0]![4]).toEqual(zone('a'));
+  });
+});
+
+describe('the pre-flight route report', () => {
+  it.each([
+    ['--recreate-via-sdk-provider', 'viaSdkProvider', undefined],
+    ['--recreate-via-cc-api', 'viaCcApi', 'cc-api'],
+  ] as const)('judges a %s target by the route its new copy takes', async (_flag, direction, by) => {
+    const validateResourceProperties = vi.fn();
+    const targets = { stackName: 'stack', viaCcApi: new Set(), viaSdkProvider: new Set() };
+    await validateAndBuildGraph(
+      {
+        options: { recreateTargets: { ...targets, [direction]: new Set(['Res']) } },
+        providerRegistry: { validateResourceTypes: vi.fn(), validateResourceProperties },
+        noEchoRun: {},
+        logger: { debug: vi.fn(), warn: vi.fn() },
+        dagBuilder: { buildGraph: vi.fn(), getExecutionLevels: vi.fn(() => []) },
+      } as never,
+      {
+        currentState: stateOf('Custom::Thing', {}, 'cc-api'),
+        effectiveTemplate: templateOf('Custom::Thing', {}),
+      }
+    );
+    expect(validateResourceProperties.mock.calls[0]![0][0].provisionedBy).toBe(by);
   });
 });
