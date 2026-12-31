@@ -252,6 +252,7 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
       resourceType: stateResources[op.logicalId]?.resourceType ?? op.resourceType,
       provisionedBy: stateResources[op.logicalId]?.provisionedBy ?? op.provisionedBy,
       properties: stateResources[op.logicalId]?.properties ?? op.properties ?? {},
+      dependencies: stateResources[op.logicalId]?.dependencies,
     },
     registry: s.movedIdCleanups,
     provider,

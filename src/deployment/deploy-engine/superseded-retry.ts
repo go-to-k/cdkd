@@ -64,6 +64,7 @@ export function carriedSupersededRetrier(
 ): (entry: SupersededResourceRecord) => Promise<boolean> {
   const view = {
     ...(options.stackName !== undefined && { stackName: options.stackName }),
+    letGoScope: engine.stackRecordsView?.runKey ?? resources,
     live: () => Object.entries(resources),
     survivors: () => Object.entries(resources),
   };

@@ -5,7 +5,11 @@ import { deleteOnceReleased, noteDeleted, noteUpdated } from './dependent-releas
 import { throwIfDeadlineExpired } from './resource-deadline.js';
 import { sgCidrKey } from '../provisioning/sg-rule-identity.js';
 import { comparableId, holderShown } from '../provisioning/surviving-holders.js';
-import type { ResourceProvider, ResourceUpdateResult } from '../types/resource.js';
+import type {
+  ResourceDeleteResult,
+  ResourceProvider,
+  ResourceUpdateResult,
+} from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
 import { getLogger } from '../utils/logger.js';
 import { safeMsg } from '../utils/display-safe.js';
@@ -28,6 +32,7 @@ import { equalIdNamesDifferentResources } from './type-change-guard.js';
 interface DeletedCopy {
   readonly properties?: Record<string, unknown> | undefined;
   readonly provisionedBy?: 'sdk' | 'cc-api' | undefined;
+  readonly dependencies?: readonly string[] | undefined;
 }
 
 type DeletedResource = DeletedCopy & { readonly physicalId: string; readonly resourceType: string };
@@ -118,6 +123,18 @@ function holderInFlight(
   });
 }
 
+/** Of the record holding this very copy: a rollback may already have put another one back. */
+function recordedDependencies(
+  logicalId: string,
+  physicalId: string
+): readonly string[] | undefined {
+  const view = getStackRecords();
+  for (const [id, record] of view?.recorded?.() ?? view?.live() ?? []) {
+    if (id === logicalId && record.physicalId === physicalId) return record.dependencies;
+  }
+  return undefined;
+}
+
 /**
  * A create API may answer an identical request with the object an older record made, so two
  * records can name one object: deleting either must leave it to the other.
@@ -138,19 +155,35 @@ export function leavingSharedIds(
       const stopIfLate = (): void => {
         if (context?.removeProtection !== true) throwIfDeadlineExpired();
       };
+      const dependencies = copy.dependencies ?? recordedDependencies(logicalId, physicalId);
       const records = await treeRecordsFor(resourceType, copy.provisionedBy);
       stopIfLate();
       const view = getStackRecords();
       const waitedFor = new Set<string>();
-      // Look again after each wait: another may have started. No await after the last look.
-      for (let sibling; (sibling = holderInFlight(logicalId, deleted, waitedFor));) {
+      const nextInFlight = (): ReturnType<typeof holderInFlight> =>
+        holderInFlight(logicalId, deleted, waitedFor);
+      const awaitSibling = async (
+        sibling: NonNullable<ReturnType<typeof holderInFlight>>
+      ): Promise<void> => {
         waitedFor.add(sibling.logicalId);
         await awaitInFlightSibling(view!, logicalId, sibling);
         stopIfLate();
-      }
-      const holder = withStackRecords(records, () =>
-        survivorNamingSameResource(logicalId, deleted)
-      );
+      };
+      const findHolder = (): ReturnType<typeof survivorNamingSameResource> =>
+        withStackRecords(records, () => survivorNamingSameResource(logicalId, deleted));
+      const leaveTo = (
+        holder: NonNullable<ReturnType<typeof findHolder>>
+      ): ResourceDeleteResult => {
+        getLogger().info(
+          safeMsg`${logicalId} (${resourceType}): ${holderShown(holder)} names the same resource, so it was left in place`
+        );
+        context?.onNothingRemoved?.();
+        return { outcome: 'deleted', handedOver: true, stillRecorded: true };
+      };
+      // Look again after each wait: another may have started. No await after the last look, a helper
+      // that holds this loop included.
+      for (let sibling; (sibling = nextInFlight());) await awaitSibling(sibling);
+      const holder = findHolder();
       if (holder === undefined) {
         const across = claimedAcrossStacks(
           records,
@@ -158,22 +191,33 @@ export function leavingSharedIds(
           context?.inlinePolicyClaimed
         );
         const asking = across ? { ...context, inlinePolicyClaimed: across.claimed } : context;
-        const result = await deleteOnceReleased({ logicalId, physicalId, resourceType }, () =>
-          withStackRecords(records, () =>
-            provider.delete(logicalId, physicalId, resourceType, properties, asking)
-          )
+        const attributes = context?.recordedAttributes;
+        const result = await deleteOnceReleased(
+          {
+            logicalId,
+            physicalId,
+            resourceType,
+            attributes,
+            removeProtection: context?.removeProtection,
+          },
+          async (resend) => {
+            if (resend) {
+              for (let sibling; (sibling = nextInFlight());) await awaitSibling(sibling);
+              const since = findHolder();
+              if (since !== undefined) return leaveTo(since);
+            }
+            return await withStackRecords(records, () =>
+              provider.delete(logicalId, physicalId, resourceType, properties, asking)
+            );
+          }
         );
         if (result === undefined || (result.outcome === 'deleted' && !result.handedOver)) {
-          noteDeleted(resourceType, [deleted.properties, properties]);
+          noteDeleted(resourceType, [deleted.properties, properties], dependencies);
         }
         across?.warnOfOtherDocuments();
         return result;
       }
-      getLogger().info(
-        safeMsg`${logicalId} (${resourceType}): ${holderShown(holder)} names the same resource, so it was left in place`
-      );
-      context?.onNothingRemoved?.();
-      return { outcome: 'deleted', handedOver: true, stillRecorded: true };
+      return leaveTo(holder);
     },
   };
 }
@@ -238,8 +282,10 @@ export function updateLeavingSharedIds(
     return withStackRecords(records, () => send(...args));
   };
   const update: ResourceProvider['update'] = async (...args) => {
+    // Read before the update: its result replaces the record.
+    const dependencies = recordedDependencies(args[0], args[1]);
     const result = await route(...args);
-    if (result?.oldRetained !== true) noteUpdated(args[2], args[4], args[3]);
+    if (result?.oldRetained !== true) noteUpdated(args[2], args[4], args[3], dependencies);
     return result;
   };
   return { update };

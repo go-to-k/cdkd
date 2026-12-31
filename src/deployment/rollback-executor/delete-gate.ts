@@ -47,6 +47,11 @@ export interface GatedDeleteTarget {
   readonly properties?: Record<string, unknown> | undefined;
   /** The copy's route, which tells apart a Glue connection id the two routes spell alike. */
   readonly provisionedBy?: 'sdk' | 'cc-api' | undefined;
+  /**
+   * The logical ids the copy's record names, which the state may no longer hold; `undefined` where
+   * no record names them.
+   */
+  readonly dependencies?: readonly string[] | undefined;
   /** `moved-off`: the record that held the id, whose attributes the revert changed. */
   readonly record?: Pick<ResourceState, 'physicalId' | 'attributes'> | undefined;
   /** `moved-off`: the record the revert restored; an attribute it shares is no needle. */

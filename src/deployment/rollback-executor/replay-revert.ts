@@ -364,6 +364,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
             resourceType: current.resourceType,
             properties: current.properties,
             provisionedBy: current.provisionedBy,
+            dependencies: current.dependencies,
           },
           registry: s.movedIdCleanups,
           provider: newDeleteProvider,

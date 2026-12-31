@@ -10600,6 +10600,7 @@
         "failed-update-accepted-write",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
+        "firehose-kms-refused-create",
         "firehose-msk-source",
         "force-delete-options",
         "gamelift-game-server-group",
@@ -11034,6 +11035,9 @@
           "l1"
         ],
         "firehose-kinesis-source-replace": [
+          "l2"
+        ],
+        "firehose-kms-refused-create": [
           "l2"
         ],
         "firehose-msk-source": [
@@ -11711,6 +11715,7 @@
         "ec2-instance",
         "ecr-scanning",
         "eventbridge",
+        "firehose-kms-refused-create",
         "force-delete-options",
         "infra-security",
         "kms-encryption",
@@ -11802,6 +11807,9 @@
           "l2"
         ],
         "eventbridge": [
+          "l2"
+        ],
+        "firehose-kms-refused-create": [
           "l2"
         ],
         "force-delete-options": [
@@ -12017,6 +12025,7 @@
         "drift-revert-firehose",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
+        "firehose-kms-refused-create",
         "firehose-msk-source",
         "log-pipeline",
         "stream-delete-redeploy"
@@ -12048,6 +12057,10 @@
         ],
         "firehose-kinesis-source-replace": [
           "l1"
+        ],
+        "firehose-kms-refused-create": [
+          "l1",
+          "literal"
         ],
         "firehose-msk-source": [
           "l1",
@@ -14324,6 +14337,7 @@
         "failed-update-accepted-write",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
+        "firehose-kms-refused-create",
         "firehose-msk-source",
         "full-stack-demo",
         "generated-name-lifecycle",
@@ -14547,6 +14561,9 @@
           "l1"
         ],
         "firehose-kinesis-source-replace": [
+          "l2"
+        ],
+        "firehose-kms-refused-create": [
           "l2"
         ],
         "firehose-msk-source": [
@@ -16693,6 +16710,7 @@
         "nested-stack-replace-guard",
         "nested-stack-rollback",
         "nested-stack-secret",
+        "network-firewall-rule-group-drop",
         "noecho-named-producer",
         "noecho-parameter-masking",
         "opensearch-domain-getatt",
@@ -17158,6 +17176,9 @@
         ],
         "nested-stack-secret": [
           "l2",
+          "literal"
+        ],
+        "network-firewall-rule-group-drop": [
           "literal"
         ],
         "noecho-named-producer": [
@@ -18213,6 +18234,7 @@
     "AWS::NeptuneGraph::Graph",
     "AWS::NetworkFirewall::Firewall",
     "AWS::NetworkFirewall::FirewallPolicy",
+    "AWS::NetworkFirewall::RuleGroup",
     "AWS::NetworkManager::CoreNetwork",
     "AWS::NetworkManager::Device",
     "AWS::NetworkManager::GlobalNetwork",

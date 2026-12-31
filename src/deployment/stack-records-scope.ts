@@ -38,6 +38,8 @@ export interface StackRecordsView {
   readonly waiting?: Map<string, string>;
   readonly writtenFreshThisRun?: (logicalId: string) => boolean;
   readonly runKey?: object;
+  /** The run whose let-go dependents count for this view, where it has no `runKey` of its own. */
+  readonly letGoScope?: object | undefined;
   readonly journaledWrites?: () => Iterable<JournaledWrite>;
   readonly retainedLeaving?: (logicalId: string) => boolean;
   /** A rollback leaves this record's resource in AWS, so it must not write over it. */

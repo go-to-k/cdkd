@@ -369,6 +369,7 @@ export async function finishReverseReplacement(
             resourceType: current.resourceType,
             properties: current.properties,
             provisionedBy: current.provisionedBy,
+            dependencies: current.dependencies,
           },
           registry: s.movedIdCleanups,
           provider: deleteNewAfterRecreateRoute.provider,
