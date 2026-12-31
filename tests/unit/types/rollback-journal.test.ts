@@ -1079,6 +1079,28 @@ describe('parseRollbackJournal — the nested-child fields (issue #3754)', () =>
     );
   });
 
+  // go-to-k/cdkd#9838: the newer failed updates a rollback left as AWS holds them.
+  it('round-trips leftAttempts', () => {
+    const leftAttempts = [
+      { logicalId: 'Q', physicalId: 'q-1', resourceType: 'AWS::SQS::Queue', provisionedBy: 'sdk', keys: ['V'], reads: ['R'] },
+      { logicalId: 'T', physicalId: 't-1', resourceType: 'AWS::SNS::Topic', keys: '*', reads: '*' },
+    ];
+    expect(parseRollbackJournal(body({ leftAttempts }), 'S').segments[0]).toMatchObject({ leftAttempts });
+  });
+
+  it.each([
+    ['an object', { logicalId: 'Q' }],
+    ['an entry without a physical id', [{ logicalId: 'Q', resourceType: 'T', keys: '*', reads: '*' }]],
+    ['an entry with an empty logical id', [{ logicalId: '', physicalId: 'q', resourceType: 'T', keys: '*', reads: '*' }]],
+    ['keys as a string other than *', [{ logicalId: 'Q', physicalId: 'q', resourceType: 'T', keys: 'V', reads: '*' }]],
+    ['reads holding a non-string', [{ logicalId: 'Q', physicalId: 'q', resourceType: 'T', keys: ['V'], reads: [7] }]],
+    ['keys missing', [{ logicalId: 'Q', physicalId: 'q', resourceType: 'T', reads: '*' }]],
+  ])('refuses leftAttempts as %s, which would guard nothing', (_what, value) => {
+    expect(() => parseRollbackJournal(body({ leftAttempts: value }), 'S')).toThrow(
+      /segments\[0\]\.leftAttempts must be an array of/
+    );
+  });
+
   // go-to-k/cdkd#4523: the resources `cdkd import` adopted after the segment.
   it('round-trips importedResources', () => {
     const marks = [{ logicalId: 'Bucket', physicalId: 'my-bucket', resourceType: 'AWS::S3::Bucket' }];

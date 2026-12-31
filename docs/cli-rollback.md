@@ -166,6 +166,21 @@ In order, the command does the following:
 > kept and the run exits 2. `cdkd deploy` re-converges the stack and its success
 > clears the journal; in a nested stack, re-deploy the top-level stack.
 
+> [!NOTE]
+> A newer segment's failed in-place update that the rollback leaves as AWS holds
+> it (its revert was refused, or never sent) may have applied part of what it
+> attempted. Before an older segment sends a write to that resource, or to one
+> its attempt read (an update, a delete, a re-create under the same id, or a
+> reversal that moves its record), cdkd reads the resource once. If AWS holds what its state record
+> names on every property the attempt may have sent, or the resource is gone,
+> the write goes ahead. Otherwise, or when the read is refused or fails, or a
+> property is masked or unsettled, the write is held: it fails with
+> `ROLLBACK_NEWER_ATTEMPT_HELD`, naming `cdkd deploy <stack>` and
+> `cdkd rollback <stack> --orphan <id>`, and the run goes on with the segment's
+> other operations. A held write mid-segment leaves that segment partly replayed,
+> as any failed operation does. IAM that allows the write but not the read now
+> holds the write.
+
 You can run the command again after a partial rollback. It skips what is
 already reverted.
 

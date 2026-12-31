@@ -48,6 +48,7 @@ import {
   splitUnhandledRemovals,
 } from '../unsettled-convergence.js';
 import { type RollbackExecutorContext } from './types.js';
+import { currentAttemptGuard } from './attempt-guard.js';
 import { type RevertProof, withRevertedVersions } from '../same-content-versions.js';
 import { keepRecordedIdentity } from '../recorded-identity-attributes.js';
 import { safe } from './messages.js';
@@ -100,6 +101,7 @@ export async function updateWithRollbackRetry(
   previousSettled = false
 ): Promise<ResourceUpdateResult | undefined> {
   const [, , resourceType, recordedDesired, recordedPrevious, context] = args;
+  await currentAttemptGuard()?.admit({ logicalId: args[0], physicalId: args[1], kind: 'update' });
   const desired = await convertReplayedScalars(resourceType, recordedDesired, [
     secrets,
     logOnlyNeedles,

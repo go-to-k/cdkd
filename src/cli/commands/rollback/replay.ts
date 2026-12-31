@@ -151,6 +151,10 @@ import {
   judgeNestedPendingRecords,
 } from './guards.js';
 import { printRollbackPlanSegments } from './preview.js';
+import { rollbackOutcomeError } from './outcome.js';
+import { segmentAttemptGuard } from '../../../deployment/rollback-executor/segment-attempt-guard.js';
+import { withAttemptGuard } from '../../../deployment/rollback-executor/attempt-guard.js';
+import { carryLeftAttempts } from '../../../deployment/rollback-executor/left-attempts.js';
 import {
   discardOrphanedPending,
   setAsideSuperseded,
@@ -401,13 +405,13 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     }
     const createTokenLedger = ledgerForStack(setup.stateBackend, stackName, region);
     const inSegmentScope = <T>(
-      segment: { skipPrefix?: boolean },
+      segment: { skipPrefix?: boolean; guard?: ReturnType<typeof segmentAttemptGuard> },
       fn: () => Promise<T>
     ): Promise<T> =>
       withSkipPrefix(segment.skipPrefix ?? legacySkipPrefix(), () =>
         withStackScope(
           nameScopeOf(stackName, record.state.stackInstanceId ?? stackInstanceId, record.state),
-          () => withCreateTokenLedger(createTokenLedger, fn)
+          () => withAttemptGuard(segment.guard, () => withCreateTokenLedger(createTokenLedger, fn))
         )
       );
 
@@ -685,6 +689,9 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         for (const op of displaced) logger.warn(displacedOpLabel(op, segment).trim());
         recordDisplacedSkips(ctx.recordEvent, stackName, displaced);
         let nestedRun: NestedRevertRun | undefined;
+        const guardRun = { journal, stateResources, providerRegistry, stackName, region };
+        const writable = () => !declinedRewrite;
+        const guard = segmentAttemptGuard(segment, guardRun, setup.stateBackend, writable);
         const result = await withNestedStackContext(
           {
             stateBackend: setup.stateBackend,
@@ -708,7 +715,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
             withNestedRevertRun({ runId: segment.runId, childMoves: nestedChildMoves }, (run) => {
               nestedRun = run;
               return withReplaySegmentStart(segment.timestamp, () =>
-                inSegmentScope(segment, async () => {
+                inSegmentScope({ ...segment, guard }, async () => {
                   let failedOpFailures = 0;
                   let failedOpWarnings = 0;
                   let movedByFailedOps: string[] = [];
@@ -752,6 +759,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                   const failedJournal: FailedOpsJournal = {
                     segment,
                     writable: () => !declinedRewrite,
+                    below: journal.segments.at(-2),
                     saved: () => stateSaved && !displacedUnsaved,
                     set: failedOpsSetter(setup.stateBackend, stackName, region, evidence.saveReads),
                     logger,
@@ -914,6 +922,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         await evidence.pop(setup.stateBackend, revisionMoves, segment, stateResources);
         journal.segments.pop();
         carryCopiesDown(journal.segments, segment);
+        carryLeftAttempts(segment, journal.segments.at(-1));
         newer.popped(segment, newerIds);
         // Drop after the pop, so after a failed pop the re-run still finds these segments.
         await dropSettledNestedJournals({
@@ -957,31 +966,19 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       sdkProviders(providerRegistry)
     );
 
-    if (declinedRewrite) {
-      throw new PartialFailureError(
-        `Rollback stopped: ${declinedRewriteReason}.` +
-          (totalFailures > 0 ? ` ${totalFailures} operation(s) also failed.` : '') +
-          ` Journal preserved (this segment, any older ones, and their failed operations) — ` +
-          `${declinedRewriteRemedy}.`
-      );
-    }
-    if (interrupted) {
-      throw interruptedError();
-    }
-    if (totalFailures > 0) {
-      // A re-run refuses the same segment again: name the way out, not a retry.
-      throw new PartialFailureError(
-        `Rollback completed with ${totalFailures} failed operation(s). Journal preserved` +
-          (newerRefusal !== undefined
-            ? `: a newer segment's record reads what the next segment would delete (see above).`
-            : failedRollbackTail(stackName, region, failedOrphanIds, totalFailures, options))
-      );
-    }
-    if (totalWarnings > 0) {
-      throw new PartialFailureError(
-        `Rollback completed with ${totalWarnings} skipped/unrecoverable operation(s) (see warnings above).`
-      );
-    }
+    const outcome = rollbackOutcomeError({
+      declinedRewrite,
+      declinedRewriteReason,
+      declinedRewriteRemedy,
+      interrupted,
+      interruptedError,
+      totalFailures,
+      totalWarnings,
+      newerRefused: newerRefusal !== undefined,
+      failedTail: () =>
+        failedRollbackTail(stackName, region, failedOrphanIds, totalFailures, options),
+    });
+    if (outcome !== undefined) throw outcome;
     logger.info(`\nRollback of ${stackRegionShown(stackName, region)} complete.`);
   } finally {
     // Lock first, signal handlers after: a Ctrl-C mid-release would strand it for the full TTL.

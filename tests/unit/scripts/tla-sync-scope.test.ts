@@ -73,6 +73,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
   it('finds every model and its cited files', () => {
     expect(models.map((p) => relative(SPECS, p)).sort()).toEqual([
       'arming-identity/CdkdArmingIdentity.tla',
+      'attempt-guard/CdkdAttemptGuard.tla',
       'band-recreate/CdkdBandRecreate.tla',
       'capture-baseline/CdkdCaptureBaseline.tla',
       'cc-create-budget/CdkdCcCreateBudget.tla',

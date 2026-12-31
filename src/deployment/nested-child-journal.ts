@@ -75,6 +75,8 @@ import {
   type RollbackExecutorContext,
 } from './rollback-executor.js';
 import { noteSegmentCarry } from './rollback-executor/segment-carry.js';
+import { withAttemptGuard } from './rollback-executor/attempt-guard.js';
+import { nestedAttemptGuards } from './rollback-executor/segment-attempt-guard.js';
 import { makeForeignHolderScan } from './rollback-executor/journaled-orphans.js';
 import { snapshotSegmentSurvivors } from './rollback-executor/replaced-survivor.js';
 import { RollbackInlinePolicyWriters } from './inline-policy-claims.js';
@@ -461,7 +463,7 @@ export function revertNestedChildFromJournal(
 ): Promise<{ warnings: number }> {
   return withStackAccessKeys(
     false,
-    () => revertNestedChildScoped(args),
+    () => withAttemptGuard(undefined, () => revertNestedChildScoped(args)),
     undefined,
     keptAccessKeyWriter(args.ctx.stateBackend, args.childStackName, args.region)
   );
@@ -763,6 +765,11 @@ async function revertNestedChildScoped(args: {
     evidence.loadNewer(revisionMoves, journal?.segments ?? [], segments, stateResources);
     noteSavedReads(supersededHost, journal?.segments ?? []);
     const restoredNow = new Map<RollbackJournalSegment, RestoredRecords>();
+    const guardRun = { journal: { segments: journal?.segments ?? [] }, stateResources, region };
+    const guards = nestedAttemptGuards(
+      { ...guardRun, providerRegistry: execCtx.providerRegistry, stackName: childStackName },
+      ctx.stateBackend
+    );
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       evidence.replaying(revisionMoves, segment);
@@ -791,6 +798,7 @@ async function revertNestedChildScoped(args: {
         break;
       }
       reverts = new RevertWriteMarks(split.replay, stateResources);
+      guards.begin(segment);
       const result = await withNestedStackContext(childCtx, () =>
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>
@@ -885,10 +893,12 @@ async function revertNestedChildScoped(args: {
       // An older segment must not act on a state a failed newer one left (#9435).
       if (result.failures > 0) break;
       restoredNow.set(segment, restoredByReplay(segment, stateResources));
+      guards.end(segment);
       if (!(await keepRetained(segment))) failures++;
       else if (!(await evidence.markLeft(revisionMoves, segment, stateResources))) failures++;
       if (failures > 0) break;
     }
+    guards.close();
     warnings += failedOps.left.length;
     for (const op of failedOps.left) logger.warn(childFailedOpLeftWarning(op, childStackName));
     restoring = failures === 0;

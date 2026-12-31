@@ -180,6 +180,7 @@ import {
   withRegeneratedSecrets,
 } from '../../../src/deployment/rollback-executor/regenerated-scope.js';
 import { noteRetainedResource, noteTokenCreated } from '../../../src/provisioning/providers/create-token-ledger.js';
+import { currentAttemptGuard, withAttemptGuard } from '../../../src/deployment/rollback-executor/attempt-guard.js';
 
 replay.readNested = getCurrentNestedStackContext;
 replay.readRun = getNestedRevertRun;
@@ -2330,5 +2331,32 @@ describe("a nested child's revert masks a secret-derived name (go-to-k/cdkd#3869
     // Premise: the child replay ran with the key's op.
     expect(replay.calls.map((c) => c.ops)).toEqual([['Key']]);
     expect(line!.includes(NAME)).toBe(shown);
+  });
+});
+
+describe('the nested child guard (go-to-k/cdkd#9838)', () => {
+  it("holds an older child segment off the copy a newer one's failed update left, never with the parent's guard", async () => {
+    const prev = { physicalId: 'q-1', resourceType: 'AWS::SQS::Queue', properties: { V: 'old' }, attributes: {}, dependencies: [] };
+    const h = harness({
+      state: childState({ Q: { ...prev } }),
+      segments: [
+        seg('run-1', ['F']),
+        seg('run-1', ['N'], {
+          failedOperations: [
+            { logicalId: 'Q', changeType: 'UPDATE', resourceType: 'AWS::SQS::Queue', physicalId: 'q-1', provisionedBy: 'sdk', previousState: prev, attemptedProperties: { V: 'new' }, reads: ['F'] },
+          ] as never,
+        }),
+      ],
+    });
+    const parent = { admit: async () => 'none' as const, remaining: () => [] };
+    const seen: Record<string, unknown> = {};
+    replay.duringReplay = () => {
+      const guard = currentAttemptGuard();
+      seen[String(replay.calls.length)] = guard?.remaining().map((e) => `${e.logicalId}@${e.physicalId}`);
+    };
+    await withAttemptGuard(parent, () => h.run('run-1'));
+    expect(replay.calls.map((c) => c.ops)).toEqual([['N'], ['F']]);
+    // The newest segment has nothing newer: no guard, and the parent's never reaches the child.
+    expect(seen).toEqual({ '0': undefined, '1': ['Q@q-1'] });
   });
 });

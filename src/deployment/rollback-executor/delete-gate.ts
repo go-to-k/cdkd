@@ -9,6 +9,7 @@ import { markDeleteChangedNothing } from '../../provisioning/delete-started.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { ATTEMPTING, shownLogicalId } from './messages.js';
 import { attemptHolds } from './attempt-reads.js';
+import { currentAttemptGuard } from './attempt-guard.js';
 import { deleteWithRollbackRetry } from './replay-retry.js';
 import { withReplayDeletePrinting } from './replay-scope.js';
 import { markedReplayDelete, type ReplayDeleteMarks } from './replay-delete-marks.js';
@@ -335,6 +336,15 @@ export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAn
     deleteWithRollbackRetry(provider, attempt, target.logicalId, req.retry);
   return async () => {
     refuseIfHeld();
+    try {
+      await currentAttemptGuard()?.admit({
+        logicalId: target.logicalId,
+        physicalId: target.physicalId,
+        kind: 'delete',
+      });
+    } catch (error) {
+      throw markDeleteChangedNothing(error);
+    }
     let answer: DeleteAnswer;
     try {
       answer =

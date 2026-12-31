@@ -23,6 +23,12 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { regeneratedSecretsSoFar } from '../../../deployment/rollback-executor/regenerated-scope.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import { backendErrorText } from './render.js';
+import { leftAttemptsOf } from '../../../deployment/rollback-executor/left-attempts.js';
+import {
+  mergeLeftAttempts,
+  setLeftAttempts,
+  type LeftAttempt,
+} from '../../../types/rollback-journal-left-attempts.js';
 import {
   journalRecreateStamp,
   sameJournalSegment,
@@ -76,6 +82,8 @@ export interface FailedOpsJournal {
     runId?: string | undefined;
   };
   writable: () => boolean;
+  /** The segment below, which the write marks with what a stripped op may leave in AWS. */
+  below?: { leftAttempts?: LeftAttempt[] } | undefined;
   /** Whether the last state save landed; absent, nothing is stamped. */
   saved?: () => boolean;
   /** `journaled`: the ops the segment holds now, which the write may remove. */
@@ -97,8 +105,15 @@ export async function stripFailedOpsJournal(
   const unchanged = remaining.length === (segment.failedOperations ?? []).length;
   if (!journal.writable() || (unchanged && !stampUnwritten(remaining))) return;
   try {
-    await journal.set(remaining, segment.failedOperations ?? []);
+    const was = segment.failedOperations ?? [];
+    await journal.set(remaining, was);
     stampsWritten(remaining);
+    const kept = new Set(remaining.map((op) => op.logicalId));
+    const stripped = was.filter((op) => !kept.has(op.logicalId));
+    if (journal.below !== undefined && stripped.length > 0) {
+      const left = leftAttemptsOf(stripped, was);
+      setLeftAttempts(journal.below, mergeLeftAttempts(journal.below.leftAttempts, left));
+    }
     if (remaining.length === 0) delete segment.failedOperations;
     else segment.failedOperations = remaining;
   } catch (stripError) {

@@ -19,6 +19,7 @@ export {
   type LeftLiveRead,
   type LeftLiveReaderCopy,
 } from './rollback-journal-left-live-reads.js';
+import { isLeftAttempts, type LeftAttempt } from './rollback-journal-left-attempts.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { displaySafe, safeMsg, UNRENDERABLE } from '../utils/display-safe.js';
 import { describeJsonParseFailure, utf8ByteLength } from '../utils/json-parse-failure.js';
@@ -56,6 +57,8 @@ export interface JournalEvidence {
   leftLiveReads?: LeftLiveRead[];
   /** Unioned onto the segment below the one named (none for the oldest): only pops move them. */
   leftLiveCopies?: LeftLiveReaderCopy[];
+  /** Replaces the segment's own: what its replay has not retired yet. */
+  leftAttempts?: LeftAttempt[];
 }
 
 export interface RollbackJournalSegment {
@@ -128,6 +131,8 @@ export interface RollbackJournalSegment {
    * Present only at `LEFT_LIVE_COPIES_JOURNAL_VERSION`.
    */
   leftLiveCopies?: LeftLiveReaderCopy[];
+  /** Newer failed updates a rollback left as AWS holds them; only a pop or drop adds one. */
+  leftAttempts?: LeftAttempt[];
   importedResources?: ImportedResourceMark[];
 }
 
@@ -697,6 +702,12 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
       refuseMalformed(
         shownStack,
         `segments[${s}].supersededLogicalIds must be an array of strings when present.`
+      );
+    }
+    if (seg['leftAttempts'] !== undefined && !isLeftAttempts(seg['leftAttempts'])) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].leftAttempts must be an array of { logicalId, physicalId, resourceType, keys, reads } when present.`
       );
     }
     for (const field of ['restoredRecords', 'ownRestoredRecords'] as const) {

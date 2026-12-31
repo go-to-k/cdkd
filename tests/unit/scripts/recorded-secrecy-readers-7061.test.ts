@@ -922,6 +922,18 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/rollback-executor/attempt-guard.ts#recordHeldOn#mentionsMask(recorded[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9838: a hit holds the write, which no read can lift; a wrong yes holds more, never unmasks',
+  },
+  "src/deployment/rollback-executor/attempt-guard.ts#recordHeldOn#mentionsDynamicReference(JSON.stringify(recorded[key]) ?? '')": {
+    count: 1,
+    why: 'go-to-k/cdkd#9838: an unresolved reference cannot be compared with AWS, so a hit holds the write; a wrong yes holds more',
+  },
+  'src/deployment/rollback-executor/left-attempts.ts#attemptKeys#mentionsMask(was[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9838: which keys a left failed update may have sent; a wrong yes names one more key, which the guard holds on',
+  },
   'src/deployment/masked-read-runs.ts#runStacksForMaskedReads#holdsMaskLeaf(attributes)': {
     count: 1,
     why: 'go-to-k/cdkd#9738: asks whether any attribute can be masked, to plan nothing where none is; a hit only goes on to the plan, and it prints no value',

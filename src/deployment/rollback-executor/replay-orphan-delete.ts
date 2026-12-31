@@ -26,6 +26,7 @@ import { convertDeleteBag } from '../scalar-coerce.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 import { noteLeftLiveCopy } from './replay-moved-id-cleanup.js';
+import { currentAttemptGuard } from './attempt-guard.js';
 
 /** Each id under its own type: the record may hold another type than the op created. */
 async function keepLetGo(
@@ -93,6 +94,13 @@ export async function replayOrphanRetain(s: ReplayOpScope): Promise<void> {
   s.createRollbackRoute = orphanProvisionedBy;
   // Keep the state record, not an AWS readback: readback-only keys would diff as create-only
   // removals and REPLACE the resource.
+  if (record) {
+    await currentAttemptGuard()?.admit({
+      logicalId: op.logicalId,
+      physicalId: record.physicalId,
+      kind: 'move',
+    });
+  }
   await keepLetGo(op, record);
   if (record) {
     s.moves?.noteKnown?.(record.physicalId);

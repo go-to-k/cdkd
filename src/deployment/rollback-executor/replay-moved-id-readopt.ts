@@ -10,6 +10,7 @@ import { currentReplaySegmentStart } from '../stack-access-keys.js';
 import { deepEqual, movedIdLeftForCleanup } from './plan/classify.js';
 import { journaledPreviousState } from './revision-readers.js';
 import type { ReplayOpScope } from './replay-scope.js';
+import { currentAttemptGuard } from './attempt-guard.js';
 
 /**
  * Whether the id a custom resource's `Update` moved off was sent its `Delete` after all. Only a
@@ -106,6 +107,11 @@ export async function replayMovedIdReadopt(
   const shown = displaySafe(
     mask(String(displayPhysicalId(previous.resourceType, previous.physicalId)))
   );
+  await currentAttemptGuard()?.admit({
+    logicalId: op.logicalId,
+    physicalId: current.physicalId,
+    kind: 'move',
+  });
   stateResources[op.logicalId] = withNameGenerationReached(
     previous,
     op.logicalId,

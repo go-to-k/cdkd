@@ -289,7 +289,13 @@ orphaned segments, a successful deploy whose journal delete failed, or one that
 keeps only the resources a failed CREATE made that it could not delete) leaves the
 ids of its completed ops on the nearest older
 segment (`supersededLogicalIds`, additive, no `journalVersion` bump), so the
-attempt a reverted adoption consumed does not count again. The ones whose record the
+attempt a reverted adoption consumed does not count again. In the same write it
+leaves `leftAttempts` there: for each failed in-place update the run left as AWS
+holds it, and each entry the removed segment held, the logical id, physical id,
+type, provider, the property names the attempt may have sent and the ids it read
+(names only, additive, no `journalVersion` bump; absent means none). The older
+segment's replay retires an entry, rewriting the list on its segment, once a read
+of AWS shows the copy holding what its record names. The ones whose record the
 rollback put back are also named in `restoredRecords`, with a digest of that record
 (`ownRestoredRecords` on a replayed nested segment that stays journaled; both
 additive). While the record still has that digest, the id does not stop an older

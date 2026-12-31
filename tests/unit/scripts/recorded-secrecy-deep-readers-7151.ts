@@ -20,6 +20,10 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/rollback-executor/left-attempts.ts#attemptKeys#mentionsMask(tried[key])': {
+    count: 1,
+    why: 'which keys a left failed update may have sent (go-to-k/cdkd#9838); a wrong yes names one more key, which the guard then reads or holds on, never a redaction decision',
+  },
   'src/deployment/rollback-executor/replay-props.ts#withUnsentReferences#valueMentionsDynamicReference(value)': {
     count: 1,
     why: 'the restored template value: a hit only picks which version the previous side of a revert is compared at, never a redaction decision (go-to-k/cdkd#9674)',

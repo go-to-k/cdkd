@@ -8,6 +8,12 @@ import {
   noteCreateOnlyCredentials,
 } from '../../deployment/secret-redaction/create-only-credential-copies.js';
 import { DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { leftAttemptsOf } from '../../deployment/rollback-executor/left-attempts.js';
+import {
+  mergeLeftAttempts,
+  setLeftAttempts,
+  type LeftAttempt,
+} from '../../types/rollback-journal-left-attempts.js';
 import {
   ROLLBACK_JOURNAL_BASE_VERSION,
   LEFT_LIVE_COPIES_JOURNAL_VERSION,
@@ -171,6 +177,14 @@ export async function setRollbackJournalFailedOperations(
   }
   if (!journal || !newest || (segmentMatch === undefined && !newest.failedOperations)) return;
   const held = keysBefore(journal);
+  // A revert sent may not have landed whole: the older segments hold off its copy until a read.
+  const kept = new Set(remaining.map((op) => op.logicalId));
+  const was = newest.failedOperations ?? [];
+  const older = journal.segments[journal.segments.length - 2];
+  const stripped = was.filter((op) => !kept.has(op.logicalId));
+  if (older !== undefined && stripped.length > 0) {
+    setLeftAttempts(older, mergeLeftAttempts(older.leftAttempts, leftAttemptsOf(stripped, was)));
+  }
   if (remaining.length === 0) delete newest.failedOperations;
   else newest.failedOperations = remaining;
   // A re-run no longer sees the failed secret update that was stripped.
@@ -308,11 +322,22 @@ export async function reduceRollbackJournalToFailedOperations(
   );
   // Never carry a kept op's own id: demoteSupersededOrphans would demote that op on the next read.
   const keptIds = new Set(keptBySegment.flat().map((op) => op.logicalId));
+  // A dropped failed op is left as AWS holds it: the older kept segments hold off its copy.
+  let leftNewer: LeftAttempt[] = [];
   for (let s = journal.segments.length - 1; s >= 0; s--) {
     const segment = journal.segments[s]!;
     for (const op of segment.operations) carried.add(op.logicalId);
     for (const id of segment.supersededLogicalIds ?? []) carried.add(id);
     const failed = keptBySegment[s]!;
+    const leftHere = leftNewer;
+    leftNewer = mergeLeftAttempts(
+      leftNewer,
+      segment.leftAttempts,
+      leftAttemptsOf(
+        (segment.failedOperations ?? []).filter((op) => !keep(op, segment)),
+        segment.failedOperations
+      )
+    );
     if (failed.length === 0) continue;
     const reduced: RollbackJournalSegment = {
       ...segment,
@@ -330,6 +355,7 @@ export async function reduceRollbackJournalToFailedOperations(
       reduced,
       [...carried].filter((id) => !keptIds.has(id) || segment.supersededLogicalIds?.includes(id))
     );
+    setLeftAttempts(reduced, mergeLeftAttempts(segment.leftAttempts, leftHere));
     kept.unshift(reduced);
     count += failed.length;
   }
@@ -468,6 +494,7 @@ export async function addRollbackJournalEvidence(
     if (evidence.restored !== undefined) segment.ownRestoredRecords = { ...evidence.restored };
   }
   setLeftLiveReads(segment, segment.leftLiveReads, evidence.leftLiveReads);
+  if (evidence.leftAttempts !== undefined) setLeftAttempts(segment, evidence.leftAttempts);
   // Onto the segment below: this one's own replay is never refused by what it left. None for the
   // oldest, whose removal removes the journal.
   const below = journal.segments[journal.segments.indexOf(segment) - 1];
@@ -503,6 +530,7 @@ export async function popRollbackJournalSegment(
   }
   const held = keysBefore(journal);
   const popped = journal.segments.pop()!;
+  // The failed ops still journaled are those the rollback left as AWS holds them.
   carrySupersededIds(popped, journal.segments[journal.segments.length - 1], restored);
   const older = journal.segments[journal.segments.length - 1];
   if (older !== undefined) {

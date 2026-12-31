@@ -1,6 +1,7 @@
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
 import type { ReplayMoves } from './plan/classify.js';
 import { ownRecord } from './replay-failed-checks.js';
+import { isAttemptHold } from './attempt-guard.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
 import { type NewCopyReaders, type ReplayDeferral } from './replay-scope.js';
@@ -252,6 +253,7 @@ export async function replaySingle(
       }
     }
   } catch (rollbackError) {
+    if (isAttemptHold(rollbackError)) heldUnsent = true;
     if (op.changeType === 'UPDATE' && stateResources[op.logicalId] !== undefined) {
       stateResources[op.logicalId] = recordAfterMovedFailure(
         stateResources[op.logicalId]!,
