@@ -88,6 +88,7 @@ vi.mock('../../../src/provisioning/write-only-properties.js', async (importOrigi
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { STICKY_CC_MIGRATION_EXEMPT } from '../../../src/provisioning/provider-registry/sticky-exempt.js';
 import { getReadOnlyPropertyPathsWithoutLookup } from '../../../src/provisioning/read-only-properties.js';
+import { baselineHoldingExpected } from '../../../src/deployment/expected-baseline.js';
 import { keepUnsent } from '../../../src/deployment/unsent-baseline.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
@@ -271,6 +272,88 @@ describe('a declared property the baseline does not hold (#9920)', () => {
     expect(await report()).toEqual(CLEAN);
     live = { Keep: 'k', New: 'other' };
     expect((await report()).paths).toEqual(['New']);
+  });
+
+  it('an accept beside a refused member keeps the declared value there and what AWS filled in', async () => {
+    live = { Keep: 'k', New: { a: 'live-secret', b: '2', filled: 'x' } };
+    const properties = { Keep: 'k', New: { a: '***', b: '1' } };
+    record(TYPE, properties, { observedProperties: { Keep: 'k' } });
+    await runDrift(['--accept', '--yes']);
+    const next = savedRecord();
+    expect(JSON.stringify(next)).not.toContain('live-secret');
+    expect(next.observedProperties).toEqual({ Keep: 'k', New: { a: '***', b: '2', filled: 'x' } });
+  });
+
+  it('an accept refused at every member leaves the key out', async () => {
+    live = { Keep: 'other', New: { a: 'live-secret', filled: 'x' } };
+    const properties = { Keep: 'k', New: { a: '***' } };
+    record(TYPE, properties, { observedProperties: { Keep: 'k' } });
+    await runDrift(['--accept', '--yes']);
+    expect(savedRecord().observedProperties).toEqual({ Keep: 'other' });
+  });
+
+  it.each([
+    ['the baseline lacks', {}],
+    ['a capture could not read', { unreadKeysAtCapture: ['New'] }],
+  ])('at a key %s, a revert keeps the member AWS holds beside the declared ones', async (_, extra) => {
+    live = { Keep: 'k', New: { q: 'false', x: 'true' } };
+    record(TYPE, { Keep: 'k', New: { q: 'true' } }, { observedProperties: { Keep: 'k' }, ...extra });
+    expect((await report()).paths).toEqual(['New.q']);
+    await runDrift(['--revert', '--yes']);
+    expect(JSON.parse(JSON.stringify(updates[0]!.desired))).toEqual({
+      Keep: 'k',
+      New: { q: 'true', x: 'true' },
+    });
+  });
+
+  it('an accept at a key a capture could not read records its other members too', async () => {
+    live = { Keep: 'k', New: { a: '3', b: '2' } };
+    const properties = { Keep: 'k', New: { a: '1', b: '2' } };
+    record(TYPE, properties, { observedProperties: { Keep: 'k' }, unreadKeysAtCapture: ['New'] });
+    await runDrift(['--accept', '--yes']);
+    const next = savedRecord();
+    expect(next.observedProperties).toEqual({ Keep: 'k', New: { a: '3', b: '2' } });
+    record(TYPE, properties, next);
+    expect(await report()).toEqual(CLEAN);
+  });
+
+  it('reports a policy member only AWS holds', async () => {
+    const PolicyDocument = { Version: '2012-10-17', Statement: [] };
+    live = { Bucket: 'b', PolicyDocument: { ...PolicyDocument, Id: 'added' } };
+    record('AWS::S3::BucketPolicy', { Bucket: 'b', PolicyDocument }, { observedProperties: { Bucket: 'b' } });
+    expect((await report()).paths).toEqual(['PolicyDocument.Id']);
+  });
+
+  it.each([['an older snapshot', { observedProperties: {} }], ['no snapshot', {}]])(
+    'compares a key ARN with the id Security Lake returns, with %s',
+    async (_, extra) => {
+      const arn = 'arn:aws:securitylake:us-east-1:123456789012:data-lake/default';
+      const KmsKeyId = 'arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab';
+      const properties = { EncryptionConfiguration: { KmsKeyId } };
+      record('AWS::SecurityLake::DataLake', properties, { physicalId: arn, ...extra });
+      live = { EncryptionConfiguration: { KmsKeyId: KmsKeyId.split('/')[1] } };
+      expect((await report()).paths).toEqual([]);
+      live = { EncryptionConfiguration: { KmsKeyId: 'ffffffff-12ab-34cd-56ef-1234567890ab' } };
+      expect((await report()).paths).toEqual(['EncryptionConfiguration.KmsKeyId']);
+    }
+  );
+
+  it.each(['import', 'refresh'])('a new baseline of the whole record keeps the edit reported (%s)', async (by) => {
+    const read = { Keep: 'other', New: false };
+    const { baseline } = await baselineHoldingExpected({
+      logicalId: 'R',
+      record: {
+        physicalId: 'id',
+        resourceType: TYPE,
+        properties: { Keep: 'k', New: true },
+        observedProperties: { Keep: 'k' },
+      } as ResourceState,
+      read,
+      provider: provider as unknown as ResourceProvider,
+      against: 'drift-baseline',
+      ...(by === 'refresh' && { keys: new Set(['Keep', 'New']) }),
+    });
+    expect(baseline).toEqual({ Keep: 'k', New: true });
   });
 
   it('never prints a NoEcho value it cannot compare', async () => {

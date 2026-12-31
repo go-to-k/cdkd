@@ -1,3 +1,4 @@
+import { sentAsRead } from '../../../provisioning/cloud-control/kms-key-spelling.js';
 import { stripRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
 import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
@@ -245,19 +246,28 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   );
   const topLevelKey = (change: PropertyDrift): string =>
     String(change.keys?.[0] ?? change.path.split(/[.[]/, 1)[0]);
+  const asRead = (sent: Record<string, unknown>): Record<string, unknown> =>
+    sentAsRead(resource.resourceType, resource.physicalId, sent, aws);
   const allCompared = (
     await computeDriftChanges({
       ...shared,
       logger,
-      comparisonBaseline,
+      comparisonBaseline: useObserved ? comparisonBaseline : asRead(comparisonBaseline),
       recordedBaseline: baseline,
     })
-  ).filter((change) => !sentKeys.has(topLevelKey(change)));
+  ).filter(
+    (change) =>
+      !sentKeys.has(topLevelKey(change)) &&
+      // Nothing says what AWS held at a key no one declared and the capture could not read.
+      (change.stateValue !== undefined || !unreadBefore.includes(topLevelKey(change)))
+  );
   if (sentKeys.size > 0) {
     const againstTemplate = await computeDriftChanges({
       ...shared,
       againstTemplate: true,
-      comparisonBaseline: secretResolutionFailed ? (resource.properties ?? {}) : resolvedProperties,
+      comparisonBaseline: asRead(
+        secretResolutionFailed ? (resource.properties ?? {}) : resolvedProperties
+      ),
       recordedBaseline: resource.properties ?? {},
       ...(readOnlyPathsLookup && {
         writeOnlyPathsLookup: writeOnlyDriftPaths(resource.resourceType),
@@ -265,11 +275,6 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     });
     allCompared.push(...againstTemplate.filter((change) => sentKeys.has(topLevelKey(change))));
   }
-  // The template says nothing about the members AWS fills in.
-  const compared = allCompared.filter(
-    (change) =>
-      change.stateValue !== undefined || !unreadBefore.includes(change.path.split(/[.[]/, 1)[0]!)
-  );
   const unreadKeys = [
     ...new Set([
       ...unreadNow,
@@ -287,7 +292,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       resource.properties,
       readContext
     ).aws,
-    changes: compared,
+    changes: allCompared,
   });
   // Partition masks, then redact, before deciding clean/drifted: redaction masks AWS values and
   // can drop changes.

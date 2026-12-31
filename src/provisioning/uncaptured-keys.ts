@@ -38,3 +38,10 @@ export function withUncapturedKeysUnread(record: ResourceState, read: ReadonlyBa
     ? record
     : { ...record, unreadKeysAtCapture: [...unreadAtCaptureOf(record), ...keys] };
 }
+
+/** The declared keys whose value the baseline does not know, so that only the template can say it. */
+export function declaredKeysHeldByTemplate(record: ResourceState, read: ReadonlyBag): string[] {
+  return unreadAtCaptureOf(withUncapturedKeysUnread(record, read)).filter((key) =>
+    hasOwnKey(record.properties ?? {}, key)
+  );
+}

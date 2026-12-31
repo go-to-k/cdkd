@@ -1,6 +1,9 @@
 import { withClusterDecidedValues } from '../../../provisioning/db-cluster-member-baseline.js';
 import { withFailedTagCaptureUnread } from '../../../provisioning/unread-keys.js';
-import { withUncapturedKeysUnread } from '../../../provisioning/uncaptured-keys.js';
+import {
+  declaredKeysHeldByTemplate,
+  withUncapturedKeysUnread,
+} from '../../../provisioning/uncaptured-keys.js';
 import { isDeepStrictEqual } from 'node:util';
 import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
@@ -188,6 +191,12 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
   }
   const revertBaseline = driftBaselineOf(
     withUncapturedKeysUnread(
+      withFailedTagCaptureUnread(stateResource, outcome.awsProperties),
+      outcome.awsProperties
+    )
+  );
+  const templateKeys = new Set(
+    declaredKeysHeldByTemplate(
       withFailedTagCaptureUnread(stateResource, outcome.awsProperties),
       outcome.awsProperties
     )
@@ -448,7 +457,9 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
           live: outcome.awsProperties,
           declared: stateResource.properties ?? {},
         },
-        outcome.changes
+        outcome.resourceType === 'AWS::EC2::VPNConnection'
+          ? outcome.changes
+          : outcome.changes.filter((change) => !templateKeys.has(change.path.split('.', 1)[0]!))
       );
       desiredProperties = nested.desired;
       nestedWithheld = nested.withheld;
@@ -467,23 +478,18 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     // one, which a pair rule would drop.
     let overlaid = stripDerivedEchoMembers(
       outcome.resourceType,
-      buildRevertNewProperties(
-        outcome.changes,
-        desiredProperties,
-        outcome.awsProperties,
-        stateResource.observedProperties === undefined
-          ? {
-              preserveUntemplated: true,
-              // ELBv2 merges these lists by key; copying in unowned entries could undo a change
-              // made after detection.
-              verbatimKeys: [
-                ...verbatimEchoDriftKeys(outcome.resourceType),
-                ...(provisionedBy === 'cc-api' ? elbv2AttributeKeys(outcome.resourceType) : []),
-              ],
-              absentMeansDefault: noBoundary.absent,
-            }
-          : {
-              absentMeansDefault: [
+      buildRevertNewProperties(outcome.changes, desiredProperties, outcome.awsProperties, {
+        preserveUntemplated: stateResource.observedProperties === undefined || templateKeys,
+        // ELBv2 merges these lists by key; copying in unowned entries could undo a change
+        // made after detection.
+        verbatimKeys: [
+          ...verbatimEchoDriftKeys(outcome.resourceType),
+          ...(provisionedBy === 'cc-api' ? elbv2AttributeKeys(outcome.resourceType) : []),
+        ],
+        absentMeansDefault:
+          stateResource.observedProperties === undefined
+            ? noBoundary.absent
+            : [
                 ...driftAbsentMeansDefaultKeys(
                   provider,
                   outcome.resourceType,
@@ -493,8 +499,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
                 ...(args.unsetKeys?.reset ?? []),
                 ...resentRemovals,
               ],
-            }
-      ),
+      }),
       stateResource.properties ?? {},
       { undeclaredOnlyRules: true, isSent: true }
     );

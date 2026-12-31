@@ -178,11 +178,13 @@ if [ "$(recorded '.Put.properties.Integration.TimeoutInMillis')" != "9000" ]; th
   echo "FAIL: Phase 6 premise: the deploy did not update the PUT method" >&2
   exit 1
 fi
-if [ "$(method_field PUT apiKeyRequired)" = "False" ]; then
-  assert_drift "Phase 6" 1 "Put.ApiKeyRequired"
-else
-  assert_drift "Phase 6" 0 ""
+assert_drift "Phase 6" 1 "Put.ApiKeyRequired"
+revert
+if [ "$(method_field PUT apiKeyRequired)" != "True" ]; then
+  echo "FAIL: Phase 6: --revert left the PUT method's API key requirement off" >&2
+  exit 1
 fi
+assert_drift "Phase 6 after the revert" 0 ""
 
 echo "==> Phase 7: state refresh-observed keeps the edit reported"
 patch_method GET /apiKeyRequired false

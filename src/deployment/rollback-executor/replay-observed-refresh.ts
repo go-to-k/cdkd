@@ -108,6 +108,7 @@ export interface ObservedBaselineRefresh {
     readonly resourceType: string;
     readonly properties?: Record<string, unknown> | undefined;
     readonly attemptedProperties?: Record<string, unknown> | undefined;
+    readonly previousState?: ResourceState | undefined;
   };
   /** What the revert undid, where that is not every key the failed update attempted. */
   sent?:
@@ -870,7 +871,14 @@ async function withNewestSnapshot(
   const observed = { ...before };
   for (const key of leftAlone) {
     // A block the revert keeps for Cloud Control was not declared before: no read model is copied.
-    if (before !== undefined && !Object.hasOwn(before, key) && !undeclared.includes(key)) continue;
+    if (
+      before !== undefined &&
+      !Object.hasOwn(before, key) &&
+      !undeclared.includes(key) &&
+      !Object.hasOwn(refresh.op.previousState?.properties ?? {}, key)
+    ) {
+      continue;
+    }
     // The record lists masked positions by path, so a key with one stays as the journal has it.
     if (maskedLeafCoordinatesOf([before?.[key], now[key]]).length > 0) continue;
     if (Object.hasOwn(now, key)) observed[key] = now[key];

@@ -71,7 +71,10 @@
      Kept      unsent-baseline.ts#keepUnsent, for the Update and the Revert: a
                key not sent keeps the earlier baseline where drift reports a
                difference, a declared key and an undeclared one that grants
-               access alike (UndeclaredKept).  A list of grants the write did
+               access alike (UndeclaredKept).  A declared key the earlier baseline
+               lacks takes the template's value there
+               (uncaptured-keys.ts#declaredKeysNotCaptured), the same claim
+               as `baseClaim`.  A list of grants the write did
                send drops a member nothing accounts for
                (outside-members.ts), which has the same effect on `absorbed`
      Moved     mirrored-members.ts#withMirroredMembers, inside Kept: AWS may read one

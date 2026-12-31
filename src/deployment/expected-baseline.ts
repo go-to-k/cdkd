@@ -2,6 +2,7 @@
  * A baseline taken from a fresh read must keep every difference drift would report, else drift
  * compares AWS with itself.
  */
+import { declaredKeysHeldByTemplate } from '../provisioning/uncaptured-keys.js';
 import { withoutEfsAddedResource } from '../provisioning/settle-after-own-write.js';
 import { computeDriftChanges } from '../cli/commands/drift/compare-changes.js';
 import { settledWriteOnlyDriftPaths } from '../cli/commands/drift/baseline-keys.js';
@@ -107,11 +108,34 @@ async function expectedBaselineOf(args: ExpectedBaselineArgs): Promise<ExpectedB
   try {
     const { provider, unsent } = args;
     return unsent === undefined
-      ? await seedExpected({ ...args, provider })
+      ? await seedByRecord({ ...args, provider })
       : await keepUnsent({ ...args, provider, unsent });
   } catch {
     return uncompared(args);
   }
+}
+
+/** The template decides at a declared key the record's own baseline does not know. */
+async function seedByRecord(
+  args: ExpectedBaselineArgs & { provider: ResourceProvider }
+): Promise<ExpectedBaseline> {
+  const byTemplate =
+    args.against === 'template'
+      ? []
+      : declaredKeysHeldByTemplate(args.record, args.read).filter(
+          (key) => args.keys?.has(key) !== false
+        );
+  if (byTemplate.length === 0) return seedExpected(args);
+  const first = await seedExpected({ ...args, against: 'template', keys: new Set(byTemplate) });
+  const rest = await seedExpected({ ...args, read: first.baseline }, new Set(byTemplate));
+  const memberSeeded = [...(first.memberSeeded ?? []), ...(rest.memberSeeded ?? [])].sort();
+  return {
+    baseline: rest.baseline,
+    seeded: [...first.seeded, ...rest.seeded].sort(),
+    ...(memberSeeded.length > 0 && { memberSeeded }),
+    unseeded: [...first.unseeded, ...rest.unseeded],
+    compared: true,
+  };
 }
 
 function uncompared({ read, unsent, keys }: ExpectedBaselineArgs): ExpectedBaseline {
@@ -133,7 +157,8 @@ function uncompared({ read, unsent, keys }: ExpectedBaselineArgs): ExpectedBasel
 }
 
 export async function seedExpected(
-  args: ExpectedBaselineArgs & { provider: ResourceProvider }
+  args: ExpectedBaselineArgs & { provider: ResourceProvider },
+  except: ReadonlySet<string> = new Set()
 ): Promise<ExpectedBaseline> {
   const { record } = args;
   const prior = args.against === 'template' ? undefined : record.observedProperties;
@@ -148,6 +173,7 @@ export async function seedExpected(
   const expected = prior ?? declared;
   const changes = await compare(args, expected, prior === undefined);
   const byKey = groupByKey(changes, args.keys, expected, read);
+  for (const key of except) byKey.delete(key);
   if (byKey.size > 0 && args.proof !== undefined && prior === undefined) {
     const proof = aligned(args.proof);
     const claim = declaredFor(proof);
