@@ -303,10 +303,10 @@ describe('a failed update the run reverts on a copy only an earlier run re-creat
             changeType: 'UPDATE',
             resourceType: 'AWS::SNS::Topic',
             provisionedBy: 'sdk',
-            physicalId: 'x-new',
+            physicalId: 'x-new-topic',
             wasReplaced: true,
             properties: { Tag: 'new' },
-            previousState: topic('x-old', 'old'),
+            previousState: topic('x-old-topic', 'old'),
           } as unknown as CompletedOperation,
         ],
         failed: [
@@ -316,8 +316,12 @@ describe('a failed update the run reverts on a copy only an earlier run re-creat
             resourceType: 'AWS::IAM::Role',
             provisionedBy: 'sdk',
             physicalId: 'r-0',
-            previousState: { ...role('r-0', 'old', 'AROARORIGINAL'), dependencies: ['X'] },
-            attemptedProperties: { Description: 'new' },
+            previousState: {
+              ...role('r-0', 'old', 'AROARORIGINAL'),
+              properties: { Description: 'old', Ref: 'x-old-topic' },
+              dependencies: ['X'],
+            },
+            attemptedProperties: { Description: 'new', Ref: 'x-new-topic' },
           } as unknown as FailedOperation,
         ],
         extra: {
@@ -330,8 +334,12 @@ describe('a failed update the run reverts on a copy only an earlier run re-creat
     ],
     state: {
       O: topic('O-1', 'new'),
-      X: topic('x-new', 'new'),
-      R: { ...role('r-copy-1', 'new', 'AROARCOPYONE'), dependencies: ['X'] },
+      X: topic('x-new-topic', 'new'),
+      R: {
+        ...role('r-copy-1', 'new', 'AROARCOPYONE'),
+        properties: { Description: 'new', Ref: 'x-new-topic' },
+        dependencies: ['X'],
+      },
     },
   });
 

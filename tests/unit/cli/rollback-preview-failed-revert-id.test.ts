@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vite-plus/test';
+import { applyFailedPlanToPreview } from '../../../src/cli/commands/rollback/preview-apply.js';
+import type { FailedOperation } from '../../../src/deployment/rollback-executor/types.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+const ZONE = 'Z0000000000000000001';
+const NAME = 'w.example.com.';
+const OLD_ID = `${NAME}|${ZONE}|A|w1`;
+const MOVED_ID = `${NAME}|${ZONE}|A|`;
+
+const record = (
+  physicalId: string,
+  resourceType: string,
+  provisionedBy: 'cc-api' | 'sdk',
+  properties: Record<string, unknown>
+): ResourceState =>
+  ({ physicalId, resourceType, provisionedBy, properties, attributes: {}, dependencies: [] }) as never;
+
+function planned(prev: ResourceState, current: ResourceState): Record<string, ResourceState> {
+  const op = {
+    logicalId: 'R',
+    changeType: 'UPDATE',
+    resourceType: prev.resourceType,
+    physicalId: current.physicalId,
+    provisionedBy: prev.provisionedBy,
+    previousState: prev,
+    attemptedProperties: current.properties,
+  } as unknown as FailedOperation;
+  const view = { R: current };
+  applyFailedPlanToPreview([{ op, action: 'revert-failed-update' } as never], view, false);
+  return view;
+}
+
+describe('the plan records the id a reverted failed update leaves, as the run does', () => {
+  it('keeps the current copy when the revert updates it in place', () => {
+    const view = planned(
+      record('role-0', 'AWS::IAM::Role', 'sdk', { Description: 'old' }),
+      record('role-copy-1', 'AWS::IAM::Role', 'sdk', { Description: 'new' })
+    );
+    expect(view.R!.physicalId).toBe('role-copy-1');
+  });
+
+  it('moves a Cloud Control identifier back with the identifier field the revert restores', () => {
+    const view = planned(
+      record(OLD_ID, 'AWS::Route53::RecordSet', 'cc-api', { HostedZoneId: ZONE, Name: NAME, Type: 'A', SetIdentifier: 'w1' }),
+      record(MOVED_ID, 'AWS::Route53::RecordSet', 'cc-api', { HostedZoneId: ZONE, Name: NAME, Type: 'A' })
+    );
+    expect(view.R!.physicalId).toBe(OLD_ID);
+  });
+});

@@ -1,5 +1,6 @@
 import { onRecordedCopy } from '../../../deployment/rollback-executor/replay-revert.js';
 import { restoredOnUpdatedId } from '../../../deployment/rollback-executor/replay-retry.js';
+import { UPDATABLE_IDENTIFIER_FIELDS } from '../../../provisioning/cloud-control/moved-identifier.js';
 import { crossRunIdentities } from '../../../deployment/rollback-executor/recreated-copy-vouch.js';
 import { movedIdLeftForCleanup } from '../../../deployment/rollback-executor/plan/classify.js';
 import {
@@ -103,6 +104,14 @@ export function applyPlanToPreview(
   }
 }
 
+/** Cloud Control answers a revert of a moved identifier with the id its restored fields build. */
+function revertedFailedRecord(prev: ResourceState, current: ResourceState): ResourceState {
+  const restored = restoredOnUpdatedId(prev, current);
+  return prev.provisionedBy === 'cc-api' && UPDATABLE_IDENTIFIER_FIELDS.has(prev.resourceType)
+    ? { ...restored, physicalId: prev.physicalId }
+    : restored;
+}
+
 export function applyFailedPlanToPreview(
   plan: FailedOpPlanItem[],
   previewState: Record<string, ResourceState>,
@@ -135,7 +144,7 @@ export function applyFailedPlanToPreview(
           previewState[op.logicalId] =
             current === undefined
               ? op.previousState
-              : restoredOnUpdatedId(op.previousState, current);
+              : revertedFailedRecord(op.previousState, current);
         }
         break;
       default:

@@ -338,12 +338,20 @@ function buildStack(
     if (spec.c.vouched) {
       carried.recreatedLinks = {
         ...carried.recreatedLinks,
-        [C]: [{ from: `${lower('C')}-0`, to: copy, identity: 'AROACOPYONE' }],
+        [C]: [
+          {
+            from: spec.c.act !== 'create' && spec.c.shape === 'replaced' ? `${lower('C')}-old` : `${lower('C')}-0`,
+            to: copy,
+            identity: 'AROACOPYONE',
+          },
+        ],
       };
     }
     const cDeps = spec.c.readsX === true && oldIdOf.X !== undefined ? [id('X')] : [];
+    const cPrevRole = role(`${lower('C')}-0`, spec.c.act === 'revert' ? 'old' : 'new', 'AROAORIGINAL');
     const cPrev = {
-      ...role(`${lower('C')}-0`, spec.c.act === 'revert' ? 'old' : 'new', 'AROAORIGINAL'),
+      ...cPrevRole,
+      ...(cDeps.length > 0 && { properties: { ...cPrevRole.properties, Ref: oldIdOf.X } }),
       dependencies: cDeps,
     };
     if (spec.c.act !== 'create' && spec.c.shape === 'failed') {
