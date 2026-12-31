@@ -23,6 +23,7 @@ import {
   KINESIS_DESTINATION_SETTLE_POLL_MS,
   TABLE_ACTIVE_WAIT_ATTEMPTS,
 } from './table-helpers.js';
+import { waitReads } from '../../status-read-again.js';
 
 export async function waitForTableActive(
   this: DynamoDBTableProvider,
@@ -39,10 +40,15 @@ export async function waitForTableActive(
     ownMaxAttempts,
     DYNAMODB_DELETE_POLL_COST_MS
   );
+  const reads = waitReads(this.logger, `Table ${tableName}`, maskSecrets);
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const response = await this.dynamoDBClient.send(
-      new DescribeTableCommand({ TableName: tableName })
+    const response = await reads.next(() =>
+      this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
     );
+    if (response === undefined) {
+      await deadlineSleep(1000);
+      continue;
+    }
 
     const status = response.Table?.TableStatus;
     this.logger.debug(
@@ -64,7 +70,9 @@ export async function waitForTableActive(
     await deadlineSleep(1000);
   }
 
-  throw new Error(`Table ${tableName} did not reach ACTIVE status within ${maxAttempts} seconds`);
+  throw new Error(
+    `Table ${tableName} did not reach ACTIVE status within ${maxAttempts} seconds${reads.note()}`
+  );
 }
 
 export async function waitForTableActiveAfterUpdate(
@@ -76,15 +84,20 @@ export async function waitForTableActiveAfterUpdate(
 ): Promise<void> {
   const wait = beginDeleteWait(maxAttempts, budget, 'AWS::DynamoDB::Table');
   let tableReachedActive = false;
+  const reads = waitReads(this.logger, `Table ${tableName}`, maskSecrets);
   while (wait.nextPoll()) {
-    const response = await this.dynamoDBClient.send(
-      new DescribeTableCommand({ TableName: tableName })
+    const response = await reads.next(() =>
+      this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
     );
-    const status = response.Table?.TableStatus;
-    tableReachedActive = status === 'ACTIVE';
-    if (tableReachedActive) {
-      // The delete path passes a budget and waits for the indexes itself.
-      if (budget !== undefined || !hasUpdatingTableIndex(response.Table)) return;
+    if (response !== undefined) {
+      tableReachedActive = response.Table?.TableStatus === 'ACTIVE';
+      if (
+        tableReachedActive &&
+        // The delete path passes a budget and waits for the indexes itself.
+        (budget !== undefined || !hasUpdatingTableIndex(response.Table))
+      ) {
+        return;
+      }
     }
     // Must use the shared poll interval: the delete path's deadline arithmetic is based on it.
     await deadlineSleep(INDEX_SETTLE_POLL_INTERVAL_MS);
@@ -97,7 +110,7 @@ export async function waitForTableActiveAfterUpdate(
   }
   throw new Error(
     `Table ${maskSecrets(tableName)} did not reach ACTIVE status within ${wait.pollsRun} seconds after ` +
-      `UpdateTable${wait.note()}`
+      `UpdateTable${wait.note()}${reads.note()}`
   );
 }
 
@@ -108,6 +121,7 @@ export async function waitForTableSseSettled(
   maskSecrets: SecretMasker
 ): Promise<TableDescription | undefined> {
   const watch = startInterruptWatch(maskSecrets(`DynamoDB table ${tableName} switching keys`));
+  const reads = waitReads(this.logger, `Table ${tableName}`, maskSecrets);
   let last: string | undefined;
   try {
     for (let poll = 1; poll <= KINESIS_DESTINATION_SETTLE_POLLS; poll++) {
@@ -117,17 +131,17 @@ export async function waitForTableSseSettled(
           new Error(
             maskSecrets(
               `The resource timeout expired while waiting for DynamoDB table ${tableName} ` +
-                `to finish its encryption change (last status: ${last ?? 'none read'})`
+                `to finish its encryption change (last status: ${last ?? 'none read'})${reads.note()}`
             )
           )
         );
       }
-      const response = await this.dynamoDBClient.send(
-        new DescribeTableCommand({ TableName: tableName })
+      const response = await reads.next(() =>
+        this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
       );
       const table = response?.Table;
       const sseStatus = table?.SSEDescription?.Status;
-      last = `${table?.TableStatus ?? 'unknown'} / SSE ${sseStatus ?? 'absent'}`;
+      if (!reads.failed) last = `${table?.TableStatus ?? 'unknown'} / SSE ${sseStatus ?? 'absent'}`;
       if (
         table?.TableStatus === 'ACTIVE' &&
         sseStatus !== 'UPDATING' &&
@@ -148,7 +162,7 @@ export async function waitForTableSseSettled(
     maskSecrets(
       `DynamoDB table ${tableName} was still ${last ?? 'unread'} ` +
         `${(KINESIS_DESTINATION_SETTLE_POLLS * KINESIS_DESTINATION_SETTLE_POLL_MS) / 1000} ` +
-        `seconds after its encryption change`
+        `seconds after its encryption change${reads.note()}`
     )
   );
 }
@@ -168,11 +182,13 @@ export async function waitForTableAndIndexesActive(
     ownMaxAttempts,
     DYNAMODB_DELETE_POLL_COST_MS
   );
+  const m = maskerOrIdentity(opts.maskSecrets);
+  const reads = waitReads(this.logger, `Table ${tableName}`, m);
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const response = await this.dynamoDBClient.send(
-      new DescribeTableCommand({ TableName: tableName })
+    const response = await reads.next(() =>
+      this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
     );
-    const table = response.Table;
+    const table = response?.Table;
     const tableActive = table?.TableStatus === 'ACTIVE';
     const indexesActive = (table?.GlobalSecondaryIndexes ?? []).every(
       (gsi) => gsi.IndexStatus === 'ACTIVE'
@@ -182,11 +198,10 @@ export async function waitForTableAndIndexesActive(
     }
     await deadlineSleep(1000);
   }
-  const m = maskerOrIdentity(opts.maskSecrets);
   throw new Error(
     m(
       `Table ${m(tableName)} and its indexes did not reach ACTIVE within ${maxAttempts} ` +
-        `seconds after ${opts.after ?? 'UpdateTable'}`
+        `seconds after ${opts.after ?? 'UpdateTable'}${reads.note()}`
     )
   );
 }

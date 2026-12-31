@@ -29,7 +29,6 @@ import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import { isInterruptedWaitError, startInterruptWatch } from '../interrupt-watch.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { markNotGone } from '../not-gone.js';
-import { isThrottlingError, isTransientServerError } from '../../deployment/retryable-errors.js';
 import { resolveExplicitPhysicalId } from '../import-helpers.js';
 import { generatedNameFor } from '../resource-name.js';
 import { coerceCfnInteger } from '../config-shape.js';
@@ -52,6 +51,7 @@ import {
   deadlineSleep,
   deadlineRetrySleep,
 } from '../../deployment/resource-deadline.js';
+import { isTransientReadFailure } from '../status-read-again.js';
 
 const RESOURCE_TYPE = 'AWS::Events::Archive';
 
@@ -349,7 +349,7 @@ export class EventBridgeArchiveProvider implements ResourceProvider {
         try {
           resp = await this.describeArchive(name);
         } catch (error) {
-          if (!isThrottlingError(error) && !isTransientServerError(error)) throw error;
+          if (!isTransientReadFailure(error)) throw error;
           if (Date.now() >= deadline) throw error;
           this.logger.debug(mask(`EventBridge archive ${name}: state read failed transiently`));
           if (watch.isInterrupted()) throw watch.onInterrupted();

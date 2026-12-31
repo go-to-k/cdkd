@@ -13,6 +13,7 @@
      src/provisioning/providers/pipes/create.ts
      src/provisioning/providers/pipes/settle.ts
      src/provisioning/providers/pipes/shared.ts
+     src/provisioning/status-read-again.ts
 
    Code map:
      Create    create.ts#create CreatePipe; recorded at once (reportCreatedResource,
@@ -28,6 +29,13 @@
                Ctrl-C or an expired resource deadline ends the loop there
                instead (not modelled: both surface a failure the user caused
                or set, never a propagation one)
+
+     Throttled a status read of the settle gets no answer (go-to-k/cdkd#9884).
+               status-read-again.ts#waitReads reads again (RereadsThrottled) until
+               the wait's own limit, ReadLimit reads here; FALSE is the waits of
+               main before #9884, where the first one ended the create and left
+               the accepted resource behind.  Stands for every provider wait
+               after an accepted create or update, not the pipe's alone.
 
    AWS traits (per run):
      pc       ticks left before the grant has propagated (0..Bound)
@@ -53,30 +61,30 @@
    fire anywhere else (env). *)
 EXTENDS Naturals
 
-CONSTANTS Bound, RecreateBudget
+CONSTANTS Bound, RecreateBudget, ReadLimit, RereadsThrottled
 
-VARIABLES aws, tm, pc, genuine, recorded, recreates, phase, result
+VARIABLES aws, tm, pc, genuine, recorded, recreates, phase, result, throttled
 
-vars == <<aws, tm, pc, genuine, recorded, recreates, phase, result>>
+vars == <<aws, tm, pc, genuine, recorded, recreates, phase, result, throttled>>
 
 Init ==
   /\ aws = "none" /\ tm = 0
   /\ pc \in 0..Bound /\ genuine \in BOOLEAN
   /\ recorded = FALSE /\ recreates = 0
-  /\ phase = "create" /\ result = "none"
+  /\ phase = "create" /\ result = "none" /\ throttled = 0
 
 Tick ==
   /\ (pc > 0 \/ tm > 0)
   /\ pc' = IF pc > 0 THEN pc - 1 ELSE 0
   /\ tm' = IF tm > 0 THEN tm - 1 ELSE 0
   /\ aws' = IF tm = 1 /\ aws = "deleting" THEN "none" ELSE aws
-  /\ UNCHANGED <<genuine, recorded, recreates, phase, result>>
+  /\ UNCHANGED <<genuine, recorded, recreates, phase, result, throttled>>
 
 \* The call is accepted only over a free name (a held one is ConflictException,
 \* which NoCreateOverHeldName rules out reaching).
 Create ==
   /\ phase = "create"
-  /\ aws' = "creating" /\ recorded' = TRUE /\ phase' = "settle"
+  /\ aws' = "creating" /\ recorded' = TRUE /\ phase' = "settle" /\ throttled' = 0
   /\ UNCHANGED <<tm, pc, genuine, recreates, result>>
 
 \* AWS's create-time check: fails while the grant is missing; once it has
@@ -86,11 +94,20 @@ AwsCheck ==
   /\ aws = "creating"
   /\ aws' \in IF genuine THEN {"failed"}
               ELSE IF pc > 0 THEN {"failed", "active"} ELSE {"active"}
-  /\ UNCHANGED <<tm, pc, genuine, recorded, recreates, phase, result>>
+  /\ UNCHANGED <<tm, pc, genuine, recorded, recreates, phase, result, throttled>>
 
 SettleOk ==
   /\ phase = "settle" /\ aws = "active"
   /\ phase' = "done" /\ result' = "ok"
+  /\ UNCHANGED <<aws, tm, pc, genuine, recorded, recreates, throttled>>
+
+\* The read says nothing about the resource, whatever its state.
+Throttled ==
+  /\ phase = "settle" /\ throttled < ReadLimit
+  /\ throttled' = throttled + 1
+  /\ IF RereadsThrottled /\ throttled' < ReadLimit
+       THEN UNCHANGED <<phase, result>>
+       ELSE phase' = "done" /\ result' = "unread"
   /\ UNCHANGED <<aws, tm, pc, genuine, recorded, recreates>>
 
 \* A CREATE_FAILED read: delete it; re-create only if the budget is left.
@@ -98,7 +115,7 @@ SettleFailed ==
   /\ phase = "settle" /\ aws = "failed"
   /\ aws' = "deleting" /\ tm' = 1
   /\ phase' = IF recreates < RecreateBudget THEN "retire-recreate" ELSE "retire-fail"
-  /\ UNCHANGED <<pc, genuine, recorded, recreates, result>>
+  /\ UNCHANGED <<pc, genuine, recorded, recreates, result, throttled>>
 
 GoneRead ==
   /\ phase \in {"retire-recreate", "retire-fail"} /\ aws = "none"
@@ -106,20 +123,23 @@ GoneRead ==
   /\ IF phase = "retire-recreate"
        THEN phase' = "create" /\ recreates' = recreates + 1 /\ UNCHANGED result
        ELSE phase' = "done" /\ result' = "fail" /\ UNCHANGED recreates
-  /\ UNCHANGED <<aws, tm, pc, genuine>>
+  /\ UNCHANGED <<aws, tm, pc, genuine, throttled>>
 
-Next == Tick \/ Create \/ AwsCheck \/ SettleOk \/ SettleFailed \/ GoneRead
+Next == Tick \/ Create \/ AwsCheck \/ SettleOk \/ SettleFailed \/ GoneRead \/ Throttled
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
   /\ aws \in {"none", "creating", "active", "failed", "deleting"}
   /\ phase \in {"create", "settle", "retire-recreate", "retire-fail", "done"}
-  /\ result \in {"none", "ok", "fail"}
+  /\ result \in {"none", "ok", "fail", "unread"}
+  /\ throttled \in 0..ReadLimit
   /\ recreates \in 0..RecreateBudget
 
 \* A failure that propagation alone caused is never surfaced.
 NoPropagationFailureSurfaced == result = "fail" => genuine
+\* Unanswered reads alone end the create only at the wait's own limit.
+NoThrottleFailsCreate == result = "unread" => throttled = ReadLimit
 \* The next CreatePipe goes out only once the old pipe is confirmed gone.
 NoCreateOverHeldName == phase = "create" => aws = "none"
 \* A pipe in AWS is always recorded (destroy / rollback can reach it).

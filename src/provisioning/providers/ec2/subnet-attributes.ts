@@ -37,6 +37,7 @@ import {
 } from './subnet-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { cleanupLambdaEnisInScope } from './lambda-eni-cleanup.js';
+import { waitReads } from '../../status-read-again.js';
 
 export async function updateSubnetIpv6CidrBlock(
   this: EC2Provider,
@@ -212,14 +213,15 @@ export async function waitForSubnetIpv6Association(
   target: 'associated' | 'disassociated'
 ): Promise<void> {
   const watch = startInterruptWatch(`Subnet ${logicalId} IPv6 association wait`);
+  const reads = waitReads(this.logger, `Subnet ${logicalId} IPv6 association`);
   try {
     for (let attempt = 0; attempt < 30; attempt++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
       if (enclosingDeadlineExpired()) break;
-      const response = await this.ec2Client.send(
-        new DescribeSubnetsCommand({ SubnetIds: [physicalId] })
+      const response = await reads.next(() =>
+        this.ec2Client.send(new DescribeSubnetsCommand({ SubnetIds: [physicalId] }))
       );
-      const subnet = response.Subnets?.[0];
+      const subnet = response?.Subnets?.[0];
       const association = subnet?.Ipv6CidrBlockAssociationSet?.find(
         (item) => item.AssociationId === associationId
       );
@@ -242,7 +244,7 @@ export async function waitForSubnetIpv6Association(
     }
     throw markNonRetryable(
       new ProvisioningError(
-        `Timed out waiting for Subnet ${logicalId} IPv6 association to be ${target}; inspect DescribeSubnets before retrying`,
+        `Timed out waiting for Subnet ${logicalId} IPv6 association to be ${target}${reads.note()}; inspect DescribeSubnets before retrying`,
         resourceType,
         logicalId,
         physicalId

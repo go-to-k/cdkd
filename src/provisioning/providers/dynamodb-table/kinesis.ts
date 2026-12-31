@@ -28,6 +28,7 @@ import {
   KINESIS_DISABLE_SETTLE_POLL_MS,
   KINESIS_PRECISION_STALE_READ_GRACE_POLLS,
 } from './table-helpers.js';
+import { waitReads } from '../../status-read-again.js';
 
 export async function applyKinesisStreamingDestination(
   this: DynamoDBTableProvider,
@@ -307,6 +308,7 @@ export async function waitForKinesisDestinationSettled(
   const watch = startInterruptWatch(
     maskSecrets(`Kinesis streaming destination on ${tableName} settling`)
   );
+  const reads = waitReads(this.logger, `Table ${tableName}`, maskSecrets);
   let last: KinesisDataStreamDestination | undefined;
   const sleep = async (): Promise<void> => {
     await sleepWithinDeadline(
@@ -328,15 +330,21 @@ export async function waitForKinesisDestinationSettled(
           )
         );
       }
-      const response = await this.retryOnTransientControlPlane(
-        () =>
-          this.dynamoDBClient.send(
-            new DescribeKinesisStreamingDestinationCommand({ TableName: tableName })
-          ),
-        `describe Kinesis streaming on ${tableName}`,
-        undefined,
-        { maskSecrets }
+      const response = await reads.next(() =>
+        this.retryOnTransientControlPlane(
+          () =>
+            this.dynamoDBClient.send(
+              new DescribeKinesisStreamingDestinationCommand({ TableName: tableName })
+            ),
+          `describe Kinesis streaming on ${tableName}`,
+          undefined,
+          { maskSecrets }
+        )
       );
+      if (response === undefined) {
+        await sleep();
+        continue;
+      }
       // DISABLED entries linger beside a re-enabled one for the same stream.
       const matching = (response.KinesisDataStreamDestinations ?? []).filter(
         (d) => d.StreamArn === streamArn
@@ -371,7 +379,7 @@ export async function waitForKinesisDestinationSettled(
     maskSecrets(
       `Kinesis streaming destination ${streamArn} on ${tableName} was still ` +
         `${last?.DestinationStatus ?? 'absent'} after ` +
-        `${(maxPolls * KINESIS_DESTINATION_SETTLE_POLL_MS) / 1000} seconds`
+        `${(maxPolls * KINESIS_DESTINATION_SETTLE_POLL_MS) / 1000} seconds${reads.note()}`
     )
   );
 }

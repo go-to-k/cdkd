@@ -39,6 +39,7 @@ import { markAttemptedItems, markUnsettled } from './projection.js';
 import { VECTOR_INDEX_SETTLE_ATTEMPTS, deleteTableRetryDelays } from './capacity.js';
 import type { ThroughputDiagnostic } from './throughput.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
+import { waitReads } from '../../status-read-again.js';
 
 /** The per-resource deadline does not cancel, so retries are bounded by what it has left. */
 export async function rollBackCreatedTable(
@@ -232,12 +233,15 @@ export async function waitForVectorIndexesSettled(
   const watch = startInterruptWatch(
     maskSecrets(`DynamoDB vector indexes on ${maskSecrets(tableName)}`)
   );
+  const reads = waitReads(this.logger, `Table ${tableName}`, maskSecrets);
   try {
     for (let attempt = 1; attempt <= VECTOR_INDEX_SETTLE_ATTEMPTS; attempt++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
       const table = (
-        await this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
-      ).Table;
+        await reads.next(() =>
+          this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
+        )
+      )?.Table;
       if (table?.TableStatus === 'ACTIVE' && vectorIndexesSettled(table.VectorIndexes)) return;
       await deadlineSleep(1000);
     }
@@ -247,7 +251,7 @@ export async function waitForVectorIndexesSettled(
   throw new Error(
     maskSecrets(
       `DynamoDB GlobalTable ${logicalId}: table ${maskSecrets(tableName)} and its vector ` +
-        `indexes did not settle within ${VECTOR_INDEX_SETTLE_ATTEMPTS} polls`
+        `indexes did not settle within ${VECTOR_INDEX_SETTLE_ATTEMPTS} polls${reads.note()}`
     )
   );
 }

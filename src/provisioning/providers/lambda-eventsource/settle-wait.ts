@@ -5,16 +5,13 @@ import {
 } from '@aws-sdk/client-lambda';
 import { describeAwsStatusReason, verboseAwareText } from '../../../utils/aws-failure-text.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
-import {
-  isThrottlingError,
-  isTransientServerError,
-  markNonRetryable,
-} from '../../../deployment/retryable-errors.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   enclosingDeadlineRemainingMs,
   sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
+import { isTransientReadFailure } from '../../status-read-again.js';
 
 const SETTLING_STATES: ReadonlySet<string> = new Set([
   'Creating',
@@ -81,7 +78,7 @@ export async function waitForMappingSettled(
       } catch (error) {
         const notYetVisible =
           error instanceof ResourceNotFoundException && poll <= notFoundGracePolls;
-        if (!(notYetVisible || isThrottlingError(error) || isTransientServerError(error))) {
+        if (!(notYetVisible || isTransientReadFailure(error))) {
           throw error;
         }
         log.debug(

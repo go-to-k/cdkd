@@ -67,6 +67,7 @@ import {
 } from './instance-support.js';
 import { waitForInstanceProfileAssociationSettled } from './instance-settle-wait.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import { waitReads } from '../../status-read-again.js';
 
 export async function readVolumeAttachment(
   this: EC2Provider,
@@ -156,6 +157,13 @@ export async function waitForVolumeAttachment(
   const capAt = Date.now() + VOLUME_ATTACHMENT_WAIT_CAP_MS;
   let last: string | undefined;
   let noneReads = 0;
+  const reads = waitReads(this.logger, `EC2 Instance ${logicalId} volume`);
+  const pause = async (): Promise<void> => {
+    await sleepWithinDeadline(
+      Math.max(0, Math.min(VOLUME_ATTACHMENT_POLL_MS, enclosingDeadlineRemainingMs())),
+      (ms) => this.sleep(ms)
+    );
+  };
   try {
     for (;;) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
@@ -163,14 +171,21 @@ export async function waitForVolumeAttachment(
       if (remaining <= 0) {
         throw markNonRetryable(
           new ProvisioningError(
-            `${logicalId} (${resourceType}): timed out waiting for volume ${volume.VolumeId} to be ${target} at ${volume.Device} on instance ${instanceId} (last attachment state: ${last ?? 'none reported'})`,
+            `${logicalId} (${resourceType}): timed out waiting for volume ${volume.VolumeId} to be ${target} at ${volume.Device} on instance ${instanceId} (last attachment state: ${last ?? 'none reported'})${reads.note()}`,
             resourceType,
             logicalId,
             instanceId
           )
         );
       }
-      last = await this.readVolumeAttachment(instanceId, volume, target === 'detached');
+      const state = await reads.next(() =>
+        this.readVolumeAttachment(instanceId, volume, target === 'detached')
+      );
+      if (state === undefined) {
+        await pause();
+        continue;
+      }
+      last = state;
       if (target === 'attached' && last === 'attached') return;
       if (target === 'detached' && (last === 'none' || last === 'gone')) return;
       // A read right after AttachVolume can lag, so only a persisting `none` means the attach
@@ -187,10 +202,7 @@ export async function waitForVolumeAttachment(
         );
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      await sleepWithinDeadline(
-        Math.max(0, Math.min(VOLUME_ATTACHMENT_POLL_MS, enclosingDeadlineRemainingMs())),
-        (ms) => this.sleep(ms)
-      );
+      await pause();
     }
   } finally {
     watch.dispose();
@@ -275,6 +287,7 @@ export async function applyInstanceProfileChange(
       Filters: [{ Name: 'instance-id', Values: [physicalId] }],
     })
   );
+  const reads = waitReads(this.logger, `EC2 Instance ${logicalId} profile`);
   for (
     let poll = 1;
     poll <= PROFILE_DISASSOCIATING_POLLS &&
@@ -282,11 +295,14 @@ export async function applyInstanceProfileChange(
     poll++
   ) {
     await this.sleep(PROFILE_DISASSOCIATING_DELAY_MS);
-    assoc = await this.ec2Client.send(
-      new DescribeIamInstanceProfileAssociationsCommand({
-        Filters: [{ Name: 'instance-id', Values: [physicalId] }],
-      })
-    );
+    assoc =
+      (await reads.next(() =>
+        this.ec2Client.send(
+          new DescribeIamInstanceProfileAssociationsCommand({
+            Filters: [{ Name: 'instance-id', Values: [physicalId] }],
+          })
+        )
+      )) ?? assoc;
   }
   const current = assoc.IamInstanceProfileAssociations?.find(
     (a) => a.State === 'associated' || a.State === 'associating'

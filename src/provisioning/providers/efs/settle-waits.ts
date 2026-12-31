@@ -5,16 +5,13 @@ import {
   type EFSClient,
 } from '@aws-sdk/client-efs';
 import { startInterruptWatch } from '../../interrupt-watch.js';
-import {
-  isThrottlingError,
-  isTransientServerError,
-  markNonRetryable,
-} from '../../../deployment/retryable-errors.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   enclosingDeadlineRemainingMs,
   sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
+import { isTransientReadFailure } from '../../status-read-again.js';
 
 export interface EfsSettleWaitOptions {
   readonly pollMs?: number;
@@ -61,7 +58,7 @@ async function pollUntilSettled<T>(
         last = await read(poll);
         verdict = judge(last, poll);
       } catch (error) {
-        if (!(isThrottlingError(error) || isTransientServerError(error))) throw error;
+        if (!isTransientReadFailure(error)) throw error;
         log.debug(
           `A read while waiting for ${what} was throttled or failed server-side; reading again`
         );

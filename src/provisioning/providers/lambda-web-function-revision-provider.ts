@@ -71,7 +71,7 @@ import {
   LAMBDA_WEB_MAX_POLL_ATTEMPTS,
 } from './lambda-web-function-arns.js';
 import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
-import { readsStatusAgain } from '../status-read-again.js';
+import { readsStatusAgain, waitReads } from '../status-read-again.js';
 
 /**
  * CreateWebFunctionRevision has no idempotency token: a replay adds a second revision.
@@ -585,10 +585,21 @@ export class LambdaWebFunctionRevisionProvider implements ResourceProvider {
     resourceType: string,
     mask: ((text: string) => string) | undefined
   ): Promise<GetWebFunctionRevisionResponse> {
+    const reads = waitReads(
+      this.logger,
+      `Lambda web function revision ${logicalIdShown(logicalId)}`,
+      mask
+    );
     for (let attempt = 1; attempt <= LAMBDA_WEB_MAX_POLL_ATTEMPTS; attempt++) {
-      const resp = await this.client.send(
-        new GetWebFunctionRevisionCommand({ functionName, revisionId: revisionArn })
+      const resp = await reads.next(() =>
+        this.client.send(
+          new GetWebFunctionRevisionCommand({ functionName, revisionId: revisionArn })
+        )
       );
+      if (resp === undefined) {
+        await sleep(LAMBDA_WEB_POLL_INTERVAL_MS);
+        continue;
+      }
       if (resp.state === 'Active') return resp;
       if (resp.state === 'Failed') {
         const errors = (resp.errors ?? [])
@@ -616,7 +627,7 @@ export class LambdaWebFunctionRevisionProvider implements ResourceProvider {
     }
     throw new Error(
       `Lambda web function revision ${logicalIdShown(logicalId)} did not become Active within ` +
-        `${(LAMBDA_WEB_MAX_POLL_ATTEMPTS * LAMBDA_WEB_POLL_INTERVAL_MS) / 1000}s.`
+        `${(LAMBDA_WEB_MAX_POLL_ATTEMPTS * LAMBDA_WEB_POLL_INTERVAL_MS) / 1000}s${reads.note()}.`
     );
   }
 

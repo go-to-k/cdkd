@@ -1,6 +1,5 @@
 import { GetChangeCommand, type Route53Client } from '@aws-sdk/client-route-53';
 import { startInterruptWatch } from '../../interrupt-watch.js';
-import { isThrottlingError, isTransientServerError } from '../../../deployment/retryable-errors.js';
 import {
   enclosingDeadlineRemainingMs,
   sleepWithinDeadline,
@@ -8,6 +7,7 @@ import {
 import { describeAwsFailure, verboseAwareText } from '../../../utils/aws-failure-text.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
+import { isTransientReadFailure } from '../../status-read-again.js';
 
 export const CHANGE_INSYNC_POLL_MS = 2000;
 export const CHANGE_INSYNC_POLLS = 450;
@@ -59,7 +59,7 @@ export async function waitForRoute53ChangeInsync(
         const response = await client.send(new GetChangeCommand({ Id: id }));
         if (response.ChangeInfo?.Status === 'INSYNC') return;
       } catch (error) {
-        if (!(isThrottlingError(error) || isTransientServerError(error))) {
+        if (!isTransientReadFailure(error)) {
           log.debug(`GetChange for ${what} failed: ${describeAwsFailure(error).detail}`);
           giveUp(
             `could not be read (${verboseAwareText('re-run with --verbose for the reason', 'the reason is in the debug output above')})`

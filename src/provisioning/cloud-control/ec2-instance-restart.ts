@@ -13,6 +13,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { isInterruptedWaitError } from '../interrupt-watch.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
+import { waitReads } from '../status-read-again.js';
 
 type Bag = Record<string, unknown>;
 
@@ -62,10 +63,13 @@ async function waitWhile(
   transient: string
 ): Promise<string | undefined> {
   const sleep = site.sleep ?? ((ms: number) => deadlineSleep(ms));
-  let state = await stateOf(client, site.physicalId);
+  const reads = waitReads(site, site.logicalId);
+  let state = await reads.next(() => stateOf(client, site.physicalId));
+  if (reads.failed) state = transient;
   for (let waited = 0; state === transient && waited < WAIT_CAP_MS; waited += POLL_MS) {
     await sleep(POLL_MS);
-    state = await stateOf(client, site.physicalId);
+    const read = await reads.next(() => stateOf(client, site.physicalId));
+    if (!reads.failed) state = read;
   }
   return state;
 }

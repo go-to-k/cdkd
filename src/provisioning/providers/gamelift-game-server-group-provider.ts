@@ -35,8 +35,6 @@ import {
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../created-resource-sink.js';
 import {
-  isThrottlingError,
-  isTransientServerError,
   markNonRetryable,
   markRedactedCause,
   wrapMaskedAwsError,
@@ -65,6 +63,7 @@ import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
 import { continueAfterDeadline, deadlineSleep } from '../../deployment/resource-deadline.js';
+import { isTransientReadFailure } from '../status-read-again.js';
 
 const READBACK_KEYS: readonly string[] = [
   'BalancingStrategy',
@@ -122,7 +121,7 @@ function attributesOf(group: GameServerGroup | undefined): Record<string, unknow
 }
 
 function isTransientRead(error: unknown): boolean {
-  return isThrottlingError(error) || isTransientServerError(error);
+  return isTransientReadFailure(error);
 }
 
 function cfnNumber(value: unknown): number | undefined {

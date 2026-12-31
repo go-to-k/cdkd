@@ -7,6 +7,7 @@ import { displaySafe } from '../../utils/display-safe.js';
 import type { IdLogSink } from './id-log.js';
 import { maskCallerIdentity } from './caller-identity.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
+import { waitReads } from '../status-read-again.js';
 
 /**
  * Cloud Control reports SUCCESS but never removes (or applies a refused change to) these Tags;
@@ -319,18 +320,23 @@ export async function applyProvisionedProductTags(
     provider.cloudControlClient.config.region()
   );
   try {
+    const reads = waitReads(log, `${logicalId} provisioned product`);
     let state: ProvisionedProductState | undefined;
     const settleBy = now() + WAIT_LIMIT_MS;
     for (;;) {
       try {
-        state = await client.describe(physicalId);
+        state = await reads.next(() => client.describe(physicalId));
       } catch (error) {
         return fail('could not read the provisioned product', error);
       }
-      if (state === undefined) return fail('found the provisioned product gone');
-      if (state.status === undefined || !BUSY_STATUSES.has(state.status)) break;
+      if (!reads.failed) {
+        if (state === undefined) return fail('found the provisioned product gone');
+        if (state.status === undefined || !BUSY_STATUSES.has(state.status)) break;
+      }
       if (now() >= settleBy)
-        return fail(`timed out waiting for it to leave status ${state.status}`);
+        return fail(
+          `timed out waiting for it to leave status ${state?.status ?? 'unknown'}${reads.note()}`
+        );
       if (!(await pause(POLL_MS, 'the provisioned product to settle'))) {
         return fail('was interrupted before it was sent');
       }
@@ -369,14 +375,14 @@ export async function applyProvisionedProductTags(
     }
     const doneBy = now() + WAIT_LIMIT_MS;
     for (;;) {
-      let record: RecordState;
+      let record: RecordState | undefined;
       try {
-        record = await client.describeRecord(recordId);
+        record = await reads.next(() => client.describeRecord(recordId));
       } catch (error) {
         return fail(`could not read its record ${recordId}`, error, await pendingHint(recordId));
       }
-      if (record.status === 'SUCCEEDED') return;
-      if (record.status !== undefined && RECORD_DONE.has(record.status)) {
+      if (record?.status === 'SUCCEEDED') return;
+      if (record?.status !== undefined && RECORD_DONE.has(record.status)) {
         const errors =
           record.errors.length > 0
             ? `: ${displaySafe(maskCallerIdentity(record.errors.join('; ')))}`
@@ -385,14 +391,14 @@ export async function applyProvisionedProductTags(
       }
       if (now() >= doneBy) {
         return fail(
-          `timed out with record ${recordId} still ${record.status ?? 'unknown'}`,
+          `timed out with record ${recordId} still ${record?.status ?? 'unknown'}${reads.note()}`,
           undefined,
           await pendingHint(recordId)
         );
       }
       if (!(await pause(POLL_MS, 'the provisioned product tag update'))) {
         return fail(
-          `was interrupted while record ${recordId} was still ${record.status ?? 'unknown'}`,
+          `was interrupted while record ${recordId} was still ${record?.status ?? 'unknown'}`,
           undefined,
           await pendingHint(recordId)
         );

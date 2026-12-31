@@ -2,16 +2,12 @@ import { GetSchemaCreationStatusCommand } from '@aws-sdk/client-appsync';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure, describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
-import {
-  isThrottlingError,
-  isTransientServerError,
-  markNonRetryable,
-  markRedactedCause,
-} from '../../../deployment/retryable-errors.js';
+import { markNonRetryable, markRedactedCause } from '../../../deployment/retryable-errors.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import type { AppSyncProvider } from '../appsync-provider.js';
+import { isTransientReadFailure } from '../../status-read-again.js';
 
 export const SCHEMA_POLL_MAX_INTERVAL_MS = 5_000;
 export const SCHEMA_WAIT_MAX_MS = 15 * 60_000;
@@ -63,7 +59,7 @@ export async function waitForSchemaCreation(
         this.logger.debug(safeMsg`GraphQL schema ${logicalId}: ${status ?? 'no status'}, waiting`);
       } catch (error) {
         if (error instanceof ProvisioningError) throw error;
-        if (!isThrottlingError(error) && !isTransientServerError(error)) {
+        if (!isTransientReadFailure(error)) {
           const cause = error instanceof Error ? error : undefined;
           throw this.wrapCaughtError(
             mask,

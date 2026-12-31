@@ -58,6 +58,7 @@ import {
   refuseImageFunctionUnsupported,
 } from './shared.js';
 import { sdkWaitCapMs, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
+import { waitReads } from '../../status-read-again.js';
 
 /**
  * Must make no AWS call: a destroy-then-create replacement runs this BEFORE deleting the old
@@ -491,17 +492,21 @@ export async function waitForLatestPublishedSettled(
     enclosingDeadlineRemainingMs() - this.latestPublishedDeadlineMarginMs
   );
   const deadline = Date.now() + budgetMs;
+  const reads = waitReads(log, `Lambda function ${logicalId}`);
   for (;;) {
-    const cfg = await this.lambdaClient.send(
-      new GetFunctionConfigurationCommand({
-        FunctionName: functionName,
-        Qualifier: LATEST_PUBLISHED,
-      })
+    const cfg = await reads.next(() =>
+      this.lambdaClient.send(
+        new GetFunctionConfigurationCommand({
+          FunctionName: functionName,
+          Qualifier: LATEST_PUBLISHED,
+        })
+      )
     );
-    if (phase === 'after' && (cfg.State === 'Failed' || cfg.LastUpdateStatus === 'Failed')) {
+    if (cfg && phase === 'after' && (cfg.State === 'Failed' || cfg.LastUpdateStatus === 'Failed')) {
       throw this.wrapStatusReasonError(target, log, cfg);
     }
     const inProgress =
+      cfg === undefined ||
       cfg.State === 'Pending' ||
       cfg.State === 'Deactivating' ||
       cfg.LastUpdateStatus === 'InProgress';
@@ -509,8 +514,8 @@ export async function waitForLatestPublishedSettled(
     if (Date.now() >= deadline) {
       throw new ProvisioningError(
         `Lambda function ${logicalId}: ${LATEST_PUBLISHED} did not settle within ` +
-          `${Math.max(0, Math.round(budgetMs / 1000))}s (State ${cfg.State}, ` +
-          `LastUpdateStatus ${cfg.LastUpdateStatus})`,
+          `${Math.max(0, Math.round(budgetMs / 1000))}s (State ${cfg?.State}, ` +
+          `LastUpdateStatus ${cfg?.LastUpdateStatus})${reads.note()}`,
         resourceType,
         logicalId,
         functionName

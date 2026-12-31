@@ -22,8 +22,6 @@ import {
 import { ProvisioningError, ResourceUpdateNotSupportedError } from '../../utils/error-handler.js';
 import { deployReplaceCommand } from '../../utils/pasteable-command.js';
 import {
-  isThrottlingError,
-  isTransientServerError,
   markNonRetryable,
   markRedactedCause,
   wrapMaskedAwsError,
@@ -75,6 +73,7 @@ import {
   rethrowIfDeadlineStopped,
   throwIfDeadlineExpired,
 } from '../../deployment/resource-deadline.js';
+import { isTransientReadFailure } from '../status-read-again.js';
 
 const READBACK_KEYS: readonly string[] = [
   'IpAddressType',
@@ -363,7 +362,7 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
         try {
           last = await this.describe(endpointId);
         } catch (error) {
-          if (!isThrottlingError(error) && !isTransientServerError(error)) throw error;
+          if (!isTransientReadFailure(error)) throw error;
           this.logger.debug(
             mask(
               `VPC endpoint ${endpointId}: not readable yet (${describeAwsFailure(error).summary})`

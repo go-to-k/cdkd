@@ -7,16 +7,13 @@ import {
   type InstanceMetadataOptionsRequest,
 } from '@aws-sdk/client-ec2';
 import { startInterruptWatch } from '../../interrupt-watch.js';
-import {
-  isThrottlingError,
-  isTransientServerError,
-  markNonRetryable,
-} from '../../../deployment/retryable-errors.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   enclosingDeadlineRemainingMs,
   sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import type { SecretMasker } from '../../../types/resource.js';
+import { isTransientReadFailure } from '../../status-read-again.js';
 
 /**
  * The calls waited on here answer with a pending state and reads lag; returning early freezes the
@@ -76,7 +73,7 @@ async function pollUntilSettled<T>(
         last = await read();
         verdict = judge(last, poll);
       } catch (error) {
-        if (!(isThrottlingError(error) || isTransientServerError(error))) throw error;
+        if (!isTransientReadFailure(error)) throw error;
         opts.debug(
           maskSecrets(
             `A read while waiting for ${what} was throttled or failed server-side; reading again`

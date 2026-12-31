@@ -56,6 +56,7 @@ import {
   deadlineSleep,
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
+import { waitReads } from '../../status-read-again.js';
 
 export function serviceCreatePreflight(
   logicalId: string,
@@ -608,20 +609,21 @@ export async function waitForInstancesDrained(
   client: { send(command: ListInstancesCommand): Promise<{ Instances?: unknown[] }> },
   serviceId: string,
   logicalId: string,
-  logger: { info(message: string): void }
+  logger: { info(message: string): void; debug(message: string): void }
 ): Promise<void> {
   logger.info(
     safeMsg`${logicalId} (AWS::ServiceDiscovery::Service): waiting for the detached ECS service's tasks to deregister before deleting it`
   );
   const watch = startInterruptWatch(`the deregistration of ${logicalId}'s instances`);
+  const reads = waitReads(logger, `Service ${logicalId} instances`);
   try {
     const deadline = Date.now() + INSTANCE_DRAIN_BUDGET_MS;
     for (;;) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      const { Instances } = await client.send(
-        new ListInstancesCommand({ ServiceId: serviceId, MaxResults: 1 })
+      const page = await reads.next(() =>
+        client.send(new ListInstancesCommand({ ServiceId: serviceId, MaxResults: 1 }))
       );
-      if ((Instances ?? []).length === 0 || Date.now() >= deadline) return;
+      if ((!reads.failed && (page?.Instances ?? []).length === 0) || Date.now() >= deadline) return;
       for (let waited = 0; waited < INSTANCE_DRAIN_POLL_MS; waited += 1000) {
         if (watch.isInterrupted()) throw watch.onInterrupted();
         await deadlineSleep(1000);

@@ -20,6 +20,7 @@ import type { MaskerFn } from '../../masked-retry-logger.js';
 import { withoutServerErrorRetries } from '../ambiguous-create.js';
 import { expandShardLevelMetrics, isUsableMetricsList } from './shared.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { waitReads } from '../../status-read-again.js';
 
 export function getClient(this: KinesisStreamProvider): KinesisClient {
   if (!this.client) {
@@ -103,10 +104,15 @@ export async function waitForStreamActive(
   ownMaxAttempts = 30
 ): Promise<{ streamArn: string | undefined; summary: StreamDescriptionSummary | undefined }> {
   const maxAttempts = sdkWaitPolls('AWS::Kinesis::Stream', ownMaxAttempts, 2_000);
+  const reads = waitReads(this.logger, `Stream ${streamName}`);
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const response = await this.getClient().send(
-      new DescribeStreamSummaryCommand({ StreamName: streamName })
+    const response = await reads.next(() =>
+      this.getClient().send(new DescribeStreamSummaryCommand({ StreamName: streamName }))
     );
+    if (response === undefined) {
+      await deadlineSleep(2000);
+      continue;
+    }
 
     const status = response.StreamDescriptionSummary?.StreamStatus;
     this.logger.debug(`Stream ${streamName} status: ${status} (attempt ${attempt}/${maxAttempts})`);
@@ -126,7 +132,7 @@ export async function waitForStreamActive(
   }
 
   throw new Error(
-    `Stream ${streamName} did not reach ACTIVE status within ${maxAttempts * 2} seconds`
+    `Stream ${streamName} did not reach ACTIVE status within ${maxAttempts * 2} seconds${reads.note()}`
   );
 }
 

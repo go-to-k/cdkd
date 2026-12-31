@@ -25,8 +25,6 @@ import { CdkdError, ProvisioningError } from '../../utils/error-handler.js';
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../created-resource-sink.js';
 import {
-  isThrottlingError,
-  isTransientServerError,
   markNonRetryable,
   markRedactedCause,
   wrapMaskedAwsError,
@@ -71,6 +69,7 @@ import {
   deadlineSleep,
   throwIfDeadlineExpired,
 } from '../../deployment/resource-deadline.js';
+import { isTransientReadFailure } from '../status-read-again.js';
 
 export {
   CONNECT_INSTANCE_ASYNC_DEFAULTS,
@@ -99,7 +98,7 @@ function attributesOf(
 }
 
 function isTransientRead(error: unknown): boolean {
-  return isThrottlingError(error) || isTransientServerError(error);
+  return isTransientReadFailure(error);
 }
 
 /**

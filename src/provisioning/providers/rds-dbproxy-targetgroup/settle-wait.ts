@@ -4,17 +4,14 @@ import {
   type RDSClient,
 } from '@aws-sdk/client-rds';
 import { startInterruptWatch } from '../../interrupt-watch.js';
-import {
-  isThrottlingError,
-  isTransientServerError,
-  markNonRetryable,
-} from '../../../deployment/retryable-errors.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   enclosingDeadlineRemainingMs,
   sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import { describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
+import { isTransientReadFailure } from '../../status-read-again.js';
 
 /**
  * UNUSED counts as settled. Failures the wait itself decides are non-retryable: a retry would
@@ -96,7 +93,7 @@ export async function waitForProxyTargetsAvailable(
       try {
         targets = await readTargets(client, dbProxyName, targetGroupName);
       } catch (error) {
-        if (!(isThrottlingError(error) || isTransientServerError(error))) {
+        if (!isTransientReadFailure(error)) {
           throw wrapReadError(error);
         }
         log.debug(

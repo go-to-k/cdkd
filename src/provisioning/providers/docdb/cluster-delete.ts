@@ -56,6 +56,7 @@ import {
   awsErrorName,
   GlobalClusterDetachError,
 } from './shared.js';
+import { waitReads } from '../../status-read-again.js';
 
 export async function deleteDBCluster(
   this: DocDBProvider,
@@ -355,10 +356,12 @@ export async function detachFromGlobalCluster(
   progress: DeleteProgress,
   mask: (text: string) => string
 ): Promise<boolean> {
+  const reads = waitReads(this.logger, `DocDB DBCluster ${logicalId}`, mask);
   let cluster = await this.describeDBCluster(physicalId);
   for (let i = 0; removeProtection && cluster?.DeletionProtection === true && i < 6; i++) {
     await this.sleep(5_000);
-    cluster = await this.describeDBCluster(physicalId);
+    const read = await reads.next(() => this.describeDBCluster(physicalId));
+    if (!reads.failed) cluster = read;
   }
   if (cluster === undefined) return false;
   if (beforeDelete && cluster.DeletionProtection === true) {
@@ -420,7 +423,8 @@ export async function detachFromGlobalCluster(
       if (own === undefined) {
         for (let status = cluster.Status; status === 'modifying';) {
           await backOff();
-          status = (await this.describeDBCluster(physicalId))?.Status;
+          const read = await reads.next(() => this.describeDBCluster(physicalId));
+          if (!reads.failed) status = read?.Status;
         }
         return false;
       }

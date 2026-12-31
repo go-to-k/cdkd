@@ -25,8 +25,6 @@ export async function confirmNatClear(
 
     if (attempt === 3 || !(await waitUnlessInterrupted(sleep, 5000, 'NAT gateway address release')))
       return undefined;
-    const fresh = await reread();
-    if (!fresh) return undefined;
-    model = fresh;
+    model = (await reread()) ?? model;
   }
 }

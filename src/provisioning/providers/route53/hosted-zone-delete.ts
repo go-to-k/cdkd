@@ -15,6 +15,7 @@ import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { waitReads } from '../../status-read-again.js';
 
 export async function deleteHostedZone(
   this: Route53Provider,
@@ -109,10 +110,11 @@ export async function ensureAcceleratedRecoveryDisabledForDelete(
     targets: ReadonlySet<string>,
     label: string
   ): Promise<string | undefined> => {
+    const reads = waitReads(this.logger, `Hosted zone ${physicalId}`);
     while (Date.now() < deadline) {
-      const status = await readStatus();
-      if (status === undefined || targets.has(status)) return status;
-      if (TERMINAL_FAILED.has(status)) {
+      const status = await reads.next(readStatus);
+      if (!reads.failed && (status === undefined || targets.has(status))) return status;
+      if (status !== undefined && TERMINAL_FAILED.has(status)) {
         throw new ProvisioningError(
           `Cannot delete hosted zone ${logicalId} (${physicalId}): AcceleratedRecoveryStatus transitioned to '${status}' while waiting for ${label} — operator must resolve before destroy can proceed`,
           'AWS::Route53::HostedZone',
@@ -249,11 +251,12 @@ export async function waitForAcceleratedRecoveryMutable(
   let sawTransition = purpose.settledAt === undefined || purpose.freshZone === true;
   let lastStatus: string | undefined;
 
+  const reads = waitReads(this.logger, `Hosted zone ${zoneId}`);
   while (Date.now() < deadline) {
     let status: string | undefined;
     try {
-      const resp = await client.send(new GetHostedZoneCommand({ Id: zoneId }));
-      status = resp.HostedZone?.Features?.AcceleratedRecoveryStatus;
+      const resp = await reads.next(() => client.send(new GetHostedZoneCommand({ Id: zoneId })));
+      status = resp?.HostedZone?.Features?.AcceleratedRecoveryStatus;
     } catch (err) {
       if (
         err instanceof Error &&
@@ -264,7 +267,9 @@ export async function waitForAcceleratedRecoveryMutable(
       }
       throw err;
     }
-    if (status === undefined) {
+    if (reads.failed) {
+      status = lastStatus;
+    } else if (status === undefined) {
       if (purpose.settledAt !== 'ENABLED') return;
     } else if (MUTABLE.has(status)) {
       return;

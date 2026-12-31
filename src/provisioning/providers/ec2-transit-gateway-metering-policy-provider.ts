@@ -20,8 +20,6 @@ import { cdkdRemedy, deployReplaceCommand, proseQuoted } from '../../utils/paste
 import {
   hasReplayMayCollide,
   isAmbiguousOutcomeError,
-  isThrottlingError,
-  isTransientServerError,
   markNonRetryable,
   markRedactedCause,
   wrapMaskedAwsError,
@@ -60,6 +58,7 @@ import type {
   UpdateContext,
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import { isTransientReadFailure } from '../status-read-again.js';
 
 const RESOURCE_TYPE = 'AWS::EC2::TransitGatewayMeteringPolicy';
 const NOT_FOUND = 'InvalidTransitGatewayMeteringPolicyId.NotFound';
@@ -372,7 +371,7 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
         try {
           last = await this.describe(policyId);
         } catch (error) {
-          if (!isThrottlingError(error) && !isTransientServerError(error)) throw error;
+          if (!isTransientReadFailure(error)) throw error;
           this.logger.debug(
             mask(
               `Transit gateway metering policy ${policyId}: not readable yet (${describeAwsFailure(error).summary})`

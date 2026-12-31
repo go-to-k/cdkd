@@ -12,7 +12,7 @@ import {
 } from './instance-members.js';
 import { abortableSleep, throwIfReadinessAborted } from '../../deferred-readiness.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
-import { readsStatusAgain } from '../../status-read-again.js';
+import { readsStatusAgain, waitReads } from '../../status-read-again.js';
 import { isDbInstanceGone, isDbClusterGone } from '../../final-snapshot/in-flight-delete.js';
 
 /**
@@ -29,21 +29,24 @@ export async function waitForMemberAfterClusterChange(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
+  const reads = waitReads(this.logger, `A member of DBCluster ${clusterLogicalId}`);
   while (Date.now() - startTime < maxWaitMs) {
     let status: string | undefined;
     try {
-      status = (await this.describeDBInstance(dbInstanceIdentifier))?.DBInstanceStatus;
+      status = (await reads.next(() => this.describeDBInstance(dbInstanceIdentifier)))
+        ?.DBInstanceStatus;
     } catch (error) {
       if (this.isNotFoundError(error, 'DBInstanceNotFoundFault')) return;
       throw error;
     }
-    if (status === undefined || !transitional.has(status)) return;
+    if (!reads.failed && (status === undefined || !transitional.has(status))) return;
     await this.sleep(delay);
     delay = Math.min(delay * 2, 10_000);
   }
   throw new Error(
     // The member identifier can be secret-derived and is not masked here: name only the cluster.
-    safeMsg`Timed out waiting for a member instance of DBCluster ${clusterLogicalId} to finish applying its new ${change}`
+    safeMsg`Timed out waiting for a member instance of DBCluster ${clusterLogicalId} to finish applying its new ${change}` +
+      reads.note()
   );
 }
 
@@ -76,20 +79,22 @@ export async function waitForClusterPortApplied(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
+  const reads = waitReads(this.logger, `DBCluster ${logicalId}`);
   while (Date.now() - startTime < maxWaitMs) {
-    const cluster = this.requireClusterWhileWaiting(
-      await this.describeDBCluster(dbClusterIdentifier),
-      logicalId,
-      'port'
-    );
-    if (cluster.Status !== 'modifying' && cluster.Port === port) return;
+    const read = await reads.next(() => this.describeDBCluster(dbClusterIdentifier));
+    const cluster = reads.failed
+      ? undefined
+      : this.requireClusterWhileWaiting(read, logicalId, 'port');
+    if (cluster && cluster.Status !== 'modifying' && cluster.Port === port) return;
     this.logger.debug(
-      safeMsg`DBCluster ${logicalId} port not applied yet (status ${cluster.Status ?? 'unknown'})`
+      safeMsg`DBCluster ${logicalId} port not applied yet (status ${cluster?.Status ?? 'unknown'})`
     );
     await this.sleep(delay);
     delay = Math.min(delay * 2, 10_000);
   }
-  throw new Error(`Timed out waiting for DBCluster ${logicalId} to apply its new port`);
+  throw new Error(
+    `Timed out waiting for DBCluster ${logicalId} to apply its new port${reads.note()}`
+  );
 }
 
 /** `available` can still read before the security group swap starts; wait for the group statuses. */
@@ -103,30 +108,31 @@ export async function waitForSecurityGroupsApplied(
   const want = [...new Set(expected)].sort().join(' ');
   const startTime = Date.now();
   let delay = 5_000;
+  const reads = waitReads(this.logger, `DBCluster ${logicalId}`);
   while (Date.now() - startTime < maxWaitMs) {
-    const cluster = this.requireClusterWhileWaiting(
-      await this.describeDBCluster(dbClusterIdentifier),
-      logicalId,
-      'VPC security groups'
-    );
-    const groups = cluster.VpcSecurityGroups ?? [];
+    const read = await reads.next(() => this.describeDBCluster(dbClusterIdentifier));
+    const cluster = reads.failed
+      ? undefined
+      : this.requireClusterWhileWaiting(read, logicalId, 'VPC security groups');
+    const groups = cluster?.VpcSecurityGroups ?? [];
     const ids = groups
       .map((group) => group.VpcSecurityGroupId ?? '')
       .sort()
       .join(' ');
     const settled =
+      cluster !== undefined &&
       cluster.Status !== 'modifying' &&
       groups.every((group) => group.Status === 'active') &&
       ids === want;
     if (settled) return;
     this.logger.debug(
-      safeMsg`DBCluster ${logicalId} security groups not settled yet (status ${cluster.Status ?? 'unknown'})`
+      safeMsg`DBCluster ${logicalId} security groups not settled yet (status ${cluster?.Status ?? 'unknown'})`
     );
     await this.sleep(delay);
     delay = Math.min(delay * 2, 10_000);
   }
   throw new Error(
-    `Timed out waiting for DBCluster ${logicalId} to apply its new VPC security groups`
+    `Timed out waiting for DBCluster ${logicalId} to apply its new VPC security groups${reads.note()}`
   );
 }
 
@@ -142,20 +148,20 @@ export async function waitForClusterState(
   const maxWaitMs = Number.isFinite(remaining) ? remaining : unboundedMaxWaitMs;
   const startTime = Date.now();
   let delay = 5_000;
+  const reads = waitReads(this.logger, `DBCluster ${logicalId}`);
   while (Date.now() - startTime < maxWaitMs) {
-    const cluster = this.requireClusterWhileWaiting(
-      await this.describeDBCluster(dbClusterIdentifier),
-      logicalId,
-      change
-    );
-    if (done(cluster)) return;
+    const read = await reads.next(() => this.describeDBCluster(dbClusterIdentifier));
+    const cluster = reads.failed
+      ? undefined
+      : this.requireClusterWhileWaiting(read, logicalId, change);
+    if (cluster && done(cluster)) return;
     this.logger.debug(
-      safeMsg`DBCluster ${logicalId} waiting for its ${change} (status ${cluster.Status ?? 'unknown'})`
+      safeMsg`DBCluster ${logicalId} waiting for its ${change} (status ${cluster?.Status ?? 'unknown'})`
     );
     await this.sleep(delay);
     delay = Math.min(delay * 2, 10_000);
   }
-  throw new Error(safeMsg`Timed out waiting for DBCluster ${logicalId}'s ${change}`);
+  throw new Error(safeMsg`Timed out waiting for DBCluster ${logicalId}'s ${change}` + reads.note());
 }
 
 export async function waitForClusterAvailable(
@@ -168,10 +174,11 @@ export async function waitForClusterAvailable(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
+  const reads = waitReads(this.logger, `DBCluster ${logicalId}`);
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
-    const cluster = await this.describeDBCluster(dbClusterIdentifier);
+    const cluster = await reads.next(() => this.describeDBCluster(dbClusterIdentifier));
     const status = cluster?.Status;
 
     this.logger.debug(`DBCluster ${dbClusterIdentifier} status: ${status}`);
@@ -187,7 +194,9 @@ export async function waitForClusterAvailable(
     delay = Math.min(delay * 2, 10_000);
   }
 
-  throw new Error(`Timed out waiting for DBCluster ${dbClusterIdentifier} to become available`);
+  throw new Error(
+    `Timed out waiting for DBCluster ${dbClusterIdentifier} to become available${reads.note()}`
+  );
 }
 
 export async function waitForClusterDeleted(
@@ -308,27 +317,30 @@ export async function waitForInstanceState(
     : sdkWaitCapMs('AWS::RDS::DBInstance', 1_800_000);
   const startTime = Date.now();
   let delay = 5_000;
+  const reads = waitReads(this.logger, `DBInstance ${logicalId}`);
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
-    const instance = await this.describeDBInstance(dbInstanceIdentifier);
-    if (instance === undefined) {
+    const instance = await reads.next(() => this.describeDBInstance(dbInstanceIdentifier));
+    if (instance === undefined && !reads.failed) {
       throw new Error(
         safeMsg`DescribeDBInstances returned no instance for DBInstance ${logicalId} while waiting for its ${change}`
       );
     }
-    if (isTerminalDbWaitStatus(instance.DBInstanceStatus)) {
+    if (isTerminalDbWaitStatus(instance?.DBInstanceStatus)) {
       throw new Error(
-        safeMsg`DBInstance ${logicalId} entered status ${instance.DBInstanceStatus ?? ''} while waiting for its ${change}`
+        safeMsg`DBInstance ${logicalId} entered status ${instance?.DBInstanceStatus ?? ''} while waiting for its ${change}`
       );
     }
-    if (done(instance)) return instance;
+    if (instance && done(instance)) return instance;
     this.logger.debug(
-      safeMsg`DBInstance ${logicalId} waiting for its ${change} (status ${instance.DBInstanceStatus ?? 'unknown'})`
+      safeMsg`DBInstance ${logicalId} waiting for its ${change} (status ${instance?.DBInstanceStatus ?? 'unknown'})`
     );
     await abortableSleep((ms) => this.sleep(ms), delay, signal);
     delay = Math.min(delay * 2, 10_000);
   }
-  throw new Error(safeMsg`Timed out waiting for DBInstance ${logicalId}'s ${change}`);
+  throw new Error(
+    safeMsg`Timed out waiting for DBInstance ${logicalId}'s ${change}` + reads.note()
+  );
 }
 
 export async function waitForInstanceAvailable(
@@ -341,10 +353,11 @@ export async function waitForInstanceAvailable(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 10_000;
+  const reads = waitReads(this.logger, `DBInstance ${logicalId}`);
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
-    const instance = await this.describeDBInstance(dbInstanceIdentifier);
+    const instance = await reads.next(() => this.describeDBInstance(dbInstanceIdentifier));
     const status = instance?.DBInstanceStatus;
 
     this.logger.debug(`DBInstance ${dbInstanceIdentifier} status: ${status}`);
@@ -360,7 +373,9 @@ export async function waitForInstanceAvailable(
     delay = Math.min(delay * 2, 10_000);
   }
 
-  throw new Error(`Timed out waiting for DBInstance ${dbInstanceIdentifier} to become available`);
+  throw new Error(
+    `Timed out waiting for DBInstance ${dbInstanceIdentifier} to become available${reads.note()}`
+  );
 }
 
 export async function waitForInstanceDeleted(

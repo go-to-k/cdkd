@@ -30,8 +30,6 @@ import { CdkdError, ProvisioningError } from '../../utils/error-handler.js';
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../created-resource-sink.js';
 import {
-  isThrottlingError,
-  isTransientServerError,
   markNonRetryable,
   markRedactedCause,
   markRefusedForGood,
@@ -89,6 +87,7 @@ import {
   provesContent,
   versionMismatches,
 } from './ssm-document/versions.js';
+import { isTransientReadFailure } from '../status-read-again.js';
 
 const RESOURCE_TYPE = 'AWS::SSM::Document';
 
@@ -391,7 +390,7 @@ export class SSMDocumentProvider implements ResourceProvider {
             )
           ).Document;
         } catch (error) {
-          if (!isThrottlingError(error) && !isTransientServerError(error)) throw error;
+          if (!isTransientReadFailure(error)) throw error;
           if (Date.now() >= deadline) throw error;
           this.logger.debug(mask(`SSM document ${name}: status read failed transiently`));
           if (watch.isInterrupted()) throw watch.onInterrupted();

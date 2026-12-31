@@ -44,6 +44,7 @@ import {
   deadlineSleep,
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
+import { waitReads } from '../../status-read-again.js';
 
 export async function addReplica(
   this: DynamoDBGlobalTableProvider,
@@ -234,15 +235,18 @@ export async function waitForReplicaProtectionSettled(
   const watch = startInterruptWatch(
     maskSecrets(`DynamoDB replica ${region} ${what} change on ${tableName}`)
   );
+  const reads = waitReads(this.logger, `Table ${tableName}`, maskSecrets);
   try {
     while (wait.nextPoll()) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      const replica = await replicaClient.send(new DescribeTableCommand({ TableName: tableName }));
-      if (replica.Table?.TableStatus === 'ACTIVE' && replica.Table[member] === enabled) {
-        const source = await this.dynamoDBClient.send(
-          new DescribeTableCommand({ TableName: tableName })
+      const replica = await reads.next(() =>
+        replicaClient.send(new DescribeTableCommand({ TableName: tableName }))
+      );
+      if (replica?.Table?.TableStatus === 'ACTIVE' && replica.Table[member] === enabled) {
+        const source = await reads.next(() =>
+          this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
         );
-        if (source.Table?.TableStatus === 'ACTIVE') return;
+        if (source?.Table?.TableStatus === 'ACTIVE') return;
       }
       await deadlineSleep(REPLICA_PROTECTION_SETTLE_POLL_MS);
     }
@@ -252,7 +256,7 @@ export async function waitForReplicaProtectionSettled(
   throw new ProvisioningError(
     maskSecrets(
       `${member}=${enabled} on the ${region} replica of ${tableName} did not ` +
-        `settle within ${wait.pollsRun} polls${wait.note()}`
+        `settle within ${wait.pollsRun} polls${wait.note()}${reads.note()}`
     ),
     'AWS::DynamoDB::GlobalTable',
     logicalId,

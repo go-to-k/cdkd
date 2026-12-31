@@ -8,9 +8,9 @@
  * wait inside a function already classed is not seen.
  */
 import { readFileSync } from 'node:fs';
-import { relative, resolve } from 'node:path';
-import ts from 'typescript-v6';
+import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vite-plus/test';
+import { reachedWaits, ROOT, type Reached } from './_provider-wait-walk.js';
 import { VERDICTS } from './delete-in-flight-verdicts.js';
 import { DELETE_NAME_HOLD } from '../../../src/provisioning/delete-name-hold-inventory.js';
 
@@ -147,156 +147,8 @@ const WAITS: Record<string, WaitClass> = {
   ),
 };
 
-/** Classed at each function that calls them, since the caller decides what they repeat. */
-const RETRY_HELPERS = new Set(['withRetry', 'withGuardReadRetry', 'withDependencyViolationRetry']);
-
 /** Runs a nested destroy with its own retries, not one AWS delete. */
 const OWN_DESTROY = new Set(['AWS::CloudFormation::Stack']);
-
-const ROOT = resolve(__dirname, '../../..');
-type Fn = ts.FunctionLikeDeclaration & { body: ts.Node };
-
-const nameOf = (fn: Fn): string => {
-  const named = fn.name ?? (fn.parent as { name?: ts.Node }).name;
-  return named?.getText() ?? '?';
-};
-const inPackages = (d: ts.Node): boolean => d.getSourceFile().fileName.includes('node_modules');
-
-interface Reached {
-  /** Functions holding a sleep or a poll, by `file#name`. */
-  readonly waits: Map<string, Fn>;
-  readonly calls: Set<string>;
-}
-
-function reachedDeletes(): Map<string, Reached> {
-  const entry = resolve(ROOT, 'src/provisioning/register-providers.ts');
-  const config = ts.getParsedCommandLineOfConfigFile(
-    resolve(ROOT, 'tsconfig.json'),
-    {},
-    { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => undefined }
-  );
-  const program = ts.createProgram([entry], { ...config!.options, noEmit: true });
-  const checker = program.getTypeChecker();
-  const real = (s: ts.Symbol | undefined): ts.Symbol | undefined =>
-    s && s.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s;
-
-  const functionOf = (d: ts.Node): Fn | undefined => {
-    const through = (s: ts.Symbol | undefined): Fn | undefined =>
-      real(s)?.declarations?.map(functionOf).find(Boolean);
-    if (ts.isShorthandPropertyAssignment(d)) {
-      return through(checker.getShorthandAssignmentValueSymbol(d));
-    }
-    if ((ts.isFunctionDeclaration(d) || ts.isMethodDeclaration(d)) && d.body) return d as Fn;
-    if (ts.isPropertyAssignment(d) && ts.isIdentifier(d.initializer)) {
-      return through(checker.getSymbolAtLocation(d.initializer));
-    }
-    if (
-      (ts.isVariableDeclaration(d) || ts.isPropertyDeclaration(d) || ts.isPropertyAssignment(d)) &&
-      d.initializer &&
-      (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))
-    ) {
-      return d.initializer as Fn;
-    }
-    return undefined;
-  };
-
-  const deleteOf = (provider: ts.Expression): Fn => {
-    let cls = checker
-      .getTypeAtLocation(provider)
-      .symbol?.declarations?.find(ts.isClassDeclaration);
-    while (cls) {
-      const own = cls.members.find(
-        (m) => ts.isMethodDeclaration(m) && m.body && m.name.getText() === 'delete'
-      );
-      if (own) return own as Fn;
-      const base = cls.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword);
-      cls = base
-        ? real(checker.getSymbolAtLocation(base.types[0]!.expression))?.declarations?.find(
-            ts.isClassDeclaration
-          )
-        : undefined;
-    }
-    throw new Error(`no delete() found for ${provider.getText()}`);
-  };
-
-  const scan = (type: string, start: Fn): Reached => {
-    const seen = new Set<Fn>([start]);
-    const queue = [start];
-    const waits = new Map<string, Fn>();
-    const visitIn = (fn: Fn) => {
-      const hit = (): void => {
-        const file = relative(resolve(ROOT, 'src/provisioning'), fn.getSourceFile().fileName);
-        waits.set(`${file}#${nameOf(fn)}`, fn);
-      };
-      const visit = (n: ts.Node): void => {
-        if (ts.isTypeNode(n)) return;
-        if (ts.isSwitchStatement(n)) {
-          const clauses = n.caseBlock.clauses;
-          const labelled = (c: ts.CaseOrDefaultClause, want: (text: string) => boolean): boolean =>
-            ts.isCaseClause(c) && ts.isStringLiteral(c.expression) && want(c.expression.text);
-          if (clauses.some((c) => labelled(c, (text) => text.startsWith('AWS::')))) {
-            let i = clauses.findIndex((c) => labelled(c, (text) => text === type));
-            if (i < 0) i = clauses.findIndex(ts.isDefaultClause);
-            for (; i >= 0 && i < clauses.length; i++) {
-              clauses[i]!.statements.forEach(visit);
-              if (clauses[i]!.statements.length > 0) break;
-            }
-            return;
-          }
-        }
-        if (ts.isIdentifier(n)) {
-          const parent = n.parent as ts.Node & { name?: ts.Node };
-          const shorthand = ts.isShorthandPropertyAssignment(parent);
-          if (parent.name !== n || ts.isPropertyAccessExpression(parent) || shorthand) {
-            const symbol = real(
-              shorthand
-                ? checker.getShorthandAssignmentValueSymbol(parent)
-                : checker.getSymbolAtLocation(n)
-            );
-            const declared = symbol?.declarations ?? [];
-            const called = ts.isCallExpression(parent.name === n ? parent.parent : parent);
-            if (RETRY_HELPERS.has(n.text)) {
-              if (called) hit();
-            } else if (n.text === 'setTimeout' || n.text === 'deadlineSleep') hit();
-            else if (/^waitUntil/.test(n.text) && declared[0] && inPackages(declared[0])) hit();
-            else if (/sleep/i.test(n.text) && !/budget/i.test(n.text) && called) {
-              if (declared.some((d) => !inPackages(d))) hit();
-            } else {
-              for (const d of declared) {
-                const next = inPackages(d) ? undefined : functionOf(d);
-                if (next && !/sleep/i.test(nameOf(next)) && !seen.has(next)) {
-                  seen.add(next);
-                  queue.push(next);
-                }
-              }
-            }
-          }
-        }
-        ts.forEachChild(n, visit);
-      };
-      visit(fn.body);
-    };
-    for (let fn = queue.shift(); fn; fn = queue.shift()) visitIn(fn);
-    return { waits, calls: new Set([...seen].map(nameOf)) };
-  };
-
-  const found = new Map<string, Reached>();
-  const visit = (n: ts.Node): void => {
-    if (
-      ts.isCallExpression(n) &&
-      ts.isPropertyAccessExpression(n.expression) &&
-      n.expression.name.text === 'register' &&
-      n.arguments[0] &&
-      ts.isStringLiteral(n.arguments[0])
-    ) {
-      const type = n.arguments[0].text;
-      if (!OWN_DESTROY.has(type)) found.set(type, scan(type, deleteOf(n.arguments[1]!)));
-    }
-    ts.forEachChild(n, visit);
-  };
-  visit(program.getSourceFile(entry)!);
-  return found;
-}
 
 describe('deletes that wait after AWS accepted them (go-to-k/cdkd#8947)', () => {
   let types: Map<string, Reached>;
@@ -307,7 +159,7 @@ describe('deletes that wait after AWS accepted them (go-to-k/cdkd#8947)', () => 
       .sort();
 
   beforeAll(() => {
-    types = reachedDeletes();
+    types = reachedWaits(['delete'], OWN_DESTROY);
   }, 180_000);
 
   it('reads every registered type', () => {

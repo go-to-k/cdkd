@@ -24,6 +24,7 @@ import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { POLL_TIMEOUT_MS, authRequired, pauseBeforeNextPoll } from './shared.js';
+import { waitReads } from '../../status-read-again.js';
 
 export function createPreflight(
   this: RDSDBProxyProvider,
@@ -136,16 +137,17 @@ export async function create(
   let vpcId: string | undefined;
   const deadline = Date.now() + sdkWaitCapMs('AWS::RDS::DBProxy', POLL_TIMEOUT_MS);
   let status: string | undefined;
+  const reads = waitReads(this.logger, `DBProxy ${dbProxyName}`, mask);
   const watch = startInterruptWatch(mask(`DBProxy ${dbProxyName} wait for available`));
   try {
     while (Date.now() < deadline) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
       try {
-        const describe = await client.send(
-          new DescribeDBProxiesCommand({ DBProxyName: dbProxyName })
+        const describe = await reads.next(() =>
+          client.send(new DescribeDBProxiesCommand({ DBProxyName: dbProxyName }))
         );
-        const proxy = describe.DBProxies?.[0];
-        status = proxy?.Status;
+        const proxy = describe?.DBProxies?.[0];
+        if (!reads.failed) status = proxy?.Status;
         if (status === 'available') {
           endpoint = proxy?.Endpoint;
           dbProxyArn = proxy?.DBProxyArn;
@@ -181,7 +183,7 @@ export async function create(
     if (!endpoint || !dbProxyArn) {
       throw new ProvisioningError(
         mask(
-          `Timed out waiting for DBProxy ${dbProxyName} to become available (last status: ${status ?? 'unknown'})`
+          `Timed out waiting for DBProxy ${dbProxyName} to become available (last status: ${status ?? 'unknown'})${reads.note()}`
         ),
         resourceType,
         logicalId,

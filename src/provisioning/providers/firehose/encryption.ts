@@ -26,6 +26,7 @@ import {
   terminalEncryptionFailures,
 } from './shared.js';
 import { sdkWaitPolls } from '../../resource-timeout-registry.js';
+import { waitReads } from '../../status-read-again.js';
 
 /**
  * Skip Start/Stop when the state already matches: AWS rejects a redundant call, including Stop
@@ -159,6 +160,7 @@ export async function waitForEncryption(
   const { what, done, inProgress, failed } = opts;
   const watch = startInterruptWatch(`Firehose ${logicalId} encryption ${what}`);
   try {
+    const reads = waitReads(this.logger, `Firehose ${logicalId} encryption`, mask);
     let last: string | undefined;
     let sawInProgress = false;
     const maxAttempts = sdkWaitPolls(
@@ -174,19 +176,21 @@ export async function waitForEncryption(
         throw markNonRetryable(
           new ProvisioningError(
             `The resource timeout expired while waiting to ${what} encryption on Firehose ` +
-              `delivery stream ${logicalId} (last status: ${last ?? 'none reported'})`,
+              `delivery stream ${logicalId} (last status: ${last ?? 'none reported'})${reads.note()}`,
             resourceType,
             logicalId,
             physicalId
           )
         );
       }
-      const resp = await this.getClient().send(
-        new DescribeDeliveryStreamCommand({ DeliveryStreamName: physicalId })
+      const resp = await reads.next(() =>
+        this.getClient().send(new DescribeDeliveryStreamCommand({ DeliveryStreamName: physicalId }))
       );
-      const enc = resp.DeliveryStreamDescription?.DeliveryStreamEncryptionConfiguration;
-      if (done(enc)) return enc;
-      last = enc?.Status;
+      const enc = resp?.DeliveryStreamDescription?.DeliveryStreamEncryptionConfiguration;
+      if (!reads.failed) {
+        if (done(enc)) return enc;
+        last = enc?.Status;
+      }
       if (last !== undefined && last === inProgress) sawInProgress = true;
       if (failed !== undefined && last === failed && (sawInProgress || !opts.staleFailure)) {
         const failure = enc?.FailureDescription;
@@ -220,7 +224,7 @@ export async function waitForEncryption(
     throw markNonRetryable(
       new ProvisioningError(
         `Timed out waiting to ${what} encryption on Firehose delivery stream ${logicalId} ` +
-          `(last status: ${last ?? 'none reported'})`,
+          `(last status: ${last ?? 'none reported'})${reads.note()}`,
         resourceType,
         logicalId,
         physicalId

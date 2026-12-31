@@ -53,3 +53,53 @@ export function readsStatusAgain(
   );
   return true;
 }
+
+const KNOWN_FAILURE_NAME = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
+
+function failureName(error: unknown): string {
+  const { name, code } = error as { name?: unknown; code?: unknown };
+  const named = [name === 'Error' ? undefined : name, code].find(
+    (value): value is string => typeof value === 'string' && KNOWN_FAILURE_NAME.test(value)
+  );
+  return named ?? 'no answer';
+}
+
+export interface WaitReads {
+  /** `undefined` with `failed` set when AWS did not answer for now; any other error is thrown. */
+  next<T>(read: () => Promise<T>): Promise<T | undefined>;
+  /** Whether the latest read got no answer: an `undefined` status then says nothing. */
+  readonly failed: boolean;
+  /**
+   * For the wait's timeout error: names the latest read's failure. Only its name: AWS's text or a
+   * `cause` would make the engine send the accepted write again.
+   */
+  note(): string;
+}
+
+/** The status reads of one bounded wait, which keeps its own limit, deadline and pause. */
+export function waitReads(
+  logger: { debug(message: string): void },
+  what: string,
+  mask: (text: string) => string = (text) => text
+): WaitReads {
+  const sink = { debug: (message: string) => logger.debug(mask(message)) };
+  let failure: string | undefined;
+  return {
+    async next(read) {
+      try {
+        const answer = await read();
+        failure = undefined;
+        return answer;
+      } catch (error) {
+        failure = undefined;
+        if (!readsStatusAgain(error, sink, what)) throw error;
+        failure = failureName(error);
+        return undefined;
+      }
+    },
+    get failed() {
+      return failure !== undefined;
+    },
+    note: () => (failure === undefined ? '' : ` (last status read failed: ${failure})`),
+  };
+}

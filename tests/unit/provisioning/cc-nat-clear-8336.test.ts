@@ -36,8 +36,8 @@ const ADDRESSES = ['10.0.1.42'];
 const STALE = { ...EMPTY, SecondaryPrivateIpAddressCount: 1, SecondaryPrivateIpAddresses: ADDRESSES };
 
 describe('Cloud Control NAT clear observations (#8336)', () => {
-  // ConfirmVisible (CdkdNatClear.tla:67) -> every readable clear within the budget succeeds.
-  // ConfirmedRead (CdkdNatClear.tla:73) -> stale, unknown and interrupted reads cannot confirm.
+  // ConfirmVisible (CdkdNatClear.tla:70) -> every readable clear within the budget succeeds.
+  // ConfirmedRead (CdkdNatClear.tla:76) -> stale, unknown and interrupted reads cannot confirm.
   it('matches nat-clear/N for every visibility tick and first fault, with bounded waits and reads', async () => {
     const faults = [
       { tick: 0, kind: 'none' },
@@ -69,12 +69,15 @@ describe('Cloud Control NAT clear observations (#8336)', () => {
         };
 
         const result = await confirmNatClear(visibleAt === 0 ? EMPTY : STALE, reread, sleep);
-        const faultTick = fault.tick === 0 ? Infinity : fault.tick;
-        const confirmed = visibleAt <= 3 && visibleAt < faultTick;
+        const interruptedAt = fault.kind === 'interrupted' ? fault.tick : Infinity;
+        // An unreadable reread hides that tick only.
+        const clearAt =
+          visibleAt + (fault.kind === 'unknown' && visibleAt === fault.tick ? 1 : 0);
+        const confirmed = clearAt <= 3 && clearAt < interruptedAt;
         expect(result).toBe(confirmed ? EMPTY : undefined);
-        const lastTick = Math.min(3, visibleAt, faultTick);
+        const lastTick = Math.min(3, clearAt, interruptedAt);
         const expected = Array.from({ length: lastTick }, (_, index) => index + 1).flatMap(
-          (attempt) => attempt === faultTick && fault.kind === 'interrupted' ? [] : [5_000, 'read']
+          (attempt) => attempt === interruptedAt ? [] : [5_000, 'read']
         );
         expect(tick).toBe(lastTick);
         expect(observations).toEqual(expected);

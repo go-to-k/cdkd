@@ -56,7 +56,7 @@ import { coerceCfnBoolean } from '../config-shape.js';
 import { readUnlessReported } from '../reported-mode.js';
 import { abortableSleep, deferReadiness, throwIfReadinessAborted } from '../deferred-readiness.js';
 import { deadlineSleep } from '../../deployment/resource-deadline.js';
-import { readsStatusAgain } from '../status-read-again.js';
+import { readsStatusAgain, waitReads } from '../status-read-again.js';
 import { sendDeleteOrJoin } from '../final-snapshot/in-flight-delete.js';
 
 /** `CDKD_NO_WAIT` returns before the build ends; a later `CREATE_FAILED` goes unobserved. */
@@ -601,14 +601,15 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
   ): Promise<GetImageResult> {
     this.logger.debug(`Waiting for MicroVM image ${imageArn} to finish ${operation}...`);
 
+    const reads = waitReads(this.logger, `MicroVM image ${logicalIdShown(logicalId)}`);
     for (let attempt = 1; attempt <= this.maxPollAttempts; attempt++) {
       throwIfReadinessAborted(signal);
-      const resp = (await this.client.send(
-        new GetMicrovmImageCommand({ imageIdentifier: imageArn })
-      )) as GetImageResult;
-      const state = resp.state;
+      const resp = (await reads.next(() =>
+        this.client.send(new GetMicrovmImageCommand({ imageIdentifier: imageArn }))
+      )) as GetImageResult | undefined;
+      const state = resp?.state;
 
-      if (state === 'CREATED' || state === 'UPDATED') {
+      if (resp !== undefined && (state === 'CREATED' || state === 'UPDATED')) {
         this.logger.debug(`MicroVM image ${imageArn} reached ${state}`);
         return resp;
       }
@@ -627,7 +628,7 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
 
     throw new Error(
       `MicroVM image ${logicalIdShown(logicalId)} ${isPlainImportValue(imageArn) ? `(${imageArn})` : VALUE_NOT_SHOWN} did not finish ${operation} within ` +
-        `${(this.maxPollAttempts * this.pollIntervalMs) / 1000}s. ` +
+        `${(this.maxPollAttempts * this.pollIntervalMs) / 1000}s${reads.note()}. ` +
         `Increase --resource-timeout AWS::Lambda::MicrovmImage=${commandHole('duration')} or set CDKD_NO_WAIT=true.`
     );
   }

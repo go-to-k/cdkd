@@ -12,9 +12,10 @@
      Init       update.ts#applyUpdateInIdLogScope enters verification after one clear. Tick 0
                 is the model at SUCCESS.
      ReadAgain  nat-clear.ts#confirmNatClear waits 5 seconds, then makes one GetResource
-                call. An interruption or an unreadable response ends polling.
-     Finish     nat-clear.ts#confirmNatClear stops on a clear read, an unknown read, an
-                interruption, or exhaustion. update.ts#applyUpdateInIdLogScope requires a clear read
+                call. An interruption ends polling; an unreadable response does not
+                (RereadsUnknown, go-to-k/cdkd#9884; FALSE is main before it).
+     Finish     nat-clear.ts#confirmNatClear stops on a clear read, an interruption, or
+                exhaustion. update.ts#applyUpdateInIdLogScope requires a clear read
                 to confirm the update. Failure is non-retryable, even if
                 the logical ID matches a retry pattern.
 
@@ -25,7 +26,7 @@
    unreadable reread as unknown. Journal and lock behavior are outside scope. *)
 EXTENDS Naturals
 
-CONSTANT Retries
+CONSTANTS Retries, RereadsUnknown
 
 VARIABLES visibleAt, faultAt, fault, tick, observation, result
 
@@ -34,6 +35,8 @@ vars == <<visibleAt, faultAt, fault, tick, observation, result>>
 MaxRereads == 3
 ReadAt(t) == IF t >= visibleAt THEN "clear" ELSE "stale"
 
+Polls == {"stale"} \cup (IF RereadsUnknown THEN {"unknown"} ELSE {})
+
 Init ==
   /\ visibleAt \in 0..(MaxRereads + 1)
   /\ \/ /\ faultAt = 0 /\ fault = "none"
@@ -41,13 +44,13 @@ Init ==
   /\ tick = 0 /\ observation = ReadAt(tick) /\ result = "pending"
 
 ReadAgain ==
-  /\ result = "pending" /\ observation = "stale" /\ tick < Retries
+  /\ result = "pending" /\ observation \in Polls /\ tick < Retries
   /\ tick' = tick + 1
   /\ observation' = IF tick' = faultAt THEN fault ELSE ReadAt(tick')
   /\ UNCHANGED <<visibleAt, faultAt, fault, result>>
 
 Finish ==
-  /\ result = "pending" /\ (observation # "stale" \/ tick = Retries)
+  /\ result = "pending" /\ (observation \notin Polls \/ tick = Retries)
   /\ result' = IF observation = "clear" THEN "confirmed" ELSE "failed"
   /\ UNCHANGED <<visibleAt, faultAt, fault, tick, observation>>
 
@@ -66,13 +69,13 @@ TypeOK ==
 
 ConfirmVisible ==
   /\ result # "pending"
-  /\ visibleAt <= MaxRereads
-  /\ (faultAt = 0 \/ faultAt > visibleAt)
+  /\ \E t \in visibleAt..MaxRereads :
+       faultAt = 0 \/ t < faultAt \/ (fault = "unknown" /\ t # faultAt)
   => result = "confirmed"
 
 ConfirmedRead ==
   result = "confirmed" =>
     /\ observation = "clear"
     /\ tick >= visibleAt
-    /\ (faultAt = 0 \/ tick < faultAt)
+    /\ (faultAt = 0 \/ tick < faultAt \/ (fault = "unknown" /\ tick # faultAt))
 =============================================================================
