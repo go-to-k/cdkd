@@ -74,7 +74,6 @@ const KEPT: Readonly<Record<string, string>> = {
   ConnectionMode: 'fixed at create',
   IPV6Enabled: 'names no other resource; its default differs between the API and CloudFormation',
   Staging: 'fixed at create',
-  TenantConfig: 'belongs to a tenant-only distribution, whose mode is fixed at create',
   CNAMEs: 'legacy spelling the API has no member for',
   CustomOrigin: 'legacy spelling the API has no member for',
   S3Origin: 'legacy spelling the API has no member for',

@@ -13,6 +13,7 @@ This example deploys an S3 bucket with a CloudFront distribution using Origin Ac
 
 ## What it demonstrates
 
+- Removing the log bucket while keeping the cookie setting, and removing tenant parameters without changing the connection mode (#9912)
 - S3 bucket creation with `removalPolicy: DESTROY`
 - CloudFront OAI integration with S3
 - Bucket policy granting read access to OAI principal

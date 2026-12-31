@@ -119,6 +119,11 @@ export class S3CloudFrontStack extends cdk.Stack {
     const legacyDistribution = new cloudfront.CfnDistribution(this, 'LegacyDistribution', {
       distributionConfig: {
         enabled: false,
+        logging: {
+          bucket: isUpdate ? undefined : altLogBucket.bucketRegionalDomainName,
+          includeCookies: true,
+          prefix: 'probe/',
+        },
         comment: isUpdate ? 'cdkd #7741 legacy defaults (updated)' : 'cdkd #7741 legacy defaults',
         origins: [
           { id: 'legacy-s3', domainName: bucket.bucketRegionalDomainName, s3OriginConfig: {} },
@@ -213,6 +218,38 @@ export class S3CloudFrontStack extends cdk.Stack {
       },
     });
     new cdk.CfnOutput(this, 'TenantDistributionId', { value: tenantDistribution.ref });
+
+    const resetTenant = new cloudfront.CfnDistribution(this, 'ResetTenant', {
+      distributionConfig: {
+        enabled: false,
+        connectionMode: 'tenant-only',
+        origins: [
+          {
+            id: 'one',
+            domainName: 'origin.example.org',
+            customOriginConfig: { originProtocolPolicy: 'https-only', httpPort: 8080, httpsPort: 8443 },
+          },
+        ],
+        defaultCacheBehavior: {
+          targetOriginId: 'one',
+          viewerProtocolPolicy: 'redirect-to-https',
+          cachePolicyId: cloudfront.CachePolicy.CACHING_OPTIMIZED.cachePolicyId,
+        },
+        tenantConfig: isUpdate ? undefined : {
+          parameterDefinitions: [
+            {
+              name: 'tenantParam',
+              definition: { stringSchema: { required: false, defaultValue: 'd1' } },
+            },
+          ],
+        },
+        viewerCertificate: {
+          cloudFrontDefaultCertificate: true,
+          minimumProtocolVersion: 'TLSv1.2_2021',
+        },
+      },
+    });
+    new cdk.CfnOutput(this, 'ResetTenantId', { value: resetTenant.ref });
 
     // Keep one statement holding the service list; L2 CompositePrincipal writes a statement per
     // service.
