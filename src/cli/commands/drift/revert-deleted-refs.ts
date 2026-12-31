@@ -1,5 +1,6 @@
 import { writerStackLabel, type WriterRecord } from '../../../deployment/cross-stack-writers.js';
 import { isOwnArnAttribute } from '../../../deployment/intrinsic-resolver/getatt-refusals.js';
+import { COMPOSITE_ID_SEPARATOR } from '../../../provisioning/composite-id.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import { injectiveKey } from '../../../state/record-keys.js';
 import { hasOwnKey, ownValue } from '../../../utils/own-keys.js';
@@ -65,11 +66,15 @@ function indexOwner(record: WriterRecord, live: Set<string>): void {
 function deletedIds(record: WriterRecord, live: ReadonlySet<string>): string[] {
   const type = record.resourceType;
   const ids = new Set<string>();
+  // An instance can still record a released EIP's PublicIp, part of PublicIp|AllocationId.
+  const parts =
+    typeof record.physicalId === 'string' ? record.physicalId.split(COMPOSITE_ID_SEPARATOR) : [];
   for (const [name, value] of Object.entries(record.attributes ?? {})) {
     if (
       typeof value === 'string' &&
       (live.has(injectiveKey('physical', name.toLowerCase(), value)) ||
-        (!(value.startsWith('arn:') && isOwnArnAttribute(type, name)) &&
+        (!parts.includes(value) &&
+          !(value.startsWith('arn:') && isOwnArnAttribute(type, name)) &&
           live.has(injectiveKey('attribute', name, value))))
     )
       continue;

@@ -27,7 +27,7 @@ cd "$(dirname "$0")"
 . ../revert-identity.sh
 . ../cr-log-groups.sh
 
-unset CDKD_TEST_OBSERVER
+unset CDKD_TEST_OBSERVER CDKD_TEST_REFRESH
 
 STACK="CdkdUpdateDeletedOutsideExample"
 OBSERVER_STACK="CdkdDeletedObserverExample"
@@ -40,6 +40,7 @@ CHILD_KEY="cdkd/${OBSERVER_STACK}~Source/${REGION}/state.json"
 CHILD_GROUP="/apps/${OBSERVER_STACK}"
 FROM_CHILD="/cdkd-integ/${OBSERVER_STACK}/from-child"
 SHARED_ZONE="/cdkd-integ/${OBSERVER_STACK}/shared-zone"
+ADDRESS_READER="/cdkd-integ/${OBSERVER_STACK}/address"
 OBSERVER_STARTED=false
 GROUP_NAME="/apps/${STACK}"
 ARN_REFERENCE_NAME="/cdkd-integ/${STACK}/arn"
@@ -300,10 +301,36 @@ assert_gone "child state already exists" aws s3api head-object --bucket "${STATE
 OBSERVER_STARTED=true
 CDKD_TEST_OBSERVER=true env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${OBSERVER_STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+# Refresh the instance after the association so it records the address too.
+CDKD_TEST_OBSERVER=true CDKD_TEST_REFRESH=true node "${LOCAL_DIST}" deploy "${OBSERVER_STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 OBSERVER_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${OBSERVER_PREFIX}/state.json" -)"
 OBSERVER_BUCKET="$(jq -er '.resources.ObserverBucket.physicalId | select(type == "string" and length > 0)' <<<"${OBSERVER_STATE}")"
 aws s3api head-bucket --bucket "${OBSERVER_BUCKET}" --region "${REGION}" >/dev/null
+address_value() {
+  aws ssm get-parameter --name "${ADDRESS_READER}" --region "${REGION}" --query Parameter.Value --output text
+}
+ALLOCATION="$(jq -er '.resources.Address.attributes.AllocationId | select(test("^eipalloc-[0-9a-f]+$"))' <<<"${OBSERVER_STATE}")"
+PUBLIC_IP="$(jq -er '.resources.Address.attributes.PublicIp | select(length > 0)' <<<"${OBSERVER_STATE}")"
+if [ "$(address_value)" != "${PUBLIC_IP}" ] ||
+  [ "$(jq -er '.resources.Instance.attributes.PublicIp' <<<"${OBSERVER_STATE}")" != "${PUBLIC_IP}" ]; then
+  echo "FAIL: the instance and parameter did not record the assigned Elastic IP" >&2
+  exit 1
+fi
+ASSOCIATION="$(aws ec2 describe-addresses --allocation-ids "${ALLOCATION}" --region "${REGION}" --output json |
+  jq -er --arg instance "$(jq -er '.resources.Instance.physicalId' <<<"${OBSERVER_STATE}")" \
+    '.Addresses[] | select(.InstanceId == $instance) | .AssociationId | select(startswith("eipassoc-"))')"
+aws ec2 disassociate-address --association-id "${ASSOCIATION}" --region "${REGION}"
+aws ec2 release-address --allocation-id "${ALLOCATION}" --region "${REGION}"
+aws ssm put-parameter --name "${ADDRESS_READER}" --value manual --overwrite --region "${REGION}" >/dev/null
+revert_identity_snapshot "${LOG_DIR}/address.before" "${OBSERVER_STACK}" AddressReader
 CDKD_TEST_OBSERVER=true check_refused_revert "${LOG_DIR}/phase2c.log" "${STACK}" "${OBSERVER_STACK}"
+revert_identity_verify "${LOG_DIR}/address.before" "${LOG_DIR}/address.after" 1 "${LOG_DIR}/phase2c.log" expect-refusal
+if ! grep -qF 'AddressReader (AWS::SSM::Parameter): refused to revert — its revert would send the id of Address (AWS::EC2::EIP)' "${LOG_DIR}/phase2c.log" ||
+  [ "$(address_value)" != manual ]; then
+  echo "FAIL: a saved PublicIp allowed a revert to a released Elastic IP" >&2
+  exit 1
+fi
 if ! grep -qF "${OBSERVER_STACK} (${REGION}): " "${LOG_DIR}/phase2c.log"; then
   echo "FAIL: drift did not report on the observer stack" >&2
   exit 1
@@ -372,6 +399,7 @@ CDKD_TEST_OBSERVER=true node "${LOCAL_DIST}" destroy "${OBSERVER_STACK}" \
 sweep_stack_lambda_log_groups "${OBSERVER_STACK}" "${REGION}"
 assert_gone "observer VPC survived destroy" aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}"
 assert_gone "zone parameter survived destroy" aws ssm get-parameter --name "${SHARED_ZONE}" --region "${REGION}"
+assert_gone "address parameter survived destroy" aws ssm get-parameter --name "${ADDRESS_READER}" --region "${REGION}"
 assert_gone "observer state survived destroy" aws s3api head-object \
   --bucket "${STATE_BUCKET}" --key "${OBSERVER_PREFIX}/state.json"
 assert_gone "observer bucket survived destroy" aws s3api head-bucket \

@@ -30,7 +30,26 @@ if (process.env['CDKD_TEST_OBSERVER'] === 'true') {
     imageId: cdk.aws_ec2.MachineImage.latestAmazonLinux2023().getImage(observer).imageId,
     instanceType: 't3.nano',
     subnetId: second!.ref,
+    sourceDestCheck: process.env['CDKD_TEST_REFRESH'] !== 'true',
     tags: [{ key: 'Name', value: observer.stackName }],
+  });
+  const gateway = new cdk.aws_ec2.CfnInternetGateway(observer, 'Gateway', {
+    tags: [{ key: 'Name', value: observer.stackName }],
+  });
+  const attachment = new cdk.aws_ec2.CfnVPCGatewayAttachment(observer, 'Attachment', {
+    vpcId: vpc.ref,
+    internetGatewayId: gateway.ref,
+  });
+  const address = new cdk.aws_ec2.CfnEIP(observer, 'Address', {
+    domain: 'vpc',
+    instanceId: instance.ref,
+    tags: [{ key: 'Name', value: observer.stackName }],
+  });
+  address.addDependency(attachment);
+  new cdk.aws_ssm.CfnParameter(observer, 'AddressReader', {
+    name: `/cdkd-integ/${observer.stackName}/address`,
+    type: 'String',
+    value: address.ref,
   });
   new cdk.aws_ssm.CfnParameter(observer, 'SharedZone', {
     name: `/cdkd-integ/${observer.stackName}/shared-zone`,

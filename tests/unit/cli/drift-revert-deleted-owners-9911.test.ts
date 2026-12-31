@@ -56,6 +56,26 @@ it.each([
   expect(deletedResourceIds([source])[0]!.ids).toEqual([own, 'gone']);
 });
 
+it('a stale IP on an instance cannot protect either segment of a released address', () => {
+  const ip = '192.0.2.1';
+  const allocation = 'eipalloc-abc';
+  const target = { resourceType: 'AWS::EC2::EIP', physicalId: ip + '|' + allocation, properties: {},
+    attributes: { PublicIp: ip, AllocationId: allocation } };
+  const instance = { resourceType: 'AWS::EC2::Instance', physicalId: 'i-123', properties: {}, attributes: { PublicIp: ip } };
+  const association = { resourceType: 'AWS::EC2::EIPAssociation', physicalId: 'eipassoc-abc', properties: {},
+    attributes: { AllocationId: allocation } };
+  const source = report('S', { Target: target, Instance: instance, Association: association }, [{ ...deleted, resourceType: target.resourceType }]);
+  expect(deletedResourceIds([source])[0]!.ids).toEqual([ip, allocation, target.physicalId]);
+});
+
+it('a URL cannot shield a deleted function by forwarding its qualified ARN under the same key', () => {
+  const fn = 'arn:aws:lambda:us-east-1:example:function:orders';
+  const target = { resourceType: 'AWS::Lambda::Function', physicalId: 'orders', properties: {}, attributes: { FunctionArn: fn } };
+  const url = { resourceType: 'AWS::Lambda::Url', physicalId: fn, properties: { TargetFunctionArn: 'orders' }, attributes: { FunctionArn: fn } };
+  const source = report('S', { Target: target, URL: url }, [{ ...deleted, resourceType: target.resourceType }]);
+  expect(deletedResourceIds([source])[0]!.ids).toContain(fn);
+});
+
 it('two trails can share a topic ARN, but neither owns the topic', () => {
   const topic = 'arn:aws:sns:us-east-1:example:orders';
   const trail = { resourceType: 'AWS::CloudTrail::Trail', physicalId: 'first', properties: { SnsTopicName: 'orders' },

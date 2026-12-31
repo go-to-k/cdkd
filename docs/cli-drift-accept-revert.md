@@ -500,8 +500,8 @@ name), and an identifier another live resource owns. For example, deleting
 an instance does not delete its VPC. An instance and a subnet can also share
 an availability zone, and two trails can name the same SNS topic. Sharing
 such an attribute does not protect the topic if the topic itself is gone.
-A queue policy using its
-queue's URL as a physical ID, a nested stack output, or a custom resource
+An instance's saved public IP cannot protect a released Elastic IP either.
+A queue policy using its queue's URL as a physical ID, a nested stack output, or a custom resource
 returning an ARN as data or as its physical ID does not establish ownership.
 
 For example, if a String parameter stored a log group's ARN and you changed
