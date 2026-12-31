@@ -140,13 +140,13 @@ review's sibling proves one (work-issues `implement.md` §5-b).
 - **Decide routine calls yourself.** Ask only about the destructive,
   irreversible or outward-facing, or a decision genuinely the user's, through
   your host's structured question tool (`AskUserQuestion` in Claude Code): a
-  prose question reads as a stopped turn and never resumes the work.
+  prose question never resumes the work.
 - **Every session-wrap or task-complete report ends with three sections,
   unprompted**, scoped to what this session created or touched:
   - **Remaining work** — exactly one of: **TODO (issue #N)**, every entry filed
     as a GitHub issue before reporting and carrying `Session-fit` / `Severity` /
     `Effort` / `Estimate`, one per line, no bare tokens; **Won't-do**, with its
-    reason and where it is recorded; or **Nothing remaining**, after an actual
+    reason (never "same as main") and where it is recorded; or **Nothing remaining**, after an actual
     audit.
   - **State** — **WAITING (on: ...)** with the signal armed before the line is
     written, or **STOPPED**, legitimate only when the work is finished.

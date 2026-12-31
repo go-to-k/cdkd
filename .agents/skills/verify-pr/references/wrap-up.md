@@ -37,7 +37,9 @@ taxonomy):
   test makes it `now` unless external input blocks it. A `now` item is fixed
   before the PR is reported ready, or re-classified with the reason recorded.
 - (c) **Won't-do (decided + recorded)** — the PR body or a comment names the nit
-  and why shipping as-is is right.
+  and why shipping as-is is right: CloudFormation does the same (measured), or
+  no user can hit it. "Same as main" says only that the PR did not cause it; an
+  item with no better reason is (a) or (b).
 
 Also walk the transcript for memory-rule candidates — each written as a memory
 file (with its MEMORY.md index entry) or explicitly de-prioritized.
