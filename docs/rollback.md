@@ -221,7 +221,7 @@ as unsettled, not the others the next deploy sends again.
 
 ### What a rollback cannot bring back
 
-A rollback restores the stack's resources and their configuration. Five
+A rollback restores the stack's resources and their configuration. Six
 things are outside its reach:
 
 - **A deleted resource.** Once the deploy has deleted a resource, the
@@ -255,6 +255,10 @@ things are outside its reach:
   before, and changing the resolver in the app (its code, for example) and
   deploying sends it the new one. A resolver in any other stack stays deleted,
   as with CloudFormation.
+- **A value stored as `***`.** cdkd does not keep a `NoEcho` value that comes
+  from another stack, a nested stack or a custom resource, so the resource
+  keeps what the failed deploy sent. The rollback names it. See
+  [What other commands do with a masked value](state-management-secrets.md#what-other-commands-do-with-a-masked-value).
 - **A change made outside cdkd.** An updated resource is set back to the
   properties cdkd recorded at the last deploy. cdkd does not read the live
   resource first. If someone edited the resource in the console before the

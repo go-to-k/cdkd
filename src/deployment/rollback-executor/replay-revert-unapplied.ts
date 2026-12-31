@@ -14,6 +14,8 @@ import { changedMemberKeys, withUnsentMembers } from '../unsent-members.js';
 import { warnUncompared } from '../deploy-engine/observed-capture-expected.js';
 import { notInTransition } from '../deploy-engine/observed-capture-unapplied.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
+import { inSentOrder } from '../aws-own-order.js';
+import { defineOwnKey } from '../../utils/own-keys.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 
@@ -69,16 +71,21 @@ export async function baselineAfterRevert(args: {
     provider,
     ...(args.readContext && { readContext: args.readContext }),
   };
+  const inOrder = inRestoredOrder(args, changed);
   const seed = (keys: ReadonlySet<string>) =>
     baselineHoldingExpected({
       ...common,
       record,
-      read,
+      read: Object.keys(inOrder).length === 0 ? read : { ...read, ...inOrder },
       against: 'template',
       keys,
       ...(proof !== undefined && { proof }),
     });
   const expected = await seed(earlier === undefined ? new Set() : changed);
+  // A key that is as restored keeps the order AWS answered.
+  for (const key of Object.keys(inOrder)) {
+    if (!expected.seeded.includes(key)) defineOwnKey(expected.baseline, key, read[key]);
+  }
   // A key AWS is still changing holds the restored value too, with no warning.
   const settled =
     expected.seeded.length === 0 || process.env['CDKD_NO_WAIT'] === 'true'
@@ -114,6 +121,24 @@ export async function baselineAfterRevert(args: {
   }
   // Tags the revert sent can hold a secret, so such a property is redacted like the read.
   return { baseline: members.baseline, kept: kept.seeded };
+}
+
+/** The changed keys whose lists AWS answers in an order of its own, in the restored order. */
+function inRestoredOrder(
+  { record, read, reverted }: Parameters<typeof baselineAfterRevert>[0],
+  changed: ReadonlySet<string>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const bags = reverted.filter((bag) => bag !== undefined);
+  // What an update nobody recorded sent may be what AWS still shows.
+  if (bags.length === 0 || bags.length < reverted.length) return out;
+  for (const name of changed) {
+    const [sent, shown] = [record.properties?.[name], read[name]];
+    const earlier = bags.map((bag) => bag[name]);
+    const own = inSentOrder({ resourceType: record.resourceType, name, sent, shown, earlier });
+    if (own !== shown) defineOwnKey(out, name, own);
+  }
+  return out;
 }
 
 /** The same, for each tag the revert did not send of a property it changed. */

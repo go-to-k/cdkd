@@ -110,3 +110,11 @@ describe('the proof in the journal (go-to-k/cdkd#9601)', () => {
     expect((await segments())[0]!.restoredRecords).toEqual(expected);
   });
 });
+
+it('a newer segment that wrote the resource drops what an older revert left, and no other', async () => {
+  const { backend, segments } = await journaled();
+  await backend.rewriteRollbackJournalOperations(STACK, REGION, (op) => ({ ...op, maskedValuesLeft: ['V'] }));
+  await backend.appendRollbackJournalSegment(STACK, REGION, segment(3, update('A', rec('a'))));
+  const left = (await segments()).flatMap((s) => s.operations.map((op) => [op.logicalId, op.maskedValuesLeft]));
+  expect(left).toEqual([['A', undefined], ['T', ['V']], ['A', undefined]]);
+});

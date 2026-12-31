@@ -320,12 +320,22 @@ export function literalConfigurationId(
     : POSITIONAL_LIST_CLASSIFICATION[resourceType]?.[`${key}[]`]?.literalId;
 }
 
-export function measuredUnorderedPathsOf(resourceType: string): readonly string[] {
+function pathsWithVerdict(
+  resourceType: string,
+  verdicts: readonly PositionalListVerdict[]
+): readonly string[] {
   const out: string[] = [];
   for (const table of [POSITIONAL_LIST_CLASSIFICATION, UNMARKED_UNORDERED_LISTS]) {
     if (!Object.hasOwn(table, resourceType)) continue;
     const rows = table[resourceType]!;
-    out.push(...Object.keys(rows).filter((path) => rows[path]!.verdict === 'measured-unordered'));
+    out.push(...Object.keys(rows).filter((path) => verdicts.includes(rows[path]!.verdict)));
   }
   return out;
 }
+
+export const measuredUnorderedPathsOf = (resourceType: string): readonly string[] =>
+  pathsWithVerdict(resourceType, ['measured-unordered']);
+
+/** The lists AWS keeps in the order sent, or acts on in order. */
+export const orderedPathsOf = (resourceType: string): readonly string[] =>
+  pathsWithVerdict(resourceType, ['measured-kept', 'order-significant']);

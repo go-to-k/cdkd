@@ -99,9 +99,9 @@ const SITES: Record<string, Site> = {
     why: 'rewrites an operation already journaled: sets or clears ownUpdateMarked, a boolean',
     count: 1,
   },
-  ['src/deployment/rollback-executor/reversal-stamp.ts#journalReversalStamp#<callback:1cd62c84c2>']: {
+  ['src/deployment/rollback-executor/reversal-stamp.ts#journalReversalStamp#<callback:eaf02bf293>']: {
     kind: 'carry',
-    why: "rewrites an operation already journaled: sets reversal to two closed words and the new copy's id the op's record named",
+    why: "rewrites an operation already journaled: sets reversal to two closed words and the new copy's id the op's record named, and maskedValuesLeft to property names",
     count: 1,
   },
   ['src/deployment/rollback-executor/reversal-stamp.ts#journalCopyDeletedStamp#<callback:79e7f71279>']: {
@@ -156,6 +156,11 @@ const SITES: Record<string, Site> = {
   ['src/cli/commands/nested-child-record-mark.ts#markRow#{ ...carried, ...stackInstanceIdCarriedFrom(carried), resources: marked, lastModified: Date.now(), }']: {
     kind: 'carry',
     why: 'writes back the parent record read under its lock, adding only a record-only mark (`true`) to one nested row',
+    count: 1,
+  },
+  ['src/cli/commands/drift/revert-own-order.ts#saveAwsOrder#newState']: {
+    kind: 'carry',
+    why: 'writes back the record read under its lock, moving recorded baseline list elements only',
     count: 1,
   },
   ['src/cli/commands/drift/revert-attestation.ts#writeAheadRevertAttestations#state']: {

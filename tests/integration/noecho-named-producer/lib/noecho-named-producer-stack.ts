@@ -121,6 +121,19 @@ export class NoEchoNamedConsumerStack extends cdk.Stack {
           cdk.Fn.join('', ['name=', stackOutput(props.producerName, 'NameOut')])
         ),
       });
+      const lead = new ssm.CfnParameter(this, 'LeadReader', {
+        name: `${prefix}/lead`,
+        type: 'String',
+        value: cdk.Fn.join('', [
+          process.env['CDKD_TEST_NOECHO_LEAD'] ?? 'old=',
+          stackOutput(props.producerName, 'NameOut'),
+        ]),
+      });
+      if (process.env['CDKD_TEST_NOECHO_FAIL'] === 'true') {
+        // SQS refuses this retention period, after the lead reader was updated.
+        const refused = new sqs.CfnQueue(this, 'Refused', { messageRetentionPeriod: 99_999_999 });
+        refused.addDependency(lead);
+      }
       new ssm.CfnParameter(this, 'BothReader', {
         name: `${prefix}/both`,
         type: 'String',

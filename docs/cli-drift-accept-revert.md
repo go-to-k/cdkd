@@ -145,7 +145,7 @@ the resource:
 | Count | Meaning |
 | --- | --- |
 | `reverted` | AWS accepted the update. |
-| `not applied by AWS` | AWS accepted the update, but the re-read still shows the drift on a property the revert sent, and AWS does not hold the value sent there. Also counted in `reverted`. |
+| `not applied by AWS` | AWS accepted the update, but the re-read still shows the drift on a property the revert sent, and AWS does not hold the value sent there. A list AWS answers in an order of its own counts as held, and cdkd records that order. It does not where the revert changed only the order, where the list holds a masked or unresolved value, where AWS acts on the order, or where the record has no snapshot (`--no-capture-observed-state`). Also counted in `reverted`. |
 | `withheld by cdkd` | The re-read still differs, or could not compare the resource, where cdkd left a value out on purpose (a Redshift cluster's `LoggingProperties` while logging is off, or a member AWS cannot clear in place, among others); the line names why. Also counted in `reverted`. |
 | `not verified` | The re-read could not compare the resource. Also counted in `reverted`; does not change the exit code. |
 | `differ where nothing drifted before` | The re-read differs from cdkd state on a property that did not drift before the revert: a value the revert sent that AWS stores differently, or a change made outside cdkd meanwhile. Also counted in `reverted`; does not change the exit code. |

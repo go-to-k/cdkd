@@ -18,6 +18,7 @@ import { nestedChildStackName } from '../nested-child-journal.js';
 import { recreateTargetIdsFor } from '../recreate-target-promotion.js';
 import { replaceResourceIdsFor } from '../replace-resource-targets.js';
 import { lacksMaskedRead } from '../masked-read-runs.js';
+import { holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
 import {
   unfinishedChildNote,
   unfinishedNestedChildrenInBackend,
@@ -68,7 +69,8 @@ async function holdsOnlyReverted(
   const state = depth > MAX_DEPTH ? undefined : await stateOf(stackName);
   if (state === undefined) return false;
   for (const [id, row] of Object.entries(state.resources)) {
-    if (unsettledPropertiesOf(row).size > 0) return false;
+    const unsettled = [...unsettledPropertiesOf(row)];
+    if (unsettled.some((name) => !holdsMaskLeaf(row.properties?.[name]))) return false;
     if (row.resourceType !== NESTED_STACK_TYPE || !isMarkedChildRow(row)) continue;
     if (!isUnsettledRow(row)) return false;
     if (!(await holdsOnlyReverted(nestedChildStackName(stackName, id), stateOf, depth + 1))) {

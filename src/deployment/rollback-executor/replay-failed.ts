@@ -46,7 +46,7 @@ import {
   recordNoEchoAttributeValues,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
-import { updatePartialMessage, updatePartialReason } from '../update-outcome.js';
+import { updatePartialReason } from '../update-outcome.js';
 import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import { restoreHeldInlinePolicies } from './replay-inline-policy-restore.js';
 import { refuseHeldBehindFailedOp } from './unrestored-replacements.js';
@@ -98,6 +98,7 @@ import { keepLiveCcRemovals, refuseKeptPlaintextSecrets } from './replay-cc-remo
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
 import { queueMovedIdCleanup, type MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
+import { withMaskedAttemptLeft } from './masked-values-left.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { noteKnownCopy } from './revision-readers.js';
@@ -120,6 +121,7 @@ import {
   removeLeftoverMarker,
   replayReplacedDeleted,
 } from './replay-failed-replaced-deleted.js';
+import { logAttemptReverted } from './replay-failed-failure.js';
 import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
@@ -862,6 +864,8 @@ export async function replayFailedOperationsUnbound(
             const settled = stateResources[op.logicalId]!;
             stateResources[op.logicalId] = withEarlierUnsettled(settled, op, prev, preWrite);
           }
+          const left = { op, noEcho, stateResources, stackName, ctx };
+          stateResources[op.logicalId] = withMaskedAttemptLeft(stateResources[op.logicalId]!, left);
           getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
           if (updatePartialReason(revertFailedResult) === undefined) {
             inlinePolicyWriters.record(
@@ -876,16 +880,8 @@ export async function replayFailedOperationsUnbound(
             );
           }
           const revertFailedPartial = updatePartialReason(revertFailedResult);
-          if (revertFailedPartial !== undefined) {
-            logger.warn(
-              mask(
-                `  Rollback: ${safe(op.logicalId)} reverted, ${updatePartialMessage(revertFailedPartial)}`
-              )
-            );
-          } else {
-            logger.info(`  Rollback: ${safe(op.logicalId)} reverted successfully`);
-            landed = provenWhole;
-          }
+          logAttemptReverted(op, revertFailedPartial, logger, mask);
+          if (revertFailedPartial === undefined) landed = provenWhole;
           if (regeneratesOnRevert(op)) noteRegeneratedNow(regeneratedSecretAddresses(op));
           if (stateResources[op.logicalId]?.physicalId !== current.physicalId) {
             noteKnownCopy(options.revisionMoves, current.physicalId);
