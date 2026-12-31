@@ -1,6 +1,7 @@
 import { topLevelStackName } from '../state/stack-registry.js';
 import {
   siblingMovedOwners,
+  followsPlannedMover,
   siblingMoversOf,
 } from '../analyzer/diff-calculator/sibling-moved-attrs.js';
 import { referencedLogicalIds } from '../analyzer/skipped-outputs.js';
@@ -152,7 +153,13 @@ export async function findAffectedExports({
       compared,
       mayMove,
       nestedOutputsStay,
-      exact
+      exact,
+      followsPlannedMover(
+        takenFnIfArms(output.Value, conditions),
+        changes,
+        template,
+        currentState.resources ?? {}
+      )
     );
     if (verdict !== 'changed') {
       unmoved?.push({
@@ -195,12 +202,13 @@ async function valueMayChange(
   compared: { equal: boolean },
   mayMove: (logicalId: string) => boolean,
   nestedOutputsStay: NestedOutputsStay | undefined,
-  exact: boolean
+  exact: boolean,
+  readsMovedMember: boolean
 ): Promise<'changed' | 'deferred' | 'unmeasured' | 'planned' | 'unchanged'> {
   let unmeasured = false;
   let planned = false;
-  let touchesChangedResource = false;
-  let readsUpdatedCustomResource = false;
+  let touchesChangedResource = readsMovedMember;
+  let readsUpdatedCustomResource = readsMovedMember;
   const legacyPlaintexts: string[] = [];
   const anomalyDetectorReads: string[] = [];
   // A read whose attribute name is not a literal still names its resource.
@@ -503,6 +511,11 @@ export function outputsDependOnPendingChanges(
   for (const output of Object.values(template.Outputs ?? {})) {
     if (output.Condition !== undefined && conditions?.[output.Condition] === false) continue;
     if (valueMentionsDynamicReference(output) || hasComputedGetAtt(output)) return true;
+    if (
+      followsPlannedMover(takenFnIfArms(output, conditions ?? {}), changes, template, resources)
+    ) {
+      return true;
+    }
     const references = extractGetAttRefs(output);
     for (const id of referencedLogicalIds(output)) {
       const change = changes.get(id);
@@ -512,7 +525,9 @@ export function outputsDependOnPendingChanges(
       if (
         record &&
         reads &&
-        [...reads].some((attr) => siblingMoversOf(record.resourceType, attr))
+        [...reads].some((attr) =>
+          siblingMoversOf(record.resourceType, attr)?.some((mover) => mover.namedByOwner !== true)
+        )
       ) {
         movedOwners ??= siblingMovedOwners(
           template,

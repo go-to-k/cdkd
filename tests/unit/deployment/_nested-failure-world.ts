@@ -320,6 +320,8 @@ function parameter(name: string, value: unknown) {
 }
 
 function secretOf(name: string, props: Record<string, unknown>) {
+  if (name === '/db') return { attributes: { 'Endpoint.Port': String(props['Port']) } };
+  if (name === '/m') return { attributes: { 'Endpoint.Port': '5432' } };
   if (name !== '/s') return { attributes: {} };
   return { attributes: { Secret: `hidden-${String(props['Value'])}` }, noEchoAttributeNames: ['Secret'] };
 }
