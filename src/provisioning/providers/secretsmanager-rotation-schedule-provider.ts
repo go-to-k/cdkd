@@ -31,6 +31,7 @@ import { markNotGone } from '../not-gone.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { arnInRegion } from './orphan-absence-ids.js';
 import { secretGoneOrDeleting, secretSlotSurvivor } from './secretsmanager-secret-slot.js';
+import { forgetWrittenSecretVersion } from '../secret-written-versions.js';
 
 const TYPE = 'AWS::SecretsManager::RotationSchedule';
 type Bag = Record<string, unknown>;
@@ -207,6 +208,7 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
         return ARN ?? secretId;
       }
     }
+    forgetWrittenSecretVersion([secretId]);
     const out = await this.client().send(
       new RotateSecretCommand({
         SecretId: secretId,
@@ -221,6 +223,7 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
         RotateImmediately: r.rotateImmediately,
       })
     );
+    forgetWrittenSecretVersion([out.ARN]);
     return out.ARN ?? secretId;
   }
 

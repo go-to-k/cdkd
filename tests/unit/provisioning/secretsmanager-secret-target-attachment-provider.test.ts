@@ -24,6 +24,12 @@ import {
   attachmentKeys,
   rotationEngine,
 } from '../../../src/provisioning/providers/secretsmanager-secret-target-attachment-provider.js';
+import {
+  forgetAllWrittenSecretVersions,
+  noteWrittenSecretVersion,
+  writtenSecretVersion,
+  writtenVersionReadDelays,
+} from '../../../src/provisioning/secret-written-versions.js';
 
 /** Every call as [command, the client package that sent it]. */
 const send = vi.fn();
@@ -198,6 +204,94 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
     secret = JSON.stringify({ password: PASSWORD, host: 'old.local', port: 1, engine: 'mysql' });
     await provider().create('Attachment', TYPE, props(CLUSTER.targetType));
     expect(written()).toEqual({ password: PASSWORD, ...CLUSTER.adds });
+  });
+
+  it('reads the version this process just wrote, and records the one it writes (#9805)', async () => {
+    responses[CLUSTER.reply[0]] = CLUSTER.reply[1];
+    noteWrittenSecretVersion([ARN], 'v-new');
+    responses['GetSecretValueCommand'] = () => {
+      const get = send.mock.calls.filter(([c]) => c.constructor.name === 'GetSecretValueCommand');
+      return get.at(-1)![0].input.VersionId === 'v-new'
+        ? { ARN, SecretString: JSON.stringify({ password: 'regenerated' }) }
+        : { ARN, SecretString: JSON.stringify({ password: 'stale' }) };
+    };
+    responses['PutSecretValueCommand'] = { ARN, VersionId: 'v-merged' };
+    try {
+      await provider().create('Attachment', TYPE, { ...props(CLUSTER.targetType), SecretId: ARN });
+      expect(written()).toEqual({ password: 'regenerated', ...CLUSTER.adds });
+      expect(writtenSecretVersion(ARN)).toBe('v-merged');
+    } finally {
+      forgetAllWrittenSecretVersions();
+    }
+  });
+
+  it('merges into no other version than the one written, and forgets it before its own write (#9805)', async () => {
+    responses[CLUSTER.reply[0]] = CLUSTER.reply[1];
+    writtenVersionReadDelays.sleep = async () => {};
+    try {
+      noteWrittenSecretVersion([ARN], 'v-new');
+      responses['GetSecretValueCommand'] = () => {
+        const get = send.mock.calls.filter(([c]) => c.constructor.name === 'GetSecretValueCommand');
+        if (get.at(-1)![0].input.VersionId !== undefined) throw awsError('ResourceNotFoundException', 'no version');
+        return { ARN, SecretString: JSON.stringify({ password: 'stale' }) };
+      };
+      await expect(
+        provider().create('Attachment', TYPE, { ...props(CLUSTER.targetType), SecretId: ARN })
+      ).rejects.toThrow(/still not readable/);
+      // A delete must not read the unreadable version as a deleted secret.
+      await expect(
+        provider().delete('Attachment', ARN, TYPE, { ...props(CLUSTER.targetType), SecretId: ARN })
+      ).rejects.toThrow();
+      expect(commands()).not.toContain('PutSecretValueCommand');
+
+      noteWrittenSecretVersion([ARN], 'v-new');
+      responses['GetSecretValueCommand'] = { ARN, SecretString: JSON.stringify({ password: 'regenerated' }) };
+      responses['PutSecretValueCommand'] = awsError('InternalServiceError', 'may have landed');
+      await provider()
+        .create('Attachment', TYPE, { ...props(CLUSTER.targetType), SecretId: ARN })
+        .catch(() => {});
+      expect(writtenSecretVersion(ARN)).toBeUndefined();
+    } finally {
+      forgetAllWrittenSecretVersions();
+      delete writtenVersionReadDelays.sleep;
+    }
+  });
+
+  it('by name, reads the version written to that secret, and a foreign secret of that name as it is (#9805)', async () => {
+    responses[CLUSTER.reply[0]] = CLUSTER.reply[1];
+    writtenVersionReadDelays.sleep = async () => {};
+    const DB_ARN = 'arn:aws:secretsmanager:us-east-1:000000000000:secret:db-AbCdEf';
+    try {
+      noteWrittenSecretVersion([DB_ARN], 'v-new');
+      let foreign = false;
+      responses['GetSecretValueCommand'] = () => {
+        const get = send.mock.calls.filter(([c]) => c.constructor.name === 'GetSecretValueCommand');
+        const { VersionId } = get.at(-1)![0].input as { VersionId?: string };
+        if (VersionId === 'v-new' && !foreign) {
+          return { ARN: DB_ARN, SecretString: JSON.stringify({ password: 'regenerated' }) };
+        }
+        if (VersionId !== undefined) throw awsError('ResourceNotFoundException', 'no version');
+        return { ARN: foreign ? 'arn:aws:secretsmanager:us-east-1:999999999999:secret:db-XyZ123' : DB_ARN, SecretString: JSON.stringify({ password: 'theirs' }) };
+      };
+      await provider().create('Attachment', TYPE, props(CLUSTER.targetType));
+      expect(written()).toEqual({ password: 'regenerated', ...CLUSTER.adds });
+      noteWrittenSecretVersion([DB_ARN], 'v-new');
+      foreign = true;
+      send.mockClear();
+      await provider().create('Attachment', TYPE, props(CLUSTER.targetType));
+      expect(written()).toEqual({ password: 'theirs', ...CLUSTER.adds });
+      // The same secret by name, its written version still unreadable: no merge into an older one.
+      noteWrittenSecretVersion([DB_ARN], 'v-unreadable');
+      foreign = false;
+      send.mockClear();
+      await expect(provider().create('Attachment', TYPE, props(CLUSTER.targetType))).rejects.toThrow(
+        /still not readable/
+      );
+      expect(commands()).not.toContain('PutSecretValueCommand');
+    } finally {
+      forgetAllWrittenSecretVersions();
+      delete writtenVersionReadDelays.sleep;
+    }
   });
 
   it('writes no new version when the secret already holds the same information', async () => {
@@ -563,6 +657,36 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
       secret = JSON.stringify(value);
       const read = await provider().readCurrentState(ARN, 'Attachment', TYPE, props(CLUSTER.targetType));
       expect(read).toEqual({ SecretId: 'db' });
+    });
+
+    it('reads the version this process just wrote; one never readable by id falls back to the secret (#9805)', async () => {
+      writtenVersionReadDelays.sleep = async () => {};
+      noteWrittenSecretVersion([ARN], 'v-new');
+      const asked: Array<string | undefined> = [];
+      let byIdReadable = true;
+      responses['GetSecretValueCommand'] = () => {
+        const get = send.mock.calls.filter(([c]) => c.constructor.name === 'GetSecretValueCommand');
+        const id = get.at(-1)![0].input.VersionId as string | undefined;
+        asked.push(id);
+        if (id !== undefined && !byIdReadable) throw awsError('ResourceNotFoundException', 'no version');
+        return { ARN, SecretString: JSON.stringify(id === 'v-new' ? { password: PASSWORD, ...CLUSTER.adds } : { password: PASSWORD }) };
+      };
+      try {
+        expect(await provider().readCurrentState(ARN, 'Attachment', TYPE, props(CLUSTER.targetType))).toEqual(
+          props(CLUSTER.targetType)
+        );
+        expect(asked).toEqual(['v-new']);
+        asked.length = 0;
+        byIdReadable = false;
+        expect(await provider().readCurrentState(ARN, 'Attachment', TYPE, props(CLUSTER.targetType))).toEqual({
+          SecretId: 'db',
+        });
+        expect(asked.filter((a) => a === 'v-new').length).toBeGreaterThan(1);
+        expect(asked.at(-1)).toBeUndefined();
+      } finally {
+        forgetAllWrittenSecretVersions();
+        delete writtenVersionReadDelays.sleep;
+      }
     });
 
     it('reads a deleted secret as not found', async () => {

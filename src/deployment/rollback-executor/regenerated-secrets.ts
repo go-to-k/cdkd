@@ -40,7 +40,14 @@ export function regeneratedSecretAddresses(
 ): Set<string> {
   const out = new Set<string>();
   const id = op.previousState?.physicalId;
-  if (typeof id === 'string' && id !== '') out.add(id);
+  if (typeof id === 'string' && id !== '') {
+    out.add(id);
+    // Its partial ARN, which Secrets Manager also takes.
+    const partial = /^(arn:[^:]+:secretsmanager:[^:]+:\d{12}:secret:.+)-[A-Za-z0-9]{6}$/.exec(
+      id
+    )?.[1];
+    if (partial !== undefined) out.add(partial);
+  }
   const name = op.previousState?.properties?.['Name'];
   if (typeof name === 'string' && name !== '') out.add(name);
   return out;

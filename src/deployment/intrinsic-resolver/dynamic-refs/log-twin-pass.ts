@@ -38,7 +38,11 @@ import { classifyReplaySecretRegion } from '../../secret-region-classification.j
 import { recordReferenceResolution } from '../../secret-redaction/reference-provenance.js';
 
 import { applyReferenceTrim } from '../../trimmed-references.js';
-import { resolveSSMReference, resolveSecretsManagerReference } from '../dynamic-ref-lookups.js';
+import {
+  resolveSSMReference,
+  resolveSecretsManagerReference,
+  secretWriteCountReadBy,
+} from '../dynamic-ref-lookups.js';
 import { pinSecretVerdict } from '../cross-stack.js';
 import {
   abandonedUnit,
@@ -260,6 +264,12 @@ export async function resolveDynamicReferencesWithLogTwin(
         cached =
           resolver.dynamicReferenceCache.cachedDynamicReferences.get(dynamicReferenceCacheKey);
       }
+      if (cached && pin === undefined && service === 'secretsmanager') {
+        // Cached before this process wrote the secret again.
+        if (((await secretWriteCountReadBy(resolver, inner)) ?? 0) !== (cached.writes ?? 0)) {
+          cached = undefined;
+        }
+      }
       if (cached) {
         // Trust only `cached.secret`, not the global verdict store: another region's verdict would
         // make a public value a redaction needle.
@@ -303,6 +313,8 @@ export async function resolveDynamicReferencesWithLogTwin(
       let pinSecureVerdict = false;
 
       let resolvedVersion: string | undefined;
+      const writesBeforeRead =
+        service === 'secretsmanager' ? await secretWriteCountReadBy(resolver, inner) : undefined;
       if (service === 'secretsmanager') {
         const versionOut: { version?: string } = {};
         resolved = await resolveSecretsManagerReference(
@@ -420,6 +432,7 @@ export async function resolveDynamicReferencesWithLogTwin(
           value: resolved,
           secret: isSecret,
           ...(resolvedVersion !== undefined && { version: resolvedVersion }),
+          ...(writesBeforeRead !== undefined && { writes: writesBeforeRead }),
         });
       }
       if (isSecret && resolved) {

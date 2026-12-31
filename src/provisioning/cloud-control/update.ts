@@ -142,6 +142,7 @@ export {
   reimportApiGatewayV2,
   readApiGatewayV2DefinitionObject,
 } from './update-apigwv2-reimport.js';
+import { forgetSecretsWrittenThrough } from '../secret-written-versions.js';
 
 export async function update(
   this: CloudControlProvider,
@@ -152,6 +153,7 @@ export async function update(
   recordedPrevious: Record<string, unknown>,
   recordedContext?: UpdateContext
 ): Promise<ResourceUpdateResult> {
+  forgetSecretsWrittenThrough(resourceType, [physicalId, declared['SecretId']]);
   const updater = await appendSettingsUpdater(
     resourceType,
     declared,
