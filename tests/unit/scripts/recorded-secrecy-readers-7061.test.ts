@@ -922,13 +922,13 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
-  'src/deployment/rollback-executor/attempt-guard.ts#recordHeldOn#mentionsMask(recorded[key])': {
+  'src/deployment/rollback-executor/attempt-guard.ts#attemptLandedOn#mentionsMask(recorded[key])': {
     count: 1,
-    why: 'go-to-k/cdkd#9838: a hit holds the write, which no read can lift; a wrong yes holds more, never unmasks',
+    why: 'go-to-k/cdkd#9838: a hit leaves the key unproven, so the write goes out as without the guard; a wrong yes holds nothing, never unmasks',
   },
-  "src/deployment/rollback-executor/attempt-guard.ts#recordHeldOn#mentionsDynamicReference(JSON.stringify(recorded[key]) ?? '')": {
+  "src/deployment/rollback-executor/attempt-guard.ts#attemptLandedOn#mentionsDynamicReference(JSON.stringify(recorded[key]) ?? '')": {
     count: 1,
-    why: 'go-to-k/cdkd#9838: an unresolved reference cannot be compared with AWS, so a hit holds the write; a wrong yes holds more',
+    why: 'go-to-k/cdkd#9838: an unresolved reference cannot be compared with AWS, so a hit leaves the key unproven; a wrong yes holds nothing',
   },
   'src/deployment/rollback-executor/left-attempts.ts#attemptKeys#mentionsMask(was[key])': {
     count: 1,

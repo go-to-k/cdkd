@@ -53,6 +53,16 @@ function attemptKeys(op: FailedOperation): KeysOrAll {
   return keys.size === 0 ? '*' : [...keys].sort();
 }
 
+/** What the attempt sent on `keys`, as its journal spells it; undefined when it names none. */
+function attemptSent(op: FailedOperation, keys: KeysOrAll): Record<string, unknown> | undefined {
+  const tried = op.attemptedProperties;
+  if (tried === undefined || keys === '*') return undefined;
+  const sent = Object.fromEntries(
+    keys.filter((key) => Object.hasOwn(tried, key)).map((key) => [key, tried[key]])
+  );
+  return Object.keys(sent).length > 0 ? sent : undefined;
+}
+
 export function leftAttemptOf(
   op: FailedOperation,
   siblings: readonly FailedOperation[]
@@ -60,6 +70,8 @@ export function leftAttemptOf(
   if (!mayHoldAttemptOnRecord(op, siblings)) return undefined;
   const physicalId = op.physicalId ?? op.previousState?.physicalId;
   if (typeof physicalId !== 'string' || physicalId === '') return undefined;
+  const keys = attemptKeys(op);
+  const sent = attemptSent(op, keys);
   const reads =
     Array.isArray(op.reads) && op.reads.every((id) => typeof id === 'string' && id !== '')
       ? [...new Set(op.reads)].sort()
@@ -69,8 +81,9 @@ export function leftAttemptOf(
     physicalId,
     resourceType: op.resourceType,
     ...(op.provisionedBy !== undefined && { provisionedBy: op.provisionedBy }),
-    keys: attemptKeys(op),
+    keys,
     reads,
+    ...(sent !== undefined && { sent: [sent] }),
   };
 }
 

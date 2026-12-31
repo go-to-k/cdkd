@@ -2,9 +2,9 @@
 export type KeysOrAll = string[] | '*';
 
 /**
- * A newer deploy's failed update a rollback left as AWS holds it: names only, no values. The
- * replay of an older segment sends nothing to `physicalId`, and changes nothing it reads, until a
- * read of AWS shows the copy holds its record on `keys`.
+ * A newer deploy's failed update a rollback left as AWS holds it. The replay of an older segment
+ * holds a write to `physicalId`, or to what it reads, only where a read of AWS shows the copy holds
+ * what the attempt sent.
  */
 export interface LeftAttempt {
   logicalId: string;
@@ -16,12 +16,20 @@ export interface LeftAttempt {
   keys: KeysOrAll;
   /** The logical ids its template read. */
   reads: KeysOrAll;
+  /**
+   * What each attempt sent on `keys`, newest first, as its journaled `attemptedProperties` spells
+   * it (secrets masked). Absent: no attempt's values are known, so no read proves one landed.
+   */
+  sent?: Record<string, unknown>[];
 }
 
 const isName = (id: unknown): id is string => typeof id === 'string' && id !== '';
 
 const isKeysOrAll = (value: unknown): value is KeysOrAll =>
   value === '*' || (Array.isArray(value) && value.every(isName));
+
+const isBag = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export function isLeftAttempts(value: unknown): value is LeftAttempt[] {
   return (
@@ -34,7 +42,8 @@ export function isLeftAttempts(value: unknown): value is LeftAttempt[] {
         isName(e['physicalId']) &&
         isName(e['resourceType']) &&
         isKeysOrAll(e['keys']) &&
-        isKeysOrAll(e['reads'])
+        isKeysOrAll(e['reads']) &&
+        (e['sent'] === undefined || (Array.isArray(e['sent']) && e['sent'].every(isBag)))
       );
     })
   );
@@ -47,7 +56,23 @@ export const sameAttemptCopy = (a: LeftAttempt, b: LeftAttempt): boolean =>
 const unionKeys = (a: KeysOrAll, b: KeysOrAll): KeysOrAll =>
   a === '*' || b === '*' ? '*' : [...new Set([...a, ...b])].sort();
 
-/** Every entry of `lists`, one per copy: keys and reads unioned. */
+/** Each distinct attempt's values once, in the order first seen; absent when there are none. */
+function unionSent(
+  a: Record<string, unknown>[] | undefined,
+  b: Record<string, unknown>[] | undefined
+): Record<string, unknown>[] | undefined {
+  const out: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  for (const bag of [...(a ?? []), ...(b ?? [])]) {
+    const key = JSON.stringify(bag);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(bag);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+/** Every entry of `lists`, one per copy: keys, reads and the attempts' values unioned. */
 export function mergeLeftAttempts(...lists: (readonly LeftAttempt[] | undefined)[]): LeftAttempt[] {
   const out: LeftAttempt[] = [];
   for (const entry of lists.flatMap((list) => list ?? [])) {
@@ -61,13 +86,16 @@ export function mergeLeftAttempts(...lists: (readonly LeftAttempt[] | undefined)
       continue;
     }
     const kept = out[at]!;
+    const sent = unionSent(kept.sent, entry.sent);
+    const { sent: _sent, ...rest } = kept;
     out[at] = {
-      ...kept,
+      ...rest,
       ...(kept.provisionedBy === undefined && entry.provisionedBy === undefined
         ? {}
         : { provisionedBy: kept.provisionedBy ?? entry.provisionedBy }),
       keys: unionKeys(kept.keys, entry.keys),
       reads: unionKeys(kept.reads, entry.reads),
+      ...(sent !== undefined && { sent }),
     };
   }
   return out;

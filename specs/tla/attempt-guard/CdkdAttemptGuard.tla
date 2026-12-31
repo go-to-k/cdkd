@@ -17,84 +17,94 @@
    A list carried down, and a compare-and-swap check at each write: the pop of
    a segment writes, in the same journal write, an entry for each failed
    update its run left that may hold an attempt on its record's copy onto the
-   next older segment (shared.ts `carrySupersededIds`, left-attempts.ts
-   `carryLeftAttempts`).  Before the older segment's replay sends a write that
-   may change what such a copy holds or reads, the guard reads the copy once:
-   where AWS holds what the record names on every key the attempt may have
-   sent, the entry is retired, saved before the write; otherwise the write is
-   held, naming `cdkd deploy` (attempt-guard.ts `attemptGuard`, built by
-   segment-attempt-guard.ts `segmentAttemptGuard` for rollback/replay.ts).  A
-   read that fails proves nothing.
+   next older segment, with the values the attempt sent (shared.ts
+   `carrySupersededIds`, left-attempts.ts `carryLeftAttempts`).  Before the
+   older segment's replay sends a write that may change what such a copy holds
+   or reads, the guard reads the copy: where AWS shows a value the attempt
+   sent, the write is held, naming `cdkd deploy`; where it shows the record on
+   every key the attempt may have sent, the entry is retired, saved before the
+   write; anything else (a secret, a key no read shows, a failed read) proves
+   nothing, and the write goes out as without the guard, the entry kept
+   (attempt-guard.ts `attemptGuard`, built by segment-attempt-guard.ts
+   `segmentAttemptGuard` for rollback/replay.ts).
 
-   History (Init): AWS took part of T's attempt or none of it (held).  S2's
-   replay leaves T's failed update.  One Ctrl-C at any point; a re-run starts
-   S1 again from the journal.
+   History (Init): AWS took part of T's attempt or none of it (held), and a
+   read can show that part or not (provable).  S2's replay leaves T's failed
+   update.  One Ctrl-C at any point; a re-run starts S1 again from the
+   journal.
 
    StepS2   S2's replay leaves T's failed update as AWS holds it.
    PopS2    the pop, carrying T's entry onto S1 when Carry (#9838).
    AdmitA   S1's guard before its write to A: no entry, or a retired one, lets
-            it go; Guard = FALSE (main) lets it go too.  A read answers what
-            AWS holds or fails (unreadable); without ReadFirst the entry is
-            retired unread.  A retirement is saved before the write.
+            it go; Guard = FALSE (main) lets it go too.  A read shows the
+            attempt, shows the record, or proves nothing (unproved); without
+            ReadFirst the entry is retired unread.  A retirement is saved
+            before the write.
    WriteA   the write changes A.
 
    Bugs: Guard = FALSE (`G-prefix`), main before #9838: S1 changes the A T's
    attempt read; Carry = FALSE (`G-carry-prefix`): the pop carries no entry;
    ReadFirst = FALSE (`G-noread-prefix`), a rejected design: an entry retired
-   without a read. *)
+   without a read; HoldUnproved = TRUE (`G-unproved-prefix`), the rejected
+   design that held where a read proved nothing, a hold main would not stop
+   on. *)
 EXTENDS Naturals
 
-CONSTANTS Guard, Carry, ReadFirst, MaxInterrupts
+CONSTANTS Guard, Carry, ReadFirst, HoldUnproved, MaxInterrupts
 
-VARIABLES held, entry, retired, aChanged, holdRaised, unreadable, phase, failed, interrupts
+VARIABLES held, provable, entry, retired, aChanged, holdRaised, unproved, phase, failed, interrupts
 
-vars == <<held, entry, retired, aChanged, holdRaised, unreadable, phase, failed, interrupts>>
+vars == <<held, provable, entry, retired, aChanged, holdRaised, unproved, phase, failed, interrupts>>
 
 Init ==
-  /\ held \in BOOLEAN
+  /\ held \in BOOLEAN /\ provable \in BOOLEAN
   /\ entry = "none" /\ retired = FALSE /\ aChanged = FALSE /\ holdRaised = FALSE
-  /\ unreadable = FALSE /\ phase = "S2" /\ failed = FALSE /\ interrupts = 0
+  /\ unproved = FALSE /\ phase = "S2" /\ failed = FALSE /\ interrupts = 0
 
 StepS2 ==
   /\ ~failed /\ phase = "S2"
   /\ entry' = "S2" /\ phase' = "pop"
-  /\ UNCHANGED <<held, retired, aChanged, holdRaised, unreadable, failed, interrupts>>
+  /\ UNCHANGED <<held, provable, retired, aChanged, holdRaised, unproved, failed, interrupts>>
 
 PopS2 ==
   /\ ~failed /\ phase = "pop"
   /\ entry' = (IF Carry THEN "S1" ELSE "none")
   /\ phase' = "admit"
-  /\ UNCHANGED <<held, retired, aChanged, holdRaised, unreadable, failed, interrupts>>
+  /\ UNCHANGED <<held, provable, retired, aChanged, holdRaised, unproved, failed, interrupts>>
 
 AdmitA ==
   /\ ~failed /\ phase = "admit"
   /\ IF ~Guard \/ entry # "S1" \/ retired
-       THEN /\ phase' = "write" /\ UNCHANGED <<retired, holdRaised, unreadable>>
+       THEN /\ phase' = "write" /\ UNCHANGED <<retired, holdRaised, unproved>>
        ELSE IF ~ReadFirst
-         THEN /\ retired' = TRUE /\ phase' = "write" /\ UNCHANGED <<holdRaised, unreadable>>
-         ELSE \E answer \in (IF held THEN {"other", "unreadable"} ELSE {"record", "unreadable"}) :
-                IF answer = "record"
-                  THEN /\ retired' = TRUE /\ phase' = "write" /\ UNCHANGED <<holdRaised, unreadable>>
-                  ELSE /\ holdRaised' = TRUE /\ unreadable' = (answer = "unreadable")
+         THEN /\ retired' = TRUE /\ phase' = "write" /\ UNCHANGED <<holdRaised, unproved>>
+         ELSE \E answer \in (IF held THEN (IF provable THEN {"shown", "unproved"} ELSE {"unproved"})
+                                    ELSE {"record", "unproved"}) :
+                CASE answer = "record" ->
+                       /\ retired' = TRUE /\ phase' = "write" /\ UNCHANGED <<holdRaised, unproved>>
+                  [] answer = "shown" \/ HoldUnproved ->
+                       /\ holdRaised' = TRUE /\ unproved' = (answer = "unproved")
                        /\ phase' = "done" /\ UNCHANGED retired
-  /\ UNCHANGED <<held, entry, aChanged, failed, interrupts>>
+                  [] OTHER ->
+                       /\ unproved' = TRUE /\ phase' = "write" /\ UNCHANGED <<retired, holdRaised>>
+  /\ UNCHANGED <<held, provable, entry, aChanged, failed, interrupts>>
 
 WriteA ==
   /\ ~failed /\ phase = "write"
   /\ aChanged' = TRUE /\ phase' = "done"
-  /\ UNCHANGED <<held, entry, retired, holdRaised, unreadable, failed, interrupts>>
+  /\ UNCHANGED <<held, provable, entry, retired, holdRaised, unproved, failed, interrupts>>
 
 Interrupt ==
   /\ ~failed /\ phase # "done" /\ interrupts < MaxInterrupts
   /\ failed' = TRUE /\ interrupts' = interrupts + 1
-  /\ UNCHANGED <<held, entry, retired, aChanged, holdRaised, unreadable, phase>>
+  /\ UNCHANGED <<held, provable, entry, retired, aChanged, holdRaised, unproved, phase>>
 
 \* The journal keeps the entry and its saved retirement; S1 starts again at its first write.
 Rerun ==
   /\ failed
   /\ failed' = FALSE
   /\ phase' = IF phase \in {"write", "admit"} THEN "admit" ELSE phase
-  /\ UNCHANGED <<held, entry, retired, aChanged, holdRaised, unreadable, interrupts>>
+  /\ UNCHANGED <<held, provable, entry, retired, aChanged, holdRaised, unproved, interrupts>>
 
 Done == phase = "done" /\ ~failed /\ UNCHANGED vars
 
@@ -103,14 +113,15 @@ Spec == Init /\ [][Next]_vars /\ WF_vars(StepS2) /\ WF_vars(PopS2) /\ WF_vars(Ad
   /\ WF_vars(WriteA) /\ WF_vars(Rerun)
 
 TypeOK ==
-  /\ held \in BOOLEAN /\ entry \in {"none", "S2", "S1"} /\ retired \in BOOLEAN
-  /\ aChanged \in BOOLEAN /\ holdRaised \in BOOLEAN /\ unreadable \in BOOLEAN
+  /\ held \in BOOLEAN /\ provable \in BOOLEAN /\ entry \in {"none", "S2", "S1"} /\ retired \in BOOLEAN
+  /\ aChanged \in BOOLEAN /\ holdRaised \in BOOLEAN /\ unproved \in BOOLEAN
   /\ phase \in {"S2", "pop", "admit", "write", "done"} /\ failed \in BOOLEAN
   /\ interrupts \in 0..MaxInterrupts
 
-\* NoChangeUnderHeldAttempt (#9838): S1 never changes what T's attempt read while AWS holds part of it.
-NoChangeUnderHeldAttempt == held => ~aChanged
-\* A hold only where AWS holds part of the attempt, or a read proved nothing.
-HoldEarned == holdRaised => held \/ unreadable
+\* NoChangeUnderShownAttempt (#9838): S1 never changes what T's attempt read while AWS holds a part
+\* of it a read shows, unless that read proved nothing (then S1 sends as main does).
+NoChangeUnderShownAttempt == (held /\ provable /\ ~unproved) => ~aChanged
+\* A hold only where a read shows AWS holds part of the attempt: never where main goes on.
+HoldEarned == holdRaised => held /\ provable /\ ~unproved
 Converges == <>(phase = "done")
 =============================================================================

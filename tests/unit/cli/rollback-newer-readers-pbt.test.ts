@@ -69,14 +69,10 @@ const calls = vi.hoisted(() => ({
   held: null as null | ((revision: number, target: string, orphanExit: boolean) => void),
   /** Whether the run has died: a hold a dead write raises is the death, not a decision. */
   dead: (): boolean => false,
-  /** A hold where an entry's record masks a key it compares, or its keys are unknown. */
-  undecidable: null as null | ((revision: number) => void),
-  /** What AWS holds for a physical id, to tell a hold a read should have retired. */
+  /** What AWS holds for a physical id, to tell what a hold stands on. */
   liveOf: null as null | ((physicalId: string) => Record<string, unknown> | undefined),
-  /** A hold over an entry whose copy AWS shows holding its record on every key it compares. */
-  unretired: null as null | ((revision: number, logicalId: string) => void),
-  /** A hold over an entry whose copy AWS shows holding other than its record, as the oracle reads it. */
-  differed: null as null | ((revision: number) => void),
+  /** A hold where AWS holds no value a named entry's attempt sent. */
+  unshown: null as null | ((revision: number, target: string) => void),
   /** An admit an entry matched, by revision: the guard decided something there. */
   decided: null as null | ((revision: number) => void),
   retired: null as null | ((revision: number) => void),
@@ -122,18 +118,8 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
       calls.built++;
       const revision = calls.revision();
       calls.guard = { revision, remaining: () => guard.remaining() };
-      // No read can compare unknown or masked keys: a hold over one is the residual.
       const names = (message: string, id: string) =>
         message.includes(`touches ${id} `) || message.includes(`${id}, whose copy`);
-      const undecidable = (message: string) =>
-        guard.remaining().some((entry) => {
-          if (!names(message, entry.logicalId)) return false;
-          const record = args.records[entry.logicalId];
-          if (record === undefined) return false;
-          const props = record.properties ?? {};
-          if (entry.keys === '*') return true;
-          return entry.keys.some((key) => mentionsMask(props[key]));
-        });
       const observed: typeof guard = {
         remaining: () => guard.remaining(),
         admit: async (target) => {
@@ -157,25 +143,20 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
             if (actual.isAttemptHold(error) && !calls.dead()) {
               calls.held?.(revision, target.logicalId, String((error as Error).message).includes('--orphan'));
               const message = String((error as Error).message);
-              if (undecidable(message)) calls.undecidable?.(revision);
-              for (const entry of guard.remaining()) {
+              // A hold needs AWS to hold, on a named entry's copy, a value its attempt sent.
+              const shown = guard.remaining().some((entry) => {
                 const record = args.records[entry.logicalId];
                 const live = calls.liveOf?.(entry.physicalId);
-                if (record === undefined || live === undefined || entry.keys === '*') continue;
-                if (!names(message, entry.logicalId)) continue;
+                if (record === undefined || live === undefined || !names(message, entry.logicalId)) return false;
                 const props = record.properties ?? {};
-                const holds = entry.keys.every(
-                  (key) => !mentionsMask(props[key]) && same(live[key], props[key])
+                return (entry.sent ?? []).some((sent) =>
+                  Object.entries(sent).some(
+                    ([key, value]) =>
+                      !mentionsMask(value) && same(live[key], value) && !same(live[key], props[key])
+                  )
                 );
-                if (holds) calls.unretired?.(revision, entry.logicalId);
-                // AWS holds part of the newer attempt, which may have taken the read: the hold's rule.
-                const differs = entry.keys.some(
-                  (key) => !mentionsMask(props[key]) && !same(live[key], props[key])
-                );
-                if (differs && message.includes('holds something other than its record names')) {
-                  calls.differed?.(revision);
-                }
-              }
+              });
+              if (!shown) calls.unshown?.(revision, target.logicalId);
             }
             throw error;
           }
@@ -264,6 +245,12 @@ interface Spec {
   crash?: { split: number; at: number } | null;
   /** AWS assigns each created copy a fresh id: a re-create moves its record's id. */
   assigned?: boolean;
+  /**
+   * How the provider reads: in full; only the keys the record it is given names, echoing one (an
+   * SDK reader);
+   * declaring `unsettledReadHides`; or never showing `Value` (a write-only key it does not declare).
+   */
+  readShape?: 'full' | 'recorded' | 'hides' | 'writeOnly';
 }
 
 const idPlan = fc.record({
@@ -325,6 +312,7 @@ const spec: fc.Arbitrary<Spec> = fc.integer({ min: 3, max: 6 }).chain((ids) =>
     partialUpdate: perId(ids, 6),
     revertFailed: fc.boolean(),
     assigned: fc.boolean(),
+    readShape: fc.constantFrom<NonNullable<Spec['readShape']>>('full', 'full', 'recorded', 'hides', 'writeOnly'),
     crash: fc.option(
       fc.record({
         split: fc.integer({ min: 1, max: 3 }),
@@ -376,6 +364,7 @@ function makeWorld(s: Spec) {
     twinAt: undefined as number | undefined,
     /** How AWS answers a read: as it holds, refusing it, or with nothing (an unreadable twin). */
     readMode: 'live' as 'live' | 'denied' | 'empty',
+    readShape: s.readShape ?? 'full',
     revisionNow: (): number => 0,
   };
   for (let i = 0; i < s.ids; i++) {
@@ -515,9 +504,11 @@ function deployOnto(
           } as FailedOperation);
           continue;
         }
+        // Some attempts add a key the record lacks.
         const attempted = {
           ...p,
           Reads: reads.map((d) => arnOf(resources[d]!.physicalId)),
+          ...((plan.extra ?? 0) >= 3 && { Extra: `x${v}` }),
         };
         if (plan.partial) live.set(old.physicalId, awsOf(attempted));
         w.applied.add(`${v}:${id}`);
@@ -746,7 +737,12 @@ function install(w: World, refused: Set<string>, refusedUpdates: Set<string>, ga
       }
       w.live.delete(physicalId);
     },
-    readCurrentState: async (physicalId: string) => {
+    readCurrentState: async (
+      physicalId: string,
+      _logicalId?: string,
+      _type?: string,
+      recordedProperties?: Record<string, unknown>
+    ) => {
       reach.reads++;
       // The twin answers only the guard's reads: the rest of the run reads on.
       const proving = (new Error().stack ?? '').includes('attempt-guard');
@@ -761,8 +757,26 @@ function install(w: World, refused: Set<string>, refusedUpdates: Set<string>, ga
         });
       }
       if (proving && w.readMode === 'empty') return {};
-      return w.live.get(physicalId) ?? RESOURCE_NOT_FOUND;
+      const held = w.live.get(physicalId);
+      if (held === undefined) return RESOURCE_NOT_FOUND;
+      if (w.readShape === 'recorded') {
+        // An SDK reader: only the keys it is asked about, `Value` and any key AWS lacks echoed from
+        // what it is given.
+        const asked = recordedProperties ?? {};
+        return Object.fromEntries(
+          Object.keys(asked).map((key) => [
+            key,
+            key === 'Value' || !Object.hasOwn(held, key) ? asked[key] : held[key],
+          ])
+        );
+      }
+      if (w.readShape === 'writeOnly') {
+        const { Value: _never, ...shown } = held;
+        return shown;
+      }
+      return held;
     },
+    ...(w.readShape === 'hides' && { unsettledReadHides: () => true }),
   };
   // The real journal writers over one stored body, read back through the real parser.
   const journalStore = {
@@ -1010,12 +1024,10 @@ async function runWorld(
     /** Every call the rollbacks sent AWS, in order. */
     sent: [] as string[],
     retiredAt: new Set<number>(),
-    /** The revisions where a hold fell on a masked or unknown key. */
-    undecidableAt: new Set<number>(),
-    /** The revisions where a hold fell on a copy AWS shows holding other than its record. */
-    differedAt: new Set<number>(),
     /** The revisions where an admit matched an entry. */
     decidedAt: new Set<number>(),
+    /** Every harm, by revision. */
+    harmBy: new Map<number, string>(),
     /** The harms that run through no failed update the run leaves, by revision. */
     preflightHarm: new Map<number, string>(),
   };
@@ -1088,23 +1100,15 @@ async function runWorld(
   const revisionNow = () => revisionOf(store.journal?.segments.at(-1) ?? {});
   w.revisionNow = revisionNow;
   let pending: Passed | undefined;
-  /** The entries the segment's guard has not retired: AWS may hold any part of each. */
-  const unretired = (revision: number): Map<string, readonly string[]> => {
-    const guard = calls.guard;
-    if (base || guard === null || guard.revision !== revision) return new Map();
-    return unionReads(
-      ...(guard.remaining() as { logicalId: string; reads: string[] | '*' }[]).map(
-        (entry) => new Map([[entry.logicalId, entry.reads === '*' ? allIds : entry.reads]])
-      )
-    );
-  };
   const settle = () => {
     if (pending === undefined) return;
-    pending = { ...pending, failedLeft: unionReads(pending.known, unretired(pending.revision)) };
+    // What AWS holds of each attempt is the model's own: the harm is judged on it.
+    pending = { ...pending, failedLeft: pending.known };
     const found = pending.judged ? harm(pending, w.live, box.saved.resources) : undefined;
     if (found !== undefined) {
       out.findings.push(found);
       out.harmedAt.add(pending.revision);
+      out.harmBy.set(pending.revision, found);
       // Through no failed update the run leaves: the pre-flight's to prevent, which is main's.
       const failedLeft = new Map<string, string[]>();
       if (harm({ ...pending, failedLeft }, w.live, box.saved.resources) === found) {
@@ -1124,12 +1128,10 @@ async function runWorld(
     if (orphanExit) roundHeld.add(target);
   };
   calls.dead = () => gate.dead;
-  calls.undecidable = (revision) => out.undecidableAt.add(revision);
-  calls.differed = (revision) => out.differedAt.add(revision);
   calls.decided = (revision) => out.decidedAt.add(revision);
   calls.liveOf = (physicalId) => w.live.get(physicalId) as Record<string, unknown> | undefined;
-  calls.unretired = (revision, logicalId) =>
-    out.findings.push(`run-${revision} holds on ${logicalId}, whose copy AWS shows holding its record`);
+  calls.unshown = (revision, target) =>
+    out.findings.push(`run-${revision} holds ${target} where AWS holds no value a newer attempt sent`);
   calls.retired = (revision) => out.retiredAt.add(revision);
   calls.on = (args: PreflightArgs, hit, replay) => {
     try {
@@ -1227,7 +1229,8 @@ async function runWorld(
         // No journal left, so the exit is the deploy: it needs every live copy in state.
         out.exitHeld = false;
         // `--orphan` leaves a copy out of state by design.
-        const orphanedBy = (id: string) => orphan.includes(/\/(R\d+)-\d+$/.exec(id)?.[1] ?? '');
+        const orphanedBy = (id: string) =>
+          orphan.includes(/\/(R\d+)-\d+(?:\.r\d+)*$/.exec(id)?.[1] ?? '');
         out.unrecordedOnExit = unrecorded().filter((id) => !orphanedBy(id));
       }
       if (!out.exitHeld) break;
@@ -1245,11 +1248,9 @@ async function runWorld(
     calls.guardOff = null;
     calls.held = null;
     calls.dead = () => false;
-    calls.undecidable = null;
     calls.liveOf = null;
-    calls.differed = null;
     calls.decided = null;
-    calls.unretired = null;
+    calls.unshown = null;
     calls.retired = null;
     calls.guard = null;
   }
@@ -1289,6 +1290,11 @@ async function earned(s: Spec, revision: number): Promise<boolean> {
   );
 }
 
+/** Whether some deploy's failed in-place update left part of its attempt in AWS. */
+const landedAny = (s: Spec): boolean =>
+  s.deploys.some((plans) => plans.some((p) => p.failed && p.applied !== false && p.partial)) ||
+  (s.revertFailed && (s.partialUpdate ?? []).some(Boolean));
+
 async function check(s: Spec): Promise<void> {
   const real = await runWorld(s);
   if (!real.ran) return;
@@ -1305,41 +1311,42 @@ async function check(s: Spec): Promise<void> {
     reach.preflightHarm++;
     findings = findings.filter((finding) => finding !== found);
   }
+  // A read that cannot show what an attempt sent leaves the guard to send as main does: a harm the
+  // guard-off run has there too is main's.
+  if (s.readShape === 'recorded' || s.readShape === 'writeOnly') {
+    for (const [revision, found] of real.harmBy) {
+      if (!findings.includes(found)) continue;
+      if (!(await runWorld(s, revision)).harmedAt.has(revision)) continue;
+      reach.readResidual++;
+      findings = findings.filter((finding) => finding !== found);
+    }
+  }
   // A retirement is a read of AWS: where AWS refuses it or answers nothing, the guard holds there,
   // or at a newer segment the twin stops at first.
   for (const revision of real.retiredAt) {
     reach.retireChecks++;
     for (const mode of ['denied', 'empty'] as const) {
       const twin = await runWorld(s, undefined, undefined, mode);
-      if (![...twin.heldAt, ...twin.refusedAt].some((at) => at >= revision)) {
+      if (twin.retiredAt.has(revision)) {
         findings.push(`run-${revision} retires an entry without a read of AWS (${mode})`);
       }
     }
   }
+  // A hold stands on AWS holding what a newer attempt sent (the observer's finding), never on
+  // what a read could not show.
   for (const revision of real.heldAt) {
     reach.holdChecks++;
-    if (await earned(s, revision)) continue;
-    if (real.undecidableAt.has(revision)) {
-      reach.maskedResidual++;
-      continue;
+    if (await earned(s, revision)) reach.earned++;
+  }
+  // No attempt AWS took: the run holds nothing and sends AWS what the guard-off run sends. A
+  // retirement's journal write moves where a crash lands, so only a run that does not die compares.
+  if (!landedAny(s) && !s.crash) {
+    reach.unlandedWorlds++;
+    const off = await runWorld(s, Infinity);
+    if (real.heldAt.size > 0) findings.push('a world no attempt landed in holds a write');
+    if (JSON.stringify(off.sent) !== JSON.stringify(real.sent)) {
+      findings.push('a world no attempt landed in sends AWS other than the guard-off run');
     }
-    if (real.differedAt.has(revision)) {
-      reach.differedResidual++;
-      continue;
-    }
-    // Or a masked key, which no read can compare, decides it: in the same world with every key
-    // plain the hold goes, or is earned. An unsettled key is read like any other.
-    if (s.deploys.some((plans) => plans.some((p) => p.masked))) {
-      const plain: Spec = {
-        ...s,
-        deploys: s.deploys.map((plans) => plans.map((p) => ({ ...p, masked: false }))),
-      };
-      if (!(await runWorld(plain)).heldAt.has(revision) || (await earned(plain, revision))) {
-        reach.maskedResidual++;
-        continue;
-      }
-    }
-    findings.push(`run-${revision} is held where the guard-off run harms nothing there`);
   }
   // Every hold names an exit: `--orphan` of the held write clears it, and nothing is harmed after.
   if (real.heldAt.size > 0) {
@@ -1350,8 +1357,23 @@ async function check(s: Spec): Promise<void> {
     // Then the deploy is the exit: a copy it cannot settle must be one main leaves too.
     if (exited.unrecordedOnExit.length > 0) {
       const main = new Set((await runWorld(s, Infinity)).unrecorded);
+      // A hold sends fewer writes, so a crash lands one step later: main dying anywhere in the same (#9790)
+      // rollback is the comparison.
+      const crash = s.crash;
+      const lost = async (id: string): Promise<boolean> => {
+        if (!crash) return false;
+        for (let at = 1; at <= 24; at++) {
+          if ((await runWorld({ ...s, crash: { ...crash, at } }, Infinity)).unrecorded.includes(id)) return true;
+        }
+        return false;
+      };
       for (const id of exited.unrecordedOnExit) {
-        if (!main.has(id)) findings.push(`${id} is live in no record once the holds are taken out`);
+        if (main.has(id)) continue;
+        if (await lost(id)) {
+          reach.crashShifted++;
+          continue;
+        }
+        findings.push(`${id} is live in no record once the holds are taken out`);
       }
     }
   }
@@ -1372,8 +1394,10 @@ const reach = {
   newer: 0,
   holdChecks: 0,
   retireChecks: 0,
-  maskedResidual: 0,
-  differedResidual: 0,
+  earned: 0,
+  unlandedWorlds: 0,
+  readResidual: 0,
+  crashShifted: 0,
   preflightHarm: 0,
   exitChecks: 0,
   reads: 0,

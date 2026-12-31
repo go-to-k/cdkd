@@ -739,7 +739,7 @@
     },
     {
       "field": "unprovenReverts",
-      "meaning": "failed-op reverts sent that did not land whole: out of the journal, each saved first as a left attempt on the segment below, which holds off its copy until a read shows its record"
+      "meaning": "failed-op reverts sent that did not land whole: out of the journal, each saved first as a left attempt on the segment below, which the guard checks before each write that reaches its copy"
     },
     {
       "field": "unrestoredReplacements",

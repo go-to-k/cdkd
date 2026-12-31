@@ -10,23 +10,18 @@ import { markNonRetryable } from '../retryable-errors.js';
 import { mentionsDynamicReference, mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { ccBaselineOf } from '../complete-live-read.js';
 import {
-  MERGE_SEMANTICS_KEYS,
   readLive,
   sentDesiredOf,
   sentValueComparator,
   sentValueUnheld,
-  tagsHeld,
 } from '../unsettled-convergence.js';
 import { unsettledMoving } from '../unsettled-moving.js';
-import {
-  unsettledItemsOf,
-  unsettledItemsTopKey,
-  unsettledPropertiesOf,
-  unsettledReplacedKeysOf,
-} from '../../state/unsettled-properties.js';
+import { withDeclaredShells, withoutForeignMembers, withSentMembers } from '../sent-members.js';
+import { unsettledItemsTopKey } from '../../state/unsettled-properties.js';
+import { deepEqual } from './plan/classify.js';
+import { CloudControlProvider } from '../../provisioning/cloud-control-provider.js';
 import { shownLogicalId } from './messages.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource/read-state.js';
-import { CloudControlProvider } from '../../provisioning/cloud-control-provider.js';
 
 export const ROLLBACK_NEWER_ATTEMPT_HELD = 'ROLLBACK_NEWER_ATTEMPT_HELD';
 
@@ -45,7 +40,7 @@ export interface AdmitTarget {
   properties?: readonly (Record<string, unknown> | undefined)[];
 }
 
-/** `none`: no entry names the target; `admitted`: each one that did was dropped or retired. */
+/** `none`: no entry names the target; `admitted`: each one that did was dropped, retired, or could not be checked. */
 export type AdmitVerdict = 'none' | 'admitted';
 
 export interface AttemptGuard {
@@ -166,98 +161,139 @@ function notingGone(provider: ResourceProvider): {
 }
 
 /**
- * Whether a read of AWS shows `record`'s copy holding what the record names on every key the
- * attempt may have sent, or the copy gone, which then holds nothing. An attempt of unknown keys, a
- * masked or dynamic-reference key, an unsettled key whose read hides or misses what was sent, a key
- * AWS is still changing, a key the record lacks under a read that may leave it out, and a refused,
- * failed or partial read prove nothing.
+ * Whether a read of AWS shows `record`'s copy holding what a newer attempt sent: `landed` where it
+ * holds a sent value and not the record's on some key, `unlanded` where it holds none of them on
+ * every key the attempt may have sent, `gone` where AWS holds no such copy. Anything a read cannot
+ * prove either way (unknown keys or values, a secret, a dynamic reference, a key no read shows, a
+ * key AWS is still changing, a refused or partial read) is `unprovable`: the replay sends as it
+ * would without the guard.
  */
-type HeldVerdict = 'held' | 'gone' | 'differs' | 'uncomparable' | 'unreadable' | 'moving';
+type AttemptVerdict =
+  | { verdict: 'landed' | 'unlanded' | 'gone' }
+  | { verdict: 'unprovable'; why: string };
 
-async function recordHeldOn(
+const unprovable = (why: string): AttemptVerdict => ({ verdict: 'unprovable', why });
+
+async function attemptLandedOn(
   entry: LeftAttempt,
   record: ResourceState,
   registry: Pick<ProviderRegistry, 'getProviderFor'>
-): Promise<HeldVerdict> {
+): Promise<AttemptVerdict> {
   const recorded = record.properties ?? {};
-  if (entry.keys === '*' || entry.keys.length === 0) return 'uncomparable';
-  const keys = entry.keys;
-  if (
-    keys.some(
-      (key) =>
-        mentionsMask(recorded[key]) || mentionsDynamicReference(JSON.stringify(recorded[key]) ?? '')
-    )
-  ) {
-    return 'uncomparable';
+  const attempts = entry.sent ?? [];
+  if (entry.keys === '*' || attempts.length === 0) {
+    return unprovable('cdkd does not know what the newer attempt sent');
   }
-  // A failed update marks every key it sends unsettled: hold only where the deploy's own settle
-  // would not trust a read either.
-  const unsettledProperties = unsettledPropertiesOf(record);
-  const unsettled = new Set(keys.filter((key) => unsettledProperties.has(key)));
-  // The tags an attempt added are compared as any other: AWS's tags must be the record's.
-  const itemKeys = new Set(
-    [...unsettledItemsOf(record).keys()].filter((path) => path !== 'Tags').map(unsettledItemsTopKey)
+  const keys = entry.keys;
+  // The keys where an attempt sent a value the record does not hold, neither side a secret or a
+  // dynamic reference a read could be compared with.
+  const tried = keys.filter(
+    (key) =>
+      !mentionsMask(recorded[key]) &&
+      !mentionsDynamicReference(JSON.stringify(recorded[key]) ?? '') &&
+      attempts.some(
+        (sent) =>
+          Object.hasOwn(sent, key) &&
+          !deepEqual(sent[key], recorded[key]) &&
+          !mentionsMask(sent[key]) &&
+          !mentionsDynamicReference(JSON.stringify(sent[key]) ?? '')
+      )
   );
-  const replaced = unsettledReplacedKeysOf(record);
-  if ([...unsettled].some((key) => itemKeys.has(key) || replaced.has(key))) return 'uncomparable';
+  const untried = keys.some((key) => !tried.includes(key));
+  if (tried.length === 0)
+    return unprovable(
+      'what the newer attempt sent there names a secret or nothing a read can show'
+    );
   try {
     const routed = routedProvider(record, registry);
-    if (routed === undefined) return 'unreadable';
-    if (unsettled.size > 0 && routed.unsettledReadHides !== undefined) return 'uncomparable';
-    // Only a Cloud Control model names every key AWS holds: an SDK read may leave out one the record lacks.
-    const complete = routed instanceof CloudControlProvider;
-    if (!complete && keys.some((key) => !Object.hasOwn(recorded, key))) return 'uncomparable';
+    if (routed === undefined) return unprovable('cdkd could not read it from AWS');
     const { provider, gone } = notingGone(routed);
+    const names = new Set(tried);
+    const hides = routed.unsettledReadHides?.bind(routed) ?? ((): boolean => false);
+    const known = Object.fromEntries(
+      Object.entries(
+        withSentMembers(
+          withDeclaredShells(recorded, undefined, attempts, names),
+          attempts,
+          names,
+          hides
+        )
+      ).filter(([, value]) => value !== undefined)
+    );
     const identity = {
       provider,
       logicalId: entry.logicalId,
       physicalId: record.physicalId,
       resourceType: record.resourceType,
-      recordedProperties: recorded,
+      recordedProperties: known,
     };
-    if ((await unsettledMoving(identity, unsettled)).size > 0) return 'moving';
-    const live = await readLive({ ...identity, ccBaseline: ccBaselineOf(record) }, new Set(keys));
+    if ((await unsettledMoving(identity, names)).size > 0)
+      return unprovable('AWS is still changing it');
+    let live = await readLive({ ...identity, ccBaseline: ccBaselineOf(record) }, names);
     // Only the provider's typed not-found: a refused or throttled read throws.
-    if (live === 'unreadable' && gone()) return 'gone';
-    if (live === 'unreadable' || live === undefined) return 'unreadable';
+    if (live === 'unreadable' && gone()) return { verdict: 'gone' };
+    if (live === 'unreadable' || live === undefined)
+      return unprovable('cdkd could not read it from AWS');
+    let unsure: readonly string[] = [];
+    if (routed.unsettledReadHides !== undefined) {
+      const own = withoutForeignMembers({
+        live,
+        recorded: known,
+        desired: undefined,
+        sent: attempts,
+        names,
+        hides,
+      });
+      live = own.live;
+      unsure = own.unsure;
+    }
     const cmp = await sentValueComparator(
       provider,
       record.resourceType,
       record.physicalId,
       recorded
     );
-    const sent = sentDesiredOf(cmp, recorded);
-    // A read never shows a write-only or ignored key: its absence proves nothing.
+    // A read never shows a write-only or ignored key: AWS's silence there proves nothing.
     const unread = (key: string): boolean =>
       cmp.ignorePaths.some(
         (path) => path === key || (/^[.[]/.test(path.slice(key.length)) && path.startsWith(key))
       ) || cmp.writeOnlyPaths.some((path) => path[0] === key);
-    if (keys.some((key) => !Object.hasOwn(recorded, key) && unread(key))) return 'uncomparable';
-    const held = keys.every((key) =>
-      // A key the record lacks, as one a failed deploy adds: held only where AWS shows none.
-      !Object.hasOwn(recorded, key)
-        ? MERGE_SEMANTICS_KEYS.has(key)
-          ? tagsHeld(withoutAwsTags(live[key]), undefined)
-          : live[key] === undefined
-        : Object.hasOwn(live, key) &&
-          !sentValueUnheld(cmp, key, recorded, sent, live, record.physicalId) &&
-          // AWS's own tags aside, every tag AWS holds must be one the record names.
-          (!MERGE_SEMANTICS_KEYS.has(key) || tagsHeld(withoutAwsTags(live[key]), recorded[key]))
-    );
-    return held ? 'held' : 'differs';
+    const recordedSent = sentDesiredOf(cmp, recorded);
+    const holdsSent = (key: string, sent: Record<string, unknown>): boolean =>
+      Object.hasOwn(live, key) &&
+      !sentValueUnheld(cmp, key, sent, sentDesiredOf(cmp, sent), live, record.physicalId);
+    // Only a Cloud Control model names every key AWS holds: an SDK read may leave one out.
+    const complete = routed instanceof CloudControlProvider;
+    const holdsRecord = (key: string): boolean =>
+      Object.hasOwn(recorded, key)
+        ? !sentValueUnheld(cmp, key, recorded, recordedSent, live, record.physicalId)
+        : complete && !Object.hasOwn(live, key);
+    const addsTo = (key: string, sent: Record<string, unknown>): boolean =>
+      sentValueUnheld(cmp, key, sent, sentDesiredOf(cmp, sent), recorded, record.physicalId);
+    let proven = !untried && unsure.length === 0;
+    for (const key of tried) {
+      if (unread(key) || unsure.some((path) => unsettledItemsTopKey(path) === key)) {
+        proven = false;
+        continue;
+      }
+      const sents = attempts.filter(
+        (sent) => Object.hasOwn(sent, key) && !deepEqual(sent[key], recorded[key])
+      );
+      const onRecord = holdsRecord(key);
+      const shown = sents.filter((sent) => holdsSent(key, sent));
+      // AWS holds a sent value where it no longer holds the record's, or holds a member the attempt
+      // sent and the record lacks: either is the attempt's.
+      if (shown.length > 0 && (!onRecord || shown.some((sent) => addsTo(key, sent)))) {
+        return { verdict: 'landed' };
+      }
+      if (shown.length > 0 || !onRecord) proven = false;
+    }
+    return proven
+      ? { verdict: 'unlanded' }
+      : unprovable('a read of AWS cannot show what the newer attempt sent there');
   } catch {
-    return 'unreadable';
+    return unprovable('cdkd could not read it from AWS');
   }
-}
-
-/** `aws:` tags are AWS's own: no deploy sets them. */
-function withoutAwsTags(tags: unknown): unknown {
-  const own = (key: unknown): boolean => !(typeof key === 'string' && key.startsWith('aws:'));
-  if (Array.isArray(tags)) return tags.filter((tag) => own((tag as { Key?: unknown } | null)?.Key));
-  if (typeof tags === 'object' && tags !== null) {
-    return Object.fromEntries(Object.entries(tags).filter(([key]) => own(key)));
-  }
-  return tags;
 }
 
 function holdError(
@@ -298,14 +334,14 @@ export function attemptGuard(args: {
   /** The run's records as the replay moves them. */
   records: Readonly<Record<string, ResourceState>>;
   registry: Pick<ProviderRegistry, 'getProviderFor'>;
-  /** The logical ids a journaled Cloud Control request may still create: never retired. */
-  pending: ReadonlySet<string>;
   /** Saves the entries left: it must land before the write a retirement lets go. */
   persist: (entries: LeftAttempt[]) => Promise<void>;
   stackName: string;
   nestedChild: boolean;
   /** Logical ids whose write `--orphan` does not leave out: their holds name only the deploy. */
   unorphanable?: ReadonlySet<string>;
+  /** Told once per entry a read cannot check. */
+  warn?: (message: string) => void;
 }): AttemptGuard | undefined {
   if ((args.entries ?? []).length === 0) return undefined;
   let entries = [...args.entries!];
@@ -315,6 +351,7 @@ export function attemptGuard(args: {
     return record?.physicalId !== entry.physicalId || record.resourceType !== entry.resourceType;
   };
   let queue: Promise<unknown> = Promise.resolve();
+  const warned = new Set<LeftAttempt>();
   const admitNow = async (target: AdmitTarget): Promise<AdmitVerdict> => {
     const hit = entries.filter((entry) => matches(entry, target, args.records));
     if (hit.length === 0) return 'none';
@@ -333,24 +370,26 @@ export function attemptGuard(args: {
           args.unorphanable?.has(target.logicalId) !== true,
           why
         );
-      if (args.pending.has(entry.logicalId)) {
-        throw hold('a Cloud Control request for it may still be in progress');
+      const found = await attemptLandedOn(entry, record, args.registry);
+      if (found.verdict === 'landed') {
+        throw hold("a read of AWS shows it holds what the newer deploy's failed update sent there");
       }
-      const verdict = await recordHeldOn(entry, record, args.registry);
-      if (verdict === 'uncomparable') {
-        throw hold(
-          'its record names a value no read of AWS can compare (a secret, a dynamic reference, a value cdkd has not confirmed, or keys the attempt sent that cdkd did not record), so only a deploy that writes it, or leaving this write out, clears this'
-        );
+      if (found.verdict === 'unprovable') {
+        // As without the guard: the write goes out, and the entry stays for the next one.
+        if (!warned.has(entry)) {
+          warned.add(entry);
+          args.warn?.(
+            safeMsg`Rollback: ${shownLogicalId(entry.logicalId)} (${entry.resourceType}) may still hold part of a newer deploy's failed update, which cdkd cannot check (${found.why}); the rollback goes on as it would without that check.`
+          );
+        }
+        continue;
       }
-      if (verdict === 'differs')
-        throw hold('a read of AWS shows it holds something other than its record names');
-      if (verdict === 'unreadable') throw hold('cdkd could not read it from AWS');
-      if (verdict === 'moving') throw hold('AWS is still changing it');
       const left = entries.filter((e) => e !== entry);
       try {
         await args.persist(left);
       } catch {
-        throw hold('cdkd could not save that a read of AWS showed it holds what its record names');
+        // The next decision reads AWS again.
+        continue;
       }
       entries = left;
     }

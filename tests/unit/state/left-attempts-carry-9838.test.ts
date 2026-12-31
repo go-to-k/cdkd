@@ -56,6 +56,7 @@ const ENTRY: LeftAttempt = {
   provisionedBy: 'sdk',
   keys: ['V'],
   reads: ['R'],
+  sent: [{ V: 'new' }],
 };
 
 const segment = (timestamp: number, extra: Partial<RollbackJournalSegment> = {}) => ({
@@ -87,6 +88,38 @@ function store(segments: object[]) {
 describe('which failed ops leave an attempt', () => {
   it('an update that applied in place, with the keys it may have sent', () => {
     expect(leftAttemptOf(failed(), [])).toEqual(ENTRY);
+  });
+
+  it('carries what it sent as the journal spells it: a masked value stays masked', () => {
+    const entry = leftAttemptOf(failed({ attemptedProperties: { V: '***', K: 'k', S: 'same' } }), []);
+    expect(entry?.sent).toEqual([{ V: '***' }]);
+  });
+
+  it('reads an older journal entry, which names no values, as names only', () => {
+    const { sent: _sent, ...older } = ENTRY;
+    const parsed = parseRollbackJournal(
+      JSON.stringify({
+        journalVersion: ROLLBACK_JOURNAL_VERSION,
+        stackName: 'S',
+        region: 'us-east-1',
+        segments: [segment(1, { leftAttempts: [older] })],
+      }),
+      'S'
+    );
+    expect(parsed.segments[0]!.leftAttempts).toEqual([older]);
+  });
+
+  it('refuses an entry whose values are not one bag per attempt', () => {
+    const body = (sent: unknown) =>
+      JSON.stringify({
+        journalVersion: ROLLBACK_JOURNAL_VERSION,
+        stackName: 'S',
+        region: 'us-east-1',
+        segments: [segment(1, { leftAttempts: [{ ...ENTRY, sent }] })],
+      });
+    expect(() => parseRollbackJournal(body([{ V: 'new' }]), 'S')).not.toThrow();
+    expect(() => parseRollbackJournal(body({ V: 'new' }), 'S')).toThrow();
+    expect(() => parseRollbackJournal(body(['new']), 'S')).toThrow();
   });
 
   it.each<[string, Partial<FailedOperation>]>([

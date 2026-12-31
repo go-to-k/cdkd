@@ -26,6 +26,7 @@ const entry = (over: Partial<LeftAttempt> = {}): LeftAttempt => ({
   resourceType: TYPE,
   keys: ['V'],
   reads: ['R'],
+  sent: [{ V: 'new' }],
   ...over,
 });
 const record = (over: Partial<ResourceState> = {}): ResourceState => ({
@@ -45,13 +46,13 @@ function setup(
     records?: Record<string, ResourceState>;
     live?: unknown;
     read?: () => Promise<unknown>;
-    pending?: string[];
     persist?: (entries: LeftAttempt[]) => Promise<void>;
     nestedChild?: boolean;
     unorphanable?: ReadonlySet<string>;
     provider?: Record<string, unknown>;
     /** Route the copy through Cloud Control, whose model names every key AWS holds. */
     cc?: boolean;
+    warn?: (message: string) => void;
   } = {}
 ) {
   const reads: string[] = [];
@@ -73,7 +74,6 @@ function setup(
     entries: opts.entries ?? [entry()],
     records,
     registry: { getProviderFor: () => ({ provider, provisionedBy: route }) } as never,
-    pending: new Set(opts.pending ?? []),
     persist:
       opts.persist ??
       (async (left) => {
@@ -83,6 +83,7 @@ function setup(
     stackName: 'S',
     nestedChild: opts.nestedChild ?? false,
     ...(opts.unorphanable !== undefined && { unorphanable: opts.unorphanable }),
+    ...(opts.warn !== undefined && { warn: opts.warn }),
   });
   return { guard: guard!, reads, order, persisted };
 }
@@ -105,7 +106,6 @@ describe('attemptGuard (#9838)', () => {
           entries,
           records: {},
           registry: { getProviderFor: () => expect.unreachable() } as never,
-          pending: new Set(),
           persist: async () => expect.unreachable(),
           stackName: 'S',
           nestedChild: false,
@@ -224,7 +224,7 @@ describe('attemptGuard (#9838)', () => {
   it("retires on the record's tags with AWS's own aws: tags beside them", async () => {
     const tags = [{ Key: 'a', Value: '1' }];
     const { guard } = setup({
-      entries: [entry({ keys: ['Tags'] })],
+      entries: [entry({ keys: ['Tags'], sent: [{ Tags: [...tags, { Key: 'b', Value: '2' }] }] })],
       records: { Q: record({ properties: { Tags: tags } }) },
       live: { Tags: [...tags, { Key: 'aws:cloudformation:stack-name', Value: 'S' }] },
     });
@@ -243,94 +243,107 @@ describe('attemptGuard (#9838)', () => {
     expect(guard.remaining()).toEqual([]);
   });
 
-  it('retires an entry on a key the record lacks when a Cloud Control model shows none', async () => {
-    const { guard, reads } = setup({ entries: [entry({ keys: ['Z'] })], cc: true });
-    await expect(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' })).resolves.toBe('admitted');
-    expect(reads).toEqual(['q-1']);
-    expect(guard.remaining()).toEqual([]);
-  });
-
-  it('holds an entry on a key the record lacks when only an SDK read, which may leave it out, shows none', async () => {
-    const { guard, reads } = setup({ entries: [entry({ keys: ['Z'] })], provider: { readUnsettled: async () => ({ V: 'old', K: 'k' }) } });
-    const error = await held(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' }));
-    expect(error.message).toContain('no read of AWS can compare');
-    expect(reads).toEqual([]);
-    expect(guard.remaining()).toHaveLength(1);
-  });
-
-  it.each<[string, unknown, string | undefined, unknown, 'admitted' | 'held']>([
-    ['the attempt added a tag AWS does not hold', [{ Key: 'a', Value: '1' }], 'b', [{ Key: 'a', Value: '1' }], 'admitted'],
-    ['the attempt added a tag AWS holds', [{ Key: 'a', Value: '1' }], 'b', [{ Key: 'a', Value: '1' }, { Key: 'b', Value: '2' }], 'held'],
-    ['the record names no tags and AWS holds only its own', undefined, 'b', [{ Key: 'aws:cloudformation:stack-name', Value: 'S' }], 'admitted'],
-    ['the record names no tags and AWS holds the added one', undefined, 'b', [{ Key: 'b', Value: '2' }], 'held'],
-  ])('on Tags when %s', async (_what, recordedTags, added, liveTags, verdict) => {
-    const { guard } = setup({
-      entries: [entry({ keys: ['Tags'] })],
-      records: {
-        Q: record({
-          properties: { V: 'old', K: 'k', ...(recordedTags !== undefined && { Tags: recordedTags }) },
-          unsettledProperties: ['Tags'],
-          ...(added !== undefined && { unsettledItems: { Tags: [added] } }),
-        } as Partial<ResourceState>),
-      },
-      live: { V: 'old', K: 'k', Tags: liveTags },
-      cc: true,
-    });
-    const admit = guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' });
-    if (verdict === 'admitted') await expect(admit).resolves.toBe('admitted');
-    else expect((await held(admit)).message).toContain('holds something other than its record names');
-  });
-
-  it('says AWS is still changing it', async () => {
-    const { guard } = setup({ records: { Q: record(UNSETTLED_V) }, provider: { unsettledInTransition: async () => new Set(['V']) } });
-    const error = await held(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' }));
-    expect(error.message).toContain('AWS is still changing it');
-  });
-
-  it('retires an entry whose copy AWS says is gone', async () => {
-    const { guard } = setup({ live: RESOURCE_NOT_FOUND });
-    await expect(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' })).resolves.toBe('admitted');
-    expect(guard.remaining()).toEqual([]);
-  });
+  const ANY = { logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' as const };
 
   it.each<[string, Parameters<typeof setup>[0]]>([
-    ['AWS holds another value on a key the attempt sent', { live: { V: 'new', K: 'k' } }],
-    ['AWS omits a key the attempt sent', { live: { K: 'k' } }],
-    ['the read is refused', { read: () => Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDeniedException' })) }],
-    ['the read throws a not-found error rather than answering the typed not-found', { read: () => Promise.reject(Object.assign(new Error('gone?'), { name: 'ResourceNotFoundException' })) }],
-    ['the read answers nothing', { live: 'not an object' }],
-    ['the record masks the key', { records: { Q: record({ properties: { V: SECRET_MASK } }) }, live: { V: SECRET_MASK } }],
-    ['AWS is still changing an unsettled key', { records: { Q: record(UNSETTLED_V) }, provider: { unsettledInTransition: async () => new Set(['V']) } }],
-    ['cdkd cannot ask whether an unsettled key is still changing', { records: { Q: record(UNSETTLED_V) }, provider: { unsettledInTransition: () => Promise.reject(new Error('denied')) } }],
-    ["the provider's read hides what a failed update sent to an unsettled key", { records: { Q: record(UNSETTLED_V) }, provider: { unsettledReadHides: () => true } }],
-    ['the record names items a failed update sent to an unsettled key', { records: { Q: record({ ...UNSETTLED_V, unsettledItems: { 'V.items': ['a'] } } as Partial<ResourceState>) } }],
-    ['the record names an unsettled key as replaced', { records: { Q: record({ ...UNSETTLED_V, unsettledReplacedKeys: ['V'] } as Partial<ResourceState>) } }],
-    ['AWS holds a key the record lacks', { entries: [entry({ keys: ['Z'] })], live: { V: 'old', K: 'k', Z: 'added' }, cc: true }],
-    ['a read never shows the key the record lacks', { entries: [entry({ keys: ['Z'] })], cc: true, provider: { getDriftUnknownPaths: () => ['Z.Inner'] } }],
-    ['the attempt sent keys no one knows', { entries: [entry({ keys: '*' })] }],
-    ['the record names a dynamic reference', { records: { Q: record({ properties: { V: '{{resolve:ssm:/p}}', K: 'k' } }) }, live: { V: 'plain', K: 'k' } }],
-    ['AWS holds a tag the record lacks', { entries: [entry({ keys: ['Tags'] })], records: { Q: record({ properties: { Tags: [{ Key: 'a', Value: '1' }] } }) }, live: { Tags: [{ Key: 'a', Value: '1' }, { Key: 'b', Value: '2' }] } }],
-    ['a Cloud Control request may still create it', { pending: ['Q'] }],
-    ['the retirement cannot be saved', { persist: () => Promise.reject(new Error('S3 down')) }],
+    ['AWS holds the sent value on a key the record names', { live: { V: 'new', K: 'k' } }],
+    ['AWS holds the sent value on a key the record lacks', { entries: [entry({ keys: ['Z'], sent: [{ Z: 'added' }] })], live: { V: 'old', K: 'k', Z: 'added' }, cc: true }],
+    ['an SDK read shows a key the record lacks', {
+      entries: [entry({ keys: ['Z'], sent: [{ Z: 'added' }] })],
+      live: { V: 'old', K: 'k', Z: 'added' },
+    }],
+    ['AWS holds a nested member the attempt added', {
+      entries: [entry({ keys: ['Env'], sent: [{ Env: { Vars: { A: '1', B: '2' } } }] })],
+      records: { Q: record({ properties: { Env: { Vars: { A: '1' } } } }) },
+      live: { Env: { Vars: { A: '1', B: '2' } } },
+      cc: true,
+    }],
+    ['AWS holds a tag the attempt added', {
+      entries: [entry({ keys: ['Tags'], sent: [{ Tags: [{ Key: 'a', Value: '1' }, { Key: 'b', Value: '2' }] }] })],
+      records: { Q: record({ properties: { Tags: [{ Key: 'a', Value: '1' }] } }) },
+      live: { Tags: [{ Key: 'a', Value: '1' }, { Key: 'b', Value: '2' }] },
+      cc: true,
+    }],
+    ['one of two attempts landed', { entries: [entry({ sent: [{ V: 'first' }, { V: 'second' }] })], live: { V: 'second', K: 'k' } }],
   ])('holds the write when %s', async (_what, opts) => {
-    const { guard } = setup(opts);
-    const error = await held(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' }));
+    const { guard, persisted } = setup(opts);
+    const error = await held(guard.admit(ANY));
+    expect(error.message).toContain("a read of AWS shows it holds what the newer deploy's failed update sent there");
     expect(error.message).toContain('`cdkd deploy S`');
     expect(error.message).toContain('`cdkd rollback S --orphan R`');
     expect(guard.remaining()).toHaveLength(1);
+    expect(persisted).toEqual([]);
   });
 
-  it('says a value no read can compare clears only by a deploy that writes it or leaving the write out', async () => {
-    const { guard } = setup({ entries: [entry({ keys: '*' })] });
-    const error = await held(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' }));
-    expect(error.message).toContain('no read of AWS can compare');
-    expect(error.message).toContain('`cdkd deploy S`');
-    expect(error.message).toContain('while the rollback journal names it, `cdkd rollback S --orphan R`');
+  it.each<[string, Parameters<typeof setup>[0]]>([
+    ['a key the record lacks, which a Cloud Control model shows absent', { entries: [entry({ keys: ['Z'], sent: [{ Z: 'added' }] })], cc: true }],
+    ['a tag the attempt added, which AWS does not hold', {
+      entries: [entry({ keys: ['Tags'], sent: [{ Tags: [{ Key: 'a', Value: '1' }, { Key: 'b', Value: '2' }] }] })],
+      records: { Q: record({ properties: { Tags: [{ Key: 'a', Value: '1' }] } }) },
+      live: { Tags: [{ Key: 'a', Value: '1' }, { Key: 'aws:cloudformation:stack-name', Value: 'S' }] },
+      cc: true,
+    }],
+  ])('retires the entry on %s', async (_what, opts) => {
+    const { guard, persisted } = setup(opts);
+    await expect(guard.admit(ANY)).resolves.toBe('admitted');
+    expect(persisted).toEqual([[]]);
+    expect(guard.remaining()).toEqual([]);
+  });
+
+  // Nothing a read shows proves the attempt landed: the write goes out as without the guard, the
+  // entry stays for the next one, and the user is told once which copy could not be checked.
+  it.each<[string, Parameters<typeof setup>[0], RegExp]>([
+    ['the journal names no values (an older cdkd wrote it)', { entries: [entry({ sent: undefined })] }, /does not know what the newer attempt sent/],
+    ['the attempt sent keys no one knows', { entries: [entry({ keys: '*' })] }, /does not know what the newer attempt sent/],
+    ['the record masks the key', { records: { Q: record({ properties: { V: SECRET_MASK } }) }, live: { V: 'new' } }, /names a secret or nothing a read can show/],
+    ['the attempt sent a masked value', { entries: [entry({ sent: [{ V: SECRET_MASK }] })], live: { V: 'other' } }, /names a secret or nothing a read can show/],
+    ['the record names a dynamic reference', { records: { Q: record({ properties: { V: '{{resolve:ssm:/p}}', K: 'k' } }) }, live: { V: 'new', K: 'k' } }, /names a secret or nothing a read can show/],
+    ['the read is refused', { read: () => Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDeniedException' })) }, /could not read it/],
+    ['the read throws a not-found error rather than answering the typed not-found', { read: () => Promise.reject(Object.assign(new Error('gone?'), { name: 'ResourceNotFoundException' })) }, /could not read it/],
+    ['the read answers nothing', { live: 'not an object' }, /could not read it/],
+    ['AWS is still changing the key', { provider: { unsettledInTransition: async () => new Set(['V']) } }, /AWS is still changing it/],
+    ['cdkd cannot ask whether the key is still changing', { provider: { unsettledInTransition: () => Promise.reject(new Error('denied')) } }, /could not read it/],
+    ['AWS omits a key the attempt sent', { live: { K: 'k' } }, /cannot show what the newer attempt sent/],
+    ['AWS holds neither value', { live: { V: 'third', K: 'k' } }, /cannot show what the newer attempt sent/],
+    ['a read never shows the key', { provider: { getDriftUnknownPaths: () => ['V'] }, live: { V: 'new', K: 'k' } }, /cannot show what the newer attempt sent/],
+    ["the provider's read hides what the attempt sent", { provider: { unsettledReadHides: () => true, readCurrentState: async () => ({ K: 'k' }) } }, /cannot show what the newer attempt sent/],
+    ['an SDK read, which shows only the keys its record names, leaves out a key the record lacks', {
+      entries: [entry({ keys: ['Z'], sent: [{ Z: 'added' }] })],
+      provider: {
+        readCurrentState: async (_id: string, _l: string, _t: string, asked: Record<string, unknown>) =>
+          Object.fromEntries(Object.entries({ V: 'old', K: 'k', Z: 'added' }).filter(([key]) => Object.hasOwn(asked, key))),
+      },
+    }, /cannot show what the newer attempt sent/],
+    ['an SDK read shows none of a key the record lacks', { entries: [entry({ keys: ['Z'], sent: [{ Z: 'added' }] })] }, /cannot show what the newer attempt sent/],
+    ['the attempt removed a member the record names', {
+      entries: [entry({ keys: ['Env'], sent: [{ Env: { Vars: { A: '1' } } }] })],
+      records: { Q: record({ properties: { Env: { Vars: { A: '1', B: '2' } } } }) },
+      live: { Env: { Vars: { A: '1', B: '2' } } },
+      cc: true,
+    }, /cannot show what the newer attempt sent/],
+  ])('sends as without the guard, and warns, when %s', async (_what, opts, why) => {
+    const warn = vi.fn();
+    const { guard, persisted } = setup({ ...opts, warn });
+    await expect(guard.admit(ANY)).resolves.toBe('admitted');
+    await expect(guard.admit({ ...ANY, logicalId: 'Q', physicalId: 'q-1' })).resolves.toBe('admitted');
+    expect(persisted).toEqual([]);
+    expect(guard.remaining()).toHaveLength(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const message = String(warn.mock.calls[0]![0]);
+    expect(message).toContain('Q (AWS::SQS::Queue) may still hold part of a newer deploy');
+    expect(message).toMatch(why);
+    expect(message).not.toMatch(/\b(new|added|other|third)\b/);
+  });
+
+  it('keeps the entry and sends when the retirement cannot be saved', async () => {
+    const { guard } = setup({ persist: () => Promise.reject(new Error('S3 down')) });
+    await expect(guard.admit(ANY)).resolves.toBe('admitted');
+    expect(guard.remaining()).toHaveLength(1);
   });
 
   it('names only the deploy where --orphan does not leave the write out', async () => {
-    const { guard } = setup({ entries: [entry({ keys: '*' })], unorphanable: new Set(['R']) });
-    const error = await held(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' }));
+    const { guard } = setup({ live: { V: 'new', K: 'k' }, unorphanable: new Set(['R']) });
+    const error = await held(guard.admit(ANY));
     expect(error.message).toContain('`cdkd deploy S`');
     expect(error.message).not.toContain('--orphan');
   });
@@ -392,8 +405,9 @@ describe('the inline-policy put-back asks the guard by the principal it writes t
     const create = vi.fn();
     const ROLE = 'AWS::IAM::Role';
     const { guard: real } = setup({
-      entries: [entry({ logicalId: 'Role', physicalId: 'my-role', resourceType: ROLE, keys: '*', reads: [] })],
+      entries: [entry({ logicalId: 'Role', physicalId: 'my-role', resourceType: ROLE, reads: [] })],
       records: { Role: record({ physicalId: 'my-role', resourceType: ROLE }) },
+      live: { V: 'new', K: 'k' },
     });
     const seen: AdmitTarget[] = [];
     const guard: AttemptGuard = {

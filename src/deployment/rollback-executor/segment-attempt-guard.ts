@@ -9,6 +9,7 @@ import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import type { FailedOperation } from './types.js';
 import { attemptGuard, setScopedAttemptGuard, type AttemptGuard } from './attempt-guard.js';
 import { leftAttemptsOf } from './left-attempts.js';
+import { getLogger } from '../../utils/logger.js';
 import {
   isJournaledOrphan,
   recreatesDeletedOld,
@@ -53,18 +54,12 @@ export function segmentAttemptGuard(
   /** Whether the journal may still be written. */
   writable: () => boolean = () => true
 ): AttemptGuard | undefined {
-  const pending = new Set(
-    run.journal.segments
-      .flatMap((s) => s.failedOperations ?? [])
-      .filter((op) => op.pendingCloudControlRequest !== undefined)
-      .map((op) => op.logicalId)
-  );
   return attemptGuard({
     entries: run.entries ?? segment.leftAttempts,
     records: run.stateResources,
     registry: run.providerRegistry,
-    pending,
     stackName: run.stackName,
+    warn: (message) => getLogger().warn(message),
     nestedChild: run.nestedChild === true,
     unorphanable: new Set(
       (segment.failedOperations ?? []).filter(replayedDespiteOrphan).map((op) => op.logicalId)
