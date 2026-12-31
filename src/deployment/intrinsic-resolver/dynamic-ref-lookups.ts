@@ -15,23 +15,27 @@ import { isThrottlingError, markNonRetryable } from '../retryable-errors.js';
 import { GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
 import { GetParameterCommand } from '@aws-sdk/client-ssm';
 import { namedRequestMasks } from './stack-output.js';
+import {
+  type SecretReadPlace,
+  readPlaceMatters,
+  readWrittenVersion,
+  secretWriteCount,
+  writtenSecretEntry,
+} from '../../provisioning/secret-written-versions.js';
 
 /**
  * Secret ids may be ARNs containing `:`, so split on `:SecretString:`; match the whole-secret form
  * end-anchored, as names may contain it.
  */
-export async function resolveSecretsManagerReference(
-  resolver: IntrinsicFunctionResolver,
-  inner: string,
-  context: ResolverContext | undefined,
-  nameLogText: (name: string) => string,
-  versionOut?: { version?: string },
-  // Send only `VersionId`: a version that lost the token's stage refuses a request naming both.
-  pinVersion?: string
-): Promise<string> {
+function secretsManagerReferenceParts(inner: string): {
+  secretId: string;
+  jsonKey: string;
+  versionStage: string;
+  versionId: string;
+} {
   const afterService = inner.substring('secretsmanager:'.length);
 
-  let secretId: string;
+  let secretId = '';
   let jsonKey = '';
   let versionStage = '';
   let versionId = '';
@@ -71,10 +75,66 @@ export async function resolveSecretsManagerReference(
   } else {
     secretId = afterService;
   }
+  return { secretId, jsonKey, versionStage, versionId };
+}
 
-  if (pinVersion !== undefined) {
+/** The version this process wrote, for a reference that reads the current one. */
+function currentVersionReadOf(inner: string): string | undefined {
+  const { secretId, versionStage, versionId } = secretsManagerReferenceParts(inner);
+  if (secretId === '' || versionId !== '') return undefined;
+  if (versionStage !== '' && versionStage !== 'AWSCURRENT') return undefined;
+  return secretId;
+}
+
+/** A bare name is read in its client's region: no AWS call, and only when cdkd wrote one. */
+async function readPlaceOf(
+  resolver: IntrinsicFunctionResolver,
+  secretId: string
+): Promise<SecretReadPlace | undefined> {
+  if (!readPlaceMatters(secretId)) return undefined;
+  const client = resolver.clients.clientsForRegion(resolver.explicitRegion).secretsManager;
+  return { region: await client.config.region() };
+}
+
+export async function writtenVersionReadBy(
+  resolver: IntrinsicFunctionResolver,
+  inner: string
+): Promise<{ readonly versionId: string; readonly arn: string } | undefined> {
+  const secretId = currentVersionReadOf(inner);
+  if (secretId === undefined) return undefined;
+  return writtenSecretEntry(secretId, await readPlaceOf(resolver, secretId));
+}
+
+/** How many writes cdkd made to the secret a current-version reference reads. */
+export async function secretWriteCountReadBy(
+  resolver: IntrinsicFunctionResolver,
+  inner: string
+): Promise<number | undefined> {
+  const secretId = currentVersionReadOf(inner);
+  if (secretId === undefined) return undefined;
+  return secretWriteCount(secretId, await readPlaceOf(resolver, secretId));
+}
+
+export async function resolveSecretsManagerReference(
+  resolver: IntrinsicFunctionResolver,
+  inner: string,
+  context: ResolverContext | undefined,
+  nameLogText: (name: string) => string,
+  versionOut?: { version?: string },
+  // Send only `VersionId`: a version that lost the token's stage refuses a request naming both.
+  pinVersion?: string
+): Promise<string> {
+  const parts = secretsManagerReferenceParts(inner);
+  const { secretId, jsonKey } = parts;
+  let { versionStage, versionId } = parts;
+  const writtenTo =
+    pinVersion === undefined ? await writtenVersionReadBy(resolver, inner) : undefined;
+  const written = writtenTo?.versionId;
+  const pinned = pinVersion ?? written;
+
+  if (pinned !== undefined) {
     versionStage = '';
-    versionId = pinVersion;
+    versionId = pinned;
   } else if (!versionStage) {
     versionStage = 'AWSCURRENT';
   }
@@ -104,7 +164,18 @@ export async function resolveSecretsManagerReference(
 
   const response = await sendWithThrottleRetry(
     resolver,
-    () => client.send(command),
+    () =>
+      readWrittenVersion(() => client.send(command), written !== undefined).catch(
+        async (error: unknown) => {
+          // Matched by name or partial ARN, it may be another secret, which never held this version.
+          if (writtenTo === undefined || writtenTo.arn === secretId) throw error;
+          if ((error as { name?: unknown } | null)?.name !== 'ResourceNotFoundException')
+            throw error;
+          const current = await client.send(new GetSecretValueCommand({ SecretId: secretId }));
+          if (typeof current.ARN === 'string' && current.ARN !== writtenTo.arn) return current;
+          throw error;
+        }
+      ),
     `secretsmanager:${loggedSecretId}`,
     namedRequestMasks(
       resolver,
@@ -122,6 +193,17 @@ export async function resolveSecretsManagerReference(
     if (!isMissingAnswer(error)) throw error;
     const answer = error instanceof Error ? error.message : '';
     // Mark: a delete path would read a user-chosen name such as `not found` as already deleted.
+    if (written !== undefined) {
+      throw markNonRetryable(
+        new Error(
+          `Dynamic reference: the version of secret ${quotedRender(loggedSecretId, "'")} that ` +
+            `cdkd just wrote is still not readable${missingWhere(resolver)}, so cdkd did not ` +
+            `send an older value. Run the command again: it then reads the secret's current ` +
+            `version. AWS answered: ${answer}`,
+          { cause: error }
+        )
+      );
+    }
     throw markNonRetryable(
       new Error(
         `Dynamic reference: secret ${quotedRender(loggedSecretId, "'")}, or the version the ` +

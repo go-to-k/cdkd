@@ -1904,6 +1904,13 @@ a step after the Cloud Control update, here `ses:SetReceiptRulePosition`
 (`src/provisioning/cloud-control/ses-receipt-rule-position.ts`). If that call
 fails, the update fails. The list rows of a RAM share and a payment key are
 applied the same way (`src/provisioning/cloud-control/list-entry-removals.ts`).
+For a deployment with `StageName`, a step updates the stage in place of Cloud
+Control: removing `StageDescription` takes the variables, method settings and
+tags out, and leaves the other settings
+(`src/provisioning/cloud-control/deployment-stage.ts`). An `update-step` row is
+one that CloudFormation fails: removing an RTB Fabric link's
+`ModuleConfigurationList` takes the stack's modules out
+(`src/provisioning/cloud-control/service-api-update.ts`).
 A Service Catalog product or constraint can drop its request language
 (`AcceptLanguage`). A product can also drop `ReplaceProvisioningArtifacts`.
 For each product option, adding v2 during removal preserved the v1 artifact ID.

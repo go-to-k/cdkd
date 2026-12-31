@@ -203,11 +203,15 @@ Removing the flag is usually enough to apply the property. The next deploy
 sees the property as an addition, moves the resource to Cloud Control, and
 updates it in place.
 
-A nested member the SDK provider does not send is the exception: a hosted
-zone's `HostedZoneConfig.HostedZoneTier`, or an AgentCore evaluator's
-`PromptCachingConfig`. State keeps the whole top-level property, so removing
-the flag alone sends nothing, and `cdkd diff` shows no change for it. Change
-that top-level property in the same deploy to get the member to AWS.
+The same holds for a nested member the SDK provider does not send, such as a
+hosted zone's `HostedZoneConfig.HostedZoneTier` or an AgentCore evaluator's
+`PromptCachingConfig`. State leaves out that member and keeps the rest of its
+top-level property.
+
+A nested stack is updated for such a property too, even when nothing else about
+it changed. When cdkd stores a value the nested stack depends on masked, it may
+not be able to run the nested stack for this alone. It says so, and the next
+deploy that changes the nested stack sends the property.
 
 `cdkd diff` has no `--prefer-sdk-route`, so it previews the deploy without the
 flag. It shows the property as a pending change marked `[via CC API: <Prop>]`,
@@ -226,6 +230,8 @@ and cdkd warns that `--prefer-sdk-route had no effect` for it.
   nothing, and Cloud Control keeps writing every property. Moving the resource
   back is a destroy and recreate: see
   [`--recreate-via-sdk-provider`](cli-deploy-safety-recreate.md#recreate-via-sdk-provider-deploy).
+  A resource on Cloud Control for a nested member returns by itself once a
+  deploy has removed that member.
 - **The property is create-only**, which means AWS accepts it only when the
   resource is created. cdkd accepts the flag, but removing it later cannot
   apply the property in place. See

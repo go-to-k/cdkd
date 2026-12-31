@@ -73,6 +73,13 @@ export class Wafv2Stack extends cdk.Stack {
             dataProtectionConfig,
             onSourceDDoSProtectionConfig: { albLowReputationMode: 'ALWAYS_ON' },
           }),
+      // Removing the last limit leaves `RequestBody: {}`, which AWS refuses and CloudFormation
+      // accepts.
+      associationConfig: {
+        requestBody: removalPhase
+          ? {}
+          : { API_GATEWAY: { defaultSizeInspectionLimit: 'KB_32' } },
+      },
       rules: [
         {
           name: 'RateLimitRule',

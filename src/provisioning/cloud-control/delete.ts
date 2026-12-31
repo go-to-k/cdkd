@@ -89,6 +89,7 @@ import {
   throwIfDeadlineExpired,
   deadlineRetrySleep,
 } from '../../deployment/resource-deadline.js';
+import { forgetSecretsWrittenThrough } from '../secret-written-versions.js';
 
 /**
  * Types whose Cloud Control id equals the SDK physical id; not true in general (e.g. API Gateway
@@ -112,6 +113,7 @@ export async function deleteImpl(
   context?: DeleteContext
 ): Promise<void | ResourceDeleteResult> {
   assertNoUnmeasuredProtection(resourceType, properties);
+  forgetSecretsWrittenThrough(resourceType, [physicalId, properties?.['SecretId']]);
   const mask = maskerOrIdentity(context?.maskSecrets);
   const idLog = new IdScrubLog(this.logger, mask, holdsSecretDerivedLeaf(properties, mask));
   idLog.addId(physicalId);

@@ -85,6 +85,10 @@ vi.mock('@aws-sdk/client-global-accelerator', async (original) => ({
   ...(await original<object>()),
   GlobalAcceleratorClient: fake('globalaccelerator'),
 }));
+vi.mock('@aws-sdk/client-rtbfabric', async (original) => ({
+  ...(await original<object>()),
+  RTBFabricClient: fake('rtbfabric'),
+}));
 vi.mock('@aws-sdk/client-supplychain', async (original) => ({
   ...(await original<object>()),
   SupplyChainClient: fake('supplychain'),
@@ -158,6 +162,9 @@ describe('a tags-only update of a type Cloud Control cannot update (#8873)', () 
       'AWS::CredentialBroker::CredentialProvider',
       'AWS::Detective::Graph',
       'AWS::GlobalAccelerator::CrossAccountAttachment',
+      'AWS::RTBFabric::InboundExternalLink',
+      'AWS::RTBFabric::Link',
+      'AWS::RTBFabric::OutboundExternalLink',
       'AWS::SCN::Dataset',
     ]);
   });
@@ -201,6 +208,12 @@ describe('a tags-only update of a type Cloud Control cannot update (#8873)', () 
       { ResourceArn: ARN, Tags: list(set) },
       { ResourceArn: ARN, TagKeys: ['drop'] },
     ],
+    ...['InboundExternalLink', 'Link', 'OutboundExternalLink'].map((kind): [string, string, unknown, unknown] => [
+      `AWS::RTBFabric::${kind}`,
+      'rtbfabric',
+      lower,
+      { resourceArn: ARN, tagKeys: ['drop'] },
+    ]),
     ['AWS::SCN::Dataset', 'supplychain', lower, { resourceArn: ARN, tagKeys: ['drop'] }],
   ])('%s: sends only the difference, in the region the service answers in', async (type, client, tag, untag) => {
     const result = await run(type);
@@ -561,11 +574,25 @@ describe('a refused update', () => {
       'association',
     ],
     ['AWS::SCN::Dataset', '#/Schema/PrimaryKeys: expected minimum item count: 1', 'dataset'],
+    ...['InboundExternalLink', 'OutboundExternalLink'].map((kind) => [
+      `AWS::RTBFabric::${kind}`,
+      '#/LinkAttributes/ResponderErrorMasking: expected minimum item count: 1',
+      'external link',
+    ]),
   ])('%s: says what can be changed', (type, detail, noun) => {
     const refused = text(type, sync(`Model validation failed (${detail})`));
     expect(refused).toContain('did not change the resource. cdkd can change its Tags');
     expect(refused).toContain(`changes nothing else on this ${noun}`);
   });
+
+  it.each(['InboundExternalLink', 'OutboundExternalLink'])(
+    'explains what the handler of an %s refuses once the empty list is out',
+    (kind) => {
+      const type = `AWS::RTBFabric::${kind}`;
+      const refused = text(type, handler(type, `Only tags can be updated for ${kind} resource type.`));
+      expect(refused).toContain('changes nothing else on this external link');
+    }
+  );
 
   it('explains the refusal the handler reports, and marks nothing it touched', async () => {
     const type = 'AWS::CertificateManager::AcmeEndpoint';

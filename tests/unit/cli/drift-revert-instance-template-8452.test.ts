@@ -34,6 +34,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 
 const mockGetState =
   vi.fn<(stackName: string, region: string) => Promise<{ state: StackState; etag: string } | null>>();
+const mockSaveState = vi.fn<(s: string, r: string, state: StackState) => Promise<string>>(async () => '"etag-2"');
 const mockListStacks = vi.fn<() => Promise<Array<{ stackName: string; region?: string }>>>();
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
@@ -41,7 +42,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     getState: mockGetState,
     listStacks: mockListStacks,
     verifyBucketExists: vi.fn(async () => undefined),
-    saveState: vi.fn(async () => '"etag-2"'),
+    saveState: mockSaveState,
   })),
 }));
 
@@ -90,7 +91,7 @@ function record(resourceType: string, unsettled?: string[]): ResourceState {
     ...(unsettled && { unsettledProperties: unsettled }),
     physicalId: 'i-1',
     resourceType,
-    properties: { ImageId: 'ami-1', BlockDeviceMappings: TEMPLATE_BDM, LaunchTemplate: LT, UserData: 'secret-ish', Replicas: REPLICAS },
+    properties: { ImageId: 'ami-1', BlockDeviceMappings: TEMPLATE_BDM, LaunchTemplate: LT, UserData: 'secret-ish', Replicas: REPLICAS, StageName: 'live' },
     observedProperties: {
       ImageId: 'ami-1',
       BlockDeviceMappings: [{ DeviceName: '/dev/xvda', Ebs: { DeleteOnTermination: true } }],
@@ -132,6 +133,7 @@ describe('cdkd drift --revert threads the instance template to update() (go-to-k
     ['AWS::KinesisFirehose::DeliveryStream', record('').properties, undefined],
     ['AWS::DynamoDB::GlobalTable', { Replicas: REPLICAS }, undefined],
     ['AWS::DynamoDB::GlobalTable', undefined, undefined, ['Replicas']],
+    ['AWS::ApiGateway::Deployment', { StageName: 'live' }, undefined],
     ['AWS::EC2::Volume', undefined, undefined],
   ])('%s', async (resourceType, expected, expectedImage, unsettled?: string[]) => {
     const update = vi.fn().mockResolvedValue({ physicalId: 'i-1' });
@@ -165,5 +167,36 @@ describe('cdkd drift --revert threads the instance template to update() (go-to-k
     };
     expect(context.revertTemplateProperties).toEqual(expected);
     expect(context.revertRecordedImageId).toBe(expectedImage);
+  });
+
+  // A revert cannot see there what a failed deploy added, so the next deploy takes it out.
+  it.each([
+    ['AWS::ApiGateway::Deployment', 'StageDescription', 'StageDescription.Variables'],
+    ['AWS::RTBFabric::Link', 'ModuleConfigurationList', 'ModuleConfigurationList'],
+  ])('%s keeps the unsettled %s and the names a failed deploy added', async (resourceType, name, path) => {
+    mockSaveState.mockClear();
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    const resource = {
+      physicalId: 'i-1',
+      resourceType,
+      properties: { Description: 'x', Other: 'o' },
+      observedProperties: { Description: 'x', Other: 'o' },
+      unsettledProperties: ['Description', name],
+      unsettledItems: { [path]: ['added'] },
+    } as unknown as ResourceState;
+    mockGetState.mockResolvedValueOnce({
+      state: { version: 3, stackName: 'TestStack', region: 'us-east-1', resources: { Inst: resource }, outputs: {}, lastModified: 0 } as StackState,
+      etag: '"etag-1"',
+    });
+    let live = 'by hand';
+    const update = vi.fn(async () => {
+      live = 'x';
+      return { physicalId: 'i-1' };
+    });
+    mockRegistryGetProvider.mockReturnValue({ readCurrentState: async () => ({ Description: live, Other: 'o' }), update });
+    await runRevert();
+    expect(update).toHaveBeenCalledTimes(1);
+    const saved = mockSaveState.mock.calls.at(-1)![2].resources['Inst']!;
+    expect([saved.unsettledProperties, saved.unsettledItems]).toEqual([[name], { [path]: ['added'] }]);
   });
 });

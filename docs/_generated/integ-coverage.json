@@ -236,6 +236,7 @@
         "api-gateway-retained-references",
         "apigateway",
         "apigw-cloudwatch-role-redeploy",
+        "apigw-deployment-stage-update",
         "apigw-gateway-response",
         "apigw-parallel-deployments",
         "apigw-restapi-spec",
@@ -262,6 +263,10 @@
           "literal"
         ],
         "apigw-cloudwatch-role-redeploy": [
+          "literal"
+        ],
+        "apigw-deployment-stage-update": [
+          "l1",
           "literal"
         ],
         "apigw-gateway-response": [
@@ -313,6 +318,7 @@
         "api-cognito",
         "apigateway",
         "apigw-cloudwatch-role-redeploy",
+        "apigw-deployment-stage-update",
         "apigw-gateway-response",
         "apigw-parallel-deployments",
         "apigw-restapi-spec",
@@ -338,6 +344,10 @@
           "literal"
         ],
         "apigw-cloudwatch-role-redeploy": [
+          "literal"
+        ],
+        "apigw-deployment-stage-update": [
+          "l1",
           "literal"
         ],
         "apigw-gateway-response": [
@@ -399,6 +409,7 @@
       "integs": [
         "api-cognito",
         "apigateway",
+        "apigw-deployment-stage-update",
         "apigw-restapi-spec",
         "apigw-stage-throttling",
         "cc-to-sdk-reroute-rest-api"
@@ -408,6 +419,10 @@
           "literal"
         ],
         "apigateway": [
+          "l1",
+          "literal"
+        ],
+        "apigw-deployment-stage-update": [
           "l1",
           "literal"
         ],
@@ -428,6 +443,7 @@
       "integs": [
         "api-gateway-retained-references",
         "apigw-cloudwatch-role-redeploy",
+        "apigw-deployment-stage-update",
         "apigw-endpoint-type-rollback",
         "apigw-gateway-response",
         "apigw-parallel-deployments",
@@ -460,6 +476,10 @@
           "literal"
         ],
         "apigw-cloudwatch-role-redeploy": [
+          "literal"
+        ],
+        "apigw-deployment-stage-update": [
+          "l1",
           "literal"
         ],
         "apigw-endpoint-type-rollback": [
@@ -5163,6 +5183,7 @@
         "rollback-failure-injection",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
+        "rtbfabric-link-update",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
@@ -5466,6 +5487,9 @@
         "rollback-replay-effective-props": [
           "l1"
         ],
+        "rtbfabric-link-update": [
+          "literal"
+        ],
         "sg-circular-dependency": [
           "l1",
           "l2"
@@ -5757,6 +5781,7 @@
         "rollback-leftover-settings",
         "rollback-minted-id-survivor",
         "rollback-skip-delete-first",
+        "rtbfabric-link-update",
         "sagemaker-domain-vpc",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
@@ -6280,6 +6305,9 @@
         ],
         "rollback-skip-delete-first": [
           "l2"
+        ],
+        "rtbfabric-link-update": [
+          "literal"
         ],
         "sagemaker-domain-vpc": [
           "l1",
@@ -7124,6 +7152,7 @@
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
+        "rtbfabric-link-update",
         "sagemaker-domain-vpc",
         "servicediscovery",
         "sg-circular-dependency",
@@ -7737,6 +7766,9 @@
         ],
         "rollback-skip-delete-first": [
           "l2"
+        ],
+        "rtbfabric-link-update": [
+          "literal"
         ],
         "sagemaker-domain-vpc": [
           "l1",
@@ -16549,6 +16581,7 @@
     {
       "resourceType": "AWS::SSM::Parameter",
       "integs": [
+        "apigw-deployment-stage-update",
         "appconfig",
         "batch-jobdefinition-ref",
         "bench-sdk",
@@ -16669,6 +16702,7 @@
         "parameter-held-reference",
         "pcs-cluster-serial-create",
         "perf-cross-backend-check",
+        "pipes-input-template-removal",
         "profile-region-default",
         "rds-dbinstance-getatt-attributes",
         "rds-full-stack",
@@ -16702,6 +16736,7 @@
         "rollback-regenerated-secret",
         "rollback-replacement-retain",
         "rollback-type-change-same-id",
+        "rtbfabric-link-update",
         "s3-directory-bucket",
         "s3-tables",
         "schema-v10-to-v11-migration",
@@ -16744,6 +16779,9 @@
         "wide-independent"
       ],
       "signals": {
+        "apigw-deployment-stage-update": [
+          "literal"
+        ],
         "appconfig": [
           "l1",
           "literal"
@@ -17154,6 +17192,9 @@
           "l2",
           "literal"
         ],
+        "pipes-input-template-removal": [
+          "l1"
+        ],
         "profile-region-default": [
           "l2",
           "literal"
@@ -17269,6 +17310,9 @@
         ],
         "rollback-type-change-same-id": [
           "l1",
+          "literal"
+        ],
+        "rtbfabric-link-update": [
           "literal"
         ],
         "s3-directory-bucket": [
@@ -18187,6 +18231,10 @@
     "AWS::RDS::DBParameterGroup",
     "AWS::RDS::GlobalCluster",
     "AWS::RDS::OptionGroup",
+    "AWS::RTBFabric::InboundExternalLink",
+    "AWS::RTBFabric::Link",
+    "AWS::RTBFabric::RequesterGateway",
+    "AWS::RTBFabric::ResponderGateway",
     "AWS::RedshiftServerless::Namespace",
     "AWS::RedshiftServerless::Workgroup",
     "AWS::ResilienceHub::App",

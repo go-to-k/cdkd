@@ -117,6 +117,7 @@ describe('the deploy pre-flight warns under --aws-emulator only, by each resourc
       }),
       logger: { debug: vi.fn(), warn },
       dagBuilder: { buildGraph: vi.fn(), getExecutionLevels: vi.fn(() => []) },
+      options: {},
       noEchoRun: { noEchoConditions: undefined },
     };
     const rotation = { SecretId: 'arn:aws:secretsmanager:us-east-1:000000000000:secret:s-AbCdEf' };

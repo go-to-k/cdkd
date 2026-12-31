@@ -164,6 +164,7 @@ const DIFF_RECURSIVE_ORDER = [
   'unsettled-suspects.ts',
   'preflight-refusals.ts',
   'node-refusals.ts',
+  'nested-reads-preview.ts',
   'build-tree.ts',
   'stack-trees.ts',
   'previewed-stacks.ts',

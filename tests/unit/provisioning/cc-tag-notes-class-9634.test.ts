@@ -58,6 +58,8 @@ const CASES: Record<string, string[]> = {
   'segment-tags.ts': [SEGMENT],
   'service-tag-types.ts': [...SERVICE_TAG_TYPES.keys()].filter((type) => !createOnly.includes(type)),
 };
+/** Tags inside a write-only property: no read follows that a note could explain. */
+const WRITE_ONLY_TAGS = ['deployment-stage.ts APIGatewayClient'];
 const cases = Object.entries(CASES).flatMap(([file, types]) => types.map((type) => ({ file, type })));
 
 const FROM: Tags = { color: 'red', team: 'core', old: 'o' };
@@ -145,6 +147,6 @@ describe('a Cloud Control type tagged through its service', () => {
     const { found, unexplained } = tagClients();
     expect(unexplained).toEqual([]);
     expect(found.length).toBeGreaterThan(8);
-    expect([...reached].sort()).toEqual([...new Set(found)]);
+    expect([...reached, ...WRITE_ONLY_TAGS].sort()).toEqual([...new Set(found)]);
   });
 });

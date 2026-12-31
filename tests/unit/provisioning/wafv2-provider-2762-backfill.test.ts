@@ -463,3 +463,38 @@ describe('WAFv2WebACLProvider AnalyticsConfig', () => {
     expect('AnalyticsConfig' in state).toBe(false);
   });
 });
+
+// #9760: AWS refuses `RequestBody: {}`; CloudFormation accepts the template and clears the limits.
+describe('WAFv2 WebACL AssociationConfig with an empty RequestBody (#9760)', () => {
+  const LIMIT = { CLOUDFRONT: { DefaultSizeInspectionLimit: 'KB_32' } };
+  const SDK_INJECTION = { ChallengeJavascriptSdkInjection: { CLOUDFRONT: {} } };
+
+  it('update drops the emptied RequestBody and keeps its siblings', async () => {
+    const before = { ...BASE, AssociationConfig: { RequestBody: LIMIT, ...SDK_INJECTION } };
+    const input = await runUpdate(
+      { ...BASE, AssociationConfig: { RequestBody: {}, ...SDK_INJECTION } },
+      before
+    );
+    expect(input['AssociationConfig']).toEqual(SDK_INJECTION);
+  });
+
+  it('update sends an empty AssociationConfig when nothing else is left in it', async () => {
+    const before = { ...BASE, AssociationConfig: { RequestBody: LIMIT } };
+    const input = await runUpdate({ ...BASE, AssociationConfig: { RequestBody: {} } }, before);
+    expect(input['AssociationConfig']).toEqual({});
+  });
+
+  it('update sends a RequestBody that declares a limit unchanged', async () => {
+    const bag = { ...BASE, AssociationConfig: { RequestBody: LIMIT } };
+    expect((await runUpdate(bag, bag))['AssociationConfig']).toEqual({ RequestBody: LIMIT });
+  });
+
+  it('create drops it too', async () => {
+    mockSend.mockResolvedValue({ Summary: { Id: ID, ARN } });
+    await new WAFv2WebACLProvider().create('MyWebACL', 'AWS::WAFv2::WebACL', {
+      ...BASE,
+      AssociationConfig: { RequestBody: {} },
+    });
+    expect(commandInput('CreateWebACLCommand')['AssociationConfig']).toEqual({});
+  });
+});

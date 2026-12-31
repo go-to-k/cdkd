@@ -62,6 +62,7 @@ import {
 } from './baseline-keys.js';
 import { natSecondaryReadback, natSecondaryRevert } from './nat-secondary-readback.js';
 import { LIST_ENTRY_REMOVALS } from '../../../provisioning/cloud-control/list-entry-removals.js';
+import { HIDDEN_PROPERTY } from '../../../provisioning/cloud-control/service-steps.js';
 import { siblingRecordedSgRuleIds } from '../../../provisioning/sg-sibling-rules.js';
 import { refuseCcGroupRevertChangingRules } from '../../../provisioning/providers/ec2/sg-revert-guard.js';
 import { recordedInstanceImageId } from '../../../provisioning/providers/ec2/instance-volume-identity.js';
@@ -117,7 +118,11 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     revertBaseline,
     newProperties,
   } = args;
-  const entryLists = LIST_ENTRY_REMOVALS.get(outcome.resourceType)?.properties ?? [];
+  const hidden = HIDDEN_PROPERTY.get(outcome.resourceType);
+  const entryLists = [
+    ...(LIST_ENTRY_REMOVALS.get(outcome.resourceType)?.properties ?? []),
+    ...(hidden === undefined ? [] : [hidden]),
+  ];
   const keptMarks = [
     ...new Set([
       ...(await unappliedMarkKeys(stateResource, provider)),
@@ -320,6 +325,9 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
               revertTemplateProperties: {
                 ConnectionInput: stateResource.properties?.['ConnectionInput'],
               },
+            }),
+            ...(outcome.resourceType === 'AWS::ApiGateway::Deployment' && {
+              revertTemplateProperties: { StageName: stateResource.properties?.['StageName'] },
             }),
             ...(outcome.resourceType === 'AWS::DynamoDB::GlobalTable' &&
               unsettledPropertiesOf(stateResource).size === 0 && {

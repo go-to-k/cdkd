@@ -109,7 +109,7 @@ describe('AWS::Pipes::Pipe removals on update send their reset values', () => {
     RoleArn: 'r',
   };
 
-  it('a removed source block is sent empty and a removed filter as an empty list', async () => {
+  it('a removed SQS source block is not sent and a removed filter is sent as an empty list (#9760)', async () => {
     const body = await sentBody(
       { ...base, SourceParameters: { DynamoDBStreamParameters: { BatchSize: 5 } } },
       {
@@ -123,7 +123,6 @@ describe('AWS::Pipes::Pipe removals on update send their reset values', () => {
     );
     expect(body['SourceParameters']).toEqual({
       DynamoDBStreamParameters: { BatchSize: 5 },
-      SqsQueueParameters: {},
       FilterCriteria: { Filters: [] },
     });
   });

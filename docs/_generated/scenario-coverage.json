@@ -484,6 +484,11 @@
       ]
     },
     {
+      "name": "apigw-deployment-stage-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "apigw-endpoint-type-rollback",
       "annotated": false,
       "scenarios": []
@@ -4200,6 +4205,11 @@
       "scenarios": []
     },
     {
+      "name": "rtbfabric-link-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "s3-acl-cc-move-diff",
       "annotated": false,
       "scenarios": []
@@ -5740,6 +5750,7 @@
     "alb-listener-rule-update",
     "api-gateway-retained-references",
     "apigatewayv2-update-removal",
+    "apigw-deployment-stage-update",
     "apigw-endpoint-type-rollback",
     "apigw-parallel-deployments",
     "apigw-restapi-spec",
@@ -6226,6 +6237,7 @@
     "rollback-type-change-same-id",
     "route53-record-takeover",
     "route53resolver-rule",
+    "rtbfabric-link-update",
     "s3-acl-cc-move-diff",
     "s3-analytics-inventory",
     "s3-bucket-policy-existing",

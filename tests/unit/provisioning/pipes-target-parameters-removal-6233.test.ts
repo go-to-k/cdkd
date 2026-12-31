@@ -3,7 +3,7 @@
  * `TargetParameters` / `EnrichmentParameters` `InputTemplate` is sent as `''`
  * (measured to clear it; `{}` kept it), whether the whole block or only the
  * member left the template. Every other member a block drops is reported in
- * one warning, since what AWS does with it is unmeasured.
+ * one warning: AWS keeps it, under CloudFormation too (#9760).
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 

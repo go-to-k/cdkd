@@ -32,7 +32,9 @@ import {
   unsettledReplacedField,
   unsettledItemsOf,
   unsettledPropertiesOf,
+  joinedItems,
   leftUnsettledItemsOf,
+  ownMarksLeft,
   withoutReportedItems,
   withLeftUnsettled,
 } from '../../state/unsettled-properties.js';
@@ -817,7 +819,10 @@ export async function updateInPlace(
         // A success left unsettled still replaces the earlier pre-write read.
         withLatestHeldBefore(withoutReportedItems(currentResource, result), attemptMarks),
         recordedUnsettled,
-        new Map<string, Iterable<string>>([...heldItems, ...leftUnsettledItemsOf(result)])
+        new Map<string, Iterable<string>>([
+          ...joinedItems(heldItems, ownMarksLeft(attemptMarks, result)),
+          ...leftUnsettledItemsOf(result),
+        ])
       ),
       ...unsettledReplacedField(recordedUnsettled, result, resolvedProps, recordedProperties),
     }),

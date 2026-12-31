@@ -271,6 +271,7 @@ describe('the deploy pre-flight runs the scalar check', () => {
       },
       logger: { debug: vi.fn() },
       dagBuilder: { buildGraph, getExecutionLevels: vi.fn(() => []) },
+      options: {},
       noEchoRun: { noEchoConditions: undefined },
     };
     const run = (periods: unknown) =>
