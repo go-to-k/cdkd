@@ -9,6 +9,7 @@ import {
   parentSuppliedValues,
 } from '../../condition-verdicts.js';
 import { buildResolverContext } from '../resolver-context.js';
+import { withResolvedPolicies } from '../../resource-policies.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -81,4 +82,35 @@ export async function evaluateDeployConditions(
     );
   }
   return { conditions, conditionVerdicts };
+}
+
+export async function settleDeployPolicies(
+  engine: DeployEngine,
+  input: {
+    stackName: string;
+    template: CloudFormationTemplate;
+    currentState: StackState;
+    parameterValues: Record<string, unknown>;
+    conditions: Record<string, boolean>;
+  }
+): Promise<CloudFormationTemplate> {
+  const { template, conditions } = input;
+  return withResolvedPolicies(
+    template,
+    (value) =>
+      engine.resolver.resolve(
+        value,
+        buildResolverContext(
+          engine.resolverContextDeps(),
+          {
+            template,
+            resources: input.currentState.resources,
+            parameters: input.parameterValues,
+            conditions,
+          },
+          input.stackName
+        )
+      ),
+    { conditions }
+  );
 }

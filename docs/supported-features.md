@@ -453,6 +453,7 @@ routed.
 | Cross-region references | ✅ | `Fn::GetStackOutput`; cross-account with `RoleArn` |
 | Dynamic References | ✅ | `{{resolve:secretsmanager:...}}`, `{{resolve:ssm:...}}` |
 | DeletionPolicy: Retain | ✅ | Skips deletion of the retained resource |
+| DeletionPolicy / UpdateReplacePolicy as an intrinsic | ✅ | Functions of parameters, conditions and mappings, as in CloudFormation |
 | UpdateReplacePolicy: Retain | ✅ | Keeps the old resource on replacement |
 | UpdatePolicy | ⚠️ Opt-in, partial | See [`UpdatePolicy` is opt-in](#updatepolicy-is-opt-in) |
 | CreationPolicy | ✅ | See [`CreationPolicy` and `cfn-init`](#creationpolicy-and-cfn-init) |

@@ -58,7 +58,7 @@ const fsxProvider = () => ({
 
 function frame(opts: {
   doc: CreateTokenLedgerDoc | null | 'unreadable';
-  resources?: Record<string, { Type: string; DeletionPolicy?: string }>;
+  resources?: Record<string, { Type: string; DeletionPolicy?: unknown }>;
   noTemplate?: boolean;
   /** The stack the context's template belongs to (default: the destroyed one). */
   templateStack?: string;
@@ -202,6 +202,21 @@ describe('ledgerOnlyCreatesKeepRecord (go-to-k/cdkd#7710)', () => {
       expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(true);
       expect(efs.delete).not.toHaveBeenCalled();
       expect(t.warns[0]).toContain('is not one cdkd knows');
+    }
+  });
+
+  it('a policy intrinsic never deletes: a record that keeps lets go, any other is not proof', async () => {
+    for (const deletionPolicy of ['Retain', 'Delete', undefined]) {
+      const efs = provider();
+      efs.findByCreateToken.mockResolvedValue(['fs-1']);
+      const t = frame({
+        doc: ledger(['Fs']),
+        resources: { Fs: { Type: EFS, DeletionPolicy: { Ref: 'P' } } },
+        named: { Fs: { physicalId: 'fs-0', resourceType: EFS, ...(deletionPolicy && { deletionPolicy }) } },
+        providers: { [EFS]: efs },
+      });
+      expect(await ledgerOnlyCreatesKeepRecord(t.f)).toBe(deletionPolicy !== 'Retain');
+      expect(efs.delete).not.toHaveBeenCalled();
     }
   });
 

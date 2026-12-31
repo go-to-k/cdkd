@@ -35,6 +35,7 @@ import {
   keptForReadoption,
   keptForRetainedRecord,
 } from '../retained-readoption.js';
+import { policyAssumedRetain } from '../../state/recorded-policies.js';
 import { keptRecordRow } from '../retained-copy-identity.js';
 import { getCurrentStackInstanceId } from '../../provisioning/resource-name.js';
 
@@ -86,6 +87,11 @@ export async function provisionDelete(
     deps.logger.info(
       safeMsg`Retaining ${logicalId} (${resourceType})${keptAs} - DeletionPolicy: ${deletionPolicy}`
     );
+    if (policyAssumedRetain(currentResource, 'deletionPolicy')) {
+      deps.logger.warn(
+        safeMsg`An older cdkd recorded the DeletionPolicy of ${logicalId} (${resourceType})${keptAs} without resolving it, so cdkd cannot tell whether to delete it and keeps it. Delete it yourself if the template said Delete — it is no longer tracked in state.`
+      );
+    }
     await noteRetainedResource(resourceType, logicalId, currentResource.physicalId);
     delete stateResources[logicalId];
     // A stack without an instance id records only what a later create re-adopts: a wider record

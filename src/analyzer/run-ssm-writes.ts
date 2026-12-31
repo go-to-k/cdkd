@@ -247,8 +247,11 @@ async function parameterWrites(
   const name = (await desired('Name')) ?? (change.changeType === 'UPDATE' ? oldName : undefined);
   if (typeof name !== 'string') return writes;
   const renamed = oldName !== undefined && keyOf(region, oldName) !== keyOf(region, name);
-  if (renamed && !(row?.UpdateReplacePolicy ?? '').startsWith('Retain')) {
-    writes.set(keyOf(region, oldName), { kind: 'removed', writerStack });
+  const policy: unknown = row?.UpdateReplacePolicy;
+  if (renamed && !(typeof policy === 'string' && policy.startsWith('Retain'))) {
+    // An intrinsic is still here when only the deploy knows its value.
+    const kind = typeof policy === 'object' && policy !== null ? 'unknown' : 'removed';
+    writes.set(keyOf(region, oldName), { kind, writerStack });
   }
   const rewritten =
     change.changeType === 'CREATE' ||

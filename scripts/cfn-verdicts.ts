@@ -1412,4 +1412,15 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure:
       'per shape, a CREATE change set of a template whose condition holds it as an `Fn::Equals` operand (and once in a condition nothing reads); expect a ValidationError ("Fn::If cannot be preprocessed", "Cannot use <fn> in Conditions.", "Cannot reference resources in the Conditions block", "Unresolved condition dependencies"), while `Fn::Join` / `Fn::Select` / `Fn::Split` / `Fn::Sub` / `Fn::FindInMap` / `Fn::Base64` / `Fn::Cidr` / a pseudo `Ref` create',
   },
+  {
+    id: 'policy-intrinsic-refusals',
+    file: 'src/deployment/resource-policies.ts',
+    subject:
+      'a `DeletionPolicy` / `UpdateReplacePolicy` intrinsic that reads another stack or resource, or resolves to `AWS::NoValue` or an unknown policy',
+    kind: 'plan-time',
+    measuredOn: '2026-12-31',
+    evidence: '#9901 (us-east-1)',
+    remeasure:
+      'per shape, a CREATE change set of a queue whose policy is that intrinsic; expect FAILED for `Fn::ImportValue`, `AWS::NoValue` and an unknown word, while `Fn::If` / `Ref` to a parameter / `Fn::Sub` / `Fn::FindInMap` / `Fn::Join` / `Fn::Select` create',
+  },
 ];

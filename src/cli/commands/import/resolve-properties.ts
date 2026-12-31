@@ -1,3 +1,5 @@
+import { conditionsAssumedFalse } from '../../../deployment/assumed-conditions.js';
+import { policyInputs, withResolvedPolicies } from '../../../deployment/resource-policies.js';
 import { conditionSectionRefusal } from '../../../deployment/intrinsic-resolver/condition-section-refusals.js';
 import { resolvedThroughParameter } from '../../../deployment/secret-redaction/reference-provenance.js';
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
@@ -136,6 +138,71 @@ export async function resolveImportedProperties(
     const message = `Template condition evaluation failed during import-time property resolution: ${describeAwsFailure(err).detail} — continuing without conditions.`;
     if (isSelectOutOfBounds(err) || isSubValueRefusal(err)) logger.warn(message);
     else logger.debug(message);
+  }
+
+  // What the deployed stack may hold differently from the values bound above.
+  let unproven: ReadonlySet<string> | 'all' = new Set();
+  if (deployedParameters !== undefined) {
+    try {
+      unproven = divergentParameterNames(
+        template,
+        parameters,
+        deployedParameters,
+        parentFed?.secret
+      );
+    } catch {
+      unproven = 'all';
+    }
+  }
+  const settledTemplate = await withResolvedPolicies(
+    {
+      ...template,
+      Resources: Object.fromEntries(
+        Object.entries(template.Resources ?? {}).filter(
+          ([logicalId]) =>
+            typeof stackState.resources[logicalId]?.deletionPolicy === 'object' ||
+            typeof stackState.resources[logicalId]?.updateReplacePolicy === 'object'
+        )
+      ),
+    },
+    (value) => {
+      const guessed = [...policyInputs(value, template)].find(
+        (name) =>
+          name === 'AWS::StackName' ||
+          name === 'AWS::StackId' ||
+          (Object.hasOwn(template.Parameters ?? {}, name) &&
+            (unproven === 'all' || unproven.has(name)))
+      );
+      if (guessed !== undefined) {
+        throw new Error(
+          safeMsg`it reads ${displayIdent(guessed)}, whose deployed value may differ`
+        );
+      }
+      return resolver.resolve(value, {
+        template,
+        resources: stackState.resources,
+        parameters,
+        conditions,
+        stackName: stackState.stackName,
+      });
+    },
+    {
+      conditions: {},
+      assumedFalse: conditionsAssumedFalse(conditions),
+      onUnsettled: (logicalId, attribute, error) => {
+        logger.warn(
+          safeMsg`${displayIdent(logicalId)}: cdkd could not resolve its ${attribute} (${describeAwsFailure(error).detail}), so the import records Retain. The next cdkd deploy records the resolved value.`
+        );
+        return 'Retain';
+      },
+    }
+  );
+  for (const [logicalId, settled] of Object.entries(settledTemplate.Resources)) {
+    const record = stackState.resources[logicalId]!;
+    if (typeof record.deletionPolicy === 'object') record.deletionPolicy = settled.DeletionPolicy;
+    if (typeof record.updateReplacePolicy === 'object') {
+      record.updateReplacePolicy = settled.UpdateReplacePolicy;
+    }
   }
 
   const unboundParameterNames = Object.keys(
