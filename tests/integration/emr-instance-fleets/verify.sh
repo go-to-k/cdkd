@@ -482,6 +482,13 @@ if [ "${CAP_P2B}" != "1" ]; then
   exit 1
 fi
 echo "    removal left in place (timeout ${TIMEOUT_P2B} min) beside an applied resize (capacity 1)"
+fleet_drift_verdict
+rm -f "${DRIFT_JSON}"
+if [ "${VERDICT}" != "OK:clean" ]; then
+  echo "FAIL [phase 2b]: expected the TaskFleet row clean with the removed ResizeSpecifications left in AWS, got '${VERDICT}' (go-to-k/cdkd#6769)" >&2
+  exit 1
+fi
+echo "    drift does not report the removed property that AWS kept"
 
 # TargetSpotCapacity stays declared, so the deploy sends ModifyInstanceFleet, which needs the
 # On-Demand target too: cdkd must send the live value, not 0.

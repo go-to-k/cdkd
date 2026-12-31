@@ -227,6 +227,13 @@ echo "    OK: the re-run tried PpPlain's change again and warned again"
 
 echo "==> Phase 4: remove the tags (CDKD_TEST_PHASE=remove)"
 deploy remove "${LOG}"
+for pp in PpAllowed PpPlain; do
+  if ! grep -qF "${pp}: applying the provisioned product's Tags through Service Catalog" "${LOG}"; then
+    echo "FAIL (#8180): the deploy did not send ${pp}'s tag removal to Service Catalog" >&2
+    exit 1
+  fi
+  expect_eq "${pp} recorded Tags after the removal" "$(state_tags "${pp}")" ""
+done
 # Service Catalog keeps the tags when it is sent an empty list. A CloudFormation stack ends the same.
 expect_eq "PpAllowed stack tags after the removal (#8180)" "$(stack_tags "${PA}")" "k1=v2 k2=v2"
 expect_eq "PpPlain stack tags after the removal (#8180)" "$(stack_tags "${PP}")" "k1=v1"
@@ -251,4 +258,4 @@ rm -f "${LOG}"
 
 trap - EXIT INT TERM
 
-echo "[verify] PASS — provisioned product Tags add/change/removal applied as CloudFormation applies them; a refused change warned and stayed unrecorded"
+echo "[verify] PASS — provisioned product Tags added and changed, and kept after their removal, as under CloudFormation; a refused change warned and stayed unrecorded"
