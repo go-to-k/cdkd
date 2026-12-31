@@ -311,7 +311,7 @@ echo "    queues, parameters and state gone"
 trap - EXIT INT TERM
 # The state bucket is versioned, so old records stay readable after the destroy.
 for record in ${RECORDS}; do
-  s3_purge_prefix_versions "${STATE_BUCKET}" "cdkd/${record}/" all || true
-  s3_assert_versions_swept "${STATE_BUCKET}" "cdkd/${record}/" "language-extensions state teardown of ${record}"
+  s3_purge_prefix_versions "${STATE_BUCKET}" "cdkd/${record}/${REGION}/" all || true
+  s3_assert_versions_swept "${STATE_BUCKET}" "cdkd/${record}/${REGION}/" "language-extensions state teardown of ${record}"
 done
 echo "[verify] PASS — language-extensions"
