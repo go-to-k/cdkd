@@ -46,8 +46,8 @@ BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9465-prefix:NoStrandedReader rollbac
 CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9531"
 BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9531-prefix:NoStrandedReader"
 # #9641: a custom resource whose revert moves its id; its moved-off copy goes before the deletes of what it reads.
-CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9641"
-BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9641-prefix:CopyRefusalJustified rollback-order/O3-9641-order-prefix:CopyRefusalJustified"
+CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9641 rollback-order/O3-9886"
+BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9641-prefix:CopyRefusalJustified rollback-order/O3-9641-order-prefix:CopyRefusalJustified rollback-order/O3-9886-prefix:KeptOnlyForReaders"
 # cognito-removals/CdkdCognitoRemovals.tla (#8325, #8326 and #9692).
 CI_CONFIGS="$CI_CONFIGS cognito-removals/C"
 BUG_CONFIGS="$BUG_CONFIGS cognito-removals/C-prefix:NoStaleText cognito-removals/W-prefix:VerificationParity"

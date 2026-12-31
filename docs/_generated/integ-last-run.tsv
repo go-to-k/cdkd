@@ -450,7 +450,7 @@ kms-pending-deletion	2026-12-21T04:28:46Z	PASS	85	verify.sh	rc ok, orph clean
 kvs-import-source-replace	2026-12-22T05:46:07Z	PASS	73	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 lakeformation-data-lake-settings	2026-12-23T16:42:00Z	PASS	171	verify.sh	PR 9012 (part of 9018 at d67336d29)
 lakeformation-role-switch	2026-12-22T10:03:16Z	PASS	201	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
-lambda	2026-12-31T05:27:29Z	PASS	140	verify.sh	rc ok, orph clean (#9891), us-east-1
+lambda	2026-12-31T05:34:31Z	PASS	130	verify.sh	rc ok, orph clean (#9886), us-east-1
 lambda-accelerator-config	2026-12-24T12:16:52Z	PASS	1083	verify.sh	PR #9136; rc ok, orph clean
 lambda-alias-provisioned-concurrency	2026-12-15T12:28:41Z	PASS	261	verify.sh	67ae2269a rc ok, orph clean
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -663,6 +663,7 @@ retain-orphan-redeploy	2026-12-25T05:12:19Z	PASS	280	verify.sh	PR 9271 at ef5df7
 retain-orphan-secret	2026-12-26T19:38:30Z	PASS	105	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean, ap-northeast-1
 rollback-attribute-only-revert	2026-12-30T08:31:41Z	PASS	33	verify.sh	rc ok, orph clean (VM, #9738)
+rollback-autodelete-bucket-rename	2026-12-31T05:36:19Z	PASS	238	verify.sh	rc ok, orph clean (#9886), us-east-1
 rollback-command	2026-12-30T08:45:10Z	PASS	570	verify.sh	rc ok, orph clean (VM, #9738)
 rollback-cross-region-secret	2026-12-31T03:28:12Z	PASS	276	verify.sh	PR 9824 at cabe691b37: rc ok, orph clean
 rollback-deferred-old-gone	2026-12-30T09:37:19Z	PASS	553	verify.sh	rc ok, orph clean (VM, #9738)
@@ -681,7 +682,7 @@ rollback-nested-cross-region-secret	2026-12-31T03:31:02Z	PASS	445	verify.sh	PR 9
 rollback-observed-baseline-refresh	2026-12-30T11:22:00Z	PASS	551	verify.sh	PR 9799 at 0d3b5ce7ad (us-west-2): rc ok, orph clean
 rollback-orphan-reader-keep	2026-12-30T08:31:41Z	PASS	68	verify.sh	rc ok, orph clean (VM, #9738)
 rollback-recreate-marker-types	2026-12-30T08:41:41Z	PASS	168	verify.sh	rc ok, orph clean (VM, #9738)
-rollback-recreated-connection-readers	2026-12-30T08:19:11Z	PASS	217	verify.sh	rc ok, orph clean (VM, #9738)
+rollback-recreated-connection-readers	2026-12-31T05:36:00Z	PASS	219	verify.sh	rc ok, orph clean (#9886), us-east-1
 rollback-regenerated-secret	2026-12-31T03:28:12Z	PASS	275	verify.sh	PR 9824 at cabe691b37: rc ok, orph clean
 rollback-replacement-retain	2026-12-30T08:23:21Z	PASS	121	verify.sh	rc ok, orph clean (VM, #9738)
 rollback-replay-cc-generated-name	2026-12-30T08:31:41Z	PASS	98	verify.sh	rc ok, orph clean (VM, #9738)

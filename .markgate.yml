@@ -465,6 +465,7 @@ gates:
       - "src/deployment/rollback-executor/replay-moved-id-cleanup.ts"
       - "src/deployment/rollback-executor/copy-aliases.ts"
       - "src/deployment/rollback-executor/ready-moved-id-cleanups.ts"
+      - "src/deployment/rollback-executor/kept-until-cleanup.ts"
       - "src/deployment/rollback-executor/listed-copy-readers.ts"
       - "src/deployment/rollback-executor/replay-moved-id-readopt.ts"
       - "src/deployment/deploy-engine/stamp-before-cleanup.ts"

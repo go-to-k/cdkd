@@ -27,11 +27,13 @@ import {
 /**
  * What a rollback delete removes. `new-copy` and `readopt`: a replacement's new copy; `created`: a
  * rolled-back CREATE; `moved-off`: the id a custom resource's revert moved off; `recreate-leftover`
- * and `failed-create`: what a failed create made, which no record names.
+ * and `failed-create`: what a failed create made, which no record names. `kept-copy`: a new copy a
+ * re-adopt listed in the saved state and deletes after the cleanup, which no record names.
  */
 export type GatedDeleteKind =
   | 'new-copy'
   | 'readopt'
+  | 'kept-copy'
   | 'created'
   | 'moved-off'
   | 'in-update-old'
@@ -84,6 +86,7 @@ export function registryHolders(
   switch (target.kind) {
     case 'new-copy':
     case 'readopt':
+    case 'kept-copy':
     case 'created':
     case 'recreate-leftover':
     case 'failed-create':

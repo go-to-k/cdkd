@@ -502,6 +502,22 @@ export async function finishReverseReplacement(
       // A changed hold is persisted before anything else runs.
       if (recordSuperseded) await afterOp?.(op.logicalId);
     }
+    const report = (why: string): void => reportKept(why, unlistedRemedy);
+    const release = async (): Promise<void> => {
+      if (supersededHolderOf(superseded, stateResources) !== undefined) {
+        report('a record of this stack has its physical id');
+      } else if (await finish()) await settle();
+    };
+    if (
+      recordSuperseded &&
+      superseded.heldForCredentialReaders === undefined &&
+      s.readersOnNewCopy?.(true).keptUntilCleanup?.({ release, keep: report }) === true
+    ) {
+      return;
+    }
+    report(reason);
+  };
+  const reportKept = (reason: string, unlistedRemedy?: string): void => {
     const keptRemedy =
       entryRecorded && superseded.heldForCredentialReaders !== undefined
         ? heldCopyRemedy(current, superseded.heldForCredentialReaders)

@@ -1,0 +1,19 @@
+{
+  "name": "cdkd-integ-rollback-autodelete-bucket-rename",
+  "version": "1.0.0",
+  "private": true,
+  "description": "a rolled-back rename of an autoDeleteObjects bucket deletes the new bucket, and the corrected deploy succeeds (#9886)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}
