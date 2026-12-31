@@ -139,6 +139,8 @@ describe('the escaped value of a JSON string', () => {
     [`CFG={"a":"${REF}"}`, 'CFG={"a":"p"w"}', true],
     [`x {} [1] "{" ['{"a":["${REF}"]}'] y`, `x {} [1] "{" ['{"a":["p\\w"]}'] y`, true],
     [`CFG={"a":"${REF}"}`, 'CFG={"a":"pw"}', false],
+    [`x {"b":"}","a":"${REF}"} y`, 'x {"b":"}","a":"p"w"} y', true],
+    [`x {"b":"\\"}","a":"${REF}"} y`, 'x {"b":"\\"}","a":"p"w"} y', true],
     [`echo "${REF}" > f; x={"a":"b"}`, 'echo "p"w" > f; x={"a":"b"}', false],
     [`if [ -z "${REF}" ]; then { x; }; fi`, 'if [ -z "p"w" ]; then { x; }; fi', false],
   ])('%s filled as %j is ambiguous: %s', (document, filled, expected) => {

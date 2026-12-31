@@ -325,6 +325,24 @@ describe('expanding with stand-in values', () => {
     await expect(expand(json, [SAM, LE, 'Custom'])).rejects.toThrow(
       /read by a transform before and one after it/
     );
+    await expect(expand(json, ['Custom', LE, SAM])).rejects.toThrow(
+      /read by a transform before and one after it/
+    );
+  });
+
+  it('refuses the length of a list the deploy knows, and of one it picks', async () => {
+    const length = (args: unknown): Bag =>
+      withResources({ Q: { Type: 'T', Properties: { V: { 'Fn::Length': args } } } });
+    await expect(expand(length({ Ref: 'Names' }), [LE])).rejects.toThrow(/Fn::Length there reads parameter "?Names/);
+    const split = { 'Fn::Split': ['-', { Ref: 'Stage' }] };
+    await expect(expand(length(split), [LE])).rejects.toThrow(/Fn::Length there reads a value/);
+  });
+
+  it('writes the known stack name into a text', async () => {
+    const t = withResources({ Q: { Type: 'T', Properties: { V: { 'Fn::Sub': '${AWS::StackName}/x' } } } });
+    expect(await expand(t, [LE, SAM], 'MyApp')).toMatchObject({
+      Resources: { Q: { Properties: { V: 'MyApp/x' } } },
+    });
   });
 
   it.each<[string, unknown]>([
@@ -396,6 +414,8 @@ describe('expanding with stand-in values', () => {
       'part of a text': { 'Fn::Sub': 'x/${Stage}' },
       'a mapping row': { 'Fn::FindInMap': ['M', { Ref: 'Stage' }, 'v'] },
       'a branch': { 'Fn::If': ['IsProd', 'a', 'b'] },
+      'beside the stack ID': { 'Fn::Base64': { 'Fn::Sub': '${AWS::StackId}:${Stage}' } },
+      'beside the stack name': { 'Fn::Select': [0, { 'Fn::Split': ['.', { 'Fn::Sub': '${AWS::StackName}:${Stage}.x' }] }] },
     };
 
     it.each(ORDERS.flatMap((order) => Object.keys(VALUES).map((shape) => ({ order, shape }))))(
@@ -429,6 +449,12 @@ describe('expanding with stand-in values', () => {
         };
         expect(await hash(added, orders)).toEqual(first);
       }
+    });
+
+    it('does not change with the ID of a stack where a third macro runs first', async () => {
+      const t = queue({ V: { 'Fn::Sub': '${AWS::StackId}-x' } });
+      const order = ['Custom', LE, SAM];
+      expect(await hash(t, order, "MyApp")).toEqual(await hash(t, order, "MyApp"));
     });
 
     /** What cdkd 0.388 handed a macro that runs first: the text of the template. */
@@ -470,5 +496,63 @@ describe('expanding with stand-in values', () => {
     const expanded = await expand(t, [LE], 'MyApp');
     expect(expanded).toMatchObject({ Resources: { QMyApp: { Properties: { V: 'MyApp' } } } });
     await expect(expand(t, [LE])).rejects.toThrow(/AWS::StackName/);
+  });
+
+  describe('authorization AWS::Serverless generates', () => {
+    const P = { Ref: 'Stage' };
+    const FN = 'AWS::Serverless::Function';
+    const auth = (Type: string, Properties: Bag): Bag => ({ Resources: { R: { Type, Properties } } });
+    const event = (Auth: unknown): Bag => ({ Events: { E: { Type: 'Api', Properties: { Auth } } } });
+    const PLACES: Record<string, (value: unknown) => Bag> = {
+      'an API': (v) => auth('AWS::Serverless::Api', { Auth: { DefaultAuthorizer: v } }),
+      'an HTTP API': (v) => auth('AWS::Serverless::HttpApi', { Auth: { EnableIamAuthorizer: v } }),
+      'an event': (v) => auth(FN, event({ Authorizer: v })),
+      'an event a loop writes': (v) =>
+        auth(FN, { Events: { 'Fn::ForEach::E': ['N', ['a'], { 'E${N}': (event({ Authorizer: v })["Events"] as Bag)["E"] }] } }),
+      'a function a loop writes': (v) => ({
+        Resources: { 'Fn::ForEach::F': ['N', ['a'], { 'F${N}': (auth(FN, event(v))["Resources"] as Bag)["R"] }] },
+      }),
+      'a function URL': (v) => auth(FN, { FunctionUrlConfig: { AuthType: v } }),
+      'a branch of a function URL': (v) =>
+        auth(FN, { FunctionUrlConfig: { 'Fn::If': ['IsFixed', { AuthType: v }, { Ref: 'AWS::NoValue' }] } }),
+      'the globals of an API': (v) => ({ Globals: { Api: { Auth: { DefaultAuthorizer: v } } }, Resources: {} }),
+      'the globals of a function URL': (v) => ({
+        Globals: { Function: { FunctionUrlConfig: { AuthType: v } } },
+        Resources: {},
+      }),
+    };
+
+    it.each(
+      Object.keys(PLACES).flatMap((place) =>
+        [[SAM], [LE, SAM], [SAM, LE], ['Custom', SAM]].map((order) => ({ place, order }))
+      )
+    )('is refused over an unknown value in $place ($order)', async ({ place, order }) => {
+      const at = (value: unknown): Bag => ({ ...BASE, ...PLACES[place]!(value) });
+      const values = [P, { Ref: 'Secret' }, { 'Fn::Sub': 'x${Stage}' }, { 'Fn::If': ['IsProd', 'NONE', 'AWS_IAM'] }];
+      for (const value of values) {
+        await expect(expand(at(value), order)).rejects.toThrow(
+          /reads parameter "?(?:Stage|Secret).*without the authorization.*Pass a literal value/s
+        );
+      }
+      for (const value of ['AWS_IAM', { Ref: 'Fixed' }, { Ref: 'AWS::StackName' }]) {
+        expect(await expand(at(value), order)).toBeDefined();
+      }
+      expect(await expand(at(P), order, undefined, { Stage: 'AWS_IAM' })).toBeDefined();
+    });
+
+    it('is refused where an unknown condition chooses the setting itself', async () => {
+      const FunctionUrlConfig = { 'Fn::If': ['IsProd', { AuthType: 'AWS_IAM' }, { AuthType: 'NONE' }] };
+      const t = { ...BASE, ...auth(FN, { FunctionUrlConfig }) };
+      await expect(expand(t, [SAM])).rejects.toThrow(/reads parameter "?Stage/);
+    });
+
+    it('is not looked for elsewhere, nor without AWS::Serverless', async () => {
+      const Properties = { Environment: { Variables: { Auth: P, AuthType: P } } };
+      expect(await expand({ ...BASE, ...auth(FN, Properties) }, [SAM])).toBeDefined();
+      expect(await expand({ ...BASE, ...auth('T', { Auth: P }) }, [SAM])).toBeDefined();
+      const Cors = { 'Fn::If': ['IsProd', { Cors: {} }, { Ref: 'AWS::NoValue' }] };
+      expect(await expand({ ...BASE, ...auth(FN, { FunctionUrlConfig: Cors }) }, [SAM])).toBeDefined();
+      expect(await expand({ ...BASE, ...PLACES['an API']!(P) }, [LE])).toBeDefined();
+    });
   });
 });

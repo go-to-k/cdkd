@@ -235,16 +235,18 @@ export function restoreTransientValues<T>(
     defineOwnKey(out, key, key === 'Parameters' ? value : walk(value, matchers, key));
   }
   for (const [key, value] of Object.entries(out)) {
-    if (key === 'Parameters') continue;
-    const text = JSON.stringify(value) ?? '';
-    if (residue.some((r) => r !== '' && text.includes(r))) {
-      throw new MacroExpansionError(
-        `Macro expansion wrote a value derived from cdkd's transient expansion stack (part of ` +
-          `its name or stack ID, or of a parameter cdkd stands in for) into ${displayIdent(key)}. ` +
-          `It would change on every deploy. Use AWS::StackName, AWS::StackId and the parameter ` +
-          `whole, outside Fn::Select / Fn::Split.`
-      );
-    }
+    if (key !== 'Parameters') refuseResidue(key, value, residue);
   }
   return out as T;
+}
+
+export function refuseResidue(section: string, value: unknown, residue: readonly string[]): void {
+  const text = JSON.stringify(value) ?? '';
+  if (!residue.some((r) => r !== '' && text.includes(r))) return;
+  throw new MacroExpansionError(
+    `Macro expansion wrote a value derived from cdkd's transient expansion stack (part of ` +
+      `its name or stack ID, or of a parameter cdkd stands in for) into ${displayIdent(section)}. ` +
+      `It would change on every deploy. Use AWS::StackName, AWS::StackId and the parameter ` +
+      `whole, outside Fn::Select / Fn::Split.`
+  );
 }

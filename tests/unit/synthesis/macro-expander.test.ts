@@ -372,6 +372,107 @@ describe('expandMacros — happy path', () => {
     expect(result.Parameters).toEqual({ Ref1: { Type: 'String' } });
   });
 
+  describe('with a macro that reads what it is sent', () => {
+    const SAM = 'AWS::Serverless-2016-10-31';
+    const template = (Transform: unknown) => ({
+      ...one({ Ref: 'P' }),
+      Transform,
+      Parameters: {
+        P: { Type: 'String', AllowedValues: ['a', 'b'], Description: 'd' },
+        S: { Type: 'String', NoEcho: true, MinLength: 1 },
+      },
+    });
+    const ORDERS = [SAM, ['AWS::LanguageExtensions', SAM], [SAM, 'AWS::LanguageExtensions'], 'Custom'];
+    const sentOf = (calls: Array<{ input: Record<string, unknown> }>) => {
+      const { Parameters, TemplateBody } = calls[0]!.input as {
+        Parameters: Array<{ ParameterKey: string; ParameterValue: string }>;
+        TemplateBody: string;
+      };
+      const values = Object.fromEntries(Parameters.map((p) => [p.ParameterKey, p.ParameterValue]));
+      return { values, body: JSON.parse(TemplateBody) as { Parameters: Record<string, object> } };
+    };
+
+    it.each(ORDERS)('sends another value for an unknown parameter on each run, under its name (%s)', async (order) => {
+      const seen = new Set<string>();
+      for (let i = 0; i < 2; i++) {
+        const { run, calls } = await expandWith(template(order), () => one('x'));
+        await run();
+        const { values, body } = sentOf(calls);
+        expect(Object.keys(body.Parameters)).toEqual(Object.keys(values));
+        seen.add(values['P']!);
+      }
+      expect(seen.size).toBe(2);
+      expect([...seen].join()).not.toContain('undefined');
+    });
+
+    it.each(ORDERS)('keeps what the macro changed in a declaration (%s)', async (order) => {
+      const tpl = template(order);
+      const { run, calls } = await expandWith(tpl, () => {
+        const { Parameters } = sentOf(calls).body as { Parameters: Record<string, Record<string, unknown>> };
+        const { NoEcho: _dropped, ...S } = Parameters['S']!;
+        return {
+          ...one('x'),
+          Parameters: {
+            ...Parameters,
+            P: { ...Parameters['P'], NoEcho: true, Default: 'a' },
+            S,
+            Added: { Type: 'String', Default: 'n' },
+          },
+        };
+      });
+      expect((await run()).Parameters).toEqual({
+        P: { ...tpl.Parameters.P, NoEcho: true, Default: 'a' },
+        S: tpl.Parameters.S,
+        Added: { Type: 'String', Default: 'n' },
+      });
+    });
+
+    it('puts back a name a macro copied into a declaration, and refuses a value', async () => {
+      const order = ['AWS::LanguageExtensions', SAM];
+      const added = async (text: (values: Record<string, string>, stack: string) => string) => {
+        const { run, calls } = await expandWith(template(order), (stack) => {
+          const Default = text(sentOf(calls).values, stack);
+          return { ...one('x'), Parameters: { Added: { Type: 'String', Default } } };
+        });
+        return (await run()).Parameters;
+      };
+      const alias = (values: Record<string, string>) =>
+        Object.keys(values).find((name) => name.startsWith('PCdkd'))!;
+      expect(await added(alias)).toEqual({ Added: { Type: 'String', Default: 'P' } });
+      await expect(added((values) => values['P']!)).rejects.toThrow(/transient expansion stack.*Parameters/s);
+      await expect(added((_values, stack) => stack)).rejects.toThrow(/transient expansion stack.*Parameters/s);
+    });
+
+    it.each(ORDERS)('warns once that a macro met a stand-in (%s)', async (order) => {
+      const { run } = await expandWith(template(order), () => one('x'));
+      await run();
+      const warned = loggerWarnMock.mock.calls.map(String).filter((text) => text.includes('stand-in'));
+      expect(warned).toHaveLength(1);
+      expect(warned[0]).toMatch(/does not know the value of "?P"? before the deploy/);
+    });
+
+    it.each(ORDERS)('warns of nothing where the parent passes a literal (%s)', async (order) => {
+      const { run } = await expandWith(template(order), () => one('x'), {
+        nested: new Set(['P']),
+        nestedValues: new Map([['P', 'a']]),
+      });
+      await run();
+      expect(loggerWarnMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses JSON text a custom macro may or may not have escaped', async () => {
+      const tpl = template(['AWS::LanguageExtensions', 'Custom']);
+      const { run } = await expandWith(tpl, (_n, v) => one(`{"a":"${v('P')}"}`));
+      await expect(run()).rejects.toThrow(/parameter "?P"? into the JSON document/);
+      const escaped = await expandWith(template(['Custom']), (_n, v) => one(`{"a":"${v('P')}"}`));
+      expect(JSON.stringify(await escaped.run())).toContain('cdkd-json-text:1');
+      const raw = await expandWith(template([SAM, 'AWS::LanguageExtensions']), (_n, v) => one(`{"a":"${v('P')}"}`));
+      expect((await raw.run()).Resources!['Q']!.Properties).toEqual({
+        V: { 'Fn::Join': ['', ['{"a":"', { Ref: 'P' }, '"}']] },
+      });
+    });
+  });
+
   it.each(['pa"ss', 'pa\\ss', 'pa\nss'])('inserts a NoEcho value as it is inside a JSON document (%j)', async (secret) => {
     for (const extra of [{}, { AllowedValues: [secret] }]) {
       const tpl = { ...LE, Parameters: { Pw: { Type: 'String', NoEcho: true, Default: secret, ...extra } } };

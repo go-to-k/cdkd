@@ -774,9 +774,17 @@ When another transform runs with `AWS::LanguageExtensions`, it sees what
 CloudFormation shows it. One that runs first receives the template as written.
 For one that runs later, the top-level stack name is known, so a condition on it
 is settled before `AWS::Serverless` reads the template. A decision on a value
-passed by a parent stack cannot be settled there: the transform gets a stand-in
-for it, and if it refuses that, the error names the value. A stand-in is also
-refused when transforms run on both sides of `AWS::LanguageExtensions`.
+passed by a parent stack cannot be settled there unless it is a literal: the
+transform gets a stand-in for it, and if it refuses that, the error names the
+value. When the transform accepts the stand-in, it may still have generated
+something else than it would for the real value, so cdkd warns and names the
+value. A stand-in is also refused when transforms run on both sides of
+`AWS::LanguageExtensions`.
+
+A stand-in could make `AWS::Serverless` leave an endpoint open. So cdkd refuses
+one, and a `NoEcho` parameter, under `Auth` of an API, of a function's event or
+of `Globals`, and at `FunctionUrlConfig.AuthType`. Pass a literal from the parent
+stack to a parameter without `NoEcho`, or write the value in the template.
 
 `AWS::Serverless` derives the logical ID of an API deployment or a published
 version from what it reads. The stand-in for a parameter differs on each run, so

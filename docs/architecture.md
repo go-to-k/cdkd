@@ -289,7 +289,9 @@ Measured comparisons with CloudFormation are in [Benchmarks](benchmarks.md).
   a value inside JSON text cannot be put back.
 - When `AWS::Serverless` hashes a parameter whose value only the deploy knows
   into the ID of a function version or an API deployment, each deploy publishes
-  a new one. Pass a literal from the parent stack to avoid it.
+  a new one. Pass a literal from the parent stack to avoid it. cdkd warns when
+  a transform met such a value, and refuses it where `AWS::Serverless` sets who
+  may call an endpoint (`Auth`, `FunctionUrlConfig.AuthType`).
 
 ## Related
 
