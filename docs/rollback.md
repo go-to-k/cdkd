@@ -125,7 +125,8 @@ resource and sends nothing when another resource holds the name; a reversal
 that re-creates the old copy first reads the identity before it creates
 anything. An in-place revert on such a copy is sent as before. This holds for an IAM role, user, group, instance profile or managed
 policy and an ECR repository deployed through the SDK. Any other step on such a
-copy (one that would take it as already reverted, or a copy of another type, a
+copy (one that would take it as already reverted, unless the earlier run's
+journal records that its reversal or revert landed, or a copy of another type, a
 record without the identity, or a link an older cdkd wrote) leaves it as it is,
 with a warning naming it and `cdkd deploy` or `cdkd destroy` to finish; the run
 exits 2 and the journal is kept. An id AWS generates itself (a secret's ARN)

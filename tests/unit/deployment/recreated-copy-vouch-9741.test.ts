@@ -324,6 +324,29 @@ describe('a copy only an earlier run re-created, under any op (#9741)', () => {
     });
   });
 
+  it("an in-place revert the earlier run stamped with the masked values it left is taken as done (#9807)", () => {
+    const op = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: ROLE,
+      provisionedBy: 'sdk',
+      physicalId: 'r',
+      previousState: { ...record('r', 'AROA1'), properties: { P: 1 } },
+      previousResourceType: ROLE,
+      properties: { P: 2 },
+    } as CompletedOperation;
+    const moves = replayMovesOf(carried([{ from: 'z', to: 'r', identity: 'AROA1' }]));
+    const current = { ...record('r', 'AROA1'), properties: { P: 1 }, unsettledProperties: ['Secret'] };
+    expect(classifyRollbackOp(op, { T: current }, new Set(), moves)).toBe('revert');
+    const left = { ...op, maskedValuesLeft: ['Secret'] } as CompletedOperation;
+    expect(classifyRollbackOp(left, { T: current }, new Set(), moves)).toBe('skip-already-done');
+    const settled = { ...current, unsettledProperties: undefined };
+    expect(classifyRollbackOp(op, { T: settled }, new Set(), moves)).toBe('skip-mismatch');
+    expect(classifyRollbackOp({ ...op, maskedValuesLeft: [] }, { T: settled }, new Set(), moves)).toBe(
+      'skip-already-done'
+    );
+  });
+
   it('acts on a copy whose id AWS minted: no other resource can take that id', () => {
     const SUB = 'AWS::SNS::Subscription';
     const sub = 'arn:aws:sns:us-east-1:123456789012:t:5f0c1a2e-0000-4000-8000-000000000001';

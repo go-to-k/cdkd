@@ -4,6 +4,7 @@ import type { ResourceState, SupersededResourceRecord } from '../../types/state.
 import { listedReadersOfDeletedCopies } from './listed-copy-readers.js';
 import { recordedSecrecyOf } from '../secret-redaction/recorded-secrecy.js';
 import { namesMovableToken } from './revision-readers.js';
+import { linkSkipped } from './recreated-copy-vouch.js';
 import { recordRollbackSkip, safe, shownLogicalId } from './messages.js';
 import { classifyRollbackOp, deepEqual, isReplacementOp } from './plan.js';
 import {
@@ -21,6 +22,23 @@ export const REVERSAL_ACTIONS: ReadonlySet<string> = new Set([
   'reverse-replacement',
   'reverse-replacement-readopt',
 ]);
+
+/**
+ * A mismatch skip with no failure settles the op's readers (a later attempt owns its record),
+ * unless a re-create link left it for the user (#9741).
+ */
+export function settlesMismatchSkip(
+  action: string,
+  failed: boolean,
+  ctx: RollbackExecutorContext,
+  op: CompletedOperation
+): boolean {
+  if (action !== 'skip-mismatch' || failed || linkSkipped(ctx, op.logicalId)) return false;
+  ctx.logger.debug(
+    safeMsg`  Rollback: ${safe(op.logicalId)}'s readers are swept: a later attempt owns its record`
+  );
+  return true;
+}
 
 export interface LateFailedOpsRun {
   interrupted: boolean;

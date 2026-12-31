@@ -88,6 +88,7 @@ import {
   noteEarlierReplayCopy,
   REVERSAL_ACTIONS,
   settleLostCopyRevert,
+  settlesMismatchSkip,
   stringDependencies,
   warnListedReaders,
   type LateFailedOpsRun,
@@ -95,7 +96,6 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
-import { linkSkipped } from './recreated-copy-vouch.js';
 import {
   newCopyKept,
   PendingReversalStamps,
@@ -588,20 +588,13 @@ export async function replayRollbackUnbound(
         : undefined;
       const kind = unrestoredAfter(op, forwardRecord, after, result.failures > failuresBefore);
       if (kind !== undefined) unrestoredCopies.set(op.logicalId, kind);
-      if (settledLostIds.has(op.logicalId) || settledHeldIds.has(op.logicalId)) {
-        supersededSkips.add(op);
-        settledSkips.add(op);
-      }
       if (
-        action === 'skip-mismatch' &&
-        result.failures === failuresBefore &&
-        !linkSkipped(ctx, op.logicalId)
+        settledLostIds.has(op.logicalId) ||
+        settledHeldIds.has(op.logicalId) ||
+        settlesMismatchSkip(action, result.failures > failuresBefore, ctx, op)
       ) {
         supersededSkips.add(op);
         settledSkips.add(op);
-        ctx.logger.debug(
-          safeMsg`  Rollback: ${safe(op.logicalId)}'s readers are swept: a later attempt owns its record`
-        );
       }
       if (keptForReaders.has(op)) supersededSkips.add(op);
       if (reverses && op.oldDeletedBeforeCreate === true) await repointReaders(op, undefined);
