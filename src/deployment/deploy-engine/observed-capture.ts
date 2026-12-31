@@ -21,7 +21,7 @@ import type { RollbackJournalSegment } from '../../types/rollback-journal.js';
 import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
 import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
-import { changedComparableKeys, markUnappliedSentKeys } from './observed-capture-unapplied.js';
+import { markUnappliedSentKeys, unshownWithoutRead } from './observed-capture-unapplied.js';
 import { warnHeldRemovals } from './observed-capture-held-removals.js';
 import { installExpectedBaseline } from './observed-capture-expected.js';
 import { type JournaledBaseline, journaledBaselines } from './journaled-baseline.js';
@@ -368,7 +368,7 @@ export class ObservedCapture {
         settleOwnWriteRead(this.deps.logger, logicalId, target, ownRead.missed.value);
         if (target.observedCaptureMissed === true) {
           const { prior } = earlierOf(logicalId, entries[i]![1]);
-          setSentUnshownKeys(target, changedComparableKeys(prior, target));
+          setSentUnshownKeys(target, unshownWithoutRead(prior, target));
         }
       } else if (target && observed !== undefined) delete target.observedCaptureMissed;
       if (target && observed !== undefined) {

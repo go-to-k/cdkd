@@ -140,7 +140,12 @@ needs expensive/out-of-scope infrastructure this fixture deliberately avoids:
    live, and `cps-readd` (2l) declares Weight 6: cdkd cannot tell what is live
    from the record, sends it unforced, and must resend it forced when ECS
    refuses.
-8. **Phase 3 (destroy)**: destroy and assert the state file is gone.
+8. **Phase 2m (Service Connect revert, #9815)**: `connect` adds `ConnectSvc`,
+   whose template leaves out the names ECS fills into the Service Connect
+   lists; `connect-moved` changes its port. Assert the record carries no mark
+   for the change, then change the port out of band: `cdkd drift --revert` must
+   put it back instead of refusing.
+9. **Phase 3 (destroy)**: destroy and assert the state file is gone.
 
 ## Run
 

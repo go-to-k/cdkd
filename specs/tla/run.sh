@@ -216,9 +216,10 @@ BUG_CONFIGS="$BUG_CONFIGS secret-slot/S-prefix:SlotMatchesSurvivor"
 # inline-parent/CdkdInlineParent.tla (#8920).
 CI_CONFIGS="$CI_CONFIGS inline-parent/I"
 BUG_CONFIGS="$BUG_CONFIGS inline-parent/I-prefix:DeclaredIsThere inline-parent/I-parent-prefix:DeclaredIsThere inline-parent/I-any-prefix:NothingUndeclared inline-parent/I-recreate-prefix:RollbackEnds inline-parent/I-order-prefix:DeclaredIsThere"
-# chosen-revert/CdkdChosenRevert.tla (#9789).
+# chosen-revert/CdkdChosenRevert.tla (#9789, #9815).
 CI_CONFIGS="$CI_CONFIGS chosen-revert/C"
 BUG_CONFIGS="$BUG_CONFIGS chosen-revert/C-prefix:HandRestorable chosen-revert/C-unnoted-prefix:RevertKeepsDeploy"
+BUG_CONFIGS="$BUG_CONFIGS chosen-revert/C-filled-prefix:HandRestorable chosen-revert/C-dropped-prefix:RevertKeepsDeploy"
 # rule-revert/CdkdRuleRevert.tla (#8391).
 CI_CONFIGS="$CI_CONFIGS rule-revert/R rule-revert/L"
 BUG_CONFIGS="$BUG_CONFIGS rule-revert/R-prefix:NoEmptySecret rule-revert/L-prefix:NoEmptySecret"

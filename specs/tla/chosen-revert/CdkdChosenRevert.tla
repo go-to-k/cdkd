@@ -15,6 +15,15 @@
                   the write (`sentUnshownKeys`), and the revert refuses the
                   property.  FALSE with ChosenApart: a late write that changed
                   no `c` is undone.
+     FilledApart  the capture does not count a `t` only AWS shows as a value it
+                  did not send, inside a list entry too.  FALSE: main before
+                  #9815, where a list was compared whole; every deploy notes the
+                  property, and its revert is refused.
+     NoteCarried  a deploy that does not send the property keeps the note while
+                  `base` is still the late read.  (A property without a chosen
+                  member loses it once a later deploy reads the late value again:
+                  a spelling of AWS's own would keep it forever.)
+                  FALSE: main before #9815; the applied write is undone.
 
    Properties:
      HandRestorable    a `t` set by hand over a deploy whose value `base` holds
@@ -32,10 +41,13 @@
    Cited files:
      src/cli/commands/drift/revert-deploy-sent.ts   Refused
      src/deployment/mirrored-members.ts             the note (withChosenNoted)
-     src/provisioning/repicked-members.ts           which members are chosen *)
+     src/provisioning/repicked-members.ts           which members are chosen
+     src/deployment/aws-filled-members.ts           FilledApart
+     src/deployment/deploy-engine/observed-capture-unapplied.ts
+                                                    noted, NoteCarried *)
 EXTENDS Naturals
 
-CONSTANTS MaxWrites, ChosenApart, NoteShown
+CONSTANTS MaxWrites, ChosenApart, NoteShown, FilledApart, NoteCarried
 
 ByHand == 100
 None == [c |-> 0, t |-> 0]
@@ -65,11 +77,19 @@ Deploy(c, late) ==
      IN /\ aws' = read
         /\ pending' = IF late THEN sent ELSE None
         /\ base' = read
-        /\ noted' = (read.c # c \/ (NoteShown /\ read.t = base.t))
+        /\ noted' = (~FilledApart \/ read.c # c \/ (NoteShown /\ read.t = base.t))
         /\ goal' = sent
   /\ tmpl' = c
   /\ n' = n + 1
   /\ UNCHANGED <<hand, undone>>
+
+\* An update of another property that leaves this one out, before or after the last write landed. A
+\* value AWS moved to since `base` stays drift.
+DeployOther ==
+  /\ hand = "no"
+  /\ noted
+  /\ noted' = NoteCarried
+  /\ UNCHANGED <<tmpl, aws, pending, base, goal, hand, n, undone>>
 
 Land ==
   /\ pending # None
@@ -111,6 +131,7 @@ Accept ==
 
 Next ==
   \/ \E c \in Counts, late \in BOOLEAN : Deploy(c, late)
+  \/ DeployOther
   \/ Land
   \/ SetByHand("t")
   \/ SetByHand("c")

@@ -1994,6 +1994,14 @@ to send the template's value again) or repeat the template's removal. The next c
 both, and `--accept` of every change under the key clears its entry in
 `sentUnshownKeys`, `sdkRemovalShownKeys` and `ccRemovalShownKeys`.
 
+A member only AWS shows inside a list entry (a default it filled in) does not
+put a key in `sentUnshownKeys`, unless the last template named that member or
+AWS showed it before cdkd set the property. An entry also survives a deploy that
+does not send the key, while the baseline is still the read taken after the
+earlier write and AWS shows another value, or whatever AWS shows where the
+property holds a member AWS chooses again (a DLM policy's `Times`) (issue
+[#9815](https://github.com/go-to-k/cdkd/issues/9815)).
+
 Older versions could mark a list as unconfirmed when AWS returned its
 entries in a different order. For a list the registry, a measurement or the
 recorded provider identifies as unordered, `drift --revert` checks the saved

@@ -355,6 +355,21 @@ function withDefaultPrivateLinkEnforcement(
   return { baseline, aws };
 }
 
+/** Whether a load balancer AWS shows without the member holds the `on` that was sent. */
+export function unsettledValueSettled(
+  resourceType: string,
+  name: string,
+  desired: Record<string, unknown>,
+  live: unknown
+): boolean | undefined {
+  return resourceType === 'AWS::ElasticLoadBalancingV2::LoadBalancer' &&
+    name === PRIVATE_LINK_ENFORCEMENT &&
+    desired[name] === 'on' &&
+    live === undefined
+    ? true
+    : undefined;
+}
+
 /**
  * AWS can stop returning an undeclared attribute key; that is not drift and `--revert` must not
  * write it back.
