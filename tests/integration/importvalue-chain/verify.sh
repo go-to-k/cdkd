@@ -168,6 +168,26 @@ fi
 echo "    exports index has ChainTopicArn + ChainDerivedValue (✓)"
 
 echo ""
+echo "==> Step 1d: diff --all lists the state bucket once, not once per import (#9918)"
+DIFF_OUT=$(${CDKD} diff --all --verbose --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1)
+IMPORT_COUNT=$(grep -c "Resolving Fn::ImportValue" <<<"${DIFF_OUT}" || true)
+LIST_COUNT=$(grep -c "Listing all stacks" <<<"${DIFF_OUT}" || true)
+if [[ "${IMPORT_COUNT}" -lt 2 ]]; then
+  echo "FAIL: premise: diff --all resolved ${IMPORT_COUNT} import(s), expected at least 2"
+  exit 1
+fi
+if [[ "${LIST_COUNT}" -ne 1 ]]; then
+  echo "FAIL: diff --all listed the state bucket ${LIST_COUNT} times for ${IMPORT_COUNT} imports, expected 1"
+  exit 1
+fi
+UNCHANGED_COUNT=$(grep -c "No changes detected for stack" <<<"${DIFF_OUT}" || true)
+if [[ "${UNCHANGED_COUNT}" -ne 3 ]]; then
+  echo "FAIL: diff --all right after the deploy reported ${UNCHANGED_COUNT} of 3 stacks unchanged"
+  exit 1
+fi
+echo "    ${IMPORT_COUNT} imports resolved from one listing, all 3 stacks unchanged (✓)"
+
+echo ""
 echo "==> Step 2: ERROR PATH — deploy C EXCLUSIVELY on a fresh prefix (no producers)"
 # `--exclusively` keeps producers out: if this stack ever depends on A and B, they would deploy
 # too and collide with the live SSM parameter names.
