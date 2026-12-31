@@ -686,8 +686,8 @@ rollback-nested-cross-region-secret	2026-12-31T09:05:21Z	PASS	441	verify.sh	PR 9
 rollback-observed-baseline-refresh	2026-12-31T09:06:50Z	PASS	526	verify.sh	PR 9598 at cbea75c70d: rc ok, orph clean
 rollback-orphan-reader-keep	2026-12-31T09:00:10Z	PASS	121	verify.sh	PR 9598 at cbea75c70d: rc ok, orph clean
 rollback-recreate-marker-types	2026-12-31T09:03:35Z	PASS	265	verify.sh	PR 9598 at cbea75c70d: rc ok, orph clean
-rollback-recreated-connection-readers	2026-12-31T09:03:04Z	PASS	190	verify.sh	PR 9598 at cbea75c70d: rc ok, orph clean
-rollback-regenerated-secret	2026-12-31T09:04:49Z	PASS	271	verify.sh	PR 9598 at cbea75c70d: rc ok, orph clean
+rollback-recreated-connection-readers	2026-12-31T13:23:00Z	PASS	195	verify.sh	PR 9598 at 933544620d: rc ok, orph clean
+rollback-regenerated-secret	2026-12-31T13:24:20Z	PASS	275	verify.sh	PR 9598 at 933544620d: rc ok, orph clean
 rollback-replacement-retain	2026-12-31T10:34:00Z	PASS	286	verify.sh	PR 9903: rc ok, orph clean
 rollback-replay-cc-generated-name	2026-12-31T09:04:33Z	PASS	145	verify.sh	PR 9598 at cbea75c70d: rc ok, orph clean
 rollback-replay-effective-props	2026-12-31T09:07:41Z	PASS	295	verify.sh	PR 9598 at cbea75c70d: rc ok, orph clean
@@ -696,8 +696,8 @@ rollback-same-id-recreate	2026-12-31T10:07:38Z	PASS	181	verify.sh	PR 9598 at cbe
 rollback-skip-delete-first	2026-12-31T09:09:00Z	PASS	316	verify.sh	PR 9598 at cbea75c70d: rc ok, orph clean
 rollback-split-inline-policy-failed-reader	2026-12-31T09:11:01Z	PASS	380	verify.sh	PR 9598 at cbea75c70d: rc ok, orph clean
 rollback-sqs-cooldown	2026-12-31T10:10:41Z	PASS	171	verify.sh	PR 9598 at cbea75c70d: rc ok, orph clean
-rollback-stacked-renames	2026-12-31T09:06:12Z	FAIL	90	verify.sh	PR 9598 at cbea75c70d: phase 3 rollback exit 2 (#9767); orph clean
-rollback-stacked-updates	2026-12-31T09:07:34Z	PASS	155	verify.sh	PR 9598 at cbea75c70d: rc ok, orph clean
+rollback-stacked-renames	2026-12-31T13:21:15Z	FAIL	90	verify.sh	PR 9598 at 933544620d: phase 3 rollback exit 2, same refusal (#9767); orph clean
+rollback-stacked-updates	2026-12-31T13:22:20Z	PASS	155	verify.sh	PR 9598 at 933544620d: rc ok, orph clean
 rollback-type-change-listed-reader	2026-12-31T09:08:36Z	PASS	186	verify.sh	PR 9598 at cbea75c70d: rc ok, orph clean
 rollback-type-change-same-id	2026-12-31T09:07:42Z	PASS	80	verify.sh	PR 9598 at cbea75c70d: rc ok, orph clean
 route53	2026-12-31T06:15:04Z	PASS	967	verify.sh	PR 9892 at da8d061aa7; rc ok, orph clean
