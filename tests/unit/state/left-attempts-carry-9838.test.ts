@@ -113,6 +113,7 @@ describe('which failed ops leave an attempt', () => {
   it('a merge with an entry that names no values knows none', () => {
     const { sent: _sent, ...older } = ENTRY;
     expect(mergeLeftAttempts([ENTRY], [older])[0]).not.toHaveProperty('sent');
+    expect(mergeLeftAttempts([ENTRY], [{ ...ENTRY, sent: [] }])[0]).not.toHaveProperty('sent');
     expect(mergeLeftAttempts([ENTRY], [{ ...ENTRY, sent: [{ V: 'newer' }] }])[0]!.sent).toEqual([{ V: 'new' }, { V: 'newer' }]);
   });
 

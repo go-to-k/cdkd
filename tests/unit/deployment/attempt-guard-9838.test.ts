@@ -249,12 +249,6 @@ describe('attemptGuard (#9838)', () => {
 
   it.each<[string, Parameters<typeof setup>[0]]>([
     ['AWS holds the sent value on a key the record names', { live: { V: 'new', K: 'k' } }],
-    ['AWS holds a nested member the attempt added', {
-      entries: [entry({ keys: ['Env'], sent: [{ Env: { Vars: { A: '1', B: '2' } } }] })],
-      records: { Q: record({ properties: { Env: { Vars: { A: '1' } } } }) },
-      live: { Env: { Vars: { A: '1', B: '2' } } },
-      cc: true,
-    }],
     ['AWS holds a tag the attempt added', {
       entries: [entry({ keys: ['Tags'], sent: [{ Tags: [{ Key: 'a', Value: '1' }, { Key: 'b', Value: '2' }] }] })],
       records: { Q: record({ properties: { Tags: [{ Key: 'a', Value: '1' }] } }) },
@@ -321,6 +315,12 @@ describe('attemptGuard (#9838)', () => {
     ['AWS holds the sent value on a key the record lacks, which may be its default', { entries: [entry({ keys: ['Z'], sent: [{ Z: 'added' }] })], live: { V: 'old', K: 'k', Z: 'added' }, cc: true }, /cannot show what the newer attempt sent/],
     ['an SDK read shows the sent value on a key the record lacks', { entries: [entry({ keys: ['Z'], sent: [{ Z: 'added' }] })], live: { V: 'old', K: 'k', Z: 'added' } }, /cannot show what the newer attempt sent/],
     ['a Cloud Control request of the newer deploy may still apply', { pending: ['Q'], live: { V: 'old', K: 'k' } }, /Cloud Control request of the newer deploy may still apply/],
+    ['AWS holds a nested member the attempt added, which may be its default', {
+      entries: [entry({ keys: ['Env'], sent: [{ Env: { Vars: { A: '1', B: '2' } } }] })],
+      records: { Q: record({ properties: { Env: { Vars: { A: '1' } } } }) },
+      live: { Env: { Vars: { A: '1', B: '2' } } },
+      cc: true,
+    }, /cannot show what the newer attempt sent/],
     ['the attempt removed a tag and AWS holds another value there', {
       entries: [entry({ keys: ['Tags'], sent: [{ Tags: [{ Key: 'a', Value: '1' }] }] })],
       records: { Q: record({ properties: { Tags: [{ Key: 'a', Value: '1' }, { Key: 'b', Value: '2' }] } }) },

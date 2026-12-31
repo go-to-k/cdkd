@@ -76,7 +76,7 @@ const calls = vi.hoisted(() => ({
   /** A retirement, or a send the guard could not check, where a full read shows an attempt landed. */
   missed: null as null | ((revision: number, what: string) => void),
   /** A send the guard could not check, by revision. */
-  unproved: null as null | ((revision: number) => void),
+  unproved: null as null | ((revision: number, logicalId: string) => void),
   /** Whether a read of AWS shows each key as AWS holds it (the full, live reader). */
   fullRead: (): boolean => false,
   /** An admit an entry matched, by revision: the guard decided something there. */
@@ -142,9 +142,10 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
       const guard = actual.attemptGuard({
         ...args,
         warn: (message) => {
-          calls.unproved?.(revision);
           const id = /^Rollback: (\S+) \(/.exec(message)?.[1];
-          const entry = entriesNow.find((e) => e.logicalId === id);
+          calls.unproved?.(revision, id ?? '');
+          // By id over every entry the guard began with: admits queue, so no one call's list holds it.
+          const entry = (args.entries ?? []).find((e) => e.logicalId === id);
           if (calls.fullRead() && !calls.dead() && entry !== undefined && landedOn(entry)) {
             calls.missed?.(revision, `cannot check ${id}`);
           }
@@ -182,6 +183,7 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
             if (retired()) calls.retired?.(revision);
             return verdict;
           } catch (error) {
+            checkRetired();
             calls.matched++;
             calls.decided?.(revision);
             if (retired()) calls.retired?.(revision);
@@ -1072,7 +1074,7 @@ async function runWorld(
     /** The revisions where an admit matched an entry. */
     decidedAt: new Set<number>(),
     /** The revisions where the guard sent a write it could not check. */
-    unprovedAt: new Set<number>(),
+    unprovedAt: new Map<number, Set<string>>(),
     /** Whether the first rollback died at its crash point. */
     died: false,
     /** Every harm, by revision. */
@@ -1183,7 +1185,8 @@ async function runWorld(
     out.findings.push(`run-${revision} holds ${target} where AWS holds no value a newer attempt sent`);
   calls.missed = (revision, what) =>
     out.findings.push(`run-${revision} ${what} where a full read shows a newer attempt landed`);
-  calls.unproved = (revision) => out.unprovedAt.add(revision);
+  calls.unproved = (revision, logicalId) =>
+    out.unprovedAt.set(revision, new Set([...(out.unprovedAt.get(revision) ?? []), logicalId]));
   calls.fullRead = () => w.readShape === 'full' && w.readMode === 'live';
   calls.retired = (revision) => out.retiredAt.add(revision);
   calls.on = (args: PreflightArgs, hit, replay) => {
@@ -1375,7 +1378,10 @@ async function check(s: Spec): Promise<void> {
   // guard-off run has there too is main's.
   if (s.readShape === 'recorded' || s.readShape === 'writeOnly') {
     for (const [revision, found] of real.harmBy) {
-      if (!findings.includes(found) || !real.unprovedAt.has(revision)) continue;
+      // Only a harm through an entry the guard said it could not check.
+      const unchecked = [...(real.unprovedAt.get(revision) ?? [])];
+      const through = unchecked.some((id) => new RegExp(`\\b${id}\\b`).test(found));
+      if (!findings.includes(found) || !through) continue;
       if (!(await runWorld(s, revision)).harmedAt.has(revision)) continue;
       reach.readResidual++;
       findings = findings.filter((finding) => finding !== found);

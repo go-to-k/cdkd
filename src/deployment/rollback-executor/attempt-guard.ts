@@ -292,10 +292,11 @@ async function attemptLandedOn(
       if (Object.hasOwn(recorded, key)) {
         for (const sent of sents) {
           if (!holdsSent(key, sent)) continue;
-          // AWS holds a member the attempt added or changed, or, where it only took members away,
-          // holds nothing beyond what it sent and no longer the record's value.
+          // AWS no longer holds the record's value, and holds a member the attempt changed or
+          // nothing beyond what it sent. A member it only added may be AWS's default; a tag never is.
           const adds = !within(key, sent, recorded);
-          if (adds || (!onRecord && within(key, live, sent))) return { verdict: 'landed' };
+          if (!onRecord && (adds || within(key, live, sent))) return { verdict: 'landed' };
+          if (key === 'Tags' && adds) return { verdict: 'landed' };
         }
       }
       // A retirement needs AWS to hold the record and nothing beyond it, from a read that shows

@@ -62,7 +62,7 @@ function unionSent(
   b: Record<string, unknown>[] | undefined
 ): Record<string, unknown>[] | undefined {
   // An entry with no values had an attempt no one knows: the union knows none either.
-  if (a === undefined || b === undefined) return undefined;
+  if (a === undefined || b === undefined || a.length === 0 || b.length === 0) return undefined;
   const out: Record<string, unknown>[] = [];
   const seen = new Set<string>();
   for (const bag of [...(a ?? []), ...(b ?? [])]) {
