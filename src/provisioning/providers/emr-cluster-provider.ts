@@ -104,7 +104,7 @@ export {
   resetEMRClusterCreateRetryStateForTests,
   emrClusterProtectionSite,
 } from './emr-cluster/shared.js';
-import { type FailedReads } from '../status-read-again.js';
+import { type FailedReads, type OnInterrupt } from '../status-read-again.js';
 
 const EMR_DECLARED_POLICY_KEYS: readonly string[] = [
   'AutoTerminationPolicy',
@@ -384,8 +384,12 @@ export class EMRClusterProvider implements ResourceProvider, DriftOnlyReadKeysSo
     return deleteOnce.call(this, logicalId, physicalId, resourceType, context, flip);
   }
 
-  describeForPoll(clusterId: string, transientState: FailedReads): Promise<Cluster | undefined> {
-    return describeForPoll.call(this, clusterId, transientState);
+  describeForPoll(
+    clusterId: string,
+    transientState: FailedReads,
+    onInterrupt: OnInterrupt
+  ): Promise<Cluster | undefined> {
+    return describeForPoll.call(this, clusterId, transientState, onInterrupt);
   }
 
   waitForClusterReady(

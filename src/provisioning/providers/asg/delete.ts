@@ -42,7 +42,7 @@ import {
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { readsStatusAgain, waitReads } from '../../status-read-again.js';
-import { endWaitIfInterrupted } from '../../interrupt-watch.js';
+import { endWaitIfInterrupted, isInterruptedWaitError } from '../../interrupt-watch.js';
 import {
   readEcsProtection,
   releaseScaleInProtection,
@@ -664,6 +664,11 @@ export async function scaleInThenDelete(
         : 'the per-resource timeout (--resource-timeout) ran out before cdkd could scale it to 0; nothing was changed. Re-run the delete.'
     );
 
+  const interruptedText = (before: string): string =>
+    refusalText(
+      `a Ctrl-C ended the scale-in before ${before}, so cdkd sent no delete. Re-run the delete.`
+    );
+
   const group = await provider.describeGroup(physicalId);
   if (!group) return;
   assertRecordedGroup(group, context, logicalId, resourceType, physicalId, refusalCause);
@@ -757,6 +762,7 @@ export async function scaleInThenDelete(
   if (toRelease.length > 0) {
     const held: { instances: readonly GroupInstance[] } = { instances: stuck };
     let agentGonePolls = 0;
+    const protectionRead = `AutoScalingGroup ${logicalId} scale-in protection read`;
     try {
       // The scale to 0 can wait minutes for a scaling activity, so a task may have started since.
       for (;;) {
@@ -765,6 +771,7 @@ export async function scaleInThenDelete(
           live = await provider.describeGroup(physicalId);
         } catch (error) {
           if (!withinBudget() || !readsStatusAgain(error, provider.logger, logicalId)) throw error;
+          endWaitIfInterrupted(protectionRead);
           await pause();
           continue;
         }
@@ -795,7 +802,7 @@ export async function scaleInThenDelete(
         const readAgain =
           answer.kind === 'stopping' || (answer.kind === 'held' && answer.transient === true);
         if (answer.kind === 'held' && readAgain) {
-          endWaitIfInterrupted(`AutoScalingGroup ${logicalId} scale-in protection read`);
+          endWaitIfInterrupted(protectionRead);
         }
         if (!readAgain || !withinBudget()) {
           throw new ScaleInRefusal(
@@ -834,6 +841,15 @@ export async function scaleInThenDelete(
           cause
         );
       }
+      if (isInterruptedWaitError(error)) {
+        throw new ScaleInRefusal(
+          interruptedText('cdkd had turned off the scale-in protection ECS left on its instances'),
+          resourceType,
+          logicalId,
+          physicalId,
+          cause
+        );
+      }
       // The error can be about an instance that left, so only a read proves the group gone.
       if (provider.isNotFoundError(error) && !(await provider.describeGroup(physicalId))) return;
       throw new ScaleInRefusal(
@@ -851,11 +867,29 @@ export async function scaleInThenDelete(
   let remaining: GroupInstance[] = group.Instances ?? [];
   let raisedPolls = 0;
   let lagPolls = toRelease.length > 0 ? RELEASE_LAG_POLLS : 0;
-  const reads = waitReads(provider.logger, `AutoScalingGroup ${logicalId}`, mask);
+  const reads = waitReads(
+    provider.logger,
+    `AutoScalingGroup ${logicalId}`,
+    'ends-on-interrupt',
+    mask
+  );
   while (withinBudget()) {
     throwIfDeadlineExpired();
     await pause();
-    const read = await reads.answer(() => provider.describeGroup(physicalId));
+    let read: { readonly value: Awaited<ReturnType<typeof provider.describeGroup>> } | undefined;
+    try {
+      read = await reads.answer(() => provider.describeGroup(physicalId));
+    } catch (error) {
+      if (!isInterruptedWaitError(error)) throw error;
+      const cause = error instanceof Error ? error : undefined;
+      throw new ScaleInRefusal(
+        interruptedText('its instances had terminated'),
+        resourceType,
+        logicalId,
+        physicalId,
+        cause
+      );
+    }
     if (read === undefined) continue;
     const current = read.value;
     if (!current) return;

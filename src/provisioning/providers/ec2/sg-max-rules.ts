@@ -162,7 +162,7 @@ export async function waitForSecurityGroupMaxRules(
   settled: (group: SecurityGroup) => boolean
 ): Promise<SecurityGroup> {
   const watch = startInterruptWatch(`SecurityGroup ${logicalId} MaxRules wait`);
-  const reads = waitReads(this.logger, `SecurityGroup ${logicalId} MaxRules`);
+  const reads = waitReads(this.logger, `SecurityGroup ${logicalId} MaxRules`, 'ends-on-interrupt');
   try {
     for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();

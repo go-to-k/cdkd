@@ -100,7 +100,7 @@ export function droppedEntries(previous: unknown, desired: unknown): unknown[] {
 }
 
 async function until(what: string, settled: () => Promise<boolean>): Promise<void> {
-  const reads = waitReads(getLogger(), what);
+  const reads = waitReads(getLogger(), what, 'ends-on-interrupt');
   for (let poll = 0; !(await reads.next(settled)); poll++) {
     if (poll === POLLS) {
       throw markNonRetryable(

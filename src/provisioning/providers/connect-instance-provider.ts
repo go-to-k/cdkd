@@ -557,7 +557,12 @@ export class ConnectInstanceProvider implements ResourceProvider {
     deadline: number,
     mask: MaskerFn
   ): Promise<Record<string, boolean>> {
-    const reads = waitReads(this.logger, `Connect instance ${logicalId}`, mask);
+    const reads = waitReads(
+      this.logger,
+      `Connect instance ${logicalId}`,
+      'ends-on-interrupt',
+      mask
+    );
     const watch = startInterruptWatch(`Connect instance ${logicalId} attributes read`);
     try {
       for (;;) {

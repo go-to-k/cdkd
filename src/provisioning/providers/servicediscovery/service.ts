@@ -615,7 +615,7 @@ export async function waitForInstancesDrained(
     safeMsg`${logicalId} (AWS::ServiceDiscovery::Service): waiting for the detached ECS service's tasks to deregister before deleting it`
   );
   const watch = startInterruptWatch(`the deregistration of ${logicalId}'s instances`);
-  const reads = waitReads(logger, `Service ${logicalId} instances`);
+  const reads = waitReads(logger, `Service ${logicalId} instances`, 'ends-on-interrupt');
   try {
     const deadline = Date.now() + INSTANCE_DRAIN_BUDGET_MS;
     for (;;) {

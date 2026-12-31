@@ -29,7 +29,11 @@ export async function waitForMemberAfterClusterChange(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
-  const reads = waitReads(this.logger, `A member of DBCluster ${clusterLogicalId}`);
+  const reads = waitReads(
+    this.logger,
+    `A member of DBCluster ${clusterLogicalId}`,
+    'ends-on-interrupt'
+  );
   while (Date.now() - startTime < maxWaitMs) {
     let read: { value: DBInstance | undefined } | undefined;
     try {
@@ -79,7 +83,7 @@ export async function waitForClusterPortApplied(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
-  const reads = waitReads(this.logger, `DBCluster ${logicalId}`);
+  const reads = waitReads(this.logger, `DBCluster ${logicalId}`, 'ends-on-interrupt');
   while (Date.now() - startTime < maxWaitMs) {
     const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
     const cluster = read && this.requireClusterWhileWaiting(read.value, logicalId, 'port');
@@ -106,7 +110,7 @@ export async function waitForSecurityGroupsApplied(
   const want = [...new Set(expected)].sort().join(' ');
   const startTime = Date.now();
   let delay = 5_000;
-  const reads = waitReads(this.logger, `DBCluster ${logicalId}`);
+  const reads = waitReads(this.logger, `DBCluster ${logicalId}`, 'ends-on-interrupt');
   while (Date.now() - startTime < maxWaitMs) {
     const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
     const cluster =
@@ -145,7 +149,7 @@ export async function waitForClusterState(
   const maxWaitMs = Number.isFinite(remaining) ? remaining : unboundedMaxWaitMs;
   const startTime = Date.now();
   let delay = 5_000;
-  const reads = waitReads(this.logger, `DBCluster ${logicalId}`);
+  const reads = waitReads(this.logger, `DBCluster ${logicalId}`, 'ends-on-interrupt');
   while (Date.now() - startTime < maxWaitMs) {
     const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
     const cluster = read && this.requireClusterWhileWaiting(read.value, logicalId, change);
@@ -169,7 +173,7 @@ export async function waitForClusterAvailable(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
-  const reads = waitReads(this.logger, `DBCluster ${logicalId}`);
+  const reads = waitReads(this.logger, `DBCluster ${logicalId}`, 'ends-on-interrupt');
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
@@ -287,6 +291,7 @@ export async function rebootForPendingParameterGroup(
     action: 'reboot',
     isRefusal: isRebootWhileBusyRefusal,
     logicalId,
+    onInterrupt: 'ends-on-interrupt',
     remainingMs: enclosingDeadlineRemainingMs(),
   });
   if (process.env['CDKD_NO_WAIT'] === 'true') return settled;
@@ -312,7 +317,7 @@ export async function waitForInstanceState(
     : sdkWaitCapMs('AWS::RDS::DBInstance', 1_800_000);
   const startTime = Date.now();
   let delay = 5_000;
-  const reads = waitReads(this.logger, `DBInstance ${logicalId}`);
+  const reads = waitReads(this.logger, `DBInstance ${logicalId}`, 'ends-on-interrupt');
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
     const read = await reads.answer(() => this.describeDBInstance(dbInstanceIdentifier));
@@ -349,7 +354,7 @@ export async function waitForInstanceAvailable(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 10_000;
-  const reads = waitReads(this.logger, `DBInstance ${logicalId}`);
+  const reads = waitReads(this.logger, `DBInstance ${logicalId}`, 'ends-on-interrupt');
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);

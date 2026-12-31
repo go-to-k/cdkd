@@ -233,7 +233,7 @@ export async function waitForVectorIndexesSettled(
   const watch = startInterruptWatch(
     maskSecrets(`DynamoDB vector indexes on ${maskSecrets(tableName)}`)
   );
-  const reads = waitReads(this.logger, `Table ${tableName}`, maskSecrets);
+  const reads = waitReads(this.logger, `Table ${tableName}`, 'ends-on-interrupt', maskSecrets);
   try {
     for (let attempt = 1; attempt <= VECTOR_INDEX_SETTLE_ATTEMPTS; attempt++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();

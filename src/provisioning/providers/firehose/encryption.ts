@@ -160,7 +160,12 @@ export async function waitForEncryption(
   const { what, done, inProgress, failed } = opts;
   const watch = startInterruptWatch(`Firehose ${logicalId} encryption ${what}`);
   try {
-    const reads = waitReads(this.logger, `Firehose ${logicalId} encryption`, mask);
+    const reads = waitReads(
+      this.logger,
+      `Firehose ${logicalId} encryption`,
+      'ends-on-interrupt',
+      mask
+    );
     let last: string | undefined;
     let sawInProgress = false;
     const maxAttempts = sdkWaitPolls(

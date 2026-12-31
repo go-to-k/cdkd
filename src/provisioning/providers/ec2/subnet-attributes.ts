@@ -213,7 +213,7 @@ export async function waitForSubnetIpv6Association(
   target: 'associated' | 'disassociated'
 ): Promise<void> {
   const watch = startInterruptWatch(`Subnet ${logicalId} IPv6 association wait`);
-  const reads = waitReads(this.logger, `Subnet ${logicalId} IPv6 association`);
+  const reads = waitReads(this.logger, `Subnet ${logicalId} IPv6 association`, 'ends-on-interrupt');
   try {
     for (let attempt = 0; attempt < 30; attempt++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();

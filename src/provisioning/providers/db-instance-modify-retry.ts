@@ -6,7 +6,7 @@ import {
   isTerminalDbWaitStatus,
 } from './deletion-protection-compensation.js';
 import { deadlineRetrySleep, throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
-import { waitReads } from '../status-read-again.js';
+import { type OnInterrupt, waitReads } from '../status-read-again.js';
 
 export const INSTANCE_MODIFY_RETRY_WAIT_MS = 30 * 60_000;
 
@@ -46,6 +46,7 @@ export interface InstanceModifyRetryOptions {
   readonly nounText?: string;
   readonly isRefusal?: (error: unknown) => boolean;
   readonly logicalId: string;
+  readonly onInterrupt: OnInterrupt;
   readonly remainingMs: number;
   readonly maxWaitMs?: number;
   readonly command?: 'deploy' | 'destroy';
@@ -66,7 +67,7 @@ export async function modifyDbInstanceWhenAvailable(
   const budgetMs = deadlineBound ? opts.remainingMs - DEADLINE_MARGIN_MS : capMs;
   const startTime = Date.now();
   let delay = 5_000;
-  const reads = waitReads(opts.logger, `${opts.label} ${opts.logicalId}`);
+  const reads = waitReads(opts.logger, `${opts.label} ${opts.logicalId}`, opts.onInterrupt);
   let refusals = 0;
   let lastStatus: string | undefined;
   let lastRefusal: unknown;

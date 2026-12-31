@@ -308,7 +308,7 @@ export async function waitForKinesisDestinationSettled(
   const watch = startInterruptWatch(
     maskSecrets(`Kinesis streaming destination on ${tableName} settling`)
   );
-  const reads = waitReads(this.logger, `Table ${tableName}`, maskSecrets);
+  const reads = waitReads(this.logger, `Table ${tableName}`, 'ends-on-interrupt', maskSecrets);
   let last: KinesisDataStreamDestination | undefined;
   const sleep = async (): Promise<void> => {
     await sleepWithinDeadline(

@@ -113,7 +113,7 @@ export async function waitForNoAdministrativeAction(
   const transientState: FailedReads = { count: 0 };
   let running: string[] = [];
   while (Date.now() < deadline) {
-    const fs = await this.describeForPoll(physicalId, transientState);
+    const fs = await this.describeForPoll(physicalId, transientState, 'ends-on-interrupt');
     if (fs) {
       running = runningAliasBlockingActions(fs);
       if (running.length === 0) return;
@@ -150,7 +150,7 @@ export async function sendAliasCall(
       if (Date.now() >= deadline) {
         let running: string[] = [];
         try {
-          const fs = await this.describeForPoll(physicalId, { count: 0 });
+          const fs = await this.describeForPoll(physicalId, { count: 0 }, 'ends-on-interrupt');
           running = (fs?.AdministrativeActions ?? [])
             .filter((a) => a.Status === 'PENDING' || a.Status === 'IN_PROGRESS')
             .map((a) => a.AdministrativeActionType ?? 'unknown');

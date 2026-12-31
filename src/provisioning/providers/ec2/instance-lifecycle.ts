@@ -157,7 +157,7 @@ export async function waitForVolumeAttachment(
   const capAt = Date.now() + VOLUME_ATTACHMENT_WAIT_CAP_MS;
   let last: string | undefined;
   let noneReads = 0;
-  const reads = waitReads(this.logger, `EC2 Instance ${logicalId} volume`);
+  const reads = waitReads(this.logger, `EC2 Instance ${logicalId} volume`, 'ends-on-interrupt');
   const pause = async (): Promise<void> => {
     await sleepWithinDeadline(
       Math.max(0, Math.min(VOLUME_ATTACHMENT_POLL_MS, enclosingDeadlineRemainingMs())),
@@ -288,7 +288,7 @@ export async function applyInstanceProfileChange(
       Filters: [{ Name: 'instance-id', Values: [physicalId] }],
     })
   );
-  const reads = waitReads(this.logger, `EC2 Instance ${logicalId} profile`);
+  const reads = waitReads(this.logger, `EC2 Instance ${logicalId} profile`, 'ends-on-interrupt');
   for (
     let poll = 1;
     poll <= PROFILE_DISASSOCIATING_POLLS &&

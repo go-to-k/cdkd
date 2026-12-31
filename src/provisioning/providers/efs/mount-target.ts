@@ -229,7 +229,7 @@ export async function waitForMountTargetAvailable(
   const maxWaitMs = sdkWaitCapMs('AWS::EFS::MountTarget', 120000);
   const startTime = Date.now();
 
-  const reads = waitReads(log, `MountTarget ${mountTargetId}`);
+  const reads = waitReads(log, `MountTarget ${mountTargetId}`, 'ends-on-interrupt');
   while (Date.now() - startTime < maxWaitMs) {
     const response = await reads.next(() =>
       this.getClient().send(new DescribeMountTargetsCommand({ MountTargetId: mountTargetId }))

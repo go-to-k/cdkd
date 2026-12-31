@@ -588,6 +588,7 @@ export class LambdaWebFunctionRevisionProvider implements ResourceProvider {
     const reads = waitReads(
       this.logger,
       `Lambda web function revision ${logicalIdShown(logicalId)}`,
+      'ends-on-interrupt',
       mask
     );
     for (let attempt = 1; attempt <= LAMBDA_WEB_MAX_POLL_ATTEMPTS; attempt++) {

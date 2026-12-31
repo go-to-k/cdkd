@@ -546,7 +546,7 @@ export async function pollNatGateway(
 ): Promise<NatGateway> {
   this.logger.debug(safeMsg`Waiting for NatGateway ${physicalId}: ${what}...`);
   const watch = startInterruptWatch(`NatGateway ${logicalId} address wait`);
-  const reads = waitReads(this.logger, `NatGateway ${logicalId}`);
+  const reads = waitReads(this.logger, `NatGateway ${logicalId}`, 'ends-on-interrupt');
   try {
     while (budget.polls > 0) {
       budget.polls--;

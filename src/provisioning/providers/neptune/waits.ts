@@ -39,7 +39,7 @@ export async function pollUntilSettled(
   const capMs = Math.min(maxWaitMs, enclosingDeadlineRemainingMs() - DEADLINE_MARGIN_MS);
   const startTime = Date.now();
   let delay = 2_000;
-  const reads = waitReads(this.logger, 'Neptune');
+  const reads = waitReads(this.logger, 'Neptune', 'ends-on-interrupt');
   for (;;) {
     if (await reads.next(settled)) return true;
     if (Date.now() - startTime + delay >= capMs) return false;
@@ -74,7 +74,11 @@ export async function waitForMemberAfterSecurityGroupChange(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
-  const reads = waitReads(this.logger, `A member of Neptune DBCluster ${clusterLogicalId}`);
+  const reads = waitReads(
+    this.logger,
+    `A member of Neptune DBCluster ${clusterLogicalId}`,
+    'ends-on-interrupt'
+  );
   while (Date.now() - startTime < maxWaitMs) {
     let read: { value: DBInstance | undefined } | undefined;
     try {
@@ -127,7 +131,7 @@ export async function waitForSecurityGroupsApplied(
   const want = [...new Set(expected)].sort().join(' ');
   const startTime = Date.now();
   let delay = 5_000;
-  const reads = waitReads(this.logger, `Neptune DBCluster ${logicalId}`);
+  const reads = waitReads(this.logger, `Neptune DBCluster ${logicalId}`, 'ends-on-interrupt');
   while (Date.now() - startTime < maxWaitMs) {
     const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
     const cluster = read && this.requireClusterWhileWaiting(read.value, logicalId);
@@ -163,7 +167,7 @@ export async function waitForClusterAvailable(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
-  const reads = waitReads(this.logger, `Neptune DBCluster ${logicalId}`);
+  const reads = waitReads(this.logger, `Neptune DBCluster ${logicalId}`, 'ends-on-interrupt');
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
@@ -228,7 +232,7 @@ export async function waitForInstanceAvailable(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 10_000;
-  const reads = waitReads(this.logger, `Neptune DBInstance ${logicalId}`);
+  const reads = waitReads(this.logger, `Neptune DBInstance ${logicalId}`, 'ends-on-interrupt');
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);

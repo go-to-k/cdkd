@@ -74,7 +74,7 @@ export async function clearConnectionConnectivity(input: {
   const { EventBridgeClient, DescribeConnectionCommand, UpdateConnectionCommand } =
     await import('@aws-sdk/client-eventbridge');
   let keyGone = false;
-  const reads = waitReads(getLogger(), `Connection ${logicalId}`);
+  const reads = waitReads(getLogger(), `Connection ${logicalId}`, 'ends-on-interrupt');
   const client = new EventBridgeClient({ ...ambientClientDefaults(), region });
   try {
     const held = await client.send(new DescribeConnectionCommand({ Name: physicalId }));

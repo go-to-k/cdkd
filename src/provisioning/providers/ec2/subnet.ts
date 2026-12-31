@@ -301,7 +301,7 @@ export async function createSubnet(
         );
 
       if (prepared['Ipv6CidrBlock'] !== undefined || inputs.ipv6PoolId !== undefined) {
-        const reads = waitReads(this.logger, `Subnet ${logicalId}`);
+        const reads = waitReads(this.logger, `Subnet ${logicalId}`, 'ends-on-interrupt');
         let associationId = response.Subnet?.Ipv6CidrBlockAssociationSet?.[0]?.AssociationId;
         for (
           let attempt = 1;

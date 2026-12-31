@@ -565,7 +565,11 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     logicalId: string,
     operation: 'create' | 'update'
   ): Promise<GetNetworkConnectorResponse> {
-    const reads = waitReads(this.logger, `Lambda network connector ${logicalIdShown(logicalId)}`);
+    const reads = waitReads(
+      this.logger,
+      `Lambda network connector ${logicalIdShown(logicalId)}`,
+      'ends-on-interrupt'
+    );
     for (let attempt = 1; attempt <= MAX_POLL_ATTEMPTS; attempt++) {
       const resp = await reads.next(() =>
         this.client.send(new GetNetworkConnectorCommand({ Identifier: arn }))

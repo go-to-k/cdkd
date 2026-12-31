@@ -63,7 +63,7 @@ import {
   waitForKinesisUpdatable,
 } from '../dynamodb-settle-waits.js';
 import { recordTagWrite } from '../../tags-own-write-baseline.js';
-import { waitReads } from '../../status-read-again.js';
+import { type OnInterrupt, waitReads } from '../../status-read-again.js';
 
 export async function deleteOldStreamPolicy(
   this: DynamoDBGlobalTableProvider,
@@ -465,7 +465,7 @@ export async function sendLocalSettingUpdate(
   try {
     markUnsettled(input.SSESpecification !== undefined ? 'SSESpecification' : 'Replicas');
     await this.dynamoDBClient.send(new UpdateTableCommand(input));
-    await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets);
+    await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, 'ends-on-interrupt');
   } catch (error) {
     if (fromTemplate || isInterruptedWaitError(error)) throw error;
     this.logger.debug(
@@ -504,13 +504,13 @@ export async function waitForGlobalTableSettled(
   tableName: string,
   logicalId: string,
   maskSecrets: SecretMasker,
+  onInterrupt: OnInterrupt,
   opts: {
     writeBounds?: { minCapacity: number; maxCapacity: number };
     replicaUpdate?: UpdateReplicationGroupMemberAction;
     region?: string;
     budget?: ElapsedBudget | undefined;
     maxPolls?: number;
-    interruptible?: boolean;
     ignoreIndexes?: boolean;
   } = {}
 ): Promise<TableDescription> {
@@ -522,12 +522,12 @@ export async function waitForGlobalTableSettled(
   const watch = startInterruptWatch(
     maskSecrets(`DynamoDB global table ${tableName} settling after an update`)
   );
-  const reads = waitReads(this.logger, `Table ${tableName}`, maskSecrets);
+  const reads = waitReads(this.logger, `Table ${tableName}`, onInterrupt, maskSecrets);
   // Settled except for an index still UPDATING.
   let settledTable: TableDescription | undefined;
   try {
     while (wait.nextPoll()) {
-      if (opts.interruptible !== false && watch.isInterrupted()) throw watch.onInterrupted();
+      if (onInterrupt === 'ends-on-interrupt' && watch.isInterrupted()) throw watch.onInterrupted();
       const response = await reads.next(() =>
         this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
       );
@@ -637,10 +637,9 @@ export async function restoreReplicaDeletionProtection(
   for (let attempt = 1; ; attempt++) {
     try {
       if (attempt === 1) {
-        await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, {
+        await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, 'finishes', {
           region,
           maxPolls: REPLICA_PROTECTION_SETTLE_POLLS,
-          interruptible: false,
           // The replica is unprotected until the write below.
           ignoreIndexes: true,
         }).catch(() => undefined);

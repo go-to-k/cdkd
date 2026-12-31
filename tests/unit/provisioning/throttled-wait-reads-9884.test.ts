@@ -748,7 +748,7 @@ describe('waitReads', () => {
   it.each(failures.map((error) => [(error as { code?: string }).code ?? error.name, error]))(
     '%s: read again, and naming it in the timeout does not make the engine send the write again',
     async (name, error) => {
-      const reads = waitReads({ debug: () => {} }, 'a wait');
+      const reads = waitReads({ debug: () => {} }, 'a wait', 'ends-on-interrupt');
       expect(await reads.next(() => Promise.reject(error as Error))).toBeUndefined();
       const timeout = new Error(`Timed out waiting for it${reads.note()}`);
       expect(timeout.message).toBe(`Timed out waiting for it (last status read failed: ${name})`);
@@ -759,7 +759,7 @@ describe('waitReads', () => {
   );
 
   it('tells a read that found nothing from one that AWS did not answer', async () => {
-    const reads = waitReads({ debug: () => {} }, 'a wait');
+    const reads = waitReads({ debug: () => {} }, 'a wait', 'ends-on-interrupt');
     expect(await reads.answer(() => Promise.reject(throttle()))).toBeUndefined();
     expect(reads.note()).not.toBe('');
     expect(await reads.answer(() => Promise.resolve(undefined))).toEqual({ value: undefined });
@@ -769,7 +769,7 @@ describe('waitReads', () => {
   });
 
   it('puts no free text of a failure in the note', async () => {
-    const reads = waitReads({ debug: () => {} }, 'a wait');
+    const reads = waitReads({ debug: () => {} }, 'a wait', 'ends-on-interrupt');
     await reads.next(() =>
       Promise.reject(Object.assign(throttle(), { name: 'Rate exceeded', $metadata: { httpStatusCode: 429 } }))
     );
@@ -801,6 +801,7 @@ describe('modifyDbInstanceWhenAvailable', () => {
           logger: getLogger(),
           label: 'DBInstance',
           logicalId: 'Thing',
+          onInterrupt: 'ends-on-interrupt',
           remainingMs: 3_600_000,
           ...over,
         }),

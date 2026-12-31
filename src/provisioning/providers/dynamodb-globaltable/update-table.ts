@@ -451,9 +451,15 @@ export async function updatePhaseTable(
       writeCapacity > 0 &&
       (writeCapacity < registered.minCapacity || writeCapacity > registered.maxCapacity)
     ) {
-      const settled = await this.waitForGlobalTableSettled(physicalId, logicalId, maskSecrets, {
-        writeBounds: registered,
-      });
+      const settled = await this.waitForGlobalTableSettled(
+        physicalId,
+        logicalId,
+        maskSecrets,
+        'ends-on-interrupt',
+        {
+          writeBounds: registered,
+        }
+      );
       writeCapacity = settled.ProvisionedThroughput?.WriteCapacityUnits;
     }
     autoScalingApplied.add(
@@ -500,7 +506,12 @@ export async function updatePhaseTable(
         )
       );
       if (liveHasCrossRegionReplica) {
-        await this.waitForGlobalTableSettled(physicalId, logicalId, maskSecrets);
+        await this.waitForGlobalTableSettled(
+          physicalId,
+          logicalId,
+          maskSecrets,
+          'ends-on-interrupt'
+        );
       } else {
         await this.waitForTableActiveAfterUpdate(
           physicalId,

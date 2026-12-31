@@ -23,7 +23,7 @@ import {
   withServerClock,
 } from '../server-clock.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
-import { failedReadNote, type FailedReads } from '../../status-read-again.js';
+import { failedReadNote, type FailedReads, type OnInterrupt } from '../../status-read-again.js';
 
 export async function isSameResource(
   this: FSxFileSystemProvider,
@@ -131,7 +131,8 @@ function assertFileSystemType(resourceType: string): void {
 export async function describeForPoll(
   this: FSxFileSystemProvider,
   fileSystemId: string,
-  transientState: FailedReads
+  transientState: FailedReads,
+  onInterrupt: OnInterrupt
 ): Promise<FileSystem | undefined> {
   try {
     const response = await this.getClient().send(
@@ -143,7 +144,8 @@ export async function describeForPoll(
   } catch (error) {
     const msg = describeAwsFailure(error).detail;
     if (isTransientFsxError(error)) {
-      endWaitIfInterrupted(`FSx file system ${fileSystemId}`);
+      if (onInterrupt === 'ends-on-interrupt')
+        endWaitIfInterrupted(`FSx file system ${fileSystemId}`);
       transientState.count += 1;
       transientState.error = error;
       this.logger.debug(
@@ -166,7 +168,7 @@ export async function waitForFileSystemAvailable(
   const transientState: FailedReads = { count: 0 };
 
   while (Date.now() - startTime < sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs)) {
-    const fs = await this.describeForPoll(fileSystemId, transientState);
+    const fs = await this.describeForPoll(fileSystemId, transientState, 'ends-on-interrupt');
     const lifecycle = fs?.Lifecycle;
 
     if (fs && lifecycle === 'AVAILABLE') return fs;
@@ -218,7 +220,7 @@ export async function waitForUpdateActionComplete(
   let seenTrackedAction = false;
 
   while (Date.now() < deadline) {
-    const fs = await this.describeForPoll(fileSystemId, transientState);
+    const fs = await this.describeForPoll(fileSystemId, transientState, 'ends-on-interrupt');
 
     if (fs) {
       const updateActions = (fs.AdministrativeActions ?? []).filter(
@@ -278,7 +280,7 @@ export async function waitForFileSystemDeleted(
     let fs: FileSystem | undefined;
     let sawResponse = true;
     try {
-      fs = await this.describeForPoll(fileSystemId, transientState);
+      fs = await this.describeForPoll(fileSystemId, transientState, 'finishes');
       if (fs === undefined && transientState.count > 0) {
         sawResponse = false;
       }

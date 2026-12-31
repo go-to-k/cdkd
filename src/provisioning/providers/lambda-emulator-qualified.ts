@@ -119,7 +119,12 @@ export async function putProvisionedConcurrency(
   try {
     const deadline =
       Date.now() + sdkWaitCapMs('AWS::Lambda::Alias', PROVISIONED_CONCURRENCY_WAIT_MS);
-    const reads = waitReads(getLogger(), `provisioned concurrency on ${shown}`, mask);
+    const reads = waitReads(
+      getLogger(),
+      `provisioned concurrency on ${shown}`,
+      'ends-on-interrupt',
+      mask
+    );
     for (;;) {
       const out = await reads.next(() =>
         client.send(
@@ -165,7 +170,7 @@ export async function waitForVersionSettled(
   try {
     const deadline =
       Date.now() + sdkWaitCapMs('AWS::Lambda::Version', PROVISIONED_CONCURRENCY_WAIT_MS);
-    const reads = waitReads(getLogger(), `version ${shown}`, mask);
+    const reads = waitReads(getLogger(), `version ${shown}`, 'ends-on-interrupt', mask);
     for (;;) {
       const cfg = await reads.next(() =>
         client.send(new GetFunctionConfigurationCommand({ FunctionName: versionArn }))

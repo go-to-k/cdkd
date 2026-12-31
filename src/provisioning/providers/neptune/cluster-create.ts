@@ -277,6 +277,7 @@ export async function sendRestoreFollowUp(
       subject: 'cluster',
       isRefusal: isModifyNotAvailableRefusal,
       logicalId,
+      onInterrupt: 'ends-on-interrupt',
       remainingMs: enclosingDeadlineRemainingMs(),
     });
   if (followUp.parity !== undefined) await send(followUp.parity);

@@ -116,7 +116,7 @@ import {
   importImpl,
 } from './fsx-filesystem/read-state.js';
 import { readOpenZFSRootVolumeConfiguration } from './fsx-filesystem/root-volume.js';
-import { type FailedReads } from '../status-read-again.js';
+import { type FailedReads, type OnInterrupt } from '../status-read-again.js';
 export { VARIANT_MUTABLE_SUBPROPS, aliasDelta } from './fsx-filesystem/shared.js';
 
 const FILE_SYSTEM_KEYS: readonly string[] = [
@@ -486,9 +486,10 @@ export class FSxFileSystemProvider implements ResourceProvider {
 
   describeForPoll(
     fileSystemId: string,
-    transientState: FailedReads
+    transientState: FailedReads,
+    onInterrupt: OnInterrupt
   ): Promise<FileSystem | undefined> {
-    return describeForPoll.call(this, fileSystemId, transientState);
+    return describeForPoll.call(this, fileSystemId, transientState, onInterrupt);
   }
 
   waitForFileSystemAvailable(

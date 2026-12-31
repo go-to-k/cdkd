@@ -601,7 +601,11 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
   ): Promise<GetImageResult> {
     this.logger.debug(`Waiting for MicroVM image ${imageArn} to finish ${operation}...`);
 
-    const reads = waitReads(this.logger, `MicroVM image ${logicalIdShown(logicalId)}`);
+    const reads = waitReads(
+      this.logger,
+      `MicroVM image ${logicalIdShown(logicalId)}`,
+      'ends-on-interrupt'
+    );
     for (let attempt = 1; attempt <= this.maxPollAttempts; attempt++) {
       throwIfReadinessAborted(signal);
       const resp = (await reads.next(() =>

@@ -270,7 +270,7 @@ export async function waitForClusterAvailable(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 10_000;
-  const reads = waitReads(this.logger, `CacheCluster ${cacheClusterId}`);
+  const reads = waitReads(this.logger, `CacheCluster ${cacheClusterId}`, 'ends-on-interrupt');
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);

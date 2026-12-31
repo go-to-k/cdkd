@@ -245,7 +245,7 @@ async function operationFailure(
   const { DescribeStackSetOperationCommand, ListStackSetOperationResultsCommand } =
     await import('@aws-sdk/client-cloudformation');
   const operation = { StackSetName: session.stackSet, OperationId, ...session.callAs };
-  const reads = waitReads(getLogger(), `Stack set ${session.stackSet}`);
+  const reads = waitReads(getLogger(), `Stack set ${session.stackSet}`, 'ends-on-interrupt');
   const instancesNotDone = async (): Promise<StackSetOperationResultSummary[]> => {
     const found: StackSetOperationResultSummary[] = [];
     let NextToken: string | undefined;

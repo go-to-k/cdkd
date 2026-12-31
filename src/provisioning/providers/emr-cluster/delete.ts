@@ -24,6 +24,7 @@ import {
   failedReadNote,
   type FailedReads,
   isTransientReadFailureByName,
+  type OnInterrupt,
 } from '../../status-read-again.js';
 import { endWaitIfInterrupted } from '../../interrupt-watch.js';
 
@@ -174,7 +175,8 @@ export async function deleteOnce(
 export async function describeForPoll(
   this: EMRClusterProvider,
   clusterId: string,
-  transientState: FailedReads
+  transientState: FailedReads,
+  onInterrupt: OnInterrupt
 ): Promise<Cluster | undefined> {
   try {
     const response = await this.getClient().send(
@@ -186,7 +188,7 @@ export async function describeForPoll(
   } catch (error) {
     const msg = describeAwsFailure(error).detail;
     if (isTransientReadFailureByName(error)) {
-      endWaitIfInterrupted(`EMR cluster ${clusterId}`);
+      if (onInterrupt === 'ends-on-interrupt') endWaitIfInterrupted(`EMR cluster ${clusterId}`);
       transientState.count += 1;
       transientState.error = error;
       this.logger.debug(
@@ -209,7 +211,7 @@ export async function waitForClusterReady(
   const transientState: FailedReads = { count: 0 };
 
   while (Date.now() - startTime < sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs)) {
-    const cluster = await this.describeForPoll(clusterId, transientState);
+    const cluster = await this.describeForPoll(clusterId, transientState, 'ends-on-interrupt');
     const state = cluster?.Status?.State;
 
     if (cluster && state && CREATE_READY_STATES.has(state)) return cluster;
@@ -256,7 +258,7 @@ export async function waitForClusterTerminated(
   while (Date.now() - startTime < sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs)) {
     let cluster: Cluster | undefined;
     try {
-      cluster = await this.describeForPoll(clusterId, transientState);
+      cluster = await this.describeForPoll(clusterId, transientState, 'finishes');
     } catch (error) {
       if (error instanceof InvalidRequestException) return;
       const cause = error instanceof Error ? error : undefined;

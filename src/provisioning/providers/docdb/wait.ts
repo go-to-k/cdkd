@@ -31,7 +31,7 @@ export async function waitForApplied<T>(
   const capMs = Math.min(maxWaitMs, enclosingDeadlineRemainingMs() - DEADLINE_MARGIN_MS);
   const startTime = Date.now();
   let delay = 2_000;
-  const reads = waitReads(this.logger, `DocDB ${logicalId}`);
+  const reads = waitReads(this.logger, `DocDB ${logicalId}`, 'ends-on-interrupt');
   for (;;) {
     const live = await reads.answer(read);
     const pending = [...applied].filter(([, isApplied]) => !live || !isApplied(live.value));
@@ -76,7 +76,11 @@ export async function waitForMemberAfterClusterChange(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
-  const reads = waitReads(this.logger, `A member of DocDB DBCluster ${clusterLogicalId}`);
+  const reads = waitReads(
+    this.logger,
+    `A member of DocDB DBCluster ${clusterLogicalId}`,
+    'ends-on-interrupt'
+  );
   while (Date.now() - startTime < maxWaitMs) {
     let read: { value: DBInstance | undefined } | undefined;
     try {
@@ -126,7 +130,7 @@ export async function waitForClusterPortApplied(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
-  const reads = waitReads(this.logger, `DocDB DBCluster ${logicalId}`);
+  const reads = waitReads(this.logger, `DocDB DBCluster ${logicalId}`, 'ends-on-interrupt');
   while (Date.now() - startTime < maxWaitMs) {
     const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
     const cluster = read && this.requireClusterWhileWaiting(read.value, logicalId, 'port');
@@ -153,7 +157,7 @@ export async function waitForSecurityGroupsApplied(
   const want = [...new Set(expected)].sort().join(' ');
   const startTime = Date.now();
   let delay = 5_000;
-  const reads = waitReads(this.logger, `DocDB DBCluster ${logicalId}`);
+  const reads = waitReads(this.logger, `DocDB DBCluster ${logicalId}`, 'ends-on-interrupt');
   while (Date.now() - startTime < maxWaitMs) {
     const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
     const cluster =
@@ -213,7 +217,7 @@ export async function waitForClusterAvailable(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
-  const reads = waitReads(this.logger, `DocDB DBCluster ${logicalId}`);
+  const reads = waitReads(this.logger, `DocDB DBCluster ${logicalId}`, 'ends-on-interrupt');
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
@@ -278,7 +282,7 @@ export async function waitForInstanceAvailable(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 10_000;
-  const reads = waitReads(this.logger, `DocDB DBInstance ${logicalId}`);
+  const reads = waitReads(this.logger, `DocDB DBInstance ${logicalId}`, 'ends-on-interrupt');
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);

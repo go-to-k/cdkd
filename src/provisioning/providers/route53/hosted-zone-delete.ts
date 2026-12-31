@@ -111,7 +111,7 @@ export async function ensureAcceleratedRecoveryDisabledForDelete(
     targets: ReadonlySet<string>,
     label: string
   ): Promise<string | undefined> => {
-    const reads = waitReads(this.logger, `Hosted zone ${physicalId}`);
+    const reads = waitReads(this.logger, `Hosted zone ${physicalId}`, 'ends-on-interrupt');
     while (Date.now() < deadline) {
       const read = await reads.answer(readStatus);
       const status = read?.value;
@@ -253,7 +253,7 @@ export async function waitForAcceleratedRecoveryMutable(
   let sawTransition = purpose.settledAt === undefined || purpose.freshZone === true;
   let lastStatus: string | undefined;
 
-  const reads = waitReads(this.logger, `Hosted zone ${zoneId}`);
+  const reads = waitReads(this.logger, `Hosted zone ${zoneId}`, 'ends-on-interrupt');
   while (Date.now() < deadline) {
     let status: string | undefined;
     let resp: GetHostedZoneCommandOutput | undefined;

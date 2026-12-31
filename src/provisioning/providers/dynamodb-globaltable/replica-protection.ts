@@ -128,7 +128,7 @@ export async function addReplica(
   // sent as an Update.
   const provisionedIndexes = replicaIndexes?.filter((i) => i.ProvisionedThroughputOverride);
   if (create.ProvisionedThroughputOverride || provisionedIndexes?.length) {
-    await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets);
+    await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, 'ends-on-interrupt');
     const replicaUpdate = {
       RegionName: region,
       ...(create.ProvisionedThroughputOverride && {
@@ -147,6 +147,7 @@ export async function addReplica(
       tableName,
       logicalId,
       maskSecrets,
+      'ends-on-interrupt',
       fixed ? { replicaUpdate: fixed } : {}
     );
   }
@@ -191,7 +192,10 @@ export async function sendReplicaDeletionProtection(
   maskSecrets: SecretMasker,
   opts: { budget?: ElapsedBudget | undefined } = {}
 ): Promise<void> {
-  await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, { ...opts, region });
+  await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, 'ends-on-interrupt', {
+    ...opts,
+    region,
+  });
   throwIfDeadlineExpired();
   await this.writeReplicaDeletionProtection(tableName, region, enabled);
 }
@@ -235,7 +239,7 @@ export async function waitForReplicaProtectionSettled(
   const watch = startInterruptWatch(
     maskSecrets(`DynamoDB replica ${region} ${what} change on ${tableName}`)
   );
-  const reads = waitReads(this.logger, `Table ${tableName}`, maskSecrets);
+  const reads = waitReads(this.logger, `Table ${tableName}`, 'ends-on-interrupt', maskSecrets);
   try {
     while (wait.nextPoll()) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
@@ -443,7 +447,8 @@ export async function convergeReplicaDisassociationProtection(
   }
   // Settle the whole table: later steps get ResourceInUseException while any other replica is
   // UPDATING.
-  if (wrote) await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets);
+  if (wrote)
+    await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, 'ends-on-interrupt');
 }
 
 export async function setReplicaDisassociationProtection(
@@ -459,6 +464,7 @@ export async function setReplicaDisassociationProtection(
     tableName,
     logicalId,
     maskSecrets,
+    'ends-on-interrupt',
     client === this.dynamoDBClient ? {} : { region }
   );
   throwIfDeadlineExpired();
@@ -547,7 +553,9 @@ export async function convergeReplicaSettings(
           ReplicaUpdates: [{ Update: { RegionName: region, TableClassOverride: tableClass } }],
         })
       );
-      await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, { region });
+      await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, 'ends-on-interrupt', {
+        region,
+      });
     } catch (convergeError) {
       if (isInterruptedWaitError(convergeError)) throw convergeError;
       this.logger.debug(

@@ -83,7 +83,7 @@ async function updatePublishing(call: PublishingCall): Promise<void> {
     );
     step = 'was accepted, but reading the result failed';
     const waiting = `the wait for ${doing} of ${logicalId}`;
-    const reads = waitReads(getLogger(), `Namespace ${logicalId}`);
+    const reads = waitReads(getLogger(), `Namespace ${logicalId}`, 'ends-on-interrupt');
     for (let poll = 0; ; poll++) {
       const namespace = (
         await reads.next(() => client.send(new GetNamespaceCommand({ namespaceName: physicalId })))

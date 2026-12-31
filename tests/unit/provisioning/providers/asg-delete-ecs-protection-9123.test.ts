@@ -27,6 +27,12 @@ vi.mock('@aws-sdk/client-ecs', async (importOriginal) => {
   };
 });
 
+import {
+  beginCommandInterruptScope,
+  disarmInterruptWatchForTests,
+  interruptWatchTestSeam,
+  isInterruptedWaitError,
+} from '../../../../src/provisioning/interrupt-watch.js';
 import { ASGProvider } from '../../../../src/provisioning/providers/asg-provider.js';
 import { ScaleInRefusal } from '../../../../src/provisioning/providers/asg/delete.js';
 
@@ -318,6 +324,27 @@ describe('deleting a group whose instances ECS protected (#9123)', () => {
     expect(await run({ ...IDLE, throttledDescribes: 2 })).toBeUndefined();
     expect(input('SetInstanceProtection')).toHaveLength(1);
   });
+
+  it.each(['throttledReads', 'throttledDescribes'] as const)(
+    'reports the old capacity when a Ctrl-C ends the read of the protection (%s, #9884)',
+    async (which) => {
+      beginCommandInterruptScope();
+      interruptWatchTestSeam.forceQuit = () => {};
+      try {
+        process.emit('SIGINT');
+        const error = await run({ ...IDLE, [which]: 1 });
+        expect(error).toBeInstanceOf(ScaleInRefusal);
+        expect(isInterruptedWaitError(error)).toBe(true);
+        expect((error as Error).message).toMatch(
+          /a Ctrl-C ended the scale-in .*stays at capacity 0; before cdkd scaled it in it had .*MaxSize 2/
+        );
+        expect(input('SetInstanceProtection')).toHaveLength(0);
+      } finally {
+        delete interruptWatchTestSeam.forceQuit;
+        disarmInterruptWatchForTests();
+      }
+    }
+  );
 
   it('releases only the instances still in the group', async () => {
     expect(await run({ ...IDLE, leaves: I2 })).toBeUndefined();

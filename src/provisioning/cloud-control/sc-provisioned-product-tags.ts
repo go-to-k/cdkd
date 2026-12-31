@@ -320,7 +320,7 @@ export async function applyProvisionedProductTags(
     provider.cloudControlClient.config.region()
   );
   try {
-    const reads = waitReads(log, `${logicalId} provisioned product`);
+    const reads = waitReads(log, `${logicalId} provisioned product`, 'ends-on-interrupt');
     let state: ProvisionedProductState | undefined;
     let read: { value: ProvisionedProductState | undefined } | undefined;
     const settleBy = now() + WAIT_LIMIT_MS;

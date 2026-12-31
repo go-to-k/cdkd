@@ -607,6 +607,7 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
     const reads = waitReads(
       this.logger,
       `Lambda web function endpoint ${logicalIdShown(logicalId)}`,
+      'ends-on-interrupt',
       mask
     );
     for (let attempt = 1; attempt <= LAMBDA_WEB_MAX_POLL_ATTEMPTS; attempt++) {

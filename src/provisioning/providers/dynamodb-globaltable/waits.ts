@@ -45,7 +45,7 @@ export async function waitForTableActive(
     ownMaxAttempts,
     DYNAMODB_DELETE_POLL_COST_MS
   );
-  const reads = waitReads(this.logger, `Table ${tableName}`, maskSecrets);
+  const reads = waitReads(this.logger, `Table ${tableName}`, 'ends-on-interrupt', maskSecrets);
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const response = await reads.next(() =>
       this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
@@ -104,7 +104,7 @@ export async function waitForTableActiveAfterUpdate(
 ): Promise<void> {
   const wait = beginDeleteWait(maxAttempts, budget, 'AWS::DynamoDB::GlobalTable');
   let tableReachedActive = false;
-  const reads = waitReads(this.logger, `Table ${tableName}`, maskSecrets);
+  const reads = waitReads(this.logger, `Table ${tableName}`, 'ends-on-interrupt', maskSecrets);
   while (wait.nextPoll()) {
     const response = await reads.next(() =>
       this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
@@ -184,7 +184,12 @@ export async function waitForReplicaActive(
     ownMaxAttempts,
     DYNAMODB_DELETE_POLL_COST_MS
   );
-  const reads = waitReads(this.logger, `Replica ${region} of ${tableName}`, maskSecrets);
+  const reads = waitReads(
+    this.logger,
+    `Replica ${region} of ${tableName}`,
+    'ends-on-interrupt',
+    maskSecrets
+  );
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const response = await reads.next(() =>
       this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))

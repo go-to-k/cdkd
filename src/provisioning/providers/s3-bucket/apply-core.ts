@@ -444,7 +444,11 @@ export async function waitForMetadataTables(
   stateBorne: boolean
 ): Promise<void> {
   const deadline = Date.now() + METADATA_TABLE_BUDGET_MS;
-  const reads = waitReads(this.logger, `S3 Metadata of ${this.shown(bucketName)}`);
+  const reads = waitReads(
+    this.logger,
+    `S3 Metadata of ${this.shown(bucketName)}`,
+    'ends-on-interrupt'
+  );
   const warned = new Set<string>();
   for (;;) {
     let result: MetadataConfigurationResult | undefined;

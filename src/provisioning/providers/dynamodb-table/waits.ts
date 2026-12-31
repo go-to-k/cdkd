@@ -40,7 +40,7 @@ export async function waitForTableActive(
     ownMaxAttempts,
     DYNAMODB_DELETE_POLL_COST_MS
   );
-  const reads = waitReads(this.logger, `Table ${tableName}`, maskSecrets);
+  const reads = waitReads(this.logger, `Table ${tableName}`, 'ends-on-interrupt', maskSecrets);
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const response = await reads.next(() =>
       this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
@@ -84,7 +84,7 @@ export async function waitForTableActiveAfterUpdate(
 ): Promise<void> {
   const wait = beginDeleteWait(maxAttempts, budget, 'AWS::DynamoDB::Table');
   let tableReachedActive = false;
-  const reads = waitReads(this.logger, `Table ${tableName}`, maskSecrets);
+  const reads = waitReads(this.logger, `Table ${tableName}`, 'ends-on-interrupt', maskSecrets);
   while (wait.nextPoll()) {
     const response = await reads.next(() =>
       this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
@@ -121,7 +121,7 @@ export async function waitForTableSseSettled(
   maskSecrets: SecretMasker
 ): Promise<TableDescription | undefined> {
   const watch = startInterruptWatch(maskSecrets(`DynamoDB table ${tableName} switching keys`));
-  const reads = waitReads(this.logger, `Table ${tableName}`, maskSecrets);
+  const reads = waitReads(this.logger, `Table ${tableName}`, 'ends-on-interrupt', maskSecrets);
   let last: string | undefined;
   try {
     for (let poll = 1; poll <= KINESIS_DESTINATION_SETTLE_POLLS; poll++) {
@@ -183,7 +183,7 @@ export async function waitForTableAndIndexesActive(
     DYNAMODB_DELETE_POLL_COST_MS
   );
   const m = maskerOrIdentity(opts.maskSecrets);
-  const reads = waitReads(this.logger, `Table ${tableName}`, m);
+  const reads = waitReads(this.logger, `Table ${tableName}`, 'ends-on-interrupt', m);
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const response = await reads.next(() =>
       this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))

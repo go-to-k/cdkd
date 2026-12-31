@@ -137,7 +137,7 @@ export async function create(
   let vpcId: string | undefined;
   const deadline = Date.now() + sdkWaitCapMs('AWS::RDS::DBProxy', POLL_TIMEOUT_MS);
   let status: string | undefined;
-  const reads = waitReads(this.logger, `DBProxy ${dbProxyName}`, mask);
+  const reads = waitReads(this.logger, `DBProxy ${dbProxyName}`, 'ends-on-interrupt', mask);
   const watch = startInterruptWatch(mask(`DBProxy ${dbProxyName} wait for available`));
   try {
     while (Date.now() < deadline) {

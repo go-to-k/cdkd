@@ -120,7 +120,7 @@ async function describeLaunchedInstance(
   logicalId: string,
   instanceId: string
 ): Promise<DescribeInstancesCommandOutput | string> {
-  const reads = waitReads(provider.logger, `EC2 Instance ${logicalId}`);
+  const reads = waitReads(provider.logger, `EC2 Instance ${logicalId}`, 'ends-on-interrupt');
   const capAt = Date.now() + sdkWaitCapMs('AWS::EC2::Instance', INSTANCE_STATE_WAIT_CAP_MS);
   for (;;) {
     const response = await reads.next(() =>
@@ -131,9 +131,10 @@ async function describeLaunchedInstance(
     if (response !== undefined) return response;
     const remaining = Math.min(enclosingDeadlineRemainingMs(), capAt - Date.now());
     if (remaining <= 0) return reads.note();
-    await sleepWithinDeadline(Math.min(INSTANCE_STATE_POLL_MS, remaining), (ms) =>
+    const slept = await sleepWithinDeadline(Math.min(INSTANCE_STATE_POLL_MS, remaining), (ms) =>
       provider.sleep(ms)
     );
+    if (!slept) return reads.note();
   }
 }
 
@@ -227,6 +228,8 @@ export async function createInstance(
 
     const instanceId = instance.InstanceId;
     let unread: ProvisioningError | undefined;
+    // A rollback's re-create records no instance it leaves, so the next one would launch a second.
+    const keepsUnread = context?.replayingState !== true;
     reportCreatedResource(logicalId, resourceType, instanceId);
 
     try {
@@ -344,7 +347,7 @@ export async function createInstance(
       if (typeof describeResponse === 'string') {
         unread = markNonRetryable(
           new ProvisioningError(
-            safeMsg`EC2 Instance ${logicalId} (${instanceId}) was launched, but cdkd could not read it back${describeResponse}. The instance was left running.`,
+            safeMsg`EC2 Instance ${logicalId} (${instanceId}) was launched, but cdkd could not read it back${describeResponse}.${keepsUnread ? ' The instance was left running.' : ''}`,
             resourceType,
             logicalId,
             instanceId
@@ -391,7 +394,7 @@ export async function createInstance(
       }
       return { physicalId: instanceId, attributes };
     } catch (innerError) {
-      if (unread !== undefined) {
+      if (unread !== undefined && keepsUnread) {
         // Nothing is wrong with the instance: rollback takes it, or the user keeps it.
         leftBehindId = instanceId;
         throw innerError;

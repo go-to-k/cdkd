@@ -100,7 +100,7 @@ export async function waitForClusterAttachments(
 ): Promise<Cluster | undefined> {
   const { deadline, attachmentsTimeout } = attachmentsLimit(logicalId, cluster);
   const watch = startInterruptWatch(`ECS cluster ${logicalId} attachments wait`);
-  const reads = waitReads(log, `ECS cluster ${logicalId} attachments`);
+  const reads = waitReads(log, `ECS cluster ${logicalId} attachments`, 'ends-on-interrupt');
   let delay = 1_000;
   try {
     for (;;) {
@@ -170,7 +170,7 @@ export async function waitForOwnCapacityProviderPut(
   if (!sawInProgress) {
     const watch = startInterruptWatch(`ECS cluster ${logicalId} attachments wait`);
     try {
-      const reads = waitReads(log, `ECS cluster ${logicalId} attachments`);
+      const reads = waitReads(log, `ECS cluster ${logicalId} attachments`, 'ends-on-interrupt');
       const { deadline, attachmentsTimeout } = attachmentsLimit(logicalId, cluster);
       for (let read = 0; ;) {
         const answer = await reads.answer(() => attachmentsStatus(client, cluster));

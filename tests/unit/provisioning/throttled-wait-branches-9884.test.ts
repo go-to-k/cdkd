@@ -10,7 +10,12 @@ import {
 } from '../../../src/deployment/retryable-errors.js';
 import { createdBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { withFailedStopRestarted } from '../../../src/provisioning/cloud-control/ec2-instance-restart.js';
-import { interruptWatchTestSeam, resetInterruptWatchLatch } from '../../../src/provisioning/interrupt-watch.js';
+import {
+  disarmInterruptWatchForTests,
+  interruptWatchTestSeam,
+  resetInterruptWatchLatch,
+  startInterruptWatch,
+} from '../../../src/provisioning/interrupt-watch.js';
 import { ConnectInstanceProvider } from '../../../src/provisioning/providers/connect-instance-provider.js';
 import { deleteAfterProtectionFlipWithFinalSnapshot } from '../../../src/provisioning/providers/deletion-protection-compensation/final-snapshot-wait.js';
 import { detachFromGlobalCluster as detachDocDB } from '../../../src/provisioning/providers/docdb/cluster-delete.js';
@@ -41,6 +46,7 @@ import {
 import { ensureAcceleratedRecoveryDisabledForDelete } from '../../../src/provisioning/providers/route53/hosted-zone-delete.js';
 import { waitForInstancesDrained } from '../../../src/provisioning/providers/servicediscovery/service.js';
 import { EmulatorSecretTargetAttachmentProvider } from '../../../src/provisioning/providers/secretsmanager-secret-target-attachment-provider.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { withRetry } from '../../../src/deployment/retry.js';
 import { getLogger } from '../../../src/utils/logger.js';
 
@@ -280,6 +286,19 @@ describe('the restart of an instance a failed update stopped', () => {
     expect(warn).toContain('cdkd started it again, as CloudFormation');
   });
 
+  it('starts it after a Ctrl-C at a read that fails', async () => {
+    interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+    startInterruptWatch('any').dispose();
+    try {
+      process.emit('SIGINT');
+      const { started } = await run(throttle(), state('stopped'), throttle(), state('running'));
+      expect(started).toBe(true);
+    } finally {
+      delete interruptWatchTestSeam.commandOwnsInterrupts;
+      disarmInterruptWatchForTests();
+    }
+  });
+
   it('says its state could not be read, not that it is stopping', async () => {
     const { warn, started } = await run(throttle());
     expect(started).toBe(false);
@@ -315,17 +334,25 @@ it('a secret attachment whose read before the Put is throttled is created by the
 });
 
 describe('the read of an EC2 instance just launched', () => {
-  const create = async (reads: ReturnType<typeof script>) => {
+  const create = async (
+    reads: ReturnType<typeof script>,
+    { context, pause = sleep }: { context?: Bag; pause?: typeof sleep } = {}
+  ) => {
     vi.stubEnv('CDKD_NO_WAIT', 'true');
     allowUnscopedCreateTokensForTests(true);
     const { client, sent } = clientOf({
       RunInstances: script({ Instances: [{ InstanceId: 'i-1' }] }),
       DescribeInstances: reads,
     });
-    const provider = Object.assign(new EC2Provider(), { ec2Client: client, sleep });
+    const provider = Object.assign(new EC2Provider(), { ec2Client: client, sleep: pause });
     try {
       const outcome = await provider
-        .create('Thing', 'AWS::EC2::Instance', { ImageId: 'ami-1', InstanceType: 't3.micro' })
+        .create(
+          'Thing',
+          'AWS::EC2::Instance',
+          { ImageId: 'ami-1', InstanceType: 't3.micro' },
+          context as never
+        )
         .catch((error: unknown) => error as Error);
       return { outcome, sent };
     } finally {
@@ -347,7 +374,38 @@ describe('the read of an EC2 instance just launched', () => {
     expect((outcome as Error).message).toContain(NOTE);
     expect(engineSendsAgain(outcome)).toBe(false);
     expect(sent).not.toContain('TerminateInstances');
+    expect((outcome as Error).message).toContain('The instance was left running');
     expect(createdBeforeFailure(outcome, 'Thing', 'AWS::EC2::Instance')).toBe('i-1');
+  });
+
+  it("terminates it in a rollback's re-create, which would launch a second one next time", async () => {
+    const { outcome, sent } = await create(script(throttle()), {
+      context: { replayingState: true },
+    });
+    expect((outcome as Error).message).toContain(NOTE);
+    expect((outcome as Error).message).not.toContain('left running');
+    expect(sent.filter((name) => name === 'TerminateInstances')).toHaveLength(1);
+    expect(createdBeforeFailure(outcome, 'Thing', 'AWS::EC2::Instance')).toBeUndefined();
+  });
+
+  it('keeps it when the resource timeout passes during the pause between two reads', async () => {
+    vi.useRealTimers();
+    let settled: Awaited<ReturnType<typeof create>> | undefined;
+    let work: Promise<unknown> | undefined;
+    await expect(
+      withResourceDeadline(
+        () => {
+          work = create(script(throttle()), {
+            pause: () => new Promise((resolve) => setTimeout(resolve, 200)),
+          }).then((result) => (settled = result));
+          return work;
+        },
+        { warnAfterMs: 5, timeoutMs: 40, onTimeout: () => new Error('timed out') }
+      )
+    ).rejects.toThrow('timed out');
+    await work;
+    expect((settled?.outcome as Error).message).toContain('The instance was left running');
+    expect(settled?.sent).not.toContain('TerminateInstances');
   });
 });
 

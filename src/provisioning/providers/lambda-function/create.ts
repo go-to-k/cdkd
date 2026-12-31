@@ -492,7 +492,7 @@ export async function waitForLatestPublishedSettled(
     enclosingDeadlineRemainingMs() - this.latestPublishedDeadlineMarginMs
   );
   const deadline = Date.now() + budgetMs;
-  const reads = waitReads(log, `Lambda function ${logicalId}`);
+  const reads = waitReads(log, `Lambda function ${logicalId}`, 'ends-on-interrupt');
   for (;;) {
     const cfg = await reads.next(() =>
       this.lambdaClient.send(

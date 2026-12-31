@@ -551,7 +551,7 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
 
   private async waitForConsumerActive(consumerArn: string, ownMaxAttempts = 60): Promise<void> {
     const maxAttempts = sdkWaitPolls('AWS::Kinesis::StreamConsumer', ownMaxAttempts, 1000);
-    const reads = waitReads(this.logger, `Consumer ${consumerArn}`);
+    const reads = waitReads(this.logger, `Consumer ${consumerArn}`, 'ends-on-interrupt');
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const resp = await reads.next(() =>
         this.getClient().send(new DescribeStreamConsumerCommand({ ConsumerARN: consumerArn }))

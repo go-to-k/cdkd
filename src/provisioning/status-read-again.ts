@@ -57,18 +57,15 @@ export function isTransientReadFailureByName(error: unknown): boolean {
 }
 
 /**
- * For the catch of a status read inside a bounded wait. A Ctrl-C ends the wait here: many waits
- * check for one nowhere else. Throwing there makes the caller send the
+ * For the catch of a status read inside a bounded wait. Throwing there makes the caller send the
  * accepted write again, which AWS can refuse while the first one runs.
  */
 export function readsStatusAgain(
   error: unknown,
   logger: { debug(message: string): void },
-  what: string,
-  endsOnInterrupt = true
+  what: string
 ): boolean {
   if (!isTransientReadFailure(error)) return false;
-  if (endsOnInterrupt) endWaitIfInterrupted(what);
   logger.debug(
     safeMsg`${what}: a status read failed (${describeAwsFailure(error).summary}); reading again`
   );
@@ -108,13 +105,18 @@ export interface WaitReads {
   note(): string;
 }
 
+/**
+ * What a Ctrl-C does at an unanswered read. `finishes`: an undo, a restore, a clean-up, or the
+ * wait after an accepted delete, whose caller still has something to send or to report.
+ */
+export type OnInterrupt = 'ends-on-interrupt' | 'finishes';
+
 /** The status reads of one bounded wait, which keeps its own limit, deadline and pause. */
 export function waitReads(
   logger: { debug(message: string): void },
   what: string,
-  mask: (text: string) => string = (text) => text,
-  /** False for a repair that must go on after a Ctrl-C. */
-  endsOnInterrupt = true
+  onInterrupt: OnInterrupt,
+  mask: (text: string) => string = (text) => text
 ): WaitReads {
   const sink = { debug: (message: string) => logger.debug(mask(message)) };
   let failure: unknown;
@@ -125,7 +127,8 @@ export function waitReads(
       return { value };
     } catch (error) {
       failure = undefined;
-      if (!readsStatusAgain(error, sink, what, endsOnInterrupt)) throw error;
+      if (!readsStatusAgain(error, sink, what)) throw error;
+      if (onInterrupt === 'ends-on-interrupt') endWaitIfInterrupted(what);
       failure = error;
       return undefined;
     }

@@ -104,7 +104,7 @@ export async function waitForStreamActive(
   ownMaxAttempts = 30
 ): Promise<{ streamArn: string | undefined; summary: StreamDescriptionSummary | undefined }> {
   const maxAttempts = sdkWaitPolls('AWS::Kinesis::Stream', ownMaxAttempts, 2_000);
-  const reads = waitReads(this.logger, `Stream ${streamName}`);
+  const reads = waitReads(this.logger, `Stream ${streamName}`, 'ends-on-interrupt');
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const response = await reads.next(() =>
       this.getClient().send(new DescribeStreamSummaryCommand({ StreamName: streamName }))

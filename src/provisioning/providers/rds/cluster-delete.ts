@@ -110,6 +110,7 @@ export async function deleteDBCluster(
           subject: 'cluster',
           isRefusal: isClusterBusyRefusal,
           logicalId,
+          onInterrupt: 'finishes',
           remainingMs: enclosingDeadlineRemainingMs(),
           maxWaitMs: PROTECTION_FLIP_RETRY_WAIT_MS,
           command: 'destroy',
@@ -171,6 +172,7 @@ export async function deleteDBClusterOnce(
               subject: 'cluster',
               isRefusal: isClusterBusyRefusal,
               logicalId,
+              onInterrupt: 'ends-on-interrupt',
               remainingMs: enclosingDeadlineRemainingMs(),
               maxWaitMs: PROTECTION_FLIP_RETRY_WAIT_MS,
               command: 'destroy',
@@ -426,7 +428,7 @@ export async function detachFromGlobalCluster(
   progress: DeleteProgress,
   mask: (text: string) => string
 ): Promise<boolean> {
-  const reads = waitReads(this.logger, `DBCluster ${logicalId}`, mask);
+  const reads = waitReads(this.logger, `DBCluster ${logicalId}`, 'ends-on-interrupt', mask);
   let cluster = await this.describeDBCluster(physicalId);
   for (let i = 0; removeProtection && cluster?.DeletionProtection === true && i < 6; i++) {
     await this.sleep(5_000);

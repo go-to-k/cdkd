@@ -221,7 +221,12 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
     let vpcId: string | undefined;
     const deadline = Date.now() + sdkWaitCapMs('AWS::RDS::DBProxyEndpoint', POLL_TIMEOUT_MS);
     let status: string | undefined;
-    const reads = waitReads(this.logger, `DBProxyEndpoint ${dbProxyEndpointName}`, mask);
+    const reads = waitReads(
+      this.logger,
+      `DBProxyEndpoint ${dbProxyEndpointName}`,
+      'ends-on-interrupt',
+      mask
+    );
     const watch = startInterruptWatch(
       mask(`DBProxyEndpoint ${dbProxyEndpointName} wait for available`)
     );
@@ -412,7 +417,12 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
     const client = this.getClient();
     const deadline = Date.now() + sdkWaitCapMs('AWS::RDS::DBProxyEndpoint', POLL_TIMEOUT_MS);
     let status: string | undefined;
-    const reads = waitReads(this.logger, `DBProxyEndpoint ${physicalId}`, mask);
+    const reads = waitReads(
+      this.logger,
+      `DBProxyEndpoint ${physicalId}`,
+      'ends-on-interrupt',
+      mask
+    );
     const watch = startInterruptWatch(mask(`DBProxyEndpoint ${physicalId} wait after modify`));
     try {
       while (Date.now() < deadline) {

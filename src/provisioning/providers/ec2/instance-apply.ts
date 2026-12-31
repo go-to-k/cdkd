@@ -588,7 +588,7 @@ export async function waitForInstanceState(
   const capAt = Date.now() + sdkWaitCapMs('AWS::EC2::Instance', INSTANCE_STATE_WAIT_CAP_MS);
   let last: string | undefined;
   let stoppedReads = 0;
-  const reads = waitReads(this.logger, `EC2 Instance ${logicalId}`);
+  const reads = waitReads(this.logger, `EC2 Instance ${logicalId}`, 'ends-on-interrupt');
   const pause = (): Promise<void> =>
     abortableSleep(
       async (ms) => {

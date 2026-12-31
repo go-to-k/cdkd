@@ -105,7 +105,7 @@ export async function waitForActive(
 ): Promise<void> {
   const watch = startInterruptWatch(`Firehose ${logicalId} create`);
   try {
-    const reads = waitReads(this.logger, `Firehose ${logicalId}`, mask);
+    const reads = waitReads(this.logger, `Firehose ${logicalId}`, 'ends-on-interrupt', mask);
     let last: string | undefined;
     let deadlineNear = false;
     const maxAttempts = sdkWaitPolls(

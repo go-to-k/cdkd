@@ -185,7 +185,7 @@ export async function waitForAvailableAfterModify(
   const client = this.getClient();
   const deadline = Date.now() + sdkWaitCapMs('AWS::RDS::DBProxy', POLL_TIMEOUT_MS);
   let status: string | undefined;
-  const reads = waitReads(this.logger, `DBProxy ${physicalId}`, mask);
+  const reads = waitReads(this.logger, `DBProxy ${physicalId}`, 'ends-on-interrupt', mask);
   const watch = startInterruptWatch(mask(`DBProxy ${physicalId} wait after modify`));
   try {
     while (Date.now() < deadline) {

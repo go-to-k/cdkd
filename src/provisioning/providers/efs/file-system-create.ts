@@ -356,7 +356,7 @@ export async function waitForFileSystemAvailable(
   const maxWaitMs = sdkWaitCapMs('AWS::EFS::FileSystem', 60000);
   const startTime = Date.now();
 
-  const reads = waitReads(log, `FileSystem ${fileSystemId}`);
+  const reads = waitReads(log, `FileSystem ${fileSystemId}`, 'ends-on-interrupt');
   while (Date.now() - startTime < maxWaitMs) {
     const response = await reads.next(() =>
       this.getClient().send(new DescribeFileSystemsCommand({ FileSystemId: fileSystemId }))

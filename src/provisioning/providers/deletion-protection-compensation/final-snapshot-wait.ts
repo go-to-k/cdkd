@@ -103,7 +103,7 @@ async function settleBeforeFinalSnapshot(
   let graceSleptMs = 0;
   let sawOff = false;
   let sawTransitional = false;
-  const reads = waitReads(opts.logger, `${label} ${logicalId}`);
+  const reads = waitReads(opts.logger, `${label} ${logicalId}`, 'ends-on-interrupt');
   for (;;) {
     const read = await reads.answer(opts.read);
     if (read && read.value === undefined) return;
@@ -166,7 +166,7 @@ export async function deleteAfterProtectionFlipWithFinalSnapshot(
   let delay = 5_000;
   let refusals = 0;
   let lastRefusal: unknown;
-  const reads = waitReads(opts.logger, `${opts.label} ${opts.logicalId}`);
+  const reads = waitReads(opts.logger, `${opts.label} ${opts.logicalId}`, 'ends-on-interrupt');
   for (;;) {
     // No resend once the deadline fired during the read.
     throwIfDeadlineExpired(lastRefusal);

@@ -58,6 +58,12 @@ vi.mock('../../../../src/deployment/resource-deadline.js', async (importOriginal
   };
 });
 
+import {
+  beginCommandInterruptScope,
+  disarmInterruptWatchForTests,
+  interruptWatchTestSeam,
+  isInterruptedWaitError,
+} from '../../../../src/provisioning/interrupt-watch.js';
 import { ASGProvider } from '../../../../src/provisioning/providers/asg-provider.js';
 import {
   ScaleInRefusal,
@@ -217,6 +223,36 @@ describe('ASG delete of a group with running instances (#6466)', () => {
     await new ASGProvider().delete('Asg', ASG, RESOURCE_TYPE);
     expect(names().filter((name) => name === 'UpdateAutoScalingGroup')).toHaveLength(1);
     expect(names().filter((name) => name === 'DeleteAutoScalingGroup')).toHaveLength(2);
+  });
+
+  it('says what capacity the group had when a Ctrl-C ends the drain at a failed read (#9884)', async () => {
+    script({ group: RUNNING });
+    const answer = asgSend.getMockImplementation()!;
+    beginCommandInterruptScope();
+    interruptWatchTestSeam.forceQuit = () => {};
+    asgSend.mockImplementation((command: Cmd) => {
+      if (
+        command.constructor.name !== 'DescribeAutoScalingGroupsCommand' ||
+        !names().includes('UpdateAutoScalingGroup')
+      ) {
+        return answer(command);
+      }
+      process.emit('SIGINT');
+      return Promise.reject(awsError('Throttling', 'Rate exceeded'));
+    });
+    try {
+      const error = await new ASGProvider()
+        .delete('Asg', ASG, RESOURCE_TYPE)
+        .catch((e: unknown) => e as Error);
+      expect((error as Error).message).toMatch(
+        /a Ctrl-C ended the scale-in .*The group stays at capacity 0; before cdkd scaled it in it had MinSize 1 \/ MaxSize 2 \/ DesiredCapacity 2/
+      );
+      expect(isInterruptedWaitError(error)).toBe(true);
+      expect(names().filter((name) => name === 'DeleteAutoScalingGroup')).toHaveLength(1);
+    } finally {
+      delete interruptWatchTestSeam.forceQuit;
+      disarmInterruptWatchForTests();
+    }
   });
 
   it('an already-empty group is deleted with exactly the calls it made before (no extra describe or update)', async () => {
