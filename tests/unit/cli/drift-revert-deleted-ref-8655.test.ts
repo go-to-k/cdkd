@@ -405,6 +405,27 @@ describe('deletedReferenceRefusals (go-to-k/cdkd#8655)', () => {
     attributes: { Arn: queueArn, QueueName: 'q' },
   };
 
+  it('refuses a parameter that copied a deleted log group ARN into its Value attribute', () => {
+    const arn = 'arn:aws:logs:us-east-1:example:log-group:/apps/orders:*';
+    const reader = drifted('Reader', 'AWS::SSM::Parameter', ['Value'], { Value: 'manual' });
+    const stack = report('S', {
+      Group: {
+        resourceType: 'AWS::Logs::LogGroup',
+        physicalId: '/apps/orders',
+        properties: { LogGroupName: '/apps/orders' },
+        attributes: { Arn: arn },
+      },
+      Reader: {
+        physicalId: '/service/logs',
+        resourceType: reader.resourceType,
+        properties: { Value: arn },
+        attributes: { Value: arn },
+        dependencies: ['Group'],
+      },
+    }, [{ kind: 'deleted', logicalId: 'Group', resourceType: 'AWS::Logs::LogGroup' }, reader]);
+    expect(deletedReferenceRefusals([stack], () => [], () => false).get(reader)).toContain('Group (AWS::Logs::LogGroup)');
+  });
+
   it('a nested stack row deleted in the same run refuses the parent revert naming its ARN', () => {
     const child = report('Parent~Child', { Queue: queueRecord }, [deletedQueue]);
     const o = drifted('Fn', 'AWS::Lambda::Function', ['DeadLetterConfig.TargetArn'], {

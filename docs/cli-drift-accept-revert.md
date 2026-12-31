@@ -491,11 +491,16 @@ reference:
 - Any other resource names it only by one of its ARNs, which no other resource
   can share.
 
-Any other value counts whole or inside a longer string. A value another resource of the
-run still holds does not count, nor one the deleted resource was given in its
-own properties (a bucket policy records its bucket's name), and nor does a
-value AWS already holds at the same position. The plan marks such a resource
-`⊘ ... NOT reverted` and names the deleted one.
+Any other value counts whole or inside a longer string. The plan marks a
+refused resource `⊘ ... NOT reverted` and names the deleted one.
+
+The check excludes a value AWS already holds at the same position, a value
+the deleted resource received in its own properties (a bucket policy's bucket
+name), and an identifier another live resource owns. A copy of an input in
+an attribute does not establish ownership. For example, if a String parameter
+stored a log group's ARN and you changed it after deleting the group,
+`--revert` leaves the new value in place. This also holds when another stack
+in the run loaded a copy of the deleted group's record.
 
 A plain `cdkd deploy` does not bring the resource back either. A deploy
 compares your template with cdkd state, and neither of those changed when the

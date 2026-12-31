@@ -1,3 +1,5 @@
+import { writerStackLabel, type WriterRecord } from '../../../deployment/cross-stack-writers.js';
+import { injectiveKey } from '../../../state/record-keys.js';
 import { hasOwnKey, ownValue } from '../../../utils/own-keys.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -16,8 +18,6 @@ export interface DeletedResourceIds {
   arns: readonly string[];
 }
 
-type RecordIds = { physicalId?: unknown; attributes?: Record<string, unknown> };
-
 function stringLeaves(value: unknown, into: Set<string>): Set<string> {
   if (typeof value === 'string') {
     if (value !== '') into.add(value);
@@ -29,8 +29,15 @@ function stringLeaves(value: unknown, into: Set<string>): Set<string> {
 
 const isBareToken = (value: string): boolean => /^[A-Za-z]+$/.test(value) || /^[0-9]+$/.test(value);
 
-function recordIds(record: RecordIds): Set<string> {
-  return stringLeaves(record.attributes, stringLeaves(record.physicalId, new Set()));
+function recordIds(record: WriterRecord, status: 'live' | 'deleted'): Set<string> {
+  const ids = stringLeaves(record.attributes, new Set());
+  if (status === 'deleted') stringLeaves(record.physicalId, ids);
+  // An attribute can echo an input (SSM Value), including one taken with --accept.
+  const inputs = stringLeaves(record.properties, new Set());
+  if (status === 'live') stringLeaves(record.observedProperties, inputs);
+  for (const input of inputs) ids.delete(input);
+  if (status === 'live') stringLeaves(record.physicalId, ids);
+  return ids;
 }
 
 type RunReport = Pick<
@@ -39,38 +46,46 @@ type RunReport = Pick<
 >;
 
 export function deletedResourceIds(reports: readonly RunReport[]): DeletedResourceIds[] {
+  const deleted = reports.flatMap((report) =>
+    report.outcomes.filter((o) => o.kind === 'deleted').map((outcome) => ({ report, outcome }))
+  );
+  if (deleted.length === 0) return [];
   const live = new Set<string>();
   for (const report of reports) {
     const gone = new Set(
       report.outcomes.filter((o) => o.kind === 'deleted').map((o) => o.logicalId)
     );
     for (const [logicalId, record] of Object.entries(report.state.resources ?? {})) {
-      if (!gone.has(logicalId)) for (const id of recordIds(record)) live.add(id);
+      if (!gone.has(logicalId)) for (const id of recordIds(record, 'live')) live.add(id);
     }
-    for (const record of Object.values(report.crossStackWriters?.siblings ?? {}))
-      for (const id of recordIds(record)) live.add(id);
+    if (!report.crossStackWriters) continue;
+    // Other stacks load this same deleted row as a possible writer before drift is known.
+    const deletedWriters = new Set(
+      deleted.map(({ report: source, outcome }) =>
+        injectiveKey(writerStackLabel(source, report.region), outcome.logicalId)
+      )
+    );
+    for (const [key, record] of Object.entries(report.crossStackWriters.siblings)) {
+      if (!deletedWriters.has(key)) for (const id of recordIds(record, 'live')) live.add(id);
+    }
   }
   const result: DeletedResourceIds[] = [];
-  for (const report of reports) {
-    for (const o of report.outcomes) {
-      if (o.kind !== 'deleted') continue;
-      const resources = report.state.resources ?? {};
-      const record = hasOwnKey(resources, o.logicalId) ? resources[o.logicalId] : undefined;
-      if (record === undefined) continue;
-      const given = stringLeaves(record.properties, new Set());
-      const ids = [...recordIds(record)].filter((id) => !live.has(id) && !given.has(id));
-      if (ids.length === 0) continue;
-      result.push({
-        heading: reportHeading(report as StackDriftReport),
-        resource: reportResource(o),
-        stackName: report.stackName,
-        region: report.region,
-        logicalId: o.logicalId,
-        ids,
-        wholeOnly: new Set(ids.filter((v) => v !== record.physicalId && isBareToken(v))),
-        arns: ids.filter((v) => v.startsWith('arn:') && v.length > 'arn:'.length),
-      });
-    }
+  for (const { report, outcome: o } of deleted) {
+    const resources = report.state.resources ?? {};
+    const record = hasOwnKey(resources, o.logicalId) ? resources[o.logicalId] : undefined;
+    if (record === undefined) continue;
+    const ids = [...recordIds(record, 'deleted')].filter((id) => !live.has(id));
+    if (ids.length === 0) continue;
+    result.push({
+      heading: reportHeading(report as StackDriftReport),
+      resource: reportResource(o),
+      stackName: report.stackName,
+      region: report.region,
+      logicalId: o.logicalId,
+      ids,
+      wholeOnly: new Set(ids.filter((v) => v !== record.physicalId && isBareToken(v))),
+      arns: ids.filter((v) => v.startsWith('arn:') && v.length > 'arn:'.length),
+    });
   }
   return result;
 }

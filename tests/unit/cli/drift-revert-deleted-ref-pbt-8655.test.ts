@@ -176,6 +176,7 @@ describe('a revert never sends a new reference to a resource deleted in the same
           resourceType: 'AWS::X::Reader',
           properties: s.declared,
           observedProperties: s.baseline,
+          attributes: { Inputs: [s.declared, s.baseline] },
           dependencies: deps,
         };
         const live: Record<string, ResourceState> = s.liveHoldsId
