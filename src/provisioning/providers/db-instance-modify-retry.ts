@@ -6,6 +6,7 @@ import {
   isTerminalDbWaitStatus,
 } from './deletion-protection-compensation.js';
 import { deadlineRetrySleep, throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
+import { type OnInterrupt, waitReads } from '../status-read-again.js';
 
 export const INSTANCE_MODIFY_RETRY_WAIT_MS = 30 * 60_000;
 
@@ -45,6 +46,7 @@ export interface InstanceModifyRetryOptions {
   readonly nounText?: string;
   readonly isRefusal?: (error: unknown) => boolean;
   readonly logicalId: string;
+  readonly onInterrupt: OnInterrupt;
   readonly remainingMs: number;
   readonly maxWaitMs?: number;
   readonly command?: 'deploy' | 'destroy';
@@ -65,6 +67,7 @@ export async function modifyDbInstanceWhenAvailable(
   const budgetMs = deadlineBound ? opts.remainingMs - DEADLINE_MARGIN_MS : capMs;
   const startTime = Date.now();
   let delay = 5_000;
+  const reads = waitReads(opts.logger, `${opts.label} ${opts.logicalId}`, opts.onInterrupt);
   let refusals = 0;
   let lastStatus: string | undefined;
   let lastRefusal: unknown;
@@ -93,26 +96,28 @@ export async function modifyDbInstanceWhenAvailable(
         if (Date.now() - startTime + delay >= budgetMs) {
           if (opts.isRefusal !== undefined) {
             throw new Error(
-              `AWS kept refusing the ${action} as the ${noun} being busy, and cdkd stopped retrying after ${String(refusals)} ${refusals === 1 ? 'refusal' : 'refusals'}; it last read status '${lastStatus ?? 'unknown'}'. Re-run the ${command} once the ${noun} has settled${deadlineBound ? ', or with a longer --resource-timeout' : ''}`,
+              `AWS kept refusing the ${action} as the ${noun} being busy, and cdkd stopped retrying after ${String(refusals)} ${refusals === 1 ? 'refusal' : 'refusals'}; it last read status '${lastStatus ?? 'unknown'}'${reads.note()}. Re-run the ${command} once the ${noun} has settled${deadlineBound ? ', or with a longer --resource-timeout' : ''}`,
               { cause: error }
             );
           }
           if (isPasswordBeingModifiedRefusal(error)) {
             throw new Error(
-              `AWS refused the ${action} because it is still applying an earlier change of the master user password; re-run the ${command} once the ${noun} has settled${deadlineBound ? ', or with a longer --resource-timeout' : ''}`,
+              `AWS refused the ${action} because it is still applying an earlier change of the master user password${reads.note()}; re-run the ${command} once the ${noun} has settled${deadlineBound ? ', or with a longer --resource-timeout' : ''}`,
               { cause: error }
             );
           }
           throw new Error(
             deadlineBound
-              ? `AWS refused the ${action} because ${subject} not in the 'available' state, and the resource timeout leaves no more time to wait for it; re-run the ${command} once the ${noun} is 'available', or with a longer --resource-timeout`
-              : `AWS refused the ${action} because ${subject} not in the 'available' state, and it did not return to 'available' within ${String(Math.max(1, Math.round(capMs / 60_000)))} minutes; re-run the ${command} once the ${noun} is 'available'`,
+              ? `AWS refused the ${action} because ${subject} not in the 'available' state, and the resource timeout leaves no more time to wait for it${reads.note()}; re-run the ${command} once the ${noun} is 'available', or with a longer --resource-timeout`
+              : `AWS refused the ${action} because ${subject} not in the 'available' state, and it did not return to 'available' within ${String(Math.max(1, Math.round(capMs / 60_000)))} minutes${reads.note()}; re-run the ${command} once the ${noun} is 'available'`,
             { cause: error }
           );
         }
         await deadlineRetrySleep(delay, error, (ms) => opts.sleep(ms));
         delay = Math.min(delay * 2, 10_000);
-        const status = await opts.readStatus();
+        const read = await reads.answer(() => opts.readStatus());
+        if (read === undefined) continue;
+        const status = read.value;
         lastStatus = status;
         if (status === undefined || isProceedDbStatus(status)) break;
         if (isTerminalDbWaitStatus(status)) {

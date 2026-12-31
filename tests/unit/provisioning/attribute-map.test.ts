@@ -433,7 +433,8 @@ const FLOORS = {
 // Then the data lake settings ownership record, a JSON text, and the two such texts that a revert
 // which wrote nothing copies back as recorded (#8998).
 // So are the detector, version and event type behind each detector attribute (#9003).
-const DEPTH_DROPPED_CAP = 92;
+// And the Ctrl-C mode an EMR and an FSx wait are passed, a literal (#9884).
+const DEPTH_DROPPED_CAP = 94;
 
 function allowListVerdict(
   scan: Scan,

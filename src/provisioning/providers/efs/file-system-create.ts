@@ -35,6 +35,7 @@ import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { earliestOwnCreationTime, serverClockReading, withServerClock } from '../server-clock.js';
 import { continueAfterDeadline, deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { waitReads } from '../../status-read-again.js';
 
 export async function warnOfPreLedgerHolder(
   this: EFSProvider,
@@ -355,11 +356,12 @@ export async function waitForFileSystemAvailable(
   const maxWaitMs = sdkWaitCapMs('AWS::EFS::FileSystem', 60000);
   const startTime = Date.now();
 
+  const reads = waitReads(log, `FileSystem ${fileSystemId}`, 'ends-on-interrupt');
   while (Date.now() - startTime < maxWaitMs) {
-    const response = await this.getClient().send(
-      new DescribeFileSystemsCommand({ FileSystemId: fileSystemId })
+    const response = await reads.next(() =>
+      this.getClient().send(new DescribeFileSystemsCommand({ FileSystemId: fileSystemId }))
     );
-    const fs = response.FileSystems?.[0];
+    const fs = response?.FileSystems?.[0];
     if (fs?.LifeCycleState === 'available') {
       return fs;
     }
@@ -368,7 +370,7 @@ export async function waitForFileSystemAvailable(
   }
 
   throw new ProvisioningError(
-    `Timed out waiting for EFS FileSystem ${fileSystemId} to become available (60s)`,
+    `Timed out waiting for EFS FileSystem ${fileSystemId} to become available (60s)${reads.note()}`,
     resourceType,
     logicalId,
     fileSystemId

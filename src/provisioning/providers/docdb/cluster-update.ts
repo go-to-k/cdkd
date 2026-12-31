@@ -240,6 +240,7 @@ export async function updateDBCluster(
       subject: 'cluster',
       isRefusal: isModifyNotAvailableRefusal,
       logicalId,
+      onInterrupt: 'ends-on-interrupt',
       remainingMs: enclosingDeadlineRemainingMs(),
     });
 

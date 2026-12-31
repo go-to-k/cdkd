@@ -528,6 +528,7 @@ export async function updateDBCluster(
       subject: 'cluster',
       isRefusal: isClusterBusyRefusal,
       logicalId,
+      onInterrupt: 'ends-on-interrupt',
       remainingMs: enclosingDeadlineRemainingMs(),
     });
 

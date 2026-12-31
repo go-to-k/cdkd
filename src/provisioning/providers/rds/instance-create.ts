@@ -533,6 +533,7 @@ export async function modifyReplicaAfterCreate(
     logger: this.logger,
     label: 'RDS DBInstance',
     logicalId,
+    onInterrupt: 'ends-on-interrupt',
     remainingMs: enclosingDeadlineRemainingMs(),
   });
   const group = properties['DBParameterGroupName'];
@@ -568,6 +569,7 @@ export async function createReadReplicaWhenSourceAvailable(
     logger: this.logger,
     label: 'RDS DBInstance',
     logicalId,
+    onInterrupt: 'ends-on-interrupt',
     remainingMs: enclosingDeadlineRemainingMs(),
     action: 'create of the read replica',
     nounText: source.key === 'SourceDBClusterIdentifier' ? 'source DB cluster' : 'source instance',

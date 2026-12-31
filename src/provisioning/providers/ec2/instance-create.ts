@@ -6,9 +6,10 @@ import {
   DescribeIamInstanceProfileAssociationsCommand,
   ModifyInstanceAttributeCommand,
   waitUntilInstanceRunning,
+  type DescribeInstancesCommandOutput,
   type _InstanceType,
 } from '@aws-sdk/client-ec2';
-import { sdkWaiterSeconds } from '../../resource-timeout-registry.js';
+import { sdkWaitCapMs, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { coerceCfnBoolean, replayWarn, requireConfigString } from '../../config-shape.js';
@@ -30,7 +31,10 @@ import {
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
+import { waitReads } from '../../status-read-again.js';
 import {
+  INSTANCE_STATE_POLL_MS,
+  INSTANCE_STATE_WAIT_CAP_MS,
   describedInstanceAttributes,
   instanceSsmAssociationEntries,
   instanceVolumeEntries,
@@ -108,6 +112,30 @@ export function createInstancePreflight(
     ssmAssociations,
     skippedSsmAssociations,
   };
+}
+
+/** The note of the last failed read when AWS answered none within the wait's limit. */
+async function describeLaunchedInstance(
+  provider: EC2Provider,
+  logicalId: string,
+  instanceId: string
+): Promise<DescribeInstancesCommandOutput | string> {
+  const reads = waitReads(provider.logger, `EC2 Instance ${logicalId}`, 'ends-on-interrupt');
+  const capAt = Date.now() + sdkWaitCapMs('AWS::EC2::Instance', INSTANCE_STATE_WAIT_CAP_MS);
+  for (;;) {
+    const response = await reads.next(() =>
+      provider.whileLaunchedInstanceNotVisible(logicalId, instanceId, () =>
+        provider.ec2Client.send(new DescribeInstancesCommand({ InstanceIds: [instanceId] }))
+      )
+    );
+    if (response !== undefined) return response;
+    const remaining = Math.min(enclosingDeadlineRemainingMs(), capAt - Date.now());
+    if (remaining <= 0) return reads.note();
+    const slept = await sleepWithinDeadline(Math.min(INSTANCE_STATE_POLL_MS, remaining), (ms) =>
+      provider.sleep(ms)
+    );
+    if (!slept) return reads.note();
+  }
 }
 
 export async function createInstance(
@@ -199,6 +227,9 @@ export async function createInstance(
     }
 
     const instanceId = instance.InstanceId;
+    let unread: ProvisioningError | undefined;
+    // A rollback's re-create records no instance it leaves, so the next one would launch a second.
+    const keepsUnread = context?.replayingState !== true;
     reportCreatedResource(logicalId, resourceType, instanceId);
 
     try {
@@ -312,11 +343,18 @@ export async function createInstance(
         );
       }
 
-      const describeResponse = await this.whileLaunchedInstanceNotVisible(
-        logicalId,
-        instanceId,
-        () => this.ec2Client.send(new DescribeInstancesCommand({ InstanceIds: [instanceId] }))
-      );
+      const describeResponse = await describeLaunchedInstance(this, logicalId, instanceId);
+      if (typeof describeResponse === 'string') {
+        unread = markNonRetryable(
+          new ProvisioningError(
+            safeMsg`EC2 Instance ${logicalId} (${instanceId}) was launched, but cdkd could not read it back${describeResponse}.${keepsUnread ? ' The instance was left running.' : ''}`,
+            resourceType,
+            logicalId,
+            instanceId
+          )
+        );
+        throw unread;
+      }
       const runningInstance = describeResponse.Reservations?.[0]?.Instances?.[0];
 
       if (propagateToVolumes && !tagsApplied && desiredTags.length > 0) {
@@ -356,6 +394,11 @@ export async function createInstance(
       }
       return { physicalId: instanceId, attributes };
     } catch (innerError) {
+      if (unread !== undefined && keepsUnread) {
+        // Nothing is wrong with the instance: rollback takes it, or the user keeps it.
+        leftBehindId = instanceId;
+        throw innerError;
+      }
       if (createdAssociationId !== undefined) {
         try {
           await continueAfterDeadline(() => this.deleteSsmAssociationById(createdAssociationId!));

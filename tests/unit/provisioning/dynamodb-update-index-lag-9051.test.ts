@@ -365,7 +365,7 @@ describe('a table class change beside another table change (go-to-k/cdkd#9051)',
       } as never);
       mockSend.mockImplementation(async () => table());
       await settle(
-        provider.waitForGlobalTableSettled(TABLE, 'T', mask, { region: 'eu-west-1' })
+        provider.waitForGlobalTableSettled(TABLE, 'T', mask, 'ends-on-interrupt', { region: 'eu-west-1' })
       );
       expect(regionalPolls).toBe(4);
     });
@@ -373,7 +373,9 @@ describe('a table class change beside another table change (go-to-k/cdkd#9051)',
     it('a protection restore does not wait for indexes', async () => {
       const provider = new DynamoDBGlobalTableProvider();
       mockSend.mockImplementation(async () => table(busy));
-      await settle(provider.waitForGlobalTableSettled(TABLE, 'T', mask, { ignoreIndexes: true }));
+      await settle(
+        provider.waitForGlobalTableSettled(TABLE, 'T', mask, 'finishes', { ignoreIndexes: true })
+      );
       expect(mockSend).toHaveBeenCalledTimes(1);
     });
   });

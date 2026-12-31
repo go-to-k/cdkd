@@ -160,6 +160,24 @@ afterEach(() => {
 });
 
 describe('removing a connection private endpoint (#8874)', () => {
+  it('does not count an unanswered read as a second failed state (#9884)', async () => {
+    settling = ['DEAUTHORIZED', 'AUTHORIZED'];
+    const answer = native.getMockImplementation()!;
+    let polls = 0;
+    native.mockImplementation(async (cmd) => {
+      const polling =
+        cmd.constructor.name === 'DescribeConnectionCommand' &&
+        calls('UpdateConnectionCommand').length > 0;
+      if (polling && ++polls === 2) {
+        throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+      }
+      return answer(cmd);
+    });
+    const { error } = await update(base);
+    expect(error).toBeUndefined();
+    expect(polls).toBe(3);
+  });
+
   it('clears it through EventBridge with the template authorization, and waits for the state to settle', async () => {
     const markUnsettled = vi.fn();
     const { result, error } = await update(base, previous, { markUnsettled });

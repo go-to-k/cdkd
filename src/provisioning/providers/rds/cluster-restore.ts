@@ -747,6 +747,7 @@ export async function sendRestoreFollowUp(
     subject: 'cluster',
     action: 'create',
     logicalId,
+    onInterrupt: 'ends-on-interrupt',
     remainingMs: enclosingDeadlineRemainingMs(),
   });
 }

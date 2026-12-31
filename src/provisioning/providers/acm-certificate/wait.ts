@@ -11,6 +11,7 @@ import { commandHole } from '../../../utils/pasteable-command.js';
 import { VALIDATION_RECORD_TTL } from './shared.js';
 import { throwIfReadinessAborted } from '../../deferred-readiness.js';
 import { deadlineSleep, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
+import { waitReads } from '../../status-read-again.js';
 
 /**
  * Both terminal throws carry the certificate ARN as `physicalId`; cleanup of the certificate
@@ -26,6 +27,8 @@ export async function waitForCertificateIssued(
 ): Promise<void> {
   this.logger.debug(`Waiting for ACM certificate ${certificateArn} to reach ISSUED status...`);
   const written = new Map<string, Set<string>>();
+  // The loop's own SIGINT check goes on without the certificate, so a failed read must not throw.
+  const reads = waitReads(this.logger, `ACM certificate ${logicalIdShown(logicalId)}`, 'finishes');
   let interrupted = false;
   let lastValidationOptions: string | undefined;
 
@@ -44,11 +47,11 @@ export async function waitForCertificateIssued(
         return;
       }
 
-      const resp = await this.acmClient.send(
-        new DescribeCertificateCommand({ CertificateArn: certificateArn })
+      const resp = await reads.next(() =>
+        this.acmClient.send(new DescribeCertificateCommand({ CertificateArn: certificateArn }))
       );
-      const status = resp.Certificate?.Status;
-      const validations = resp.Certificate?.DomainValidationOptions ?? [];
+      const status = resp?.Certificate?.Status;
+      const validations = resp?.Certificate?.DomainValidationOptions ?? [];
 
       if (status === 'ISSUED') {
         this.logger.debug(`ACM certificate ${certificateArn} is ISSUED`);
@@ -63,7 +66,7 @@ export async function waitForCertificateIssued(
       ) {
         // Show logical id and ARN only when plain: a failed cleanup appends a pasteable delete
         // command to this line.
-        const failureReason = resp.Certificate?.FailureReason;
+        const failureReason = resp?.Certificate?.FailureReason;
         throw new ProvisioningError(
           `ACM certificate ${logicalIdShown(logicalId)} ${isPlainImportValue(certificateArn) ? `(${certificateArn})` : VALUE_NOT_SHOWN} entered terminal status ${status} during validation` +
             (failureReason ? safeMsg` (FailureReason ${failureReason}). ` : '. ') +
@@ -109,7 +112,7 @@ export async function waitForCertificateIssued(
     // Show ids only when plain and keep the duration placeholder quoted: a bare `<duration>`
     // redirects when pasted into a shell.
     throw new ProvisioningError(
-      `ACM certificate ${logicalIdShown(logicalId)} ${isPlainImportValue(certificateArn) ? `(${certificateArn})` : VALUE_NOT_SHOWN} did not reach ISSUED status within ${(this.maxPollAttempts * this.pollIntervalMs) / 1000}s. ` +
+      `ACM certificate ${logicalIdShown(logicalId)} ${isPlainImportValue(certificateArn) ? `(${certificateArn})` : VALUE_NOT_SHOWN} did not reach ISSUED status within ${(this.maxPollAttempts * this.pollIntervalMs) / 1000}s${reads.note()}. ` +
         (lastValidationOptions === undefined
           ? `AWS had not published this certificate's validation records before the wait ran out, so none were printed — ` +
             `re-run the deploy to request them again. `

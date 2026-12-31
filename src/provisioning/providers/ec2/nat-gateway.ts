@@ -48,6 +48,7 @@ import {
   rethrowIfDeadlineStopped,
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
+import { waitReads } from '../../status-read-again.js';
 
 /** Must make no AWS call: replacement runs it before deleting the old gateway. */
 export function createNatGatewayPreflight(
@@ -545,13 +546,18 @@ export async function pollNatGateway(
 ): Promise<NatGateway> {
   this.logger.debug(safeMsg`Waiting for NatGateway ${physicalId}: ${what}...`);
   const watch = startInterruptWatch(`NatGateway ${logicalId} address wait`);
+  const reads = waitReads(this.logger, `NatGateway ${logicalId}`, 'ends-on-interrupt');
   try {
     while (budget.polls > 0) {
       budget.polls--;
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      const response = await this.ec2Client.send(
-        new DescribeNatGatewaysCommand({ NatGatewayIds: [physicalId] })
+      const response = await reads.next(() =>
+        this.ec2Client.send(new DescribeNatGatewaysCommand({ NatGatewayIds: [physicalId] }))
       );
+      if (response === undefined) {
+        await this.sleep(NAT_ADDRESS_SETTLE_DELAY_MS);
+        continue;
+      }
       const gateway = response.NatGateways?.find((g) => g.NatGatewayId === physicalId);
       if (
         gateway === undefined ||
@@ -590,7 +596,7 @@ export async function pollNatGateway(
   }
   throw markNonRetryable(
     new ProvisioningError(
-      `NatGateway ${logicalId} ran out of its ${((budget.total ?? NAT_ADDRESS_SETTLE_POLLS) * NAT_ADDRESS_SETTLE_DELAY_MS) / 60000}-minute address wait while waiting for ${what}; ${unsent}. Re-run the deploy once \`aws ec2 describe-nat-gateways --nat-gateway-ids ${physicalId}\` shows its addresses settled`,
+      `NatGateway ${logicalId} ran out of its ${((budget.total ?? NAT_ADDRESS_SETTLE_POLLS) * NAT_ADDRESS_SETTLE_DELAY_MS) / 60000}-minute address wait while waiting for ${what}${reads.note()}; ${unsent}. Re-run the deploy once \`aws ec2 describe-nat-gateways --nat-gateway-ids ${physicalId}\` shows its addresses settled`,
       resourceType,
       logicalId,
       physicalId

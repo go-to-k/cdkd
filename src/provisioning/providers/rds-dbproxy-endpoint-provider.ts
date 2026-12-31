@@ -70,6 +70,7 @@ import {
   waitForDBProxyDeleteGone,
 } from './rds-dbproxy/shared.js';
 import { endpointSecurityGroupsToSend } from './rds-dbproxy/endpoint-security-groups.js';
+import { waitReads } from '../status-read-again.js';
 
 const READBACK_KEYS: readonly string[] = [
   'DBProxyEndpointName',
@@ -220,6 +221,12 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
     let vpcId: string | undefined;
     const deadline = Date.now() + sdkWaitCapMs('AWS::RDS::DBProxyEndpoint', POLL_TIMEOUT_MS);
     let status: string | undefined;
+    const reads = waitReads(
+      this.logger,
+      `DBProxyEndpoint ${dbProxyEndpointName}`,
+      'ends-on-interrupt',
+      mask
+    );
     const watch = startInterruptWatch(
       mask(`DBProxyEndpoint ${dbProxyEndpointName} wait for available`)
     );
@@ -229,13 +236,13 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
         try {
           // Filter by DBProxyEndpointName only: adding DBProxyName returned an empty array during
           // the create poll.
-          const describe = await client.send(
-            new DescribeDBProxyEndpointsCommand({
-              DBProxyEndpointName: dbProxyEndpointName,
-            })
+          const describe = await reads.next(() =>
+            client.send(
+              new DescribeDBProxyEndpointsCommand({ DBProxyEndpointName: dbProxyEndpointName })
+            )
           );
-          const ep = describe.DBProxyEndpoints?.[0];
-          status = ep?.Status;
+          const ep = describe?.DBProxyEndpoints?.[0];
+          if (describe) status = ep?.Status;
           this.logger.debug(
             `DBProxyEndpoint ${dbProxyEndpointName} poll: status=${status ?? 'not-yet-visible'}`
           );
@@ -280,7 +287,7 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
       if (!endpoint || !arn) {
         throw new ProvisioningError(
           mask(
-            `Timed out waiting for DBProxyEndpoint ${dbProxyEndpointName} to become available (last status: ${status ?? 'unknown'})`
+            `Timed out waiting for DBProxyEndpoint ${dbProxyEndpointName} to become available (last status: ${status ?? 'unknown'})${reads.note()}`
           ),
           resourceType,
           logicalId,
@@ -410,16 +417,22 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
     const client = this.getClient();
     const deadline = Date.now() + sdkWaitCapMs('AWS::RDS::DBProxyEndpoint', POLL_TIMEOUT_MS);
     let status: string | undefined;
+    const reads = waitReads(
+      this.logger,
+      `DBProxyEndpoint ${physicalId}`,
+      'ends-on-interrupt',
+      mask
+    );
     const watch = startInterruptWatch(mask(`DBProxyEndpoint ${physicalId} wait after modify`));
     try {
       while (Date.now() < deadline) {
         if (watch.isInterrupted()) throw watch.onInterrupted();
         try {
-          const describe = await client.send(
-            new DescribeDBProxyEndpointsCommand({ DBProxyEndpointName: physicalId })
+          const describe = await reads.next(() =>
+            client.send(new DescribeDBProxyEndpointsCommand({ DBProxyEndpointName: physicalId }))
           );
-          const ep = describe.DBProxyEndpoints?.[0];
-          if (!ep) {
+          const ep = describe?.DBProxyEndpoints?.[0];
+          if (describe && !ep) {
             throw new ProvisioningError(
               mask(`DBProxyEndpoint ${physicalId} was not found while waiting for it after modify`),
               resourceType,
@@ -427,7 +440,7 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
               physicalId
             );
           }
-          status = ep.Status;
+          if (ep) status = ep.Status;
         } catch (error) {
           if (error instanceof ProvisioningError) throw error;
           throw this.wrapCaughtError(
@@ -457,7 +470,7 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
     }
     throw new ProvisioningError(
       mask(
-        `Timed out waiting for DBProxyEndpoint ${physicalId} to become available after modify (last status: ${status ?? 'unknown'})`
+        `Timed out waiting for DBProxyEndpoint ${physicalId} to become available after modify (last status: ${status ?? 'unknown'})${reads.note()}`
       ),
       resourceType,
       logicalId,

@@ -7,6 +7,7 @@ import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { displaySafe } from '../../utils/display-safe.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
+import { getLogger } from '../../utils/logger.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { isDeepStrictEqual } from 'node:util';
 import { isPlainObject } from '../cc-patch-model.js';
@@ -15,6 +16,7 @@ import { onlySecretReferencesDiffer } from '../secret-reference-immutable.js';
 import { mayBeHeld } from '../cc-unread-previous.js';
 import { maskCallerIdentity } from './caller-identity.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
+import { waitReads } from '../status-read-again.js';
 
 const NAMESPACE_TYPE = 'AWS::RedshiftServerless::Namespace';
 const PROPERTY = 'SystemTableIntegration';
@@ -81,14 +83,17 @@ async function updatePublishing(call: PublishingCall): Promise<void> {
     );
     step = 'was accepted, but reading the result failed';
     const waiting = `the wait for ${doing} of ${logicalId}`;
+    const reads = waitReads(getLogger(), `Namespace ${logicalId}`, 'ends-on-interrupt');
     for (let poll = 0; ; poll++) {
-      const { namespace } = await client.send(
-        new GetNamespaceCommand({ namespaceName: physicalId })
-      );
+      const namespace = (
+        await reads.next(() => client.send(new GetNamespaceCommand({ namespaceName: physicalId })))
+      )?.namespace;
       if (namespace?.status === 'AVAILABLE' && call.settled(namespace)) return;
       if (poll === POLLS) {
         throw markNonRetryable(
-          failure('was not confirmed by AWS. Check the namespace and retry the deploy.')
+          failure(
+            `was not confirmed by AWS${reads.note()}. Check the namespace and retry the deploy.`
+          )
         );
       }
       if (!(await waitUnlessInterrupted(deadlineSleep, POLL_MS, waiting))) {

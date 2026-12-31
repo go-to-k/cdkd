@@ -303,7 +303,7 @@ export function isIncorrectInstanceStateError(this: EC2Provider, error: unknown)
 }
 
 /**
- * A just-launched instance can read NotFound; retry the read, since failing here terminates and
+ * A just-launched instance can read NotFound; retry the call, since failing here terminates and
  * relaunches it.
  */
 export async function whileLaunchedInstanceNotVisible<T>(

@@ -740,6 +740,62 @@ describe('the secret of a credential provider (#8934)', () => {
     expect(sent()).toHaveLength(1);
   });
 
+  it.each([
+    ['settles after unanswered reads', 3, undefined],
+    ['says what no read confirmed', 1e9, "did not confirm the credential provider's new Name"],
+  ])('sends the update once for a throttled read: %s (#9884)', async (_, times, refused) => {
+    use(PROVIDER, { Name: 'old', Status: 'READY' });
+    vi.useFakeTimers();
+    provider.sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const answer = cc.getMockImplementation()!;
+    let unanswered = times;
+    cc.mockImplementation((command: Command) =>
+      command.constructor.name === 'GetResourceCommand' && sent().length > 0 && unanswered-- > 0
+        ? Promise.reject(Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' }))
+        : answer(command)
+    );
+    const outcome = update(bag('new', key('two')), bag('old', key('one'))).then(
+      () => undefined,
+      (error: unknown) => error as Error
+    );
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    const error = await outcome;
+    if (refused === undefined) expect(error).toBeUndefined();
+    else expect(error?.message).toContain(refused);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it.each<[string, () => [Bag, Bag]]>([
+    ['a type without a status', () => [{ Contact: 'NONE' }, { Contact: 'REQUIRED' }]],
+    ['an update answered READY', () => [bag('new', key('two')), bag('old', key('one'))]],
+  ])('reads again after a throttle, then names it: %s (#9884)', async (what, props) => {
+    const [desired, previous] = props();
+    for (const times of [3, 1e9]) {
+      const status = what.includes('READY');
+      use(status ? PROVIDER : ENDPOINT, { ...previous });
+      service.mockClear();
+      if (status) answered = 'READY';
+      vi.useFakeTimers();
+      provider.sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const answer = cc.getMockImplementation()!;
+      let unanswered = times;
+      cc.mockImplementation((command: Command) =>
+        command.constructor.name === 'GetResourceCommand' && sent().length > 0 && unanswered-- > 0
+          ? Promise.reject(Object.assign(new Error('down'), { $metadata: { httpStatusCode: 503 } }))
+          : answer(command)
+      );
+      const outcome = update(desired, previous).then(
+        () => undefined,
+        (error: unknown) => error as Error
+      );
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      const error = await outcome;
+      if (times === 3) expect(error).toBeUndefined();
+      else expect(error?.message).toMatch(/did not confirm .* \(GetResource failed \(/);
+      expect(sent()).toHaveLength(1);
+    }
+  });
+
   it.each(['FAILED', 'UPDATING'])('takes READY from the call over an older %s, without a wait', async (Status) => {
     use(PROVIDER, { Name: 'n', Status });
     answered = 'READY';

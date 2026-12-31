@@ -57,6 +57,7 @@ import {
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { reportCreatedResource } from '../created-resource-sink.js';
 import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { waitReads } from '../status-read-again.js';
 
 const CONSUMER_DELETE_POLL_INTERVAL_MS = 1_000;
 const CONSUMER_DELETE_MAX_WAIT_MS = 5 * 60 * 1000;
@@ -550,10 +551,15 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
 
   private async waitForConsumerActive(consumerArn: string, ownMaxAttempts = 60): Promise<void> {
     const maxAttempts = sdkWaitPolls('AWS::Kinesis::StreamConsumer', ownMaxAttempts, 1000);
+    const reads = waitReads(this.logger, `Consumer ${consumerArn}`, 'ends-on-interrupt');
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      const resp = await this.getClient().send(
-        new DescribeStreamConsumerCommand({ ConsumerARN: consumerArn })
+      const resp = await reads.next(() =>
+        this.getClient().send(new DescribeStreamConsumerCommand({ ConsumerARN: consumerArn }))
       );
+      if (resp === undefined) {
+        await deadlineSleep(1000);
+        continue;
+      }
       const status = resp.ConsumerDescription?.ConsumerStatus;
       this.logger.debug(
         `Consumer ${consumerArn} status: ${status} (attempt ${attempt}/${maxAttempts})`
@@ -565,7 +571,7 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
       await deadlineSleep(1000);
     }
     throw new Error(
-      `Consumer ${consumerArn} did not reach ACTIVE status within ${maxAttempts} seconds`
+      `Consumer ${consumerArn} did not reach ACTIVE status within ${maxAttempts} seconds${reads.note()}`
     );
   }
 }

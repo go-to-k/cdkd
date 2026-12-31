@@ -213,6 +213,7 @@ export async function updateDBInstance(
       logger: this.logger,
       label: 'Neptune DBInstance',
       logicalId,
+      onInterrupt: 'ends-on-interrupt',
       remainingMs: enclosingDeadlineRemainingMs(),
     });
 
@@ -314,6 +315,7 @@ export async function deleteDBInstance(
           logger: this.logger,
           label: 'Neptune DBInstance',
           logicalId,
+          onInterrupt: 'finishes',
           remainingMs: enclosingDeadlineRemainingMs(),
           maxWaitMs: PROTECTION_FLIP_RETRY_WAIT_MS,
           command: 'destroy',
@@ -359,6 +361,7 @@ export async function deleteDBInstanceOnce(
               logger: this.logger,
               label: 'Neptune DBInstance',
               logicalId,
+              onInterrupt: 'ends-on-interrupt',
               remainingMs: enclosingDeadlineRemainingMs(),
               maxWaitMs: PROTECTION_FLIP_RETRY_WAIT_MS,
               command: 'destroy',

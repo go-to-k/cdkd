@@ -124,7 +124,7 @@ export async function applyReplicaKeys(
   try {
     markUnsettled('SSESpecification', 'Replicas');
     await this.dynamoDBClient.send(new UpdateTableCommand(request));
-    await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets);
+    await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, 'ends-on-interrupt');
   } catch (keyError) {
     if (templateChanged || isInterruptedWaitError(keyError)) throw keyError;
     this.logger.debug(
@@ -278,7 +278,7 @@ export async function applyReplicaSettings(
     if (ops.length === 0 && unchanged.size === 0) continue;
 
     const client = region === currentRegion ? this.dynamoDBClient : this.getRegionalClient(region);
-    await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, {
+    await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, 'ends-on-interrupt', {
       ...(region !== currentRegion && { region }),
     });
     let arns: { tableArn?: string; streamArn?: string } | undefined;
@@ -494,7 +494,7 @@ export async function applyReplicaIndexInsights(
     if (ops.length === 0 && unchanged.length === 0) continue;
 
     const client = region === currentRegion ? this.dynamoDBClient : this.getRegionalClient(region);
-    await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, {
+    await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, 'ends-on-interrupt', {
       ...(region !== currentRegion && { region }),
     });
     await waitForIndexesSettled({

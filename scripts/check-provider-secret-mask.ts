@@ -127,6 +127,7 @@ const MESSAGE_SINK_RECEIVERS: ReadonlySet<string> = new Set([
 const MESSAGE_SINK_FACTORIES: ReadonlySet<string> = new Set([
   'unknownParentError',
   'aclEntryFieldError',
+  'attachmentsTimeout',
   'foreignHolderRefusal',
   'clusterSettleFailure',
   'scalingPolicyFailure',

@@ -1,11 +1,7 @@
 import { DescribeClustersCommand, type Cluster, type ECSClient } from '@aws-sdk/client-ecs';
 import { isDeepStrictEqual } from 'node:util';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import {
-  isThrottlingError,
-  isTransientServerError,
-  markNonRetryable,
-} from '../../../deployment/retryable-errors.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   deadlineSleep,
   enclosingDeadlineRemainingMs,
@@ -19,6 +15,7 @@ import { commandHole } from '../../../utils/pasteable-command.js';
 import { resolvedResourceTimeoutMs } from '../../resource-timeout-registry.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
+import { failedReadNote, isTransientReadFailure, waitReads } from '../../status-read-again.js';
 
 /**
  * ECS refuses the next cluster write while PutClusterCapacityProviders attachments are
@@ -77,31 +74,40 @@ async function attachmentsStatus(client: ECSClient, cluster: string): Promise<st
   return (await describeAttachments(client, cluster))?.attachmentsStatus;
 }
 
+function attachmentsLimit(logicalId: string, cluster: string) {
+  const maxWaitSeconds = Math.max(600, (resolvedResourceTimeoutMs(CLUSTER_TYPE) ?? 0) / 1000);
+  return {
+    deadline: clusterAttachmentsWait.now() + maxWaitSeconds * 1000,
+    // Non-retryable: an engine retry would re-run this same wait.
+    attachmentsTimeout: (note: string): ProvisioningError =>
+      markNonRetryable(
+        new ProvisioningError(
+          `ECS cluster ${logicalIdShown(logicalId)}'s capacity provider attachments were still ${IN_PROGRESS} after ${maxWaitSeconds}s${note}. ` +
+            `Re-run once they settle, or raise the limit with --resource-timeout ${CLUSTER_TYPE}=${commandHole('duration')}.`,
+          CLUSTER_TYPE,
+          logicalId,
+          cluster
+        )
+      ),
+  };
+}
+
 export async function waitForClusterAttachments(
   client: ECSClient,
   logicalId: string,
   cluster: string,
   log: MaskedLogSinks
 ): Promise<Cluster | undefined> {
-  const maxWaitSeconds = Math.max(600, (resolvedResourceTimeoutMs(CLUSTER_TYPE) ?? 0) / 1000);
-  const deadline = clusterAttachmentsWait.now() + maxWaitSeconds * 1000;
+  const { deadline, attachmentsTimeout } = attachmentsLimit(logicalId, cluster);
   const watch = startInterruptWatch(`ECS cluster ${logicalId} attachments wait`);
+  const reads = waitReads(log, `ECS cluster ${logicalId} attachments`, 'ends-on-interrupt');
   let delay = 1_000;
   try {
     for (;;) {
-      const described = await describeAttachments(client, cluster);
-      if (described?.attachmentsStatus !== IN_PROGRESS) return described;
+      const read = await reads.answer(() => describeAttachments(client, cluster));
+      if (read && read.value?.attachmentsStatus !== IN_PROGRESS) return read.value;
       if (clusterAttachmentsWait.now() >= deadline) {
-        // Non-retryable: an engine retry would re-run this same wait.
-        throw markNonRetryable(
-          new ProvisioningError(
-            `ECS cluster ${logicalIdShown(logicalId)}'s capacity provider attachments were still ${IN_PROGRESS} after ${maxWaitSeconds}s. ` +
-              `Re-run once they settle, or raise the limit with --resource-timeout ${CLUSTER_TYPE}=${commandHole('duration')}.`,
-            CLUSTER_TYPE,
-            logicalId,
-            cluster
-          )
-        );
+        throw attachmentsTimeout(reads.note());
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
       log.debug(`ECS cluster ${log.value(cluster)} attachments ${IN_PROGRESS}; waiting ${delay}ms`);
@@ -164,14 +170,20 @@ export async function waitForOwnCapacityProviderPut(
   if (!sawInProgress) {
     const watch = startInterruptWatch(`ECS cluster ${logicalId} attachments wait`);
     try {
-      for (let read = 0; ; read++) {
-        const status = await attachmentsStatus(client, cluster);
+      const reads = waitReads(log, `ECS cluster ${logicalId} attachments`, 'ends-on-interrupt');
+      const { deadline, attachmentsTimeout } = attachmentsLimit(logicalId, cluster);
+      for (let read = 0; ;) {
+        const answer = await reads.answer(() => attachmentsStatus(client, cluster));
+        const status = answer?.value;
         if (status === IN_PROGRESS) {
           sawInProgress = true;
           break;
         }
-        if (status !== 'UPDATE_FAILED') return;
-        if (read >= OWN_PUT_GRACE_READS) {
+        if (answer === undefined) {
+          if (clusterAttachmentsWait.now() >= deadline) throw attachmentsTimeout(reads.note());
+        } else if (status !== 'UPDATE_FAILED') {
+          return;
+        } else if (read++ >= OWN_PUT_GRACE_READS) {
           log.warn(
             `ECS cluster ${log.value(cluster)} still reports UPDATE_FAILED attachments from before this update's PutClusterCapacityProviders, which never showed UPDATE_IN_PROGRESS; continuing`
           );
@@ -286,6 +298,7 @@ export async function waitForClusterSettled(
   let seenSettling = gracePolls === 0 || settling(answered);
   const watch = startInterruptWatch(log.mask(what));
   let last: Cluster | undefined;
+  let unanswered: unknown;
   try {
     for (let poll = 1; poll <= maxPolls; poll++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
@@ -295,7 +308,7 @@ export async function waitForClusterSettled(
           new Error(
             log.mask(
               `The resource timeout expired while waiting for ${what} (last status: ` +
-                `${describeLast(last)}); the change is not confirmed`
+                `${describeLast(last)})${failedReadNote(unanswered)}; the change is not confirmed`
             )
           )
         );
@@ -304,8 +317,10 @@ export async function waitForClusterSettled(
       try {
         last = await describeAttachments(client, cluster);
         read = true;
+        unanswered = undefined;
       } catch (error) {
-        if (!(isThrottlingError(error) || isTransientServerError(error))) throw error;
+        if (!isTransientReadFailure(error)) throw error;
+        unanswered = error;
         log.debug(
           `A read while waiting for ${what} was throttled or failed server-side; reading again`
         );
@@ -364,7 +379,7 @@ export async function waitForClusterSettled(
     new Error(
       log.mask(
         `Timed out waiting for ${what}: still ${describeLast(last)} after ` +
-          `${(maxPolls * pollMs) / 1000} seconds; the change is not confirmed`
+          `${(maxPolls * pollMs) / 1000} seconds${failedReadNote(unanswered)}; the change is not confirmed`
       )
     )
   );

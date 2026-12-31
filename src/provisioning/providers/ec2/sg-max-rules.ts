@@ -16,6 +16,7 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import type { UpdateContext } from '../../../types/resource.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import { waitReads } from '../../status-read-again.js';
 
 const POLL_ATTEMPTS = 120;
 const POLL_INTERVAL_MS = 2000;
@@ -161,14 +162,15 @@ export async function waitForSecurityGroupMaxRules(
   settled: (group: SecurityGroup) => boolean
 ): Promise<SecurityGroup> {
   const watch = startInterruptWatch(`SecurityGroup ${logicalId} MaxRules wait`);
+  const reads = waitReads(this.logger, `SecurityGroup ${logicalId} MaxRules`, 'ends-on-interrupt');
   try {
     for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
       if (enclosingDeadlineExpired()) break;
-      const response = await this.ec2Client.send(
-        new DescribeSecurityGroupsCommand({ GroupIds: [physicalId] })
+      const response = await reads.next(() =>
+        this.ec2Client.send(new DescribeSecurityGroupsCommand({ GroupIds: [physicalId] }))
       );
-      const group = response.SecurityGroups?.[0];
+      const group = response?.SecurityGroups?.[0];
       if (group && settled(group)) return group;
       if (attempt < POLL_ATTEMPTS - 1) {
         await sleepWithinDeadline(
@@ -179,7 +181,7 @@ export async function waitForSecurityGroupMaxRules(
     }
     throw markNonRetryable(
       new ProvisioningError(
-        `Timed out waiting for the MaxRules update of SecurityGroup ${logicalId}; read MaxRulesUpdate with DescribeSecurityGroups before retrying`,
+        `Timed out waiting for the MaxRules update of SecurityGroup ${logicalId}${reads.note()}; read MaxRulesUpdate with DescribeSecurityGroups before retrying`,
         resourceType,
         logicalId,
         physicalId
