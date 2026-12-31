@@ -157,6 +157,19 @@ This applies when cdkd changes the tags through the service's own API. When
 Cloud Control applies the rollback, it sets the tags to those of the restored
 record, and a tag of another owner can go without a warning.
 
+The stage that an `AWS::ApiGateway::Deployment` with `StageName` makes follows
+the same rule for its variables, method settings and tags. The warning reads
+`a failed update asked for Variables <key> on the stage <name>, but cdkd has no
+record that it added it`. This also applies to the next deploy after a failed
+one, not only to a rollback.
+
+The modules of an `AWS::RTBFabric::Link` follow it too. A rollback puts the
+restored modules back and keeps every module that cdkd has no record of adding,
+and the removal of the whole `ModuleConfigurationList` keeps those as well. The
+warning reads `the link keeps <module> in its ModuleConfigurationList: cdkd has
+no record that it added it`. A deploy that changes the declared list replaces the
+whole list, as CloudFormation does, and names what that takes out.
+
 ## the deploy warns that an update goes out without a declared property
 
 ```

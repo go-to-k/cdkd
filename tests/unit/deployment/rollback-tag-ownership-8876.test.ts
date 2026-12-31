@@ -64,6 +64,10 @@ vi.mock('@aws-sdk/client-credentialbroker-control', async (original) => ({
   ...(await original<object>()),
   CredentialBrokerControlClient: refusedClient(() => fakeAttempts()),
 }));
+vi.mock('@aws-sdk/client-rtbfabric', async (original) => ({
+  ...(await original<object>()),
+  RTBFabricClient: refusedClient(() => fakeAttempts()),
+}));
 vi.mock('@aws-sdk/client-supplychain', async (original) => ({
   ...(await original<object>()),
   SupplyChainClient: refusedClient(() => fakeAttempts()),
@@ -138,6 +142,11 @@ const ENVIRONMENT = 'arn:aws:assurance:us-east-1:account:environment/1';
 const ENDPOINT = 'arn:aws:acm:us-east-1:account:acme-endpoint/1';
 const PROVIDER = 'arn:aws:credentialbroker:us-east-1:account:credentialproviderpool/p/credentialprovider/one';
 const DATASET = 'arn:aws:scn:us-east-1:account:instance/i-1/namespaces/ns/datasets/ds';
+const LINK = 'arn:aws:rtbfabric:us-east-1:account:gateway/rtb-gw-1/link/link-1';
+const linkLogs = (rate: string) => ({
+  ApplicationLogs: { LinkApplicationLogSampling: { ErrorLog: RATES[rate], FilterLog: 0 } },
+});
+const RATES: Record<string, number> = { old: 1, new: 2 };
 const WORLDS: Record<string, World> = {
   'a Global Accelerator attachment (tag list)': {
     type: 'AWS::GlobalAccelerator::CrossAccountAttachment',
@@ -191,6 +200,17 @@ const WORLDS: Record<string, World> = {
     bag: (Description, t) => ({ Name: 'ds', Description, Tags: asList(t) }),
     model: () => ({ Arn: DATASET, Name: 'ds', Description: name, Tags: asList(shown()) }),
     refusal: 'Model validation failed (#/Schema/PrimaryKeys: expected minimum item count: 1, found: 0)',
+  },
+  'an RTB Fabric link (Cloud Control refuses the update)': {
+    type: 'AWS::RTBFabric::Link',
+    id: LINK,
+    other: 'LinkLogSettings',
+    bag: (rate, t) => ({ GatewayId: 'rtb-gw-1', LinkLogSettings: linkLogs(rate), Tags: asList(t) }),
+    model: () => ({
+      ...{ Arn: LINK, GatewayId: 'rtb-gw-1', LinkStatus: 'ACTIVE', LinkAttributes: { ResponderErrorMasking: [] } },
+      ...{ LinkLogSettings: linkLogs(name), Tags: asList(shown()) },
+    }),
+    refusal: 'Model validation failed (#/LinkAttributes/ResponderErrorMasking: expected minimum item count: 1, found: 0)',
   },
 };
 
@@ -283,6 +303,9 @@ it('covers every type whose tags a service step changes beside another property'
     'AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation',
     // Beside its other property Cloud Control updates the tags too, or refuses both.
     'AWS::Detective::Graph',
+    // The same code as the link, and nothing but the tags can change.
+    'AWS::RTBFabric::InboundExternalLink',
+    'AWS::RTBFabric::OutboundExternalLink',
     // The same code as the workflow.
     'AWS::Omics::WorkflowVersion',
   ]);
@@ -344,6 +367,13 @@ describe.each(Object.entries(WORLDS))('the tags a rollback may remove: %s', (lab
       }
       if (kind === 'UntagResourceCommand')
         return removeTags((input['tagKeys'] ?? input['TagKeys']) as string[]);
+      const link = { applicationLogs: { sampling: { errorLog: RATES[name], filterLog: 0 } } };
+      if (kind === 'GetLinkCommand') return Promise.resolve({ status: 'ACTIVE', logSettings: link });
+      if (kind === 'UpdateLinkCommand') {
+        const { errorLog } = (input['logSettings'] as typeof link).applicationLogs.sampling;
+        name = Object.keys(RATES).find((rate) => RATES[rate] === errorLog)!;
+        return Promise.resolve({ status: 'PENDING_UPDATE' });
+      }
       name = (input['description'] ?? input['Contact'] ?? input['name']) as string;
       return Promise.resolve({ status: 'READY' });
     });

@@ -44,6 +44,10 @@ vi.mock('@aws-sdk/client-credentialbroker-control', async (original) => ({
   ...(await original<object>()),
   CredentialBrokerControlClient: fake(() => fakeAttempts()),
 }));
+vi.mock('@aws-sdk/client-rtbfabric', async (original) => ({
+  ...(await original<object>()),
+  RTBFabricClient: fake(() => fakeAttempts()),
+}));
 vi.mock('@aws-sdk/client-supplychain', async (original) => ({
   ...(await original<object>()),
   SupplyChainClient: fake(() => fakeAttempts()),
@@ -55,16 +59,19 @@ type Context = NonNullable<Parameters<CloudControlProvider['update']>[5]>;
 const ENDPOINT = 'AWS::CertificateManager::AcmeEndpoint';
 const PROVIDER = 'AWS::CredentialBroker::CredentialProvider';
 const DATASET = 'AWS::SCN::Dataset';
+const LINK = 'AWS::RTBFabric::Link';
 const POOL = 'arn:aws:credentialbroker:eu-west-1:account:credentialproviderpool/pool1';
 const ARNS: Record<string, string> = {
   [ENDPOINT]: 'arn:aws:acm:eu-west-1:account:acme-endpoint/1',
   [PROVIDER]: `${POOL}/credentialprovider/one`,
   [DATASET]: 'arn:aws:scn:eu-west-1:account:instance/i-1/namespaces/ns/datasets/ds',
+  [LINK]: 'arn:aws:rtbfabric:eu-west-1:account:gateway/rtb-gw-1/link/link-1',
 };
 const REFUSALS: Record<string, string> = {
   [ENDPOINT]: '#: required key [CertificateAuthority] not found',
   [PROVIDER]: '#: required key [ProviderConfigurationInput] not found',
   [DATASET]: '#/Schema/PrimaryKeys: expected minimum item count: 1, found: 0',
+  [LINK]: '#/LinkAttributes/ResponderErrorMasking: expected minimum item count: 1, found: 0',
 };
 const SCHEMAS: Record<string, Bag> = {
   [ENDPOINT]: { createOnlyProperties: ['/properties/AuthorizationBehavior'] },
@@ -74,7 +81,14 @@ const SCHEMAS: Record<string, Bag> = {
     createOnlyProperties: ['/properties/CredentialProviderPoolIdentifier'],
   },
   [DATASET]: { createOnlyProperties: ['/properties/Name', '/properties/Schema'] },
+  [LINK]: {
+    writeOnlyProperties: ['/properties/HttpResponderAllowed', '/properties/ModuleConfigurationList'],
+  },
 };
+const rates = (ErrorLog: number) => ({
+  ApplicationLogs: { LinkApplicationLogSampling: { ErrorLog, FilterLog: 0 } },
+});
+const wireRates = (errorLog: number) => ({ applicationLogs: { sampling: { errorLog, filterLog: 0 } } });
 const tag = (Value: string) => [{ Key: 'P', Value }];
 const limit = (...AllowedKeyAlgorithms: string[]) => ({
   PublicCertificateAuthority: AllowedKeyAlgorithms.length ? { AllowedKeyAlgorithms } : {},
@@ -86,13 +100,14 @@ let type: string;
 let model: Bag;
 /** The key AWS holds, which no read shows. */
 let heldKey: unknown;
+let heldModules: unknown;
 /** What the provider's update answers, when not the status a read shows. */
 let answered: string | undefined;
 let provider: CloudControlProvider;
 let fault: { kind: string; status?: number; applied: boolean } | undefined;
 
 const sent = () =>
-  service.mock.calls.map(([c]) => [
+  service.mock.calls.filter(([c]) => (c as Command).constructor.name !== 'GetLinkCommand').map(([c]) => [
     (c as Command).constructor.name.replace('Command', ''),
     (c as Command).input,
   ]);
@@ -114,6 +129,14 @@ function apply({ constructor, input }: Command): void {
       return;
     case 'UpdateDataLakeDatasetCommand':
       model['Description'] = input['description'];
+      return;
+    case 'GetLinkCommand':
+      return;
+    case 'UpdateLinkCommand':
+      model['LinkLogSettings'] = rates((input['logSettings'] as ReturnType<typeof wireRates>).applicationLogs.sampling.errorLog);
+      return;
+    case 'UpdateLinkModuleFlowCommand':
+      heldModules = input['modules'];
       return;
   }
   const next = new Map(((model['Tags'] as Bag[]) ?? []).map((t) => [t['Key'], t['Value']]));
@@ -147,6 +170,7 @@ beforeEach(() => {
   clearWriteOnlyPropertiesCache();
   fault = undefined;
   heldKey = undefined;
+  heldModules = undefined;
   answered = undefined;
   setResolvedResourceTimeouts(undefined);
   cc.mockImplementation((command: Command) => {
@@ -161,6 +185,11 @@ beforeEach(() => {
     const failing = fault !== undefined && command.constructor.name === `${fault.kind}Command`;
     if (!failing || fault!.applied) apply(command);
     if (!failing) {
+      if (command.constructor.name === 'GetLinkCommand') {
+        const held = model['LinkLogSettings'] as ReturnType<typeof rates> | undefined;
+        const logSettings = wireRates(held?.ApplicationLogs.LinkApplicationLogSampling.ErrorLog ?? 0);
+        return Promise.resolve({ status: 'ACTIVE', logSettings, flowModules: heldModules });
+      }
       const update = command.constructor.name === 'UpdateCredentialProviderCommand';
       return Promise.resolve(update ? { status: answered ?? model['Status'] } : {});
     }
@@ -188,6 +217,7 @@ const IDS: Record<string, Bag> = {
     credentialProviderIdentifier: ARNS[PROVIDER],
   },
   [DATASET]: { instanceId: 'i-1', namespace: 'ns', name: 'ds' },
+  [LINK]: { gatewayId: 'rtb-gw-1', linkId: 'link-1' },
 };
 
 describe('every property the types can update (#8934)', () => {
@@ -200,6 +230,11 @@ describe('every property the types can update (#8934)', () => {
     [DATASET]: [
       ...['Arn', 'CreatedTime', 'InstanceId', 'LastModifiedTime', 'Name', 'Namespace'],
       ...['PartitionSpec', 'Schema'],
+    ],
+    // RTB Fabric has no call that changes the first four.
+    [LINK]: [
+      ...['GatewayId', 'HttpResponderAllowed', 'LinkAttributes', 'PeerGatewayId'],
+      ...['Arn', 'CreatedTimestamp', 'LinkDirection', 'LinkId', 'LinkStatus', 'UpdatedTimestamp'],
     ],
   };
 
@@ -219,6 +254,8 @@ describe('every property the types can update (#8934)', () => {
       'AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation',
       // AutoEnableMembers needs an AWS Organization, where Cloud Control can update the graph.
       'AWS::Detective::Graph',
+      'AWS::RTBFabric::InboundExternalLink',
+      'AWS::RTBFabric::OutboundExternalLink',
     ]);
     for (const name of SERVICE_UPDATES.keys()) expect(SERVICE_TAG_TYPES.has(name)).toBe(true);
   });
@@ -227,7 +264,7 @@ describe('every property the types can update (#8934)', () => {
     const verdict = (name: string, property: string) => CC_TOP_LEVEL_REMOVALS.get(name)![property]?.verdict;
     expect(verdict(ENDPOINT, 'Contact')).toBe('kept-cfn-parity');
     expect(verdict(DATASET, 'Description')).toBe('refuse-cfn-fails');
-    for (const name of [ENDPOINT, PROVIDER, DATASET]) expect(verdict(name, 'Tags')).toBe('reset');
+    for (const name of [ENDPOINT, PROVIDER, DATASET, LINK]) expect(verdict(name, 'Tags')).toBe('reset');
     for (const [name, { fields }] of SERVICE_UPDATES) {
       const rows = CC_TOP_LEVEL_REMOVALS.get(name)!;
       for (const [property, field] of fields) {
@@ -252,7 +289,12 @@ describe('every property the types can update (#8934)', () => {
     [PROVIDER, 'Name', 'old', 'new', { name: 'new' }],
     [PROVIDER, 'ProviderConfigurationInput', key('one'), key('two'), { providerConfigurationInput: wireKey('two') }],
     [DATASET, 'Description', 'old', 'new', { description: 'new' }],
+    [LINK, 'LinkLogSettings', rates(1), rates(2), { logSettings: wireRates(2) }],
+    [LINK, 'ModuleConfigurationList', [{ Name: 'a' }], [{ Name: 'b' }], { modules: [{ name: 'b' }] }],
   ];
+
+  /** Write-only, so no Cloud Control read shows them. */
+  const UNREAD = ['ProviderConfigurationInput', 'ModuleConfigurationList'];
 
   it('tests each of them', () => {
     const own = [...SERVICE_UPDATES].filter(([name]) => name !== 'AWS::Assurance::Environment');
@@ -264,8 +306,13 @@ describe('every property the types can update (#8934)', () => {
   });
 
   it.each(cases)('%s %s: alone, and beside a tag', async (name, property, old, next, wire) => {
-    use(name, { Tags: tag('1'), ...(property !== 'ProviderConfigurationInput' && { [property]: old }) });
-    const command = [...{ [ENDPOINT]: ['UpdateAcmeEndpoint'], [PROVIDER]: ['UpdateCredentialProvider'], [DATASET]: ['UpdateDataLakeDataset'] }[name]!][0];
+    use(name, { Tags: tag('1'), ...(!UNREAD.includes(property) && { [property]: old }) });
+    const command = {
+      [ENDPOINT]: 'UpdateAcmeEndpoint',
+      [PROVIDER]: 'UpdateCredentialProvider',
+      [DATASET]: 'UpdateDataLakeDataset',
+      [LINK]: property === 'LinkLogSettings' ? 'UpdateLink' : 'UpdateLinkModuleFlow',
+    }[name];
     const result = await update({ [property]: next, Tags: tag('1') }, { [property]: old, Tags: tag('1') });
     expect(sent()).toEqual([[command, { ...IDS[name], ...wire }]]);
     expect(result).toMatchObject({ wasReplaced: false, sentTopLevelKeys: [property] });

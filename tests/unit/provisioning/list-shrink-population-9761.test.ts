@@ -172,6 +172,6 @@ describe('entries taken out of a write-only list (#9761, #9774)', () => {
   });
 
   it('the unreviewed lists only shrink', () => {
-    expect(unreviewed.length).toBe(66);
+    expect(unreviewed.length).toBe(63);
   });
 });

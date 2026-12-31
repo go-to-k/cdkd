@@ -93,7 +93,7 @@ import { settleLatticeTargets } from './lattice-draining-targets.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './update-steps.js';
-import { serviceStepOf } from './service-steps.js';
+import { addHiddenSent, serviceStepOf, strippable, takeStepResult } from './service-steps.js';
 import { applyRefusedUpdate, explainRefusedUpdate } from './service-tag-types.js';
 import { applyOmicsWorkflowUpdate } from './omics-workflow-update.js';
 import { noteRefusal, objectResendOf, stopInterruptedResend } from './whole-object-resend.js';
@@ -319,6 +319,7 @@ export async function applyUpdateInIdLogScope(
       );
     }
     dropUnsentReadds(resourceType, context, properties, previousProperties, cleanProperties);
+    addHiddenSent(resourceType, cleanPreviousProperties, cleanProperties, context);
 
     const cleaned = { previous: cleanPreviousProperties, desired: cleanProperties };
     await resetRemovedKeys(resourceType, cleaned, context, () => live.read());
@@ -393,7 +394,7 @@ export async function applyUpdateInIdLogScope(
       const previousWithoutWriteOnly = { ...cleanPreviousProperties };
       // A write-only secret ref never compares equal: the engine names those left unchanged.
       const unchangedSecret = context?.unchangedWriteOnlySecretProperties;
-      for (const propertyName of writeOnlyProperties) {
+      for (const propertyName of strippable(resourceType, writeOnlyProperties, cleanProperties)) {
         const previous = cleanPreviousProperties[propertyName];
         const desired = cleanProperties[propertyName];
         if (
@@ -785,7 +786,7 @@ export async function applyUpdateInIdLogScope(
           segment = await applyRefusedUpdate(resourceType, error, stepInput);
           if (!segment) throw noteRefusal(idLog, explainRefusedUpdate(resourceType, error));
           if (segment.sent) idLog.debug(`${logicalId}: Cloud Control refused its own read model; updated through the service's API`); // prettier-ignore
-          sent.splice(0, sent.length, ...(segment.sent ? patchWrittenTopLevelKeys(patch) : []));
+          sent.splice(0, sent.length, ...(segment.sent ? segment.written ?? patchWrittenTopLevelKeys(patch) : [])); // prettier-ignore
           return undefined;
         });
         if (rest) {
@@ -808,11 +809,7 @@ export async function applyUpdateInIdLogScope(
     const result: ResourceUpdateResult = { physicalId, wasReplaced: false, sentTopLevelKeys: sent };
 
     if (segment) {
-      if (segment.leftOut) result.leftOutProperties = segment.leftOut;
-      if (!segment.model) return { ...result, sentNothing: true };
-      result.attributes = segment.model;
-      if (!segment.sent) result.sentNothing = true;
-      if (segment.unsettled) result.leftUnsettled = [...segment.unsettled];
+      if (takeStepResult(result, segment)) return result;
     } else if (progressEvent?.ResourceModel) {
       result.attributes = this.parseResourceModel(progressEvent.ResourceModel, idLog);
     }

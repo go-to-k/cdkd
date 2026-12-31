@@ -2,10 +2,11 @@ import { displayIdent } from '../utils/display-safe.js';
 import { getCreateOnlyPropertyPaths } from './create-only-properties.js';
 import { SPEC_REPLACEMENT_PATHS } from '../analyzer/replacement-rules/spec-replacement-properties.generated.js';
 import { schemaPathOverlaps } from './cc-patch-model.js';
+import { CC_UPDATE_REFUSED_PATHS } from './cc-update-immutable-paths.js';
 
 /**
  * Removing a member at or below a create-only path is refused as NotUpdatable. Count schema paths
- * only, not spec-replacement rows.
+ * and measured refusals only, not spec-replacement rows.
  */
 
 export async function membersUnderCreateOnly(
@@ -18,8 +19,9 @@ export async function membersUnderCreateOnly(
   if (resourceType === undefined || members.length === 0) return [];
   const spec = new Set((SPEC_REPLACEMENT_PATHS.get(resourceType) ?? []).map((p) => p.join('/')));
   const schema = (await createOnlyPaths(resourceType)).filter((p) => !spec.has(p.join('/')));
+  const fixed = [...schema, ...(CC_UPDATE_REFUSED_PATHS.get(resourceType) ?? [])];
   return members
-    .filter((m) => schema.some((path) => path.length <= m.length && schemaPathOverlaps(path, m)))
+    .filter((m) => fixed.some((path) => path.length <= m.length && schemaPathOverlaps(path, m)))
     .map((member) => [...member]);
 }
 
