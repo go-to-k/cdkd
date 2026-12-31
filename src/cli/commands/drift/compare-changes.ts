@@ -38,6 +38,7 @@ import { neverReadKeysMissingFrom } from '../../../provisioning/never-read-prope
 import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.js';
 import { withoutClearedNestedMembers } from './revert-nested-unset.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
+import { listsDeclaredPolicy } from '../../../provisioning/cloud-control/elb-classic-mirrors.js';
 import { undeclaredWrittenDriftKeys } from '../../../provisioning/undeclared-unset-recapture.js';
 import { separateEgressComparedKeys } from '../../../provisioning/sg-egress-holders.js';
 import { BUS_POLICY_KEY, comparedBusPolicy } from '../../../provisioning/event-bus-statements.js';
@@ -146,7 +147,16 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   const observedIgnorePaths = useObserved
     ? [
         ...undeclaredEmptyObservedKeys(observedBaseline!, resource.properties ?? {}, comparedEmpty),
-        ...undeclaredWrittenDriftKeys(resource).filter((key) => !comparedEmpty.includes(key)),
+        ...undeclaredWrittenDriftKeys(resource).filter(
+          (key) =>
+            !comparedEmpty.includes(key) &&
+            !listsDeclaredPolicy(
+              resource.resourceType,
+              resource.properties ?? {},
+              observedBaseline!,
+              key
+            )
+        ),
         ...unattributableArchiveRulesKeys(
           resource.resourceType,
           resource.physicalId,

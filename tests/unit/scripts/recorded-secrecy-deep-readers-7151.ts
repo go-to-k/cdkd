@@ -88,7 +88,7 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'a member spelled as a reference is left as read, for the redaction that follows (go-to-k/cdkd#9714)',
   },
-  'src/deployment/unsent-members.ts#withNewerUnsentMembers#mentionsMask(memberOf(bag, key))': {
+  'src/deployment/unsent-members.ts#newerMembersOf#mentionsMask(memberOf(bag, key))': {
     count: 1,
     why: 'two redacted baselines are not mixed inside a property that holds a mask in either; a wrong yes keeps the older one whole (go-to-k/cdkd#9714)',
   },

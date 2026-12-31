@@ -109,11 +109,13 @@ reported. Two kinds of member are not: one AWS may add by itself, such as a load
 balancer attribute, and a setting the template leaves out of a block the deploy
 or rollback changed. A value the same deploy or
 rollback moved is not kept that way where AWS shows it under a second property,
-as it shows a global table's table-level read limit under `Replicas`. A deploy or
+as it shows a global table's table-level read limit under `Replicas`, and a Classic
+Load Balancer's policy under the listener that uses it. A deploy or
 a rollback also keeps what the snapshot had at an undeclared property that decides who has
 access: the policies, permissions boundary and groups of an IAM role, user or
 group, a security group's rules, a resource policy, and the public access
-settings of a bucket, subnet or database. For any other property your app does
+settings of a bucket, subnet or database; and at the policy lists of a Classic Load
+Balancer. For any other property your app does
 not declare, it takes what AWS holds then, because AWS moves some of them itself
 (an Auto Scaling group's `DesiredCapacity`). A setting only the failed deploy declared is
 the exception: where a rollback could not put it back, the snapshot keeps what it

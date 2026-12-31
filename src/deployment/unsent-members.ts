@@ -20,7 +20,7 @@ import {
   setOwn,
 } from './expected-baseline.js';
 import { type GrantMembers, grantMembersOf, grantsOthersWrite } from './outside-members.js';
-import { repickedMembers, withMirroredMembers } from './mirrored-members.js';
+import { repickedMembers, withMirroredEntries, withMirroredMembers } from './mirrored-members.js';
 import {
   mentionsMask,
   valueMentionsDynamicReference,
@@ -493,7 +493,7 @@ export async function withUnsentMembers(
   given: Bag,
   args: UnsentMembersArgs
 ): Promise<{ baseline: Bag; kept: string[] }> {
-  const { record, provider, logicalId, readContext, before, earlierOf } = args;
+  const { record, provider, logicalId, readContext, earlierOf } = args;
   const after = record.properties;
   const aligned = (bag: Readonly<Bag>): Bag => alignMapKeys(record.resourceType, after ?? {}, bag);
   const [baseline, read] = [aligned(given), aligned(args.read)];
@@ -501,10 +501,18 @@ export async function withUnsentMembers(
   if (keys.length === 0 || provider === undefined) return { baseline: given, kept: [] };
   const schema = await scalarTypeTreeFor(record.resourceType);
   const mirrored = [
-    ...((await provider.getMirroredMembers?.(record.resourceType, after ?? {}, before, read)) ??
-      []),
-    ...repickedMembers(record, before),
+    ...((await provider.getMirroredMembers?.(
+      record.resourceType,
+      after ?? {},
+      args.before,
+      read
+    )) ?? []),
+    ...repickedMembers(record, args.before),
   ];
+  const beside = [after ?? {}, ...args.before, given, earlierOf('Listeners') ?? {}];
+  const [declared = {}, ...before] = [after ?? {}, ...args.before].map((bag) =>
+    withMirroredEntries(record.resourceType, bag, [], { earlier: bag, read, beside }, new Set(keys))
+  );
   const settled = (rule: Rule, of: readonly string[]): Map<string, unknown> => {
     const out = new Map<string, unknown>();
     for (const key of of) {
@@ -514,7 +522,7 @@ export async function withUnsentMembers(
       const isBesideSecret =
         secretBearingKey(record, read, key) ||
         [after, earlier, ...before].some((bag) => isSecret(memberOf(bag, key)));
-      const one = { resourceType: record.resourceType, key, before, after };
+      const one = { resourceType: record.resourceType, key, before, after: declared };
       const next = settleKey(
         { base: baseline, live: read },
         earlier,
@@ -571,6 +579,19 @@ export async function withUnsentMembers(
 
 /** `older` with the members no write sent as `newer`, a later baseline of the resource, has them. */
 export async function withNewerUnsentMembers(
+  older: Readonly<Bag>,
+  newerOf: (key: string) => Readonly<Bag> | undefined,
+  args: Omit<MemberArgs, 'key'>,
+  isSkipped: (key: string) => boolean
+): Promise<Bag> {
+  const merged = await newerMembersOf(older, newerOf, args, isSkipped);
+  // The newer one shows what the reverted write moved at a property it did not send.
+  const keys = new Set(Object.keys(merged));
+  const sides = { earlier: merged, read: merged };
+  return withMirroredEntries(args.resourceType, args.after ?? {}, args.before, sides, keys);
+}
+
+async function newerMembersOf(
   older: Readonly<Bag>,
   newerOf: (key: string) => Readonly<Bag> | undefined,
   { resourceType, before, after }: Omit<MemberArgs, 'key'>,

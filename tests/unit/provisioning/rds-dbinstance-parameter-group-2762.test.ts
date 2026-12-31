@@ -4,6 +4,7 @@
 // desired)`), and an update that leaves the group `pending-reboot` reboots the
 // instance and waits for it to come back `in-sync`, as the handler's
 // `UpdateHandler.shouldReboot` / `rebootAwait` do.
+import fc from 'fast-check';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
 const mockSend = vi.fn();
@@ -288,6 +289,143 @@ describe('RDSProvider DBInstance DBParameterGroupName (go-to-k/cdkd#2762)', () =
         { ...BASE, EngineVersion: '17.6', DBParameterGroupName: 'pg-17' }
       );
       expect(modify()).toMatchObject({ EngineVersion: '18.1', DBParameterGroupName: 'pg-18' });
+    });
+
+    // RDS reads `available` with nothing pending while it switches monitoring or Performance Insights
+    // (measured, #9866).
+    describe('a reboot RDS refuses while it still works on the update', () => {
+      const BUSY = 'Instance cannot currently reboot due to an in-progress management operation.';
+      const STATE =
+        'Can only reboot db instances with state in: available, storage-optimization, storage-initialization, incompatible-credentials, incompatible-parameters.  Instance db-1 has state: configuring-enhanced-monitoring.';
+      const PENDING = read('pg-a', 'pending-reboot');
+
+      /** Refuse the reboot with each of `refusals` in turn, then accept it. */
+      const armRefusals = (reads: Input[], refusals: string[], name = 'InvalidDBInstanceStateFault') => {
+        arm(reads);
+        const base = mockSend.getMockImplementation()!;
+        const left = [...refusals];
+        mockSend.mockImplementation((command: { constructor: { name: string } }) => {
+          if (command.constructor.name === 'RebootDBInstanceCommand' && left.length > 0) {
+            return Promise.reject(Object.assign(new Error(left.shift()), { name }));
+          }
+          return base(command);
+        });
+      };
+      const switchInsights = () =>
+        update(
+          { ...BASE, DBParameterGroupName: 'pg-a', EnablePerformanceInsights: true },
+          { ...BASE, DBParameterGroupName: 'pg-a', EnablePerformanceInsights: false }
+        );
+
+      it.each([
+        ['still `available`', [PENDING, PENDING, PENDING, PENDING, read('pg-a', 'in-sync')], [BUSY, BUSY]],
+        [
+          'in the state it names',
+          [PENDING, PENDING, read('pg-a', 'pending-reboot', 'configuring-enhanced-monitoring'), PENDING, read('pg-a', 'in-sync')],
+          [STATE],
+        ],
+      ])('is sent again once the instance allows it: %s', async (_name, reads, refusals) => {
+        armRefusals(reads, refusals);
+        await switchInsights();
+        expect(sent('RebootDBInstanceCommand')).toHaveLength(refusals.length + 1);
+        expect(modify()['EnablePerformanceInsights']).toBe(true);
+        expect(sleeps).toBeGreaterThanOrEqual(refusals.length);
+      });
+
+      it('is not repeated when RDS had taken it and only the answer was lost', async () => {
+        armRefusals(
+          [PENDING, PENDING, read('pg-a', 'pending-reboot', 'rebooting'), read('pg-a', 'in-sync')],
+          [STATE.replace('configuring-enhanced-monitoring', 'rebooting')]
+        );
+        await switchInsights();
+        expect(sent('RebootDBInstanceCommand')).toHaveLength(1);
+      });
+
+      it.each([
+        ['the group reads `applying`', read('pg-a', 'applying')],
+        [
+          'the group reads `applying` during storage-optimization',
+          read('pg-a', 'applying', 'storage-optimization'),
+        ],
+        [
+          'the storage is initializing',
+          read('pg-a', 'pending-reboot', 'storage-initialization'),
+        ],
+        [
+          'a change is still pending',
+          { ...PENDING, PendingModifiedValues: { DBInstanceClass: 'db.t4g.small' } },
+        ],
+      ])('is held while %s, then sent', async (_name, unsettled) => {
+        armRefusals([PENDING, PENDING, unsettled, PENDING, read('pg-a', 'in-sync')], [BUSY]);
+        await switchInsights();
+        expect(sent('RebootDBInstanceCommand')).toHaveLength(2);
+        const names = order();
+        // The post-modify read, the settle read, the unsettled one and the settled one.
+        expect(
+          names
+            .slice(0, names.lastIndexOf('RebootDBInstanceCommand'))
+            .filter((name) => name === 'DescribeDBInstancesCommand')
+        ).toHaveLength(4);
+      });
+
+      it('is sent again under --no-wait too, or the group would never apply', async () => {
+        process.env['CDKD_NO_WAIT'] = 'true';
+        armRefusals([PENDING], [BUSY]);
+        await switchInsights();
+        expect(sent('RebootDBInstanceCommand')).toHaveLength(2);
+      });
+
+      it.each([
+        ['another reason of the same fault', 'The instance is a member of a paused cluster.', 'InvalidDBInstanceStateFault'],
+        ['another error', BUSY, 'AccessDenied'],
+      ])('fails at once for %s', async (_name, message, name) => {
+        armRefusals([PENDING], [message], name);
+        await expect(switchInsights()).rejects.toThrow();
+        expect(sent('RebootDBInstanceCommand')).toHaveLength(1);
+      });
+
+      // The property twin of specs/tla/reboot-busy (RebootLands).
+      it('lands after an update and its revert, whatever RDS shows and refuses', async () => {
+        const spell = fc.record({
+          shown: fc.array(fc.constantFrom('modifying', 'configuring-enhanced-monitoring'), { maxLength: 3 }),
+          refusals: fc.array(fc.constantFrom(BUSY, STATE), { maxLength: 3 }),
+        });
+        await fc.assert(
+          fc.asyncProperty(fc.tuple(spell, spell), async (spells) => {
+            for (const [i, { shown, refusals }] of spells.entries()) {
+              mockSend.mockReset();
+              sleeps = 0;
+              armRefusals(
+                [
+                  PENDING,
+                  ...shown.map((status) => read('pg-a', 'pending-reboot', status)),
+                  PENDING,
+                  ...refusals.map(() => PENDING),
+                  read('pg-a', 'in-sync'),
+                ],
+                refusals
+              );
+              const [next, prev] = i === 0 ? [true, false] : [false, true];
+              await update(
+                { ...BASE, DBParameterGroupName: 'pg-a', EnablePerformanceInsights: next },
+                { ...BASE, DBParameterGroupName: 'pg-a', EnablePerformanceInsights: prev },
+                i === 0 ? undefined : { replayingState: true }
+              );
+              expect(sent('RebootDBInstanceCommand')).toHaveLength(refusals.length + 1);
+            }
+          }),
+          { numRuns: 60 }
+        );
+      });
+
+      it('says that RDS kept refusing the reboot when the time runs out', async () => {
+        deadlineMs = 31_000;
+        armRefusals([PENDING], [BUSY]);
+        await expect(switchInsights()).rejects.toThrow(
+          /AWS kept refusing the reboot as the instance being busy/
+        );
+        expect(sent('RebootDBInstanceCommand')).toHaveLength(1);
+      });
     });
 
     it('under --no-wait the group is still settled and rebooted, but the reboot is not waited for', async () => {

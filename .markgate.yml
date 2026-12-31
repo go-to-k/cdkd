@@ -324,6 +324,7 @@ gates:
       - "src/deployment/unsent-baseline.ts"
       - "src/deployment/mirrored-members.ts"
       - "src/provisioning/repicked-members.ts"
+      - "src/deployment/aws-filled-members.ts"
       - "src/deployment/outside-members.ts"
       - "src/deployment/rollback-executor/replay-revert-unapplied.ts"
       - "src/deployment/rollback-executor/replay-masked-baseline.ts"
@@ -518,6 +519,8 @@ gates:
       - "src/provisioning/cloud-control/ec2-instance-restart.ts"
       - "src/provisioning/cloud-control/sdk-pre-delete-steps.ts"
       - "src/provisioning/dynamodb-tag-conflict.ts"
+      - "src/provisioning/providers/rds/waits.ts"
+      - "src/provisioning/providers/db-instance-modify-retry.ts"
       - "src/provisioning/resource-timeout-registry.ts"
       - "src/provisioning/slow-cc-operation-timeouts.ts"
       - "src/provisioning/cloud-control/managed-stack-settle.ts"
@@ -634,6 +637,8 @@ gates:
       - "src/cli/commands/state/destroy-order.ts"
       - "src/cli/commands/destroy/helpers.ts"
       - "src/state/active-import-consumers.ts"
+      # drift-revert-order/CdkdDriftRevertOrder.tla (#9847); revert.ts is listed elsewhere here.
+      - "src/cli/commands/drift/plan.ts"
       # recorded-cycle/CdkdRecordedCycle.tla (#9519); its other cited files are listed elsewhere here.
       - "src/analyzer/recorded-dependency-cycles.ts"
       # migrate-nested-outputs/CdkdMigrateNestedOutputs.tla (#9198).
