@@ -126,6 +126,21 @@ assert_unsent() { # usage: assert_unsent <phase-label>: AWS and state both lack 
   [ "${got}" = "false" ] || { echo "FAIL: $1: state records HostedZoneFeatures, which AWS never got (issue 9849)" >&2; exit 1; }
 }
 
+load_child_zone() { # usage: load_child_zone <phase-label>: sets CHILD_ZID, CHILD_LAYER, CHILD_GR
+  local json
+  json=$(aws s3 cp "s3://${STATE_BUCKET}/cdkd/${STACK}~NestedRouteChild/${REGION}/state.json" -) \
+    || { echo "FAIL: $1: the nested stack's state is unreadable" >&2; exit 1; }
+  CHILD_ZID=$(jq -er '.resources.ChildZone.physicalId' <<<"${json}")
+  CHILD_LAYER=$(jq -r '.resources.ChildZone.provisionedBy' <<<"${json}")
+  CHILD_GR=$(live_guardrail "${CHILD_ZID}") || { echo "FAIL: $1: cannot read zone ${CHILD_ZID} through Cloud Control" >&2; exit 1; }
+}
+
+assert_child() { # usage: assert_child <phase-label> <sdk|cc-api> <ENABLED|DISABLED>
+  load_child_zone "$1"
+  [ "${CHILD_LAYER}/${CHILD_GR}" = "$2/$3" ] \
+    || { echo "FAIL: $1: the nested stack's zone ${CHILD_ZID} is ${CHILD_LAYER}/${CHILD_GR}, expected $2/$3 (issue 9891)" >&2; exit 1; }
+}
+
 LOG_DIR=""
 cleanup() {
   echo "==> Cleanup"
@@ -138,14 +153,15 @@ cleanup() {
       echo "WARN: cdkd state destroy exited ${destroy_rc}; state was kept, so check the account for leftovers" >&2
     fi
   fi
-  local acct zone_name
+  local acct zone_name child_name
   acct=$(aws sts get-caller-identity --query Account --output text 2>/dev/null)
   zone_name="cdkd-nested-route-${acct}.internal"
+  child_name="cdkd-nested-route-child-${acct}.internal"
   case "${zone_name}" in
     cdkd-nested-route-?*.internal)
       local zid aid
-      for zid in $(aws route53 list-hosted-zones-by-name --dns-name "${zone_name}" \
-        --query "HostedZones[?Name=='${zone_name}.'].Id" --output text 2>/dev/null); do
+      for zid in $(aws route53 list-hosted-zones \
+        --query "HostedZones[?Name=='${zone_name}.' || Name=='${child_name}.'].Id" --output text 2>/dev/null); do
         aws route53 delete-hosted-zone --id "${zid}" >/dev/null 2>&1
       done
       for aid in $(aws apigateway get-rest-apis --region "${REGION}" \
@@ -210,9 +226,13 @@ if grep -F "${ZONE}" "${LOG_DIR}/prefer-again.log" | grep -qF updated; then
   exit 1
 fi
 assert_unsent "phase 1b (same flag again)"
+assert_child "phase 1b" sdk DISABLED
 echo "    OK: guardrail unsent, left out of state, and no change on a second deploy with the flag"
 
-echo "==> Phase 2: drop only the flag -- the zone moves to Cloud Control; the distribution stays on the SDK provider"
+echo "==> Phase 2: drop only the flag -- the zones, one in a nested stack, move to Cloud Control; the distribution stays on the SDK provider"
+env CDKD_TEST_PHASE=route node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 | tee "${LOG_DIR}/diff.log"
+grep -qF 'Nested stack NestedRouteChild: a resource below it declares a property cdkd has not sent yet' "${LOG_DIR}/diff.log" \
+  || { echo "FAIL: phase 2: cdkd diff did not say the nested stack has a property to send (issue 9891)" >&2; exit 1; }
 deploy route "${LOG_DIR}/route.log"
 line=$(grep -F "${ZONE} (" "${LOG_DIR}/route.log" | grep -F 'routing via Cloud Control API' || true)
 [ -n "${line}" ] || { echo "FAIL: phase 2: the deploy never said ${ZONE} routes via Cloud Control" >&2; exit 1; }
@@ -233,6 +253,7 @@ HV=$(live_origin_http "${DID}") || { echo "FAIL: phase 2: cannot read distributi
 [ "${HV}" = "http1.1" ] || { echo "FAIL: phase 2: OriginHttpVersion is ${HV} on ${DID}; the SDK provider never sent it" >&2; exit 1; }
 assert_observed_origin_http "phase 2 (SDK read-back)" http1.1
 assert_comments "phase 2" d
+assert_child "phase 2" cc-api ENABLED
 echo "    OK: zone on Cloud Control (same id, NS_OCCLUSION_CHECK ENABLED); distribution on the SDK route holding OriginHttpVersion http1.1"
 
 echo "==> Phase 3: no drift on the routed records"
@@ -253,6 +274,10 @@ for id in "${ZONE}" "${DIST}" "${AUTH}"; do
   fi
 done
 echo "    OK: zone, distribution and JWT authorizer clean (rc=0)"
+
+env CDKD_TEST_PHASE=route node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 | tee "${LOG_DIR}/diff-after.log"
+grep -qF 'No changes detected' "${LOG_DIR}/diff-after.log" \
+  || { echo "FAIL: phase 3: cdkd diff still shows a change after the member was sent (issue 9891)" >&2; exit 1; }
 
 echo "==> Phase 4: recreate the distribution on Cloud Control -- the record a cdkd before issue 6932 left"
 SDK_DID="${DID}"
@@ -303,6 +328,7 @@ GR=$(live_guardrail "${ZID}") || { echo "FAIL: phase 6: cannot read zone ${ZID} 
 HV=$(live_origin_http "${DID}") || { echo "FAIL: phase 6: cannot read distribution ${DID} through Cloud Control" >&2; exit 1; }
 [ "${HV}" = "absent" ] || { echo "FAIL: phase 6: OriginHttpVersion is '${HV}' on ${DID} after its removal" >&2; exit 1; }
 assert_observed_origin_http "phase 6 (SDK read-back after the removal)" absent
+assert_child "phase 6" cc-api DISABLED
 echo "    OK: members cleared (guardrail DISABLED on Cloud Control, OriginHttpVersion ${HV} on the SDK route)"
 
 echo "==> Phase 7: a plain change returns the zone to the SDK provider, same ids"
@@ -320,6 +346,8 @@ echo "==> Phase 8: Destroy + gone-probes"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_gone "hosted zone ${ZID} survived destroy" \
   aws route53 get-hosted-zone --id "${ZID}"
+assert_gone "nested stack's hosted zone ${CHILD_ZID} survived destroy" \
+  aws route53 get-hosted-zone --id "${CHILD_ZID}"
 assert_gone "distribution ${DID} survived destroy" \
   aws cloudfront get-distribution --id "${DID}"
 assert_gone "REST API ${APIID} survived destroy" \

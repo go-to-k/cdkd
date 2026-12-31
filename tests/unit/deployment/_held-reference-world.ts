@@ -22,7 +22,8 @@ import {
 } from '../../../src/deployment/noecho-value-macs.js';
 import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction.js';
 import { withNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
-import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
+import { findActionableSdkUnwired } from '../../../src/provisioning/property-coverage.js';
+import { ProviderRegistry, wouldReturnToSdkProvider } from '../../../src/provisioning/provider-registry.js';
 import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
 import {
   parseRollbackJournal,
@@ -49,6 +50,8 @@ export class World {
   sent: Array<{ op: string; id: string; props: Bag }> = [];
   /** Resources whose next create or update fails. */
   readonly failing = new Set<string>();
+  /** What the next runs pass as `--prefer-sdk-route`; the types named here route by the real rule. */
+  preferSdkRoute: { types: readonly string[]; keys: ReadonlySet<string> } | undefined;
   /** Resources whose next update AWS accepts and then fails. */
   readonly acceptedThenFailing = new Set<string>();
   readonly journals = new Map<string, RollbackJournal>();
@@ -248,13 +251,36 @@ export class World {
       },
     };
     const nested = new NestedStackProvider();
+    const routed = ({
+      resourceType,
+      properties,
+      previousProperties,
+      provisionedBy,
+    }: Parameters<ProviderRegistry['getProviderFor']>[0]): 'sdk' | 'cc-api' => {
+      const allowed = this.preferSdkRoute!.keys;
+      const stays =
+        provisionedBy === 'cc-api' &&
+        !wouldReturnToSdkProvider({
+          resourceType,
+          desiredProperties: properties,
+          previousProperties,
+          allowedUnsupportedProperties: allowed,
+        });
+      const drops = findActionableSdkUnwired(resourceType, properties, allowed, previousProperties);
+      return stays || drops.length > 0 ? 'cc-api' : 'sdk';
+    };
     const pick = (type: string) => (type === 'AWS::CloudFormation::Stack' ? nested : leaf);
     return {
       getProvider: pick,
-      getProviderFor: ({ resourceType }: { resourceType: string }) => ({
-        provider: pick(resourceType),
-        provisionedBy: this.viaCloudControl.includes(resourceType) ? 'cc-api' : 'sdk',
+      getProviderFor: (input: Parameters<ProviderRegistry['getProviderFor']>[0]) => ({
+        provider: pick(input.resourceType),
+        provisionedBy: this.preferSdkRoute?.types.includes(input.resourceType)
+          ? routed(input)
+          : this.viaCloudControl.includes(input.resourceType)
+            ? 'cc-api'
+            : 'sdk',
       }),
+      getAllowedUnsupportedProperties: () => this.preferSdkRoute?.keys ?? new Set<string>(),
       getRegisteredTypes: () => [],
       validateResourceTypes: () => undefined,
       validateResourceProperties: () => undefined,

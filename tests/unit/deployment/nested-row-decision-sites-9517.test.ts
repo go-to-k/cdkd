@@ -20,7 +20,8 @@ vi.mock('@aws-sdk/client-ssm', async (actual) =>
 );
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 const registry = vi.hoisted(() => ({ current: undefined as unknown }));
-vi.mock('../../../src/provisioning/provider-registry.js', () => ({
+vi.mock('../../../src/provisioning/provider-registry.js', async (actual) => ({
+  ...(await actual<object>()),
   ProviderRegistry: vi.fn(() => registry.current),
 }));
 const templateReads = vi.hoisted(() => ({ count: 0 }));
@@ -116,6 +117,11 @@ interface Input {
 
 const SSM_TYPED = { Type: 'AWS::SSM::Parameter::Value<String>' };
 const plain = { Resources: { T: topic('fixed') } };
+const ZONE = 'AWS::Route53::HostedZone';
+const GUARDED = {
+  Name: 'example.com.',
+  HostedZoneFeatures: { ChangeGuardrails: [{ Name: 'NS_OCCLUSION_CHECK', Status: 'ENABLED' }] },
+};
 const produce = (w: World, value: string): void => {
   w.states.set('Prod', {
     version: 8,
@@ -188,6 +194,18 @@ const INPUTS: Record<string, Input> = {
     },
     sent: ['update T'],
     revertFailed: true,
+  },
+  '--prefer-sdk-route no longer names its property': {
+    child: { Resources: { T: { Type: ZONE, Properties: GUARDED } } },
+    before: (w) =>
+      void (w.preferSdkRoute = { types: [ZONE], keys: new Set([`${ZONE}:HostedZoneFeatures`]) }),
+    move: async (w) => {
+      // Its SDK provider never sent the member.
+      const { HostedZoneFeatures: _unsent, ...sent } = w.live.get('T')!;
+      w.live.set('T', sent);
+      w.preferSdkRoute = { types: [ZONE], keys: new Set() };
+    },
+    sent: ['update T'],
   },
   'nothing moved': { child: plain, sent: [] },
 };
@@ -364,13 +382,14 @@ const QUIET_READS: Record<string, [child: Counts, grandchild: Counts]> = {
   'a value read through a reference in a plain parameter Default moved': [[4, 1, 2, 3], [8, 2, 2, 6]],
   'a value read through a reference in a mapping moved': [[4, 1, 2, 3], [8, 2, 2, 6]],
   'a value read through a condition that picks a property branch moved': [[3, 1, 1, 3], [6, 2, 1, 6]],
-  'a value read through a value beside AWS::StackName moved': [[3, 1, 1, 3], [7, 2, 1, 6]],
-  "another stack's value read through Fn::ImportValue moved": [[4, 1, 0, 3], [8, 2, 0, 6]],
+  'a value read through a value beside AWS::StackName moved': [[3, 1, 1, 3], [6, 2, 1, 6]],
+  "another stack's value read through Fn::ImportValue moved": [[4, 1, 0, 3], [7, 2, 0, 6]],
   "another stack's value read through Fn::GetStackOutput moved": [[4, 1, 0, 3], [7, 2, 0, 6]],
   'a value its row passes by SSM parameter key moved': [[4, 2, 1, 4], [8, 4, 1, 11]],
   'the stack tags changed': [[2, 1, 0, 3], [4, 2, 0, 6]],
   'another command changed its own record': [[2, 1, 0, 3], [4, 2, 0, 6]],
   'an earlier deploy left its update unfinished': [[2, 1, 0, 3], [4, 2, 0, 6]],
+  '--prefer-sdk-route no longer names its property': [[3, 1, 0, 3], [6, 2, 0, 6]],
   'nothing moved': [[2, 1, 0, 3], [4, 2, 0, 6]],
 };
 
