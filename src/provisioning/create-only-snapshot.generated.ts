@@ -368,7 +368,6 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::Athena::SystemTables', [['KmsKeyArn'], ['TableName']]],
   ['AWS::Athena::WorkGroup', [['Name']]],
   ['AWS::AuditManager::Assessment', [['AwsAccount'], ['FrameworkId']]],
-  ['AWS::AuditManager::AssessmentFramework', []],
   ['AWS::AutoScaling::AutoScalingGroup', [['AutoScalingGroupName'], ['InstanceId']]],
   [
     'AWS::AutoScaling::LaunchConfiguration',
@@ -1755,7 +1754,6 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::EC2::RouteServerPeer', [['BgpOptions'], ['PeerAddress'], ['RouteServerEndpointId']]],
   ['AWS::EC2::RouteServerPropagation', [['RouteServerId'], ['RouteTableId']]],
   ['AWS::EC2::RouteTable', [['VpcId']]],
-  ['AWS::EC2::SecondaryNetwork', [['Ipv4CidrBlock'], ['NetworkType']]],
   ['AWS::EC2::SecurityGroup', [['GroupDescription'], ['GroupName'], ['VpcId']]],
   [
     'AWS::EC2::SecurityGroupEgress',
@@ -3388,10 +3386,6 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   [
     'AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider',
     [['SecretArn'], ['SubscriptionProviderSource']],
-  ],
-  [
-    'AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint',
-    [['IdentityProviderArn'], ['LicenseServerSettings']],
   ],
   ['AWS::Lightsail::Alarm', [['AlarmName'], ['MetricName'], ['MonitoredResourceName']]],
   ['AWS::Lightsail::Bucket', [['BucketName']]],

@@ -233,7 +233,6 @@ export const TOP_LEVEL_REQUIRED: ReadonlyMap<string, readonly string[]> = new Ma
   ['AWS::Athena::PreparedStatement', ['QueryStatement', 'StatementName', 'WorkGroup']],
   ['AWS::Athena::SystemTables', ['TableName']],
   ['AWS::Athena::WorkGroup', ['Name']],
-  ['AWS::AuditManager::AssessmentFramework', ['ControlSets', 'Name']],
   ['AWS::AutoScaling::AutoScalingGroup', ['MaxSize', 'MinSize']],
   ['AWS::AutoScaling::LaunchConfiguration', ['ImageId', 'InstanceType']],
   ['AWS::AutoScaling::LifecycleHook', ['AutoScalingGroupName', 'LifecycleTransition']],
@@ -1014,7 +1013,6 @@ export const TOP_LEVEL_REQUIRED: ReadonlyMap<string, readonly string[]> = new Ma
   ['AWS::EC2::RouteServerPeer', ['BgpOptions', 'PeerAddress', 'RouteServerEndpointId']],
   ['AWS::EC2::RouteServerPropagation', ['RouteServerId', 'RouteTableId']],
   ['AWS::EC2::RouteTable', ['VpcId']],
-  ['AWS::EC2::SecondaryNetwork', ['Ipv4CidrBlock', 'NetworkType']],
   ['AWS::EC2::SecurityGroup', ['GroupDescription']],
   ['AWS::EC2::SecurityGroupEgress', ['GroupId', 'IpProtocol']],
   ['AWS::EC2::SecurityGroupIngress', ['IpProtocol']],
@@ -1627,7 +1625,6 @@ export const TOP_LEVEL_REQUIRED: ReadonlyMap<string, readonly string[]> = new Ma
     'AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider',
     ['SecretArn', 'SubscriptionProviderSource'],
   ],
-  ['AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint', ['IdentityProviderArn']],
   [
     'AWS::Lightsail::Alarm',
     [
@@ -2902,7 +2899,6 @@ export const CFN_REFUSED_TOP_LEVEL_REQUIRED: ReadonlyMap<string, readonly string
   ['AWS::Athena::PreparedStatement', ['QueryStatement', 'StatementName', 'WorkGroup']],
   ['AWS::Athena::SystemTables', ['TableName']],
   ['AWS::Athena::WorkGroup', ['Name']],
-  ['AWS::AuditManager::AssessmentFramework', ['ControlSets', 'Name']],
   ['AWS::AutoScaling::AutoScalingGroup', ['MaxSize', 'MinSize']],
   ['AWS::AutoScaling::LaunchConfiguration', ['ImageId', 'InstanceType']],
   ['AWS::AutoScaling::LifecycleHook', ['AutoScalingGroupName', 'LifecycleTransition']],
@@ -3634,7 +3630,6 @@ export const CFN_REFUSED_TOP_LEVEL_REQUIRED: ReadonlyMap<string, readonly string
   ['AWS::EC2::RouteServerPeer', ['BgpOptions', 'PeerAddress', 'RouteServerEndpointId']],
   ['AWS::EC2::RouteServerPropagation', ['RouteServerId', 'RouteTableId']],
   ['AWS::EC2::RouteTable', ['VpcId']],
-  ['AWS::EC2::SecondaryNetwork', ['Ipv4CidrBlock', 'NetworkType']],
   ['AWS::EC2::SecurityGroupVpcAssociation', ['GroupId', 'VpcId']],
   ['AWS::EC2::Snapshot', ['VolumeId']],
   ['AWS::EC2::SnapshotBlockPublicAccess', ['State']],
@@ -4138,7 +4133,6 @@ export const CFN_REFUSED_TOP_LEVEL_REQUIRED: ReadonlyMap<string, readonly string
     'AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider',
     ['SecretArn', 'SubscriptionProviderSource'],
   ],
-  ['AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint', ['IdentityProviderArn']],
   [
     'AWS::Lightsail::Alarm',
     [
@@ -6908,23 +6902,6 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
       'Scope',
       'Status',
       'Tags',
-    ],
-  ],
-  [
-    'AWS::AuditManager::AssessmentFramework',
-    [
-      'Arn',
-      'ComplianceType',
-      'ControlSets',
-      'CreatedAt',
-      'CreatedBy',
-      'Description',
-      'FrameworkId',
-      'LastUpdatedAt',
-      'LastUpdatedBy',
-      'Name',
-      'Tags',
-      'Type',
     ],
   ],
   [
@@ -13678,18 +13655,6 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
   ['AWS::EC2::RouteServerPropagation', ['RouteServerId', 'RouteTableId']],
   ['AWS::EC2::RouteTable', ['RouteTableId', 'Tags', 'VpcId']],
   [
-    'AWS::EC2::SecondaryNetwork',
-    [
-      'Ipv4CidrBlock',
-      'Ipv4CidrBlockAssociations',
-      'NetworkType',
-      'OwnerId',
-      'SecondaryNetworkArn',
-      'SecondaryNetworkId',
-      'Tags',
-    ],
-  ],
-  [
     'AWS::EC2::SecurityGroup',
     [
       'GroupDescription',
@@ -19178,21 +19143,6 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
     ],
   ],
   [
-    'AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint',
-    [
-      'CreationTime',
-      'IdentityProviderArn',
-      'LicenseServerEndpointArn',
-      'LicenseServerEndpointId',
-      'LicenseServerEndpointProvisioningStatus',
-      'LicenseServerSettings',
-      'LicenseServers',
-      'ServerEndpoint',
-      'ServerType',
-      'Tags',
-    ],
-  ],
-  [
     'AWS::Lightsail::Alarm',
     [
       'AlarmArn',
@@ -20436,6 +20386,7 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
       'AwsServiceRequestConfiguration',
       'ConcurrentExecutorConfiguration',
       'CustomOutputConfiguration',
+      'DashNodeProcessorConfiguration',
       'Description',
       'FunctionId',
       'FunctionType',

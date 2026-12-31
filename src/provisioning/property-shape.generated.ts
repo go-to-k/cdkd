@@ -815,10 +815,6 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
     '{"AssessmentReportsDestination":{"$":"object"},"AwsAccount":{"$":"object"},"Delegations":{"$":"array","[]":{"$":"object"}},"Roles":{"$":"array","[]":{"$":"object"}},"Scope":{"$":"object","AwsAccounts":{"$":"array","[]":{"$":"object"}},"AwsServices":{"$":"array","[]":{"$":"object"}}},"Tags":{"$":"array","[]":{"$":"object"}}}',
   ],
   [
-    'AWS::AuditManager::AssessmentFramework',
-    '{"ControlSets":{"$":"array","[]":{"$":"object","Controls":{"$":"array","[]":{"$":"object"}}}},"Tags":{"$":"array","[]":{"$":"object"}}}',
-  ],
-  [
     'AWS::AutoScaling::LaunchConfiguration',
     '{"BlockDeviceMappings":{"$":"array","[]":{"$":"object","Ebs":{"$":"object"}}},"ClassicLinkVPCSecurityGroups":{"$":"array"},"MetadataOptions":{"$":"object"},"SecurityGroups":{"$":"array"}}',
   ],
@@ -2125,10 +2121,6 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
     'AWS::EC2::RouteServerPeer',
     '{"BgpOptions":{"$":"object"},"Tags":{"$":"array","[]":{"$":"object"}}}',
   ],
-  [
-    'AWS::EC2::SecondaryNetwork',
-    '{"Ipv4CidrBlockAssociations":{"$":"array","[]":{"$":"object"}},"Tags":{"$":"array","[]":{"$":"object"}}}',
-  ],
   ['AWS::EC2::Snapshot', '{"Tags":{"$":"array","[]":{"$":"object"}}}'],
   [
     'AWS::EC2::SpotFleet',
@@ -2225,7 +2217,7 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
   ['AWS::EC2::VPNConcentrator', '{"Tags":{"$":"array","[]":{"$":"object"}}}'],
   [
     'AWS::EC2::VPNConnection',
-    '{"Tags":{"$":"array","[]":{"$":"object"}},"VpnTunnelOptionsSpecifications":{"$":"array","[]":{"$":"object","IKEVersions":{"$":"array","[]":{"$":"object"}},"LogOptions":{"$":"object","CloudwatchLogOptions":{"$":"object"}},"Phase1AdditionalKeyExchanges":{"$":"array"},"Phase1DHGroupNumbers":{"$":"array","[]":{"$":"object"}},"Phase1EncryptionAlgorithms":{"$":"array","[]":{"$":"object"}},"Phase1IntegrityAlgorithms":{"$":"array","[]":{"$":"object"}},"Phase2AdditionalKeyExchanges":{"$":"array"},"Phase2DHGroupNumbers":{"$":"array","[]":{"$":"object"}},"Phase2EncryptionAlgorithms":{"$":"array","[]":{"$":"object"}},"Phase2IntegrityAlgorithms":{"$":"array","[]":{"$":"object"}}}}}',
+    '{"Tags":{"$":"array","[]":{"$":"object"}},"VpnTunnelOptionsSpecifications":{"$":"array","[]":{"$":"object","IKEVersions":{"$":"array","[]":{"$":"object"}},"LogOptions":{"$":"object","CloudwatchLogOptions":{"$":"object"}},"Phase1AdditionalKeyExchanges":{"$":"array","[]":{"$":"object","KeyExchangeMethods":{"$":"array","[]":{"$":"object"}}}},"Phase1DHGroupNumbers":{"$":"array","[]":{"$":"object"}},"Phase1EncryptionAlgorithms":{"$":"array","[]":{"$":"object"}},"Phase1IntegrityAlgorithms":{"$":"array","[]":{"$":"object"}},"Phase2AdditionalKeyExchanges":{"$":"array","[]":{"$":"object","KeyExchangeMethods":{"$":"array","[]":{"$":"object"}}}},"Phase2DHGroupNumbers":{"$":"array","[]":{"$":"object"}},"Phase2EncryptionAlgorithms":{"$":"array","[]":{"$":"object"}},"Phase2IntegrityAlgorithms":{"$":"array","[]":{"$":"object"}}}}}',
   ],
   ['AWS::EC2::VPNGateway', '{"Tags":{"$":"array","[]":{"$":"object"}}}'],
   [
@@ -3122,10 +3114,6 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
     '{"Tags":{"$":"array","[]":{"$":"object"}}}',
   ],
   [
-    'AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint',
-    '{"LicenseServerSettings":{"$":"object","ServerSettings":{"$":"object","RdsSalSettings":{"$":"object","RdsSalCredentialsProvider":{"$":"object","SecretsManagerCredentialsProvider":{"$":"object"}}}}},"LicenseServers":{"$":"array","[]":{"$":"object"}},"ServerEndpoint":{"$":"object"},"Tags":{"$":"array","[]":{"$":"object"}}}',
-  ],
-  [
     'AWS::Lightsail::Bucket',
     '{"AccessRules":{"$":"object"},"ReadOnlyAccessAccounts":{"$":"array"},"ResourcesReceivingAccess":{"$":"array"},"Tags":{"$":"array","[]":{"$":"object"}}}',
   ],
@@ -3360,7 +3348,7 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::MediaTailor::Function',
-    '{"AwsServiceRequestConfiguration":{"$":"object","Cache":{"$":"object"},"Headers":{"$":"object"},"Output":{"$":"object"}},"ConcurrentExecutorConfiguration":{"$":"object","FunctionList":{"$":"array","[]":{"$":"object"}},"Output":{"$":"object"}},"CustomOutputConfiguration":{"$":"object","Output":{"$":"object"}},"HlsTagProcessorConfiguration":{"$":"object","Output":{"$":"object"},"TagFilter":{"$":"array"}},"HttpRequestConfiguration":{"$":"object","Cache":{"$":"object"},"Headers":{"$":"object"},"Output":{"$":"object"}},"SequentialExecutorConfiguration":{"$":"object","FunctionList":{"$":"array","[]":{"$":"object"}},"Output":{"$":"object"}},"Tags":{"$":"array","[]":{"$":"object"}},"VastRequestConfiguration":{"$":"object","Cache":{"$":"object"},"Headers":{"$":"object"},"Output":{"$":"object"}}}',
+    '{"AwsServiceRequestConfiguration":{"$":"object","Cache":{"$":"object"},"Headers":{"$":"object"},"Output":{"$":"object"}},"ConcurrentExecutorConfiguration":{"$":"object","FunctionList":{"$":"array","[]":{"$":"object"}},"Output":{"$":"object"}},"CustomOutputConfiguration":{"$":"object","Output":{"$":"object"}},"DashNodeProcessorConfiguration":{"$":"object","NodeFilter":{"$":"array"},"Output":{"$":"object"}},"HlsTagProcessorConfiguration":{"$":"object","Output":{"$":"object"},"TagFilter":{"$":"array"}},"HttpRequestConfiguration":{"$":"object","Cache":{"$":"object"},"Headers":{"$":"object"},"Output":{"$":"object"}},"SequentialExecutorConfiguration":{"$":"object","FunctionList":{"$":"array","[]":{"$":"object"}},"Output":{"$":"object"}},"Tags":{"$":"array","[]":{"$":"object"}},"VastRequestConfiguration":{"$":"object","Cache":{"$":"object"},"Headers":{"$":"object"},"Output":{"$":"object"}}}',
   ],
   [
     'AWS::MediaTailor::LiveSource',

@@ -26,7 +26,7 @@ Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resou
 - Population: **1866**
 - Measured: **346**
 - Excluded from measurement (see each row for the missing prerequisite): **10**
-- No mutable property, read from the schema (no row): **341**
+- No mutable property, read from the schema (no row): **339**
 - Not yet measured, attempted (frozen): **0**
 - Not yet measured (baseline): **1169**
 
@@ -149,7 +149,6 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 - AWS::EC2::RouteServerPeer
 - AWS::EC2::RouteServerPropagation
 - AWS::EC2::RouteTable
-- AWS::EC2::SecondaryNetwork
 - AWS::EC2::SecurityGroupVpcAssociation
 - AWS::EC2::Snapshot
 - AWS::EC2::SubnetCidrBlock
@@ -238,7 +237,6 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 - AWS::Lambda::Permission
 - AWS::Lambda::WebFunctionRevision
 - AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider
-- AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint
 - AWS::Lightsail::Certificate
 - AWS::Lightsail::ContactMethod
 - AWS::Lightsail::DatabaseSnapshot

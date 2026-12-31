@@ -791,10 +791,6 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
     '{"AssessmentReportsDestination":{"$":["Destination","DestinationType"]},"AwsAccount":{"$":["EmailAddress","Id","Name"]},"Delegations":{"$":["AssessmentId","AssessmentName","Comment","ControlSetId","CreatedBy","CreationTime","Id","LastUpdated","RoleArn","RoleType","Status"]},"Roles":{"$":["RoleArn","RoleType"]},"Scope":{"$":["AwsAccounts","AwsServices"],"AwsAccounts":{"$":["EmailAddress","Id","Name"]},"AwsServices":{"$":["ServiceName"]}},"Tags":{"$":["Key","Value"]}}',
   ],
   [
-    'AWS::AuditManager::AssessmentFramework',
-    '{"ControlSets":{"$":["Controls","Name"],"Controls":{"$":["Id"]}},"Tags":{"$":["Key","Value"]}}',
-  ],
-  [
     'AWS::AutoScaling::AutoScalingGroup',
     '{"AvailabilityZoneDistribution":{"$":["CapacityDistributionStrategy"]},"AvailabilityZoneImpairmentPolicy":{"$":["ImpairedZoneHealthCheckBehavior","ZonalShiftEnabled"]},"CapacityReservationSpecification":{"$":["CapacityReservationPreference","CapacityReservationTarget"],"CapacityReservationTarget":{"$":["CapacityReservationIds","CapacityReservationResourceGroupArns"]}},"InstanceLifecyclePolicy":{"$":["RetentionTriggers"],"RetentionTriggers":{"$":["TerminateHookAbandon"]}},"InstanceMaintenancePolicy":{"$":["MaxHealthyPercentage","MinHealthyPercentage"]},"LaunchTemplate":{"$":["LaunchTemplateId","LaunchTemplateName","Version"]},"LifecycleHookSpecificationList":{"$":["DefaultResult","HeartbeatTimeout","LifecycleHookName","LifecycleTransition","NotificationMetadata","NotificationTargetARN","RoleARN"]},"MetricsCollection":{"$":["Granularity","Metrics"]},"MixedInstancesPolicy":{"$":["InstancesDistribution","LaunchTemplate"],"InstancesDistribution":{"$":["DistributionSegments","OnDemandAllocationStrategy","OnDemandBaseCapacity","OnDemandPercentageAboveBaseCapacity","SpotAllocationStrategy","SpotInstancePools","SpotMaxPrice"],"DistributionSegments":{"$":["TargetCapacityTypes"]}},"LaunchTemplate":{"$":["LaunchTemplateSpecification","Overrides"],"LaunchTemplateSpecification":{"$":["LaunchTemplateId","LaunchTemplateName","Version"]},"Overrides":{"$":["ImageId","InstanceRequirements","InstanceType","LaunchTemplateSpecification","WeightedCapacity"],"InstanceRequirements":{"$":["AcceleratorCount","AcceleratorManufacturers","AcceleratorNames","AcceleratorTotalMemoryMiB","AcceleratorTypes","AllowedInstanceTypes","BareMetal","BaselineEbsBandwidthMbps","BaselinePerformanceFactors","BurstablePerformance","CpuManufacturers","ExcludedInstanceTypes","InstanceGenerations","LocalStorage","LocalStorageTypes","MaxSpotPriceAsPercentageOfOptimalOnDemandPrice","MemoryGiBPerVCpu","MemoryMiB","NetworkBandwidthGbps","NetworkInterfaceCount","OnDemandMaxPricePercentageOverLowestPrice","RequireHibernateSupport","SpotMaxPricePercentageOverLowestPrice","TotalLocalStorageGB","VCpuCount"],"AcceleratorCount":{"$":["Max","Min"]},"AcceleratorTotalMemoryMiB":{"$":["Max","Min"]},"BaselineEbsBandwidthMbps":{"$":["Max","Min"]},"BaselinePerformanceFactors":{"$":["Cpu"],"Cpu":{"$":["References"],"References":{"$":["InstanceFamily"]}}},"MemoryGiBPerVCpu":{"$":["Max","Min"]},"MemoryMiB":{"$":["Max","Min"]},"NetworkBandwidthGbps":{"$":["Max","Min"]},"NetworkInterfaceCount":{"$":["Max","Min"]},"TotalLocalStorageGB":{"$":["Max","Min"]},"VCpuCount":{"$":["Max","Min"]}},"LaunchTemplateSpecification":{"$":["LaunchTemplateId","LaunchTemplateName","Version"]}}}},"NotificationConfiguration":{"$":["NotificationTypes","TopicARN"]},"NotificationConfigurations":{"$":["NotificationTypes","TopicARN"]},"Tags":{"$":["Key","PropagateAtLaunch","Value"]},"TrafficSources":{"$":["Identifier","Type"]}}',
   ],
@@ -2062,10 +2058,6 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
     '{"BgpOptions":{"$":["PeerAsn","PeerLivenessDetection"]},"Tags":{"$":["Key","Value"]}}',
   ],
   ['AWS::EC2::RouteTable', '{"Tags":{"$":["Key","Value"]}}'],
-  [
-    'AWS::EC2::SecondaryNetwork',
-    '{"Ipv4CidrBlockAssociations":{"$":["AssociationId","CidrBlock","State"]},"Tags":{"$":["Key","Value"]}}',
-  ],
   ['AWS::EC2::Snapshot', '{"Tags":{"$":["Key","Value"]}}'],
   [
     'AWS::EC2::SpotFleet',
@@ -3086,10 +3078,6 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
     '{"ReportContext":{"$":["LicenseAssetGroupArns","LicenseConfigurationArns","ReportEndDate","ReportStartDate"]},"ReportFrequency":{"$":["Period","Value"]},"S3Location":{"$":["Bucket","KeyPrefix"]},"Tags":{"$":["Key","Value"]}}',
   ],
   ['AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider', '{"Tags":{"$":["Key","Value"]}}'],
-  [
-    'AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint',
-    '{"LicenseServerSettings":{"$":["ServerSettings","ServerType"],"ServerSettings":{"$":["RdsSalSettings"],"RdsSalSettings":{"$":["RdsSalCredentialsProvider"],"RdsSalCredentialsProvider":{"$":["SecretsManagerCredentialsProvider"],"SecretsManagerCredentialsProvider":{"$":["SecretId"]}}}}},"LicenseServers":{"$":["HealthStatus","Ipv4Address","Ipv6Address","ProvisioningStatus"]},"ServerEndpoint":{"$":["Endpoint"]},"Tags":{"$":["Key","Value"]}}',
-  ],
   [
     'AWS::Lightsail::Bucket',
     '{"AccessRules":{"$":["AllowPublicOverrides","GetObject"]},"Tags":{"$":["Key","Value"]}}',
