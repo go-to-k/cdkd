@@ -1,7 +1,3 @@
-/**
- * go-to-k/cdkd#9918: `import` and `export` resolve `Fn::ImportValue` without an
- * exports index, so each one asked for the whole bucket listing.
- */
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { resolveImportedProperties } from '../../../src/cli/commands/import/resolve-properties.js';
 import { buildResolvedParametersPerStack } from '../../../src/cli/commands/export/parameters.js';
@@ -61,7 +57,7 @@ describe('one bucket listing serves every Fn::ImportValue (go-to-k/cdkd#9918)', 
     expect(getState.mock.calls.filter(([n]) => n === 'Platform')).toHaveLength(1);
   });
 
-  it('cdkd export: across the parameters of a nested stack', async () => {
+  it('cdkd export: across the parameters of sibling nested stacks', async () => {
     const { backend, listStacks } = fakeBackend();
     const node = (stackName: string, children: [string, CdkdStateStackTree][] = []) =>
       ({ stackName, region: REGION, state: {}, nestedChildren: new Map(children) }) as unknown as CdkdStateStackTree;
@@ -79,6 +75,12 @@ describe('one bucket listing serves every Fn::ImportValue (go-to-k/cdkd#9918)', 
                   Parameters: Object.fromEntries(NAMES.map((n) => [n, { 'Fn::ImportValue': n }])),
                 },
               },
+              Other: {
+                Type: 'AWS::CloudFormation::Stack',
+                Properties: {
+                  Parameters: Object.fromEntries(NAMES.map((n) => [n, { 'Fn::ImportValue': n }])),
+                },
+              },
             },
           },
           state: record('Root', {}),
@@ -88,14 +90,24 @@ describe('one bucket listing serves every Fn::ImportValue (go-to-k/cdkd#9918)', 
           template: { Resources: {} },
           state: record('Root~Child', { parentStack: 'Root', parentLogicalId: 'Child', parentRegion: REGION }),
         },
+        {
+          cdkdName: 'Root~Other',
+          template: { Resources: {} },
+          state: record('Root~Other', { parentStack: 'Root', parentLogicalId: 'Other', parentRegion: REGION }),
+        },
       ],
-      tree: node('Root', [['Child', node('Root~Child')]]),
+      tree: node('Root', [
+        ['Child', node('Root~Child')],
+        ['Other', node('Root~Other')],
+      ]),
       resolver: new IntrinsicFunctionResolver(REGION),
       stateBackend: backend,
     });
-    expect(paramsByCdkdName.get('Root~Child')?.map((p) => p.ParameterValue)).toEqual(
-      NAMES.map((n) => `${n}-value`)
-    );
+    for (const child of ['Root~Child', 'Root~Other']) {
+      expect(paramsByCdkdName.get(child)?.map((p) => p.ParameterValue)).toEqual(
+        NAMES.map((n) => `${n}-value`)
+      );
+    }
     expect(listStacks).toHaveBeenCalledTimes(1);
   });
 });

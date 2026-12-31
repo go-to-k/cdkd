@@ -169,20 +169,29 @@ echo "    exports index has ChainTopicArn + ChainDerivedValue (✓)"
 
 echo ""
 echo "==> Step 1d: diff --all lists the state bucket once, not once per import (#9918)"
-DIFF_OUT=$(${CDKD} diff --all --verbose --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1)
+DIFF_OUT=$(${CDKD} diff --all --verbose --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1) || {
+  echo "FAIL: diff --all exited non-zero"
+  echo "${DIFF_OUT}"
+  exit 1
+}
+for EXPORT in ChainTopicArn ChainDerivedValue; do
+  if ! grep -q "Resolving Fn::ImportValue: .*${EXPORT}" <<<"${DIFF_OUT}"; then
+    echo "FAIL: premise: diff --all did not resolve the import of ${EXPORT}"
+    echo "${DIFF_OUT}"
+    exit 1
+  fi
+done
 IMPORT_COUNT=$(grep -c "Resolving Fn::ImportValue" <<<"${DIFF_OUT}" || true)
 LIST_COUNT=$(grep -c "Listing all stacks" <<<"${DIFF_OUT}" || true)
-if [[ "${IMPORT_COUNT}" -lt 2 ]]; then
-  echo "FAIL: premise: diff --all resolved ${IMPORT_COUNT} import(s), expected at least 2"
-  exit 1
-fi
 if [[ "${LIST_COUNT}" -ne 1 ]]; then
   echo "FAIL: diff --all listed the state bucket ${LIST_COUNT} times for ${IMPORT_COUNT} imports, expected 1"
+  echo "${DIFF_OUT}"
   exit 1
 fi
 UNCHANGED_COUNT=$(grep -c "No changes detected for stack" <<<"${DIFF_OUT}" || true)
 if [[ "${UNCHANGED_COUNT}" -ne 3 ]]; then
   echo "FAIL: diff --all right after the deploy reported ${UNCHANGED_COUNT} of 3 stacks unchanged"
+  echo "${DIFF_OUT}"
   exit 1
 fi
 echo "    ${IMPORT_COUNT} imports resolved from one listing, all 3 stacks unchanged (✓)"

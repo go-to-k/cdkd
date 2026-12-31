@@ -3,8 +3,11 @@
  * resolver's heal of an unjudged nested row reads the child's state, and the
  * `--recursive` walk loads the same child; one GET serves both.
  */
-import { describe, expect, it } from 'vite-plus/test';
-import { withReadOnceStateReads } from '../../../src/cli/commands/diff-recursive/read-once-backend.js';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import {
+  withReadOnceStateReads,
+  withReadOnceStateScan,
+} from '../../../src/cli/commands/diff-recursive/read-once-backend.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 
 class FakeBackend {
@@ -62,7 +65,7 @@ describe('withReadOnceStateReads (go-to-k/cdkd#7409)', () => {
 
   it('lists the bucket once for every import, handing each caller its own copy', async () => {
     const fake = new FakeBackend();
-    const view = withReadOnceStateReads(fake as unknown as S3StateBackend);
+    const view = withReadOnceStateScan(fake as unknown as S3StateBackend);
     const [a, b] = await Promise.all([view.listStacks(), view.listStacks()]);
     const c = await view.listStacks();
     expect(fake.listings).toEqual(['']);
@@ -73,13 +76,33 @@ describe('withReadOnceStateReads (go-to-k/cdkd#7409)', () => {
 
   it('does not cache a failed listing, and passes a prefixed one through', async () => {
     const fake = new FakeBackend();
-    const view = withReadOnceStateReads(fake as unknown as S3StateBackend);
+    const view = withReadOnceStateScan(fake as unknown as S3StateBackend);
     fake.failOnce();
     await expect(view.listStacks()).rejects.toThrow('throttled');
     await expect(view.listStacks()).resolves.toHaveLength(1);
     await view.listStacks('P~');
     await view.listStacks('P~');
     expect(fake.listings).toEqual(['', '', 'P~', 'P~']);
+  });
+
+  it('asks again while a legacy record is listed without its region', async () => {
+    const listStacks = vi
+      .fn()
+      .mockResolvedValueOnce([{ stackName: 'Old', region: undefined }])
+      .mockResolvedValue([{ stackName: 'Old', region: 'eu-west-1' }]);
+    const view = withReadOnceStateScan({ listStacks } as unknown as S3StateBackend);
+    await view.listStacks();
+    expect(await view.listStacks()).toEqual([{ stackName: 'Old', region: 'eu-west-1' }]);
+    await view.listStacks();
+    expect(listStacks).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves the listing fresh in the view a deploy uses', async () => {
+    const fake = new FakeBackend();
+    const view = withReadOnceStateReads(fake as unknown as S3StateBackend);
+    await view.listStacks();
+    await view.listStacks();
+    expect(fake.listings).toEqual(['', '']);
   });
 
   it('keeps every other member bound to the backend', () => {

@@ -409,7 +409,7 @@ describe.each(Object.keys(PADDINGS))('secret padded %s', (padding) => {
       state as never,
       { Resources: { C: row, F: { Type: LAMBDA, Properties: properties } } } as never,
       REGION,
-      undefined as never,
+      {} as never,
       getLogger()
     );
     const F = state.resources.F as unknown as {
