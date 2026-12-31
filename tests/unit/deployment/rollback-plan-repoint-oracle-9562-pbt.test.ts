@@ -170,7 +170,6 @@ vi.mock('../../../src/cli/commands/rollback/preview.js', async (importOriginal) 
 import fc from 'fast-check';
 import { build, topSpec, type Built } from './_repoint-oracle-scenarios.js';
 import { nestedChildFailedOps } from '../../../src/deployment/nested-child-failed-ops.js';
-import { proofsInDoubt } from '../../../src/cli/commands/rollback/preview-apply.js';
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
 import { getNestedRevertRun } from '../../../src/deployment/nested-child-journal.js';
@@ -337,14 +336,38 @@ const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
 const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0 };
 
 /**
- * A newer segment's step may move what this reader's record depends on (a replacement's re-create, a
- * custom resource's update): which id AWS answers decides whether the run's proof stands.
+ * A newer segment's step may move what this reader's record depends on: a replaced or custom
+ * resource's revert, or a failed replacement's re-create, whose id AWS answers. Read from the
+ * scenario, not from the plan's own doubt, so an over-wide doubt there is still a finding.
  */
 function moveDoubt(s: Scenario, at: { stack: string; runId: string | undefined }, id: string): boolean {
   const segments = s.journals[at.stack]?.segments ?? [];
   const from = segments.findIndex((g) => g.runId === at.runId);
-  const records = s.states[at.stack]?.resources ?? {};
-  return from >= 0 && proofsInDoubt({ [id]: 'proof' }, segments.slice(from + 1), records).has(id);
+  if (from < 0) return false;
+  const newer = segments.slice(from + 1);
+  const moving = new Set([
+    ...newer
+      .flatMap((g) => g.operations)
+      .filter(
+        (op) =>
+          op.previousState !== undefined &&
+          (op.resourceType.startsWith('Custom::') || op.previousState.physicalId !== op.physicalId)
+      )
+      .map((op) => op.logicalId),
+    ...newer
+      .flatMap((g) => g.failedOperations ?? [])
+      .filter(
+        (op) =>
+          op.changeType === 'UPDATE' &&
+          (op.replacementAttempt !== undefined ||
+            ((op.oldDeletedBeforeCreate === true || op.replacementOrphaned === 'delete-first') &&
+              !(op.recreatedPhysicalId === op.physicalId &&
+                s.states[at.stack]?.resources[op.logicalId]?.physicalId === op.physicalId)))
+      )
+      .map((op) => op.logicalId),
+  ]);
+  const deps = s.states[at.stack]?.resources[id]?.dependencies ?? [];
+  return moving.has(id) || deps.some((on) => moving.has(on));
 }
 
 /** A block and the stacks above it: a refusal line printed after a grandchild's rows reads as its. */
@@ -363,13 +386,34 @@ function stripDoubt(s: Scenario, at: { stack: string; runId: string | undefined 
   const replayed = at.stack.includes('~')
     ? nestedChildFailedOps(segments, s.states[at.stack]?.resources ?? {}).replay
     : undefined;
-  return segments
-    .slice(from + 1)
-    .some((g) =>
+  const newer = segments.slice(from + 1);
+  // Stripped or not, a failed op changes the run's newer ids only on an id a newer segment
+  // completed or this one supersedes.
+  const counted =
+    newer.some((g) => g.operations.some((op) => op.logicalId === id)) ||
+    (segments[from]!.supersededLogicalIds ?? []).includes(id);
+  return (
+    counted &&
+    newer.some((g) =>
       (replayed ? (replayed.get(g) ?? []) : s.revertFailed ? (g.failedOperations ?? []) : []).some(
         (op) => op.logicalId === id
       )
-    );
+    )
+  );
+}
+
+/**
+ * The run drops a child's settled pending segment, carrying its proofs down past a newer one it
+ * never replays, only once the child's pass warns of nothing: where it warned, the plan could not
+ * know the drop would not happen, so it may name what the drop leaves.
+ */
+function dropDoubt(s: Scenario, at: { stack: string; runId: string | undefined }, id: string, log: readonly string[]): boolean {
+  if (!at.stack.includes('~')) return false;
+  if (!log.some((l) => l.startsWith(`WARN Nested stack ${at.stack}: `) && l.includes('skipped with a warning'))) return false;
+  const segments = s.journals[at.stack]?.segments ?? [];
+  const from = segments.findIndex((g) => g.runId === at.runId);
+  const newer = from < 0 ? [] : segments.slice(from + 1);
+  return newer.some((g) => g.reason === 'nested-pending-parent') && newer.some((g) => g.operations.some((op) => op.logicalId === id));
 }
 
 /** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */
@@ -490,7 +534,8 @@ async function findings(s: Scenario): Promise<string[]> {
       if (at && !mainNames.has(at) && !stacksUp(blocks[i]!.stack).some(
           (stack) =>
             stripDoubt(s, { ...blocks[i]!, stack }, m[1]!) ||
-            moveDoubt(s, { ...blocks[i]!, stack }, m[1]!)
+            moveDoubt(s, { ...blocks[i]!, stack }, m[1]!) ||
+            dropDoubt(s, { ...blocks[i]!, stack }, m[1]!, printed.errors)
         )) {
         found.push(`phantom-newer-refusal ${m[1]} at ${at}`);
       }

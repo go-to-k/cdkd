@@ -15,6 +15,12 @@ import {
 import { safe } from './render.js';
 import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import {
+  NESTED_PENDING_PARENT_REASON,
+  newerJournalIds,
+} from '../../../deployment/nested-child-journal.js';
+import { carrySupersededIds } from '../../../state/s3-state-backend/shared.js';
+import type { RestoredRecords } from '../../../types/rollback-journal.js';
+import {
   leftNewCopies,
   noteLeftCopies,
   takeLeftCopies,
@@ -143,22 +149,58 @@ export function holdLabel(label: string, hold: PlannedHold | undefined): string 
 }
 
 /**
- * The ids a child's newer segments wrote that its planned proofs may not cover at run time: the run
- * pops a planned segment before an older one, so a newer one it never replays still names them, and
- * it strips a failed op whose revert lands before the pop.
+ * The ids a child's newer segments wrote that its planned proofs may not cover at run time: once
+ * its parent's segment settles with no warning, the run drops a planned segment and carries its
+ * proofs down, while a newer one it never replays stays; and it strips a failed op whose revert
+ * lands before the pop.
  */
 export function childDoubts(
   all: readonly RollbackJournalSegment[],
   segment: RollbackJournalSegment,
-  planned: ReadonlyMap<number, unknown>,
+  planned: ReadonlyMap<number, RestoredRecords>,
   /** The failed ops the child's run replays, by segment: only those may it strip. */
-  replayed: ReadonlyMap<RollbackJournalSegment, readonly { logicalId: string }[]>
+  replayed: ReadonlyMap<RollbackJournalSegment, readonly { logicalId: string }[]>,
+  records: Readonly<Record<string, ResourceState>>
 ): string[] {
   const newer = all.slice(all.indexOf(segment) + 1);
-  return newer.flatMap((n) => [
-    ...(planned.has(n.timestamp) ? [] : n.operations.map((op) => op.logicalId)),
-    ...(replayed.get(n) ?? []).map((op) => op.logicalId),
-  ]);
+  return [
+    ...(newer.every((n) => planned.has(n.timestamp))
+      ? []
+      : newerIdsOnceDropped(all, segment, planned, records)),
+    // A failed op voids a proof only on an id a newer segment completed or this one supersedes.
+    ...newer.flatMap((n) =>
+      (replayed.get(n) ?? [])
+        .filter(
+          (op) =>
+            newer.some((m) => m.operations.some((done) => done.logicalId === op.logicalId)) ||
+            (segment.supersededLogicalIds ?? []).includes(op.logicalId)
+        )
+        .map((op) => op.logicalId)
+    ),
+  ];
+}
+
+/** As the run's drop of settled segments, then its newer-resource check on what is left. */
+function newerIdsOnceDropped(
+  all: readonly RollbackJournalSegment[],
+  segment: RollbackJournalSegment,
+  planned: ReadonlyMap<number, RestoredRecords>,
+  records: Readonly<Record<string, ResourceState>>
+): Set<string> {
+  const at = all.indexOf(segment);
+  const kept: RollbackJournalSegment[] = [];
+  let target = segment;
+  for (const [i, g] of all.entries()) {
+    const copy = structuredClone(g);
+    const proof = planned.get(g.timestamp);
+    if (i > at && proof !== undefined && g.reason === NESTED_PENDING_PARENT_REASON) {
+      carrySupersededIds({ ...copy, ownRestoredRecords: proof }, kept.at(-1));
+      continue;
+    }
+    kept.push(copy);
+    if (i === at) target = copy;
+  }
+  return newerJournalIds(kept, target, records, (n) => planned.get(n.timestamp));
 }
 
 /** The plan actions the run counts as a skip or a failure: the op leaves the record's copy. */

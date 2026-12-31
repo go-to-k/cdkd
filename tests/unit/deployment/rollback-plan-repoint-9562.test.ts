@@ -1038,6 +1038,34 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
       expect(older).not.toMatch(/^ {4}REFUSED:/m);
     });
 
+    it('a delete-first update already re-created under its own id moves nothing a proof reads', async () => {
+      const failedX = {
+        logicalId: 'X',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SNS::Topic',
+        provisionedBy: 'sdk',
+        physicalId: 'x-old-1',
+        previousState: upstream('x-old-1', 'old'),
+        attemptedProperties: { Tag: 'new' },
+        oldDeletedBeforeCreate: true,
+        recreatedPhysicalId: 'x-old-1',
+      } as unknown as FailedOperation;
+      const k = { ...reader('k-1', 'x-old-1', PLAIN_READER_TYPE), dependencies: ['X', 'A'] };
+      const shown = await planText({
+        segments: [
+          {
+            ops: [inPlaceA],
+            extra: { supersededLogicalIds: ['K'], restoredRecords: { K: restoredFingerprint(k) } },
+          },
+          { ops: [], failed: [failedX] },
+        ],
+        state: { X: upstream('x-old-1', 'old'), A: a('new'), K: k },
+        revertFailed: true,
+      });
+      // The run skips the re-create as done: K's proof stands, as main's plan says.
+      expect(shown).not.toContain('Not rolling back this journal segment');
+    });
+
     it("a nested child's proof a replayed segment saved, which a move may void, still decides the check", async () => {
       const failedX = {
         logicalId: 'X',
@@ -2304,6 +2332,70 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
       expect(shown).toMatch(/\(decided at run time\) Subscription /);
       expect(shown).toMatch(/- revert +Topic \(AWS::SNS::Topic\)/);
       expect(shown).not.toContain('Not rolling back this journal segment');
+    });
+
+    it("walks past a reader whose newer replacement orphan the run strips with no --revert-failed", async () => {
+      const topic = (name: string) => ({ DisplayName: name });
+      const failedUpdate = {
+        logicalId: 'Subscription',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SNS::Subscription',
+        provisionedBy: 'sdk',
+        physicalId: 'sub-arn',
+        previousState: rec('sub-arn', 'AWS::SNS::Subscription', sub(true), ['Topic']),
+        attemptedProperties: sub(false),
+      } as unknown as FailedOperation;
+      const orphan = {
+        logicalId: 'Subscription',
+        changeType: 'CREATE',
+        resourceType: 'AWS::SNS::Subscription',
+        provisionedBy: 'sdk',
+        physicalId: 'sub-orphan',
+        physicalIdRecoveredFromError: true,
+        replacedPhysicalId: 'sub-arn',
+        replacedResourceType: 'AWS::SNS::Subscription',
+      } as unknown as FailedOperation;
+      const shown = await planText({
+        segments: [
+          { ops: [upd('Topic', 'AWS::SNS::Topic', 'topic-arn', topic('first'), topic('second'))] },
+          { ops: [upd('Subscription', 'AWS::SNS::Subscription', 'sub-arn', sub(false), sub(true), ['Topic'])] },
+          { ops: [], failed: [failedUpdate, orphan] },
+        ],
+        state: {
+          Topic: rec('topic-arn', 'AWS::SNS::Topic', topic('second')),
+          Subscription: rec('sub-arn', 'AWS::SNS::Subscription', sub(true), ['Topic']),
+        },
+      });
+      // The run strips the orphan and its update before the pop, so the newer rollback's proof of
+      // Subscription stands unless that save fails: the older segment's check is the run's.
+      expect(shown).not.toMatch(/^ *REFUSED: /m);
+      expect(shown).toMatch(/May be REFUSED at run time: Not rolling back this journal segment: Subscription,/);
+      expect(shown).toMatch(/- revert +Topic \(AWS::SNS::Topic\)/);
+    });
+
+    it('holds no proof in doubt for a newer failed update alone, which never makes its id newer', async () => {
+      const failedUpdate = {
+        logicalId: 'Subscription',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SNS::Subscription',
+        provisionedBy: 'sdk',
+        physicalId: 'sub-arn',
+        previousState: rec('sub-arn', 'AWS::SNS::Subscription', sub(true), ['Topic']),
+        attemptedProperties: sub(false),
+      } as unknown as FailedOperation;
+      const shown = await planText({
+        segments: [
+          { ops: [upd('Topic', 'AWS::SNS::Topic', 'topic-arn', { DisplayName: 'a' }, { DisplayName: 'b' })] },
+          { ops: [], failed: [failedUpdate] },
+        ],
+        state: {
+          Topic: rec('topic-arn', 'AWS::SNS::Topic', { DisplayName: 'b' }),
+          Subscription: rec('sub-arn', 'AWS::SNS::Subscription', sub(true), ['Topic']),
+        },
+        revertFailed: true,
+      });
+      expect(shown).not.toContain('Not rolling back this journal segment');
+      expect(shown).toMatch(/- revert +Topic \(AWS::SNS::Topic\)/);
     });
   });
 });

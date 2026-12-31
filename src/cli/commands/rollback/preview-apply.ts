@@ -6,6 +6,7 @@ import {
 } from '../../../deployment/rollback-executor.js';
 import type { ResourceState } from '../../../types/state.js';
 import { seedsDeleteFirstGuard } from '../../../deployment/rollback-executor/plan.js';
+import { recreatedUnderOwnId } from '../../../deployment/rollback-executor/recreate-stamp.js';
 import type { RestoredRecords, RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import { revertMayMoveRevision } from '../../../deployment/rollback-executor/revision-readers.js';
 import { isCustomResourceType } from '../../../deployment/export-change-guard.js';
@@ -161,7 +162,12 @@ export function proofsInDoubt(
       .map((op) => op.logicalId),
     ...planned
       .flatMap((segment) => segment.failedOperations ?? [])
-      .filter((op) => op.replacementAttempt !== undefined || seedsDeleteFirstGuard(op))
+      .filter(
+        (op) =>
+          op.replacementAttempt !== undefined ||
+          (seedsDeleteFirstGuard(op) &&
+            !(Object.hasOwn(view, op.logicalId) && recreatedUnderOwnId(op, view[op.logicalId]!)))
+      )
       .map((op) => op.logicalId),
   ]);
   return new Set(

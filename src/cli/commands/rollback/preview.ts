@@ -217,12 +217,20 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       });
     // Only the message and this check take the ones in doubt: an older segment decides them anew.
     const sureHit = hitBy(newerIds);
+    // A replayed failed op voids a proof only on an id a newer segment completed or this one
+    // supersedes: the run's newer ids hold no other.
+    const newerDone = new Set(
+      journal.segments.slice(s + 1).flatMap((n) => n.operations.map((op) => op.logicalId))
+    );
+    const strippable = [...replayedFailed].filter(
+      (id) => newerDone.has(id) || (segment.supersededLogicalIds ?? []).includes(id)
+    );
     // The run strips a failed op it replays before the pop, unless that save fails: what it wrote may
     // be newer. One it leaves stays journaled, which the sure check already reads.
     const newerHit =
       sureHit ??
       hitBy(newerIds, mayLeave) ??
-      hitBy(new Set([...newerIds, ...unsure, ...replayedFailed]), mayLeave);
+      hitBy(new Set([...newerIds, ...unsure, ...strippable]), mayLeave);
     for (const op of failedToReplay) replayedFailed.add(op.logicalId);
     // A move may change what this segment's ops or a newer segment's resources read, and rewrite a
     // record a proof names, so the check's verdict is the run's: show it as possible, and from here
@@ -248,7 +256,14 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
         stackName,
         isNestedRecordName(stackName)
       ).message;
-      if (!undecided && !moveDecides && mainStops) {
+      // The run proves a reader its newer replay strips: past main's stop, the overlay says may.
+      const stops = walk.recording
+        ? mainStops
+        : mainStops &&
+          !(
+            sureHit!.copy === undefined && mayYetSettle(planStateView, sureHit!.reader, strippable)
+          );
+      if (!undecided && !moveDecides && stops) {
         logger.info(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
         break;
       }
@@ -710,7 +725,13 @@ async function previewChildPass(
         [childState.state.resources, view]
       );
       const sureHit = hitBy(newerIds);
-      const doubted = childDoubts(journal?.segments ?? [], segments[s]!, planned, failed.replay);
+      const doubted = childDoubts(
+        journal?.segments ?? [],
+        segments[s]!,
+        planned,
+        failed.replay,
+        view
+      );
       const newerHit =
         sureHit ??
         hitBy(newerIds, mayLeave) ??
