@@ -42,8 +42,8 @@ export interface UpdateLiveModel {
     purpose: string,
     requireModel?: boolean
   ): Promise<Record<string, unknown> | undefined>;
-  /** Whether AWS did not answer the read for now, so another one can. */
-  unanswered?(): Promise<boolean>;
+  /** The failure of a read AWS did not answer for now, so another one can. */
+  unanswered?(): Promise<string | undefined>;
   /** Whether the read failed for good, with this text in the error. */
   failedWith?(text: string): Promise<boolean>;
   invalidate(): void;
@@ -98,7 +98,9 @@ export function updateLiveModel(
     },
     unanswered: async () => {
       const result = await outcome();
-      return !('model' in result) && (result.transient || result.unanswered === true);
+      return !('model' in result) && (result.transient || result.unanswered === true)
+        ? result.failure
+        : undefined;
     },
     failedWith: async (text) => {
       const result = await outcome();

@@ -56,6 +56,7 @@ import {
   GlobalClusterDetachError,
 } from './shared.js';
 import { failedReadNote, isTransientReadFailure, waitReads } from '../../status-read-again.js';
+import { endWaitIfInterrupted } from '../../interrupt-watch.js';
 
 export async function deleteDBCluster(
   this: DocDBProvider,
@@ -405,6 +406,7 @@ export async function detachFromGlobalCluster(
       const name = awsErrorName(error);
       if (name === 'GlobalClusterNotFoundFault') return [];
       if (TRANSIENT_DETACH_FAULTS.has(name) || isTransientReadFailure(error)) {
+        endWaitIfInterrupted(`Global cluster detach of ${logicalId}`);
         unanswered = error;
         return undefined;
       }

@@ -25,6 +25,7 @@ import {
   type FailedReads,
   isTransientReadFailureByName,
 } from '../../status-read-again.js';
+import { endWaitIfInterrupted } from '../../interrupt-watch.js';
 
 export async function deleteImpl(
   this: EMRClusterProvider,
@@ -185,6 +186,7 @@ export async function describeForPoll(
   } catch (error) {
     const msg = describeAwsFailure(error).detail;
     if (isTransientReadFailureByName(error)) {
+      endWaitIfInterrupted(`EMR cluster ${clusterId}`);
       transientState.count += 1;
       transientState.error = error;
       this.logger.debug(

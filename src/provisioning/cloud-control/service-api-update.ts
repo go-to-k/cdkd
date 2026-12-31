@@ -1,4 +1,5 @@
 /** Updates a resource through its service's API, once Cloud Control refused the model it reads back. */
+import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { isDeepStrictEqual } from 'node:util';
 import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import {
@@ -286,7 +287,7 @@ export async function applyServiceUpdate(
           open: () => openTags(region),
         });
 
-  // Once the update is sent, a read AWS did not answer is read again below, never thrown.
+  // Once the update is sent, a read AWS did not answer is sent again below.
   let after = tagged?.sent
     ? tagged.model
     : plan.names.length === 0
@@ -298,18 +299,18 @@ export async function applyServiceUpdate(
     return { ...(after && { model: after }), sent: false, ...tagged, ...skipped };
   }
   const answer = answered && update.progress?.(answered);
-  if (answer !== 'done' && update.progress) {
-    let running = answer === 'running';
-    for (let polls = 0; polls < MAX_POLLS; polls++) {
-      if (after ? update.progress(after) === 'running' : await live.unanswered?.()) running = true;
-      if (!running) break;
-      if (!(await waitUnlessInterrupted(input.sleep, POLL_MS, `the ${noun} update`))) {
-        throw new InterruptedWaitError(`the ${noun} update`);
-      }
-      live.invalidate();
-      after = await live.read();
-      running = false;
+  let unread: string | undefined;
+  for (let polls = 0; ; polls++) {
+    unread = after ? undefined : await live.unanswered?.();
+    const running =
+      answer !== 'done' &&
+      ((polls === 0 && answer === 'running') || (after && update.progress?.(after) === 'running'));
+    if ((!running && unread === undefined) || polls === MAX_POLLS) break;
+    if (!(await waitUnlessInterrupted(input.sleep, POLL_MS, `the ${noun} update`))) {
+      throw new InterruptedWaitError(`the ${noun} update`);
     }
+    live.invalidate();
+    after = await live.read();
   }
   if (after && answer !== 'done' && update.progress?.(after) === 'failed') {
     throw failedUpdate(update, plan.names, input);
@@ -326,7 +327,10 @@ export async function applyServiceUpdate(
   );
   const unsettled = [...missing, ...(tagged?.unsettled ?? [])];
   if (missing.length > 0) {
-    const message = `${service} did not confirm the ${noun}'s new ${missing.join(', ')}. Check the current values and retry the deploy.`;
+    const message = `${service} did not confirm the ${noun}'s new ${missing.join(', ')}${unread === undefined ? '' : ` (${unread})`}. Check the current values and retry the deploy.`;
+    if (unread !== undefined) {
+      throw markNonRetryable(new ProvisioningError(message, resourceType, logicalId, physicalId));
+    }
     if (!after || context?.desiredFromAwsReadback || context?.replayingState) return fail(message);
     input.warn(message);
     input.unapplied.push(...missing.map((name) => [name]));

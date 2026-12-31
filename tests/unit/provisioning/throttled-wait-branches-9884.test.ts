@@ -8,12 +8,16 @@ import {
   isRetryableTransientError,
   retryClassificationText,
 } from '../../../src/deployment/retryable-errors.js';
+import { createdBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { withFailedStopRestarted } from '../../../src/provisioning/cloud-control/ec2-instance-restart.js';
 import { interruptWatchTestSeam, resetInterruptWatchLatch } from '../../../src/provisioning/interrupt-watch.js';
 import { ConnectInstanceProvider } from '../../../src/provisioning/providers/connect-instance-provider.js';
 import { deleteAfterProtectionFlipWithFinalSnapshot } from '../../../src/provisioning/providers/deletion-protection-compensation/final-snapshot-wait.js';
 import { detachFromGlobalCluster as detachDocDB } from '../../../src/provisioning/providers/docdb/cluster-delete.js';
-import { waitForApplied } from '../../../src/provisioning/providers/docdb/wait.js';
+import {
+  waitForApplied,
+  waitForMemberAfterClusterChange as docdbMember,
+} from '../../../src/provisioning/providers/docdb/wait.js';
 import { waitForContributorInsightsSettled } from '../../../src/provisioning/providers/dynamodb-settle-waits.js';
 import { DocDBProvider } from '../../../src/provisioning/providers/docdb-provider.js';
 import { waitForClusterSettled } from '../../../src/provisioning/providers/ecs/cluster-attachments.js';
@@ -22,7 +26,6 @@ import { waitForInstanceMonitoringSettled } from '../../../src/provisioning/prov
 import { waitForMappingSettled } from '../../../src/provisioning/providers/lambda-eventsource/settle-wait.js';
 import { waitForProxyTargetsAvailable } from '../../../src/provisioning/providers/rds-dbproxy-targetgroup/settle-wait.js';
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
-import { whileLaunchedInstanceNotVisible } from '../../../src/provisioning/providers/ec2/tags-errors.js';
 import { allowUnscopedCreateTokensForTests } from '../../../src/provisioning/providers/idempotency-token.js';
 import {
   putProvisionedConcurrency,
@@ -30,6 +33,15 @@ import {
 } from '../../../src/provisioning/providers/lambda-emulator-qualified.js';
 import { detachFromGlobalCluster as detachRDS } from '../../../src/provisioning/providers/rds/cluster-delete.js';
 import { RDSProvider } from '../../../src/provisioning/providers/rds-provider.js';
+import { waitForMemberAfterSecurityGroupChange as neptuneMember } from '../../../src/provisioning/providers/neptune/waits.js';
+import {
+  waitForInstanceState as rdsInstance,
+  waitForMemberAfterClusterChange as rdsMember,
+} from '../../../src/provisioning/providers/rds/waits.js';
+import { ensureAcceleratedRecoveryDisabledForDelete } from '../../../src/provisioning/providers/route53/hosted-zone-delete.js';
+import { waitForInstancesDrained } from '../../../src/provisioning/providers/servicediscovery/service.js';
+import { EmulatorSecretTargetAttachmentProvider } from '../../../src/provisioning/providers/secretsmanager-secret-target-attachment-provider.js';
+import { withRetry } from '../../../src/deployment/retry.js';
 import { getLogger } from '../../../src/utils/logger.js';
 
 type Bag = Record<string, unknown>;
@@ -280,22 +292,149 @@ describe('the restart of an instance a failed update stopped', () => {
   });
 });
 
-describe('a call on an EC2 instance just launched', () => {
-  const run = (call: ReturnType<typeof script>, isRead: boolean) => {
-    const self = Object.assign(new EC2Provider(), { sleep });
-    return whileLaunchedInstanceNotVisible.call(
-      self as never,
-      ...([...callArgs, call, isRead] as unknown as [never, never, never, never])
-    );
-  };
-  const callArgs = ['Thing', 'i-1'] as const;
+it('a secret attachment whose read before the Put is throttled is created by the engine again', async () => {
+  const { client, sent } = clientOf({
+    GetSecretValue: script(throttle(), { ARN: 'arn:s', SecretString: '{"username":"u"}' }),
+  });
+  const provider = new EmulatorSecretTargetAttachmentProvider();
+  Object.assign(provider, {
+    getClients: () => ({ sm: client }),
+    connection: async () => ({ engine: 'mysql', host: 'h', port: 1, dbInstanceIdentifier: 'one' }),
+  });
+  await withRetry(
+    () =>
+      provider.create('Thing', 'AWS::SecretsManager::SecretTargetAttachment', {
+        SecretId: 'one',
+        TargetId: 'one',
+        TargetType: 'AWS::RDS::DBInstance',
+      }),
+    'Thing',
+    { sleep }
+  );
+  expect(sent).toEqual(['GetSecretValue', 'GetSecretValue', 'PutSecretValue']);
+});
 
-  it('repeats a read that AWS did not answer, and no write', async () => {
-    const read = script(lost(), { ok: true });
-    await expect(run(read, true)).resolves.toEqual({ ok: true });
-    const write = script(lost(), { ok: true });
-    await expect(run(write, false)).rejects.toThrow('ECONNRESET');
-    expect(write).toHaveBeenCalledTimes(1);
+describe('the read of an EC2 instance just launched', () => {
+  const create = async (reads: ReturnType<typeof script>) => {
+    vi.stubEnv('CDKD_NO_WAIT', 'true');
+    allowUnscopedCreateTokensForTests(true);
+    const { client, sent } = clientOf({
+      RunInstances: script({ Instances: [{ InstanceId: 'i-1' }] }),
+      DescribeInstances: reads,
+    });
+    const provider = Object.assign(new EC2Provider(), { ec2Client: client, sleep });
+    try {
+      const outcome = await provider
+        .create('Thing', 'AWS::EC2::Instance', { ImageId: 'ami-1', InstanceType: 't3.micro' })
+        .catch((error: unknown) => error as Error);
+      return { outcome, sent };
+    } finally {
+      allowUnscopedCreateTokensForTests(false);
+      vi.unstubAllEnvs();
+    }
+  };
+
+  it('is sent again well past 8 throttles', async () => {
+    const failures = Array.from({ length: 20 }, () => throttle());
+    const answer = { Reservations: [{ Instances: [{ InstanceId: 'i-1' }] }] };
+    const { outcome, sent } = await create(script(...failures, lost(), answer));
+    expect(outcome).toMatchObject({ physicalId: 'i-1' });
+    expect(sent.filter((name) => name === 'RunInstances')).toHaveLength(1);
+  });
+
+  it('keeps the instance, on record, when AWS never answers', async () => {
+    const { outcome, sent } = await create(script(throttle()));
+    expect((outcome as Error).message).toContain(NOTE);
+    expect(engineSendsAgain(outcome)).toBe(false);
+    expect(sent).not.toContain('TerminateInstances');
+    expect(createdBeforeFailure(outcome, 'Thing', 'AWS::EC2::Instance')).toBe('i-1');
+  });
+});
+
+describe('throttled once, still busy, then ready', () => {
+  type Reads = ReturnType<typeof script>;
+  const instance = (DBInstanceStatus: string): Bag => ({ DBInstanceStatus });
+  const db = (reads: Reads) =>
+    ({
+      sleep,
+      describeDBInstance: reads,
+      isNotFoundError: () => false,
+      logger: getLogger(),
+    }) as never;
+  const MODIFYING = new Set(['modifying']);
+  const zone = (AcceleratedRecoveryStatus: string): Bag => ({
+    HostedZone: { Features: { AcceleratedRecoveryStatus } },
+  });
+  const rows: [string, Bag, Bag, (reads: Reads) => Promise<unknown>][] = [
+    [
+      'DocDB member',
+      instance('modifying'),
+      instance('available'),
+      (reads) => docdbMember.call(db(reads), 'one', 'Thing', MODIFYING, 'change'),
+    ],
+    [
+      'RDS member',
+      instance('modifying'),
+      instance('available'),
+      (reads) => rdsMember.call(db(reads), 'one', 'Thing', MODIFYING, 'change'),
+    ],
+    [
+      'Neptune member',
+      instance('modifying'),
+      instance('available'),
+      (reads) => neptuneMember.call(db(reads), 'one', 'Thing'),
+    ],
+    [
+      'RDS instance',
+      instance('modifying'),
+      instance('available'),
+      (reads) =>
+        rdsInstance.call(
+          db(reads),
+          'Thing',
+          'one',
+          (live) => live.DBInstanceStatus === 'available',
+          'change'
+        ),
+    ],
+    [
+      'Cloud Map drain',
+      { Instances: [{ Id: 'a' }] },
+      { Instances: [] },
+      (reads) =>
+        waitForInstancesDrained({ send: reads as never }, 'srv-1', 'Thing', getLogger()),
+    ],
+    [
+      'Route 53 accelerated recovery',
+      zone('DISABLING'),
+      zone('DISABLED'),
+      (reads) => {
+        let first = true;
+        const send = async (): Promise<unknown> => {
+          if (!first) return reads();
+          first = false;
+          return zone('DISABLING');
+        };
+        return ensureAcceleratedRecoveryDisabledForDelete.call(
+          { getClient: () => ({ send }), logger: getLogger() } as never,
+          'Z1',
+          'Thing',
+          {} as never
+        );
+      },
+    ],
+  ];
+
+  it.each(rows)('%s', async (_what, busy, ready, wait) => {
+    vi.useFakeTimers();
+    const reads = script(throttle(), busy, ready);
+    const done = wait(reads).then(
+      () => 'ok',
+      (error: unknown) => error
+    );
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(await done).toBe('ok');
+    expect(reads).toHaveBeenCalledTimes(3);
   });
 });
 

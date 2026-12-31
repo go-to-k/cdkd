@@ -10,28 +10,67 @@ import { beforeAll, describe, expect, it } from 'vite-plus/test';
 import { bareReads } from './_provider-bare-reads.js';
 import { walkProviders, type ProviderWalk } from './_provider-wait-walk.js';
 
-/** The function whose loop pauses -> why a failure of its read may leave it. */
-const NOT_READ_AGAIN: Readonly<Record<string, string>> = {
-  'cloud-control/codedeploy-alias-update.ts#createDeployment':
-    'the loop sends the write again; its client takes commands with no static type',
-  'cloud-control/delete.ts#deleteThroughCloudControl':
-    'the loop repeats the whole delete; the reads guard the next send, and each wait has its own loop',
-  'providers/apigateway/rest-api-endpoint-change.ts#sendRestApiPatch':
-    'the loop sends the write its caller built',
-  'providers/docdb/cluster-delete.ts#deleteDBClusterOnce':
-    'the confirm read below, one call up',
-  'providers/docdb/cluster-delete.ts#detachFromGlobalCluster':
-    'only `confirm`, which reads right before the detach is sent and must refuse when it cannot',
-  'providers/iam-role/delete.ts#settledInstanceProfiles':
-    'runs before the role is changed, or after a refused delete, where the caller catches it',
-  'providers/lightsail-alarm-provider.ts#getAlarm':
-    'one read, which the loop itself sends again when throttled',
-  'providers/rds/calls.ts#sendHttpEndpointChange': 'the loop sends the write its caller built',
-  'providers/rds/cluster-delete.ts#deleteDBClusterOnce': 'the confirm read below, one call up',
-  'providers/rds/cluster-delete.ts#detachFromGlobalCluster':
-    'only `confirm`, which reads right before the detach is sent and must refuse when it cannot',
-  'providers/sns-topic/unsubscribe-before-delete.ts#unsubscribeTopicSubscriptions':
-    'runs before DeleteTopic; the delete is sent again from this listing',
+interface Exempt {
+  /** The exact bare reads, repeats included; `helper: *` is every read of a helper `why` covers. */
+  readonly reads: readonly string[];
+  /** Why a failure of these reads may leave the function. */
+  readonly why: string;
+}
+
+/** By the function whose loop pauses. */
+const NOT_READ_AGAIN: Readonly<Record<string, Exempt>> = {
+  'cloud-control/codedeploy-alias-update.ts#createDeployment': {
+    reads: ['send: DescribeServicesCommand', 'send: a command it cannot name'],
+    why: 'the loop sends the write again; its client takes commands with no static type',
+  },
+  'cloud-control/delete.ts#deleteThroughCloudControl': {
+    reads: [
+      'assertRecordedIdentityBeforeCcDelete: *',
+      'deleteEc2VolumeDirect: DescribeVolumesCommand',
+      'run: *',
+    ],
+    why: 'the loop repeats the whole delete; the reads guard the next send, and each wait has its own loop',
+  },
+  'providers/apigateway/rest-api-endpoint-change.ts#sendRestApiPatch': {
+    reads: ['a command it cannot name'],
+    why: 'the loop sends the write its caller built',
+  },
+  'providers/docdb/cluster-delete.ts#deleteDBClusterOnce': {
+    reads: ['detachFromGlobalCluster: *'],
+    why: 'the confirm read below, one call up',
+  },
+  'providers/docdb/cluster-delete.ts#detachFromGlobalCluster': {
+    reads: ['confirm: *'],
+    why: 'it reads right before the detach is sent and must refuse when it cannot',
+  },
+  'providers/iam-role/delete.ts#settledInstanceProfiles': {
+    reads: ['listed: ListInstanceProfilesForRoleCommand'],
+    why: 'runs before the role is changed, or after a refused delete, where the caller catches it',
+  },
+  'providers/lightsail-alarm-provider.ts#getAlarm': {
+    reads: ['send: GetAlarmsCommand'],
+    why: 'one read, which the loop itself sends again when throttled',
+  },
+  'providers/rds/calls.ts#sendHttpEndpointChange': {
+    reads: ['a command it cannot name'],
+    why: 'not a read: the enable or the disable the loop builds, whose union type has no one name',
+  },
+  'providers/rds/cluster-delete.ts#deleteDBClusterOnce': {
+    reads: ['detachFromGlobalCluster: *'],
+    why: 'the confirm read below, one call up',
+  },
+  'providers/rds/cluster-delete.ts#detachFromGlobalCluster': {
+    reads: ['confirm: *'],
+    why: 'it reads right before the detach is sent and must refuse when it cannot',
+  },
+  'providers/secretsmanager-secret-target-attachment-provider.ts#readCurrentValue': {
+    reads: ['readWrittenVersion: GetSecretValueCommand'],
+    why: 'a create reads it before its Put, so the engine sends the whole create again',
+  },
+  'providers/sns-topic/unsubscribe-before-delete.ts#unsubscribeTopicSubscriptions': {
+    reads: ['listConfirmed: ListSubscriptionsByTopicCommand'],
+    why: 'runs before DeleteTopic: a delete lists again when sent again, and the clean-up of a failed create catches a failed listing and warns',
+  },
 };
 
 const walk = (edit?: (file: string, text: string) => string): ProviderWalk =>
@@ -49,6 +88,13 @@ const walk = (edit?: (file: string, text: string) => string): ProviderWalk =>
 
 /** Takes the re-read off one wait each: a function's other read, a helper, or a callback stays. */
 const EDITS: readonly [file: string, from: string, to: string, at: string][] = [
+  // A second read in a function that is exempt for its first.
+  [
+    'providers/rds/calls.ts',
+    'await this.getClient().send(\n        enable',
+    'await this.getClient().send(new DescribeDBClustersCommand({}));\n      await this.getClient().send(\n        enable',
+    'providers/rds/calls.ts#sendHttpEndpointChange',
+  ],
   [
     'cloud-control/sc-provisioned-product-tags.ts',
     'await reads.next(() => client.describeRecord(recordId))',
@@ -101,14 +147,22 @@ describe('reads of the waits of a create or an update (go-to-k/cdkd#9884)', () =
   }, 180_000);
 
   it('reads again whatever AWS did not answer, or gives the reason', () => {
-    expect([...found].map(([key]) => key).sort()).toEqual(Object.keys(NOT_READ_AGAIN).sort());
-  });
-
-  it('lets only the confirm read out of the global-cluster detach', () => {
-    for (const engine of ['docdb', 'rds']) {
-      const reads = found.get(`providers/${engine}/cluster-delete.ts#detachFromGlobalCluster`);
-      expect(reads?.filter((read) => !read.startsWith('confirm: '))).toEqual([]);
-    }
+    const actual = Object.fromEntries(
+      [...found].map(([key, reads]) => {
+        const whole = (NOT_READ_AGAIN[key]?.reads ?? [])
+          .filter((read) => read.endsWith(': *'))
+          .map((read) => read.slice(0, -1));
+        const named = reads.map((read) => {
+          const helper = whole.find((prefix) => read.startsWith(prefix));
+          return helper ? `${helper}*` : read;
+        });
+        // A repeat counts, except of a helper listed whole.
+        return [key, named.filter((read, i) => !read.endsWith(': *') || named.indexOf(read) === i)];
+      })
+    );
+    expect(actual).toEqual(
+      Object.fromEntries(Object.entries(NOT_READ_AGAIN).map(([key, { reads }]) => [key, reads]))
+    );
   });
 
   it('reports a read that is no longer sent again', () => {
@@ -125,7 +179,11 @@ describe('reads of the waits of a create or an update (go-to-k/cdkd#9884)', () =
       })
     );
     expect([...left]).toEqual([]);
-    const added = [...edited.keys()].filter((key) => !found.has(key));
-    expect(added).toEqual(expect.arrayContaining(EDITS.map((edit) => edit[3])));
+    const added = [...edited].filter(([key, reads]) => {
+      return JSON.stringify(reads) !== JSON.stringify(found.get(key));
+    });
+    expect(added.map(([key]) => key)).toEqual(
+      expect.arrayContaining(EDITS.map((edit) => edit[3]))
+    );
   }, 180_000);
 });

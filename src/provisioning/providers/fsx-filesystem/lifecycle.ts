@@ -1,3 +1,4 @@
+import { endWaitIfInterrupted } from '../../interrupt-watch.js';
 import type { FSxFileSystemProvider } from '../fsx-filesystem-provider.js';
 import {
   DescribeFileSystemsCommand,
@@ -142,6 +143,7 @@ export async function describeForPoll(
   } catch (error) {
     const msg = describeAwsFailure(error).detail;
     if (isTransientFsxError(error)) {
+      endWaitIfInterrupted(`FSx file system ${fileSystemId}`);
       transientState.count += 1;
       transientState.error = error;
       this.logger.debug(

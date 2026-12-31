@@ -1,3 +1,4 @@
+import { endWaitIfInterrupted } from '../../interrupt-watch.js';
 import type { FSxFileSystemProvider } from '../fsx-filesystem-provider.js';
 import {
   DescribeFileSystemsCommand,
@@ -198,6 +199,7 @@ export async function waitForAliases(
       unanswered = undefined;
     } catch (error) {
       if (!isTransientFsxError(error)) throw error;
+      endWaitIfInterrupted(`FSx file system ${physicalId} aliases`);
       unanswered = error;
       await deadlineRetrySleep(this.pollIntervalMs, error);
       continue;

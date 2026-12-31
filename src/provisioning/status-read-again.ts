@@ -1,3 +1,4 @@
+import { endWaitIfInterrupted } from './interrupt-watch.js';
 import { isThrottlingError, isTransientServerError } from '../deployment/retryable-errors.js';
 import { isAmbiguousSocketError } from '../deployment/retryable-errors/transient.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
@@ -56,15 +57,18 @@ export function isTransientReadFailureByName(error: unknown): boolean {
 }
 
 /**
- * For the catch of a status read inside a bounded wait. Throwing there makes the caller send the
+ * For the catch of a status read inside a bounded wait. A Ctrl-C ends the wait here: many waits
+ * check for one nowhere else. Throwing there makes the caller send the
  * accepted write again, which AWS can refuse while the first one runs.
  */
 export function readsStatusAgain(
   error: unknown,
   logger: { debug(message: string): void },
-  what: string
+  what: string,
+  endsOnInterrupt = true
 ): boolean {
   if (!isTransientReadFailure(error)) return false;
+  if (endsOnInterrupt) endWaitIfInterrupted(what);
   logger.debug(
     safeMsg`${what}: a status read failed (${describeAwsFailure(error).summary}); reading again`
   );
@@ -108,7 +112,9 @@ export interface WaitReads {
 export function waitReads(
   logger: { debug(message: string): void },
   what: string,
-  mask: (text: string) => string = (text) => text
+  mask: (text: string) => string = (text) => text,
+  /** False for a repair that must go on after a Ctrl-C. */
+  endsOnInterrupt = true
 ): WaitReads {
   const sink = { debug: (message: string) => logger.debug(mask(message)) };
   let failure: unknown;
@@ -119,7 +125,7 @@ export function waitReads(
       return { value };
     } catch (error) {
       failure = undefined;
-      if (!readsStatusAgain(error, sink, what)) throw error;
+      if (!readsStatusAgain(error, sink, what, endsOnInterrupt)) throw error;
       failure = error;
       return undefined;
     }

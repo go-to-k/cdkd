@@ -3,6 +3,7 @@ import { ListInstanceGroupsCommand, type InstanceGroup } from '@aws-sdk/client-e
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { type FailedReads, isTransientReadFailureByName } from '../../status-read-again.js';
+import { endWaitIfInterrupted } from '../../interrupt-watch.js';
 
 export async function findGroupForPoll(
   this: EMRInstanceGroupConfigProvider,
@@ -34,6 +35,7 @@ export async function findGroupForPoll(
   } catch (error) {
     const msg = describeAwsFailure(error).detail;
     if (isTransientReadFailureByName(error) && transientState.count < maxConsecutiveTransient) {
+      endWaitIfInterrupted('EMR instance group wait');
       transientState.count += 1;
       transientState.error = error;
       this.logger.debug(

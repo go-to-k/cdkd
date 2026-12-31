@@ -10,7 +10,6 @@ import { planTagDiff, tagPlanWarning, type CfnTagEntry } from '../../tag-list.js
 import { noteTagsNotSent } from '../../own-write-tags.js';
 import { type MaskerFn } from '../../masked-retry-logger.js';
 import { markNotGone } from '../../not-gone.js';
-import { isTransientReadFailure } from '../../status-read-again.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
   explicitDenyPolicyKind,
@@ -305,14 +304,13 @@ export function isIncorrectInstanceStateError(this: EC2Provider, error: unknown)
 
 /**
  * A just-launched instance can read NotFound; retry the call, since failing here terminates and
- * relaunches it. Only a read also repeats when AWS did not answer it.
+ * relaunches it.
  */
 export async function whileLaunchedInstanceNotVisible<T>(
   this: EC2Provider,
   logicalId: string,
   instanceId: string,
-  call: () => Promise<T>,
-  isRead = false
+  call: () => Promise<T>
 ): Promise<T> {
   let lastRefusal: unknown;
   for (let attempt = 1; ; attempt++) {
@@ -323,10 +321,7 @@ export async function whileLaunchedInstanceNotVisible<T>(
       lastRefusal = error;
       if (
         attempt >= LAUNCHED_INSTANCE_VISIBILITY_ATTEMPTS ||
-        !(
-          isNamedError(error, INSTANCE_NOT_FOUND_NAMES) ||
-          (isRead && isTransientReadFailure(error))
-        )
+        !isNamedError(error, INSTANCE_NOT_FOUND_NAMES)
       ) {
         throw error;
       }

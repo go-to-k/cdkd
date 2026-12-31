@@ -65,6 +65,7 @@ import {
   GlobalClusterDetachError,
 } from './shared.js';
 import { failedReadNote, isTransientReadFailure, waitReads } from '../../status-read-again.js';
+import { endWaitIfInterrupted } from '../../interrupt-watch.js';
 
 export async function deleteDBCluster(
   this: RDSProvider,
@@ -478,6 +479,7 @@ export async function detachFromGlobalCluster(
       if (name === 'GlobalClusterNotFoundFault') {
         members = [];
       } else if (TRANSIENT_DETACH_FAULTS.has(name) || isTransientReadFailure(error)) {
+        endWaitIfInterrupted(`Global cluster detach of ${logicalId}`);
         unanswered = error;
       } else {
         throw this.wrapGlobalClusterDetachError(
@@ -573,6 +575,7 @@ export async function detachFromGlobalCluster(
       if (name === 'GlobalClusterNotFoundFault') {
         stillMember = false;
       } else if (TRANSIENT_DETACH_FAULTS.has(name) || isTransientReadFailure(error)) {
+        endWaitIfInterrupted(`Global cluster detach of ${logicalId}`);
         unanswered = error;
       } else {
         throw this.wrapGlobalClusterDetachError(

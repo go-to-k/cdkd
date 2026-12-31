@@ -27,7 +27,13 @@ export async function waitForCertificateIssued(
 ): Promise<void> {
   this.logger.debug(`Waiting for ACM certificate ${certificateArn} to reach ISSUED status...`);
   const written = new Map<string, Set<string>>();
-  const reads = waitReads(this.logger, `ACM certificate ${logicalIdShown(logicalId)}`);
+  // The loop's own SIGINT check goes on without the certificate, so a failed read must not throw.
+  const reads = waitReads(
+    this.logger,
+    `ACM certificate ${logicalIdShown(logicalId)}`,
+    undefined,
+    false
+  );
   let interrupted = false;
   let lastValidationOptions: string | undefined;
 

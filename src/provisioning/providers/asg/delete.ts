@@ -42,6 +42,7 @@ import {
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { readsStatusAgain, waitReads } from '../../status-read-again.js';
+import { endWaitIfInterrupted } from '../../interrupt-watch.js';
 import {
   readEcsProtection,
   releaseScaleInProtection,
@@ -656,10 +657,10 @@ export async function scaleInThenDelete(
           : ` cdkd also turned off the scale-in protection of ${released} instance(s); turn it back on (SetInstanceProtection) if the group is to keep running.`
       }${forceDeleteRemedy(context)}`
     );
-  const deadlineText = (scaled: boolean): string =>
+  const deadlineText = (scaled: boolean, note = ''): string =>
     refusalText(
       scaled
-        ? 'the per-resource timeout (--resource-timeout) ran out while its instances drained after scaling it to 0, so cdkd sent no delete. Re-run once they have terminated.'
+        ? `the per-resource timeout (--resource-timeout) ran out while its instances drained after scaling it to 0${note}, so cdkd sent no delete. Re-run once they have terminated.`
         : 'the per-resource timeout (--resource-timeout) ran out before cdkd could scale it to 0; nothing was changed. Re-run the delete.'
     );
 
@@ -793,6 +794,9 @@ export async function scaleInThenDelete(
         }
         const readAgain =
           answer.kind === 'stopping' || (answer.kind === 'held' && answer.transient === true);
+        if (answer.kind === 'held' && readAgain) {
+          endWaitIfInterrupted(`AutoScalingGroup ${logicalId} scale-in protection read`);
+        }
         if (!readAgain || !withinBudget()) {
           throw new ScaleInRefusal(
             refusalText(
@@ -907,14 +911,22 @@ export async function scaleInThenDelete(
     }
   }
   if (enclosingDeadlineExpired()) {
-    throw new ScaleInRefusal(deadlineText(true), resourceType, logicalId, physicalId, refusalCause);
+    throw new ScaleInRefusal(
+      deadlineText(true, reads.note()),
+      resourceType,
+      logicalId,
+      physicalId,
+      refusalCause
+    );
   }
   const minutes = Math.max(1, Math.round(budgetMs / 60_000));
   throw new ScaleInRefusal(
     refusalText(
-      remaining.length > 0
-        ? `its instances did not terminate within ${minutes} minutes of scaling it to 0; still in the group: ${describeInstances(remaining)}. A termination lifecycle hook holds an instance until the hook is completed or times out; complete it, then re-run.`
-        : `AWS still refused the delete ${minutes} minutes after scaling it to 0 (a scaling activity or a pending Spot request). Re-run once the group's activity has finished.`
+      remaining.length > 0 && reads.note() !== ''
+        ? `cdkd could not read whether its instances terminated within ${minutes} minutes of scaling it to 0${reads.note()}; last seen in the group: ${describeInstances(remaining)}. Re-run once they have terminated.`
+        : remaining.length > 0
+          ? `its instances did not terminate within ${minutes} minutes of scaling it to 0; still in the group: ${describeInstances(remaining)}. A termination lifecycle hook holds an instance until the hook is completed or times out; complete it, then re-run.`
+          : `AWS still refused the delete ${minutes} minutes after scaling it to 0 (a scaling activity or a pending Spot request). Re-run once the group's activity has finished.`
     ),
     resourceType,
     logicalId,

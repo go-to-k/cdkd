@@ -15,6 +15,7 @@ import {
   type FailedReads,
   isTransientReadFailureByName,
 } from '../../status-read-again.js';
+import { endWaitIfInterrupted } from '../../interrupt-watch.js';
 
 /**
  * Never sum dimensions: swapping On-Demand and Spot at a constant total would pass on the stale
@@ -145,6 +146,7 @@ export async function findFleetForPoll(
   } catch (error) {
     const msg = describeAwsFailure(error).detail;
     if (isTransientReadFailureByName(error) && transientState.count < maxConsecutiveTransient) {
+      endWaitIfInterrupted('EMR instance fleet wait');
       transientState.count += 1;
       transientState.error = error;
       this.logger.debug(

@@ -63,7 +63,7 @@ async function waitWhile(
   transient: string
 ): Promise<{ state: string | undefined; unread: string }> {
   const sleep = site.sleep ?? ((ms: number) => deadlineSleep(ms));
-  const reads = waitReads(site, site.logicalId);
+  const reads = waitReads(site, site.logicalId, undefined, false);
   const readState = () => reads.answer(() => stateOf(client, site.physicalId));
   let read = await readState();
   let state = read?.value;

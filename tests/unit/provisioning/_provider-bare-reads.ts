@@ -95,6 +95,10 @@ export function bareReads(walk: ProviderWalk): Map<string, string[]> {
     calls: Set<string>;
     polls: Set<string>;
   }
+  /** The commands themselves, without the helpers they go through. */
+  const commandsOf = (reads: readonly string[]): string[] => [
+    ...new Set(reads.map((read) => read.replace(/^.*: /, ''))),
+  ];
   const memo = new Map<Fn, Uses>();
   const usesOf = (fn: Fn): Uses => {
     const known = memo.get(fn);
@@ -140,14 +144,14 @@ export function bareReads(walk: ProviderWalk): Map<string, string[]> {
         if (name && (/^paginate[A-Z]/.test(name.text) || CONVERTED_READ.test(name.text))) add(n, looped, [name.text]);
         for (const target of targets) {
           const callee = usesOf(target);
-          add(n, looped, callee.reads.length > 0 ? [`${name!.text}: ${callee.reads[0]!.replace(/^.*: /, '')}`] : []);
+          add(n, looped, commandsOf(callee.reads).map((read) => `${name!.text}: ${read}`));
           for (const [key, value] of argumentsOf(n)) {
             const called = [...callee.calls].filter((k) => k === key || k.startsWith(`${key}.`));
             for (const k of called) {
               const polled = callee.polls.has(k) && name!.text !== 'withRetry';
               for (const given of k === key ? functionsIn(value) : []) {
-                const read = usesOf(given).reads[0];
-                if (read) add(n, looped || polled, [`${name!.text}(${read.replace(/^.*: /, '')})`]);
+                const sent = commandsOf(usesOf(given).reads);
+                add(n, looped || polled, sent.map((read) => `${name!.text}: ${read}`));
               }
               const passed = parameterOf(value, fn);
               if (passed !== undefined) {
@@ -184,7 +188,7 @@ export function bareReads(walk: ProviderWalk): Map<string, string[]> {
   for (const { seen } of walk.types.values()) {
     for (const fn of seen) {
       const { looped } = usesOf(fn);
-      if (looped.length > 0) bare.set(walk.keyOf(fn), [...new Set(looped)].sort());
+      if (looped.length > 0) bare.set(walk.keyOf(fn), [...looped].sort());
     }
   }
   return bare;

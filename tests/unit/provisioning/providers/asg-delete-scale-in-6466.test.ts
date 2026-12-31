@@ -177,6 +177,29 @@ const RUNNING: Group = {
 };
 
 describe('ASG delete of a group with running instances (#6466)', () => {
+  it('says it could not read the group, not that its instances stayed (#9884)', async () => {
+    script({ group: RUNNING });
+    const answer = asgSend.getMockImplementation()!;
+    asgSend.mockImplementation((command: Cmd) =>
+      command.constructor.name === 'DescribeAutoScalingGroupsCommand' &&
+      names().includes('UpdateAutoScalingGroup')
+        ? Promise.reject(awsError('Throttling', 'Rate exceeded'))
+        : answer(command)
+    );
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    sleep.mockImplementation(async (ms: number) => {
+      now += ms;
+    });
+    const error = await new ASGProvider()
+      .delete('Asg', ASG, RESOURCE_TYPE)
+      .catch((e: unknown) => e as Error);
+    expect((error as Error).message).toMatch(
+      /could not read whether its instances terminated .*\(last status read failed: Throttling\)/
+    );
+    expect((error as Error).message).not.toContain('did not terminate');
+  });
+
   it('drains on after a throttled or cut read, and does not take it for a gone group (#9884)', async () => {
     script({ group: RUNNING, drain: [[{ ...inService(I1), LifecycleState: 'Terminating' }], []] });
     const answer = asgSend.getMockImplementation()!;

@@ -11,6 +11,12 @@ import {
   retryClassificationText,
 } from '../../../src/deployment/retryable-errors.js';
 import { withRetry } from '../../../src/deployment/retry.js';
+import {
+  beginCommandInterruptScope,
+  disarmInterruptWatchForTests,
+  interruptWatchTestSeam,
+  isInterruptedWaitError,
+} from '../../../src/provisioning/interrupt-watch.js';
 import { ACMCertificateProvider } from '../../../src/provisioning/providers/acm-certificate-provider.js';
 import {
   modifyDbInstanceWhenAvailable,
@@ -70,6 +76,8 @@ interface Case {
   answers: Record<string, Bag | ((sent: readonly string[]) => Bag)>;
   /** Reads the undo sends after the wait has failed. */
   undoReads?: number;
+  /** What a Ctrl-C during a failed read comes to, where not the end of the wait. */
+  interrupted?: 'goes on without it' | 'finishes the swap first';
   /** Set for an update: the previous properties. */
   previous?: Bag;
 }
@@ -286,6 +294,7 @@ const CASES: Case[] = [
   },
   {
     type: 'AWS::CertificateManager::Certificate',
+    interrupted: 'goes on without it',
     provider: () => new ACMCertificateProvider(),
     properties: { DomainName: 'example.com', ValidationMethod: 'DNS' },
     write: 'RequestCertificateCommand',
@@ -365,6 +374,7 @@ const CASES: Case[] = [
   },
   {
     type: 'AWS::EC2::Instance',
+    interrupted: 'finishes the swap first',
     undoReads: 1,
     provider: () => new EC2Provider(),
     previous: { ImageId: 'ami-1', InstanceType: 't3.micro' },
@@ -683,6 +693,26 @@ describe('a status read that fails after the write was accepted (go-to-k/cdkd#98
     failure = (read) => (read === 1 ? socket('ECONNRESET') : undefined);
     expect(await run(c)).toBe('ok');
     expect([entered, writes()]).toEqual([1, 1]);
+  });
+
+  it.each(titled)('%s: a Ctrl-C ends a wait whose reads fail', async (_title, c) => {
+    beginCommandInterruptScope();
+    interruptWatchTestSeam.forceQuit = () => {};
+    try {
+      failure = () => {
+        process.emit('SIGINT');
+        return throttle();
+      };
+      const outcome = await run(c);
+      expect([entered, writes()]).toEqual([1, 1]);
+      if (c.interrupted === 'finishes the swap first') return;
+      if (c.interrupted === undefined) expect(isInterruptedWaitError(outcome)).toBe(true);
+      else expect(outcome).toBe('ok');
+      expect(reads()).toBeLessThanOrEqual(1 + (c.undoReads ?? 0));
+    } finally {
+      disarmInterruptWatchForTests();
+      delete interruptWatchTestSeam.forceQuit;
+    }
   });
 
   it.each(titled)('%s: a denied read still fails', async (_title, c) => {
