@@ -335,7 +335,8 @@ describe('a copy only an earlier run re-created, under any op (#9741)', () => {
       previousResourceType: ROLE,
       properties: { P: 2 },
     } as CompletedOperation;
-    const moves = replayMovesOf(carried([{ from: 'z', to: 'r', identity: 'AROA1' }]));
+    // The earlier run's re-create of the op's own copy vouches for it (#9445: a revert needs that).
+    const moves = replayMovesOf(carried([{ from: 'r', to: 'r', identity: 'AROA1' }]));
     const current = { ...record('r', 'AROA1'), properties: { P: 1 }, unsettledProperties: ['Secret'] };
     expect(classifyRollbackOp(op, { T: current }, new Set(), moves)).toBe('revert');
     const left = { ...op, maskedValuesLeft: ['Secret'] } as CompletedOperation;

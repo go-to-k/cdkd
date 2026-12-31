@@ -84,6 +84,7 @@ import {
   type RevisionMoves,
 } from './revision-readers.js';
 import {
+  IN_PLACE_ACTIONS,
   noteEarlierReplayCopy,
   REVERSAL_ACTIONS,
   settleLostCopyRevert,
@@ -516,10 +517,7 @@ export async function replayRollbackUnbound(
       options.onOrphan,
       inlinePolicyWriters,
       // Note a move, and the restored record a reversal's stamp waits on, before the save.
-      (revertMayMoveRevision(op) ||
-        newCopyFate !== undefined ||
-        action === 'revert' ||
-        action === 'restore-policies') &&
+      (revertMayMoveRevision(op) || newCopyFate !== undefined || IN_PLACE_ACTIONS.has(action)) &&
         afterOp !== undefined
         ? async (logicalId: string): Promise<void> => {
             if (logicalId === op.logicalId) {

@@ -18,6 +18,9 @@ import { RETRYABLE_ERROR_MESSAGE_PATTERNS } from '../retryable-errors/patterns.j
 import { DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS } from '../retryable-errors/dependent-release.js';
 import type { CompletedOperation, RollbackExecutorContext, RollbackReplayResult } from './types.js';
 
+/** In-place arms whose landed step a re-run's stamp may need (#9807, #9445). */
+export const IN_PLACE_ACTIONS: ReadonlySet<string> = new Set(['revert', 'restore-policies']);
+
 export const REVERSAL_ACTIONS: ReadonlySet<string> = new Set([
   'reverse-replacement',
   'reverse-replacement-readopt',
