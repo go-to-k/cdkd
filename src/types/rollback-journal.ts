@@ -19,6 +19,17 @@ export {
   type LeftLiveRead,
   type LeftLiveReaderCopy,
 } from './rollback-journal-left-live-reads.js';
+import {
+  isRecreatedLinks,
+  safeMoveKey,
+  type RecreatedLinks,
+} from './rollback-journal-recreated-links.js';
+
+export {
+  safeMoveKey,
+  type RecreatedLink,
+  type RecreatedLinks,
+} from './rollback-journal-recreated-links.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { displaySafe, safeMsg, UNRENDERABLE } from '../utils/display-safe.js';
 import { describeJsonParseFailure, utf8ByteLength } from '../utils/json-parse-failure.js';
@@ -41,21 +52,6 @@ export type RollbackSegmentReason =
 export type RestoredMoves = Record<string, Record<string, string>>;
 
 export type HeldCopies = Record<string, string[]>;
-
-/**
- * One reversal's re-create: the id it re-created from, the id it made, the identity the
- * create returned and the identity of the copy it re-created. A hint: an older op acts on it only
- * when a live read of `to` answers `identity`.
- */
-export interface RecreatedLink {
-  from: string;
-  to: string;
-  identity?: string;
-  replacedIdentity?: string;
-}
-
-/** By logical id. Unioned, never overwritten: two links from one id are two hops. */
-export type RecreatedLinks = Record<string, RecreatedLink[]>;
 
 /** By logical id, the digest of the record a rollback put back (`restoredFingerprint`). */
 export type RestoredRecords = Record<string, string>;
@@ -986,42 +982,10 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
   };
 }
 
-/**
- * `constructor` and `prototype` are legitimate ids; only the empty string and `__proto__` are
- * refused.
- */
-export function safeMoveKey(key: string): boolean {
-  return key !== '' && key !== '__proto__';
-}
-
 /** Whether two sets of held copies name the same copies, in any order. */
 export function sameHeldCopies(a: HeldCopies, b: HeldCopies): boolean {
   const ids = (h: HeldCopies) =>
     Object.entries(h).flatMap(([id, c]) => c.map((x) => JSON.stringify([id, x])));
   const [x, y] = [new Set(ids(a)), new Set(ids(b))];
   return x.size === y.size && [...x].every((k) => y.has(k));
-}
-
-function isRecreatedLinks(value: unknown): value is RecreatedLinks {
-  const text = (v: unknown): boolean => typeof v === 'string' && v !== '';
-  const optional = (v: unknown): boolean => v === undefined || text(v);
-  return (
-    value !== null &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    Object.entries(value).every(
-      ([logicalId, list]: [string, unknown]) =>
-        safeMoveKey(logicalId) &&
-        Array.isArray(list) &&
-        list.every(
-          (link: unknown) =>
-            link !== null &&
-            typeof link === 'object' &&
-            text((link as RecreatedLink).from) &&
-            text((link as RecreatedLink).to) &&
-            optional((link as RecreatedLink).identity) &&
-            optional((link as RecreatedLink).replacedIdentity)
-        )
-    )
-  );
 }
