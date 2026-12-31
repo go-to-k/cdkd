@@ -23,6 +23,7 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { underReportedKeys } from '../../readback-key-aliases.js';
+import { withDocumentIdReset } from './destination-updates.js';
 import { withClearedMembersForRevert } from './revert-clears.js';
 import { withEmptyBlocksAsNone } from './s3-destination.js';
 import { withoutSnowflakeCredentials } from './snowflake.js';
@@ -270,7 +271,11 @@ export async function applyUpdate(
     const nextDest = (properties[activeDest] ?? {}) as Record<string, unknown>;
     const prevDest = (previousProperties[activeDest] ?? {}) as Record<string, unknown>;
     if (JSON.stringify(nextDest) !== JSON.stringify(prevDest)) {
-      await this.applyAmazonopensearchserviceDestinationUpdate(logicalId, physicalId, nextDest);
+      await this.applyAmazonopensearchserviceDestinationUpdate(
+        logicalId,
+        physicalId,
+        withDocumentIdReset(nextDest, prevDest)
+      );
     }
   }
 
@@ -294,7 +299,11 @@ export async function applyUpdate(
     const nextDest = (properties[activeDest] ?? {}) as Record<string, unknown>;
     const prevDest = (previousProperties[activeDest] ?? {}) as Record<string, unknown>;
     if (JSON.stringify(nextDest) !== JSON.stringify(prevDest)) {
-      await this.applyElasticsearchDestinationUpdate(logicalId, physicalId, nextDest);
+      await this.applyElasticsearchDestinationUpdate(
+        logicalId,
+        physicalId,
+        withDocumentIdReset(nextDest, prevDest)
+      );
     }
   }
 

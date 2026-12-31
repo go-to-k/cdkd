@@ -40,7 +40,7 @@ cleanup() {
   echo ""
   echo "==> Cleanup (errors tolerated)"
   ${CDKD} destroy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1 || true
-  rm -f "${PHASE2_LOG:-}" "${PHASE3_LOG:-}" "${PHASE6_LOG:-}"
+  rm -f "${PHASE2_LOG:-}" "${PHASE3_LOG:-}" "${PHASE3B_LOG:-}" "${PHASE6_LOG:-}"
   exit ${rc}
 }
 trap cleanup EXIT
@@ -106,6 +106,11 @@ expect_kept_key_and_logging() { # usage: expect_kept_key_and_logging <context>
     *) echo "FAIL: $1: the pipe logs to '${arn}', expected log group ${LOG_GROUP}"; exit 1 ;;
   esac
 }
+expect_source_parameters() { # usage: expect_source_parameters <context>
+  expect_field "${PIPE}" SourceParameters.SqsQueueParameters.BatchSize 20 "$1"
+  expect_field "${PIPE}" SourceParameters.SqsQueueParameters.MaximumBatchingWindowInSeconds 5 "$1"
+  expect_field "${PIPE}" 'SourceParameters.FilterCriteria.Filters[0].Pattern' '{"eventSource":["aws:sqs"]}' "$1"
+}
 echo "    pipe: ${PIPE}"
 
 echo ""
@@ -115,15 +120,16 @@ expect_field "${PIPE}" EnrichmentParameters.InputTemplate "${ENRICHMENT_TEMPLATE
 expect_field "${PIPE}" TargetParameters.SqsQueueParameters.MessageGroupId cdkd-6233-group "baseline"
 expect_field "${PIPE}" Description cdkd-6233-kept "baseline"
 expect_kept_key_and_logging "baseline"
+expect_source_parameters "baseline"
 
 echo ""
 echo "==> Phase 2 premise: the removal template declares no KmsKeyIdentifier / LogConfiguration"
 CDKD_TEST_REMOVAL=true ${CDKD} synth --region "${AWS_REGION}" >/dev/null
 DECLARED=$(jq -r '[.Resources[] | select(.Type == "AWS::Pipes::Pipe") | .Properties
-  | (has("KmsKeyIdentifier"), has("LogConfiguration"))] | map(tostring) | join(",")' \
+  | (has("KmsKeyIdentifier"), has("LogConfiguration"), has("SourceParameters"))] | map(tostring) | join(",")' \
   "cdk.out/${STACK}.template.json")
-if [[ "${DECLARED}" != "false,false" ]]; then
-  echo "FAIL: the removal template's pipe still declares KmsKeyIdentifier,LogConfiguration ('${DECLARED}', expected 'false,false')"
+if [[ "${DECLARED}" != "false,false,false" ]]; then
+  echo "FAIL: the removal template's pipe still declares KmsKeyIdentifier,LogConfiguration,SourceParameters ('${DECLARED}', expected 'false,false,false')"
   exit 1
 fi
 KEY_DECLARED=$(jq -r '[.Resources[] | select(.Type == "AWS::KMS::Key")] | length' "cdk.out/${STACK}.template.json")
@@ -134,7 +140,7 @@ fi
 echo "    premise holds (✓)"
 
 echo ""
-echo "==> Phase 2: re-deploy with CDKD_TEST_REMOVAL=true (EnrichmentParameters + target InputTemplate + key + logging removed)"
+echo "==> Phase 2: re-deploy with CDKD_TEST_REMOVAL=true (EnrichmentParameters + SourceParameters + target InputTemplate + key + logging removed)"
 PHASE2_LOG="$(mktemp -t pipes-input-template-removal-phase2)"
 CDKD_TEST_REMOVAL=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1 \
   | tee "${PHASE2_LOG}"
@@ -154,6 +160,10 @@ expect_field "${PIPE}" Enrichment "$(aws lambda get-function --function-name "${
 echo ""
 echo "==> Assert the removed key and logging were KEPT, as CloudFormation keeps them (go-to-k/cdkd#7538)"
 expect_kept_key_and_logging "after removal"
+
+echo ""
+echo "==> Assert the removed SourceParameters were KEPT, as CloudFormation keeps them (go-to-k/cdkd#9760)"
+expect_source_parameters "after removal"
 
 echo ""
 echo "==> Assert no removal warning printed (nothing was left in place)"
@@ -200,6 +210,20 @@ fi
 echo "    drift exit 0 (✓)"
 
 echo ""
+echo "==> Phase 3b: a deploy that sets SourceParameters and then fails must roll back to the values AWS held (go-to-k/cdkd#9760)"
+PHASE3B_LOG="$(mktemp -t pipes-input-template-removal-phase3b)"
+PHASE3B_RC=0
+CDKD_TEST_REMOVAL=true CDKD_TEST_FAIL_AFTER_PIPE=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" \
+  --state-bucket "${STATE_BUCKET}" >"${PHASE3B_LOG}" 2>&1 || PHASE3B_RC=$?
+cat "${PHASE3B_LOG}"
+PHASE3B_PLAIN=$(sed -E $'s/\x1b\\[[0-9;]*m//g' "${PHASE3B_LOG}")
+rm -f "${PHASE3B_LOG}"
+[[ "${PHASE3B_RC}" -ne 0 ]] || { echo "FAIL: premise: the deploy with a refused SSM parameter exited 0"; exit 1; }
+grep -qE 'Pipe \(AWS::Pipes::Pipe\)[[:space:]]+updated' <<<"${PHASE3B_PLAIN}" \
+  || { echo "FAIL: premise: the pipe was not updated before the failure, so nothing was rolled back"; exit 1; }
+expect_source_parameters "after the rollback"
+
+echo ""
 echo "==> Phase 4: re-deploy the baseline (both InputTemplates added back); move the key onto Cloud Control"
 KEY_LOGICAL=$(echo "${STATE_BODY}" | python3 -c '
 import sys, json, re
@@ -221,6 +245,7 @@ echo "    key ${KEY_LOGICAL} recreated through Cloud Control as ${KEY_ID} (✓)"
 expect_field "${PIPE}" TargetParameters.InputTemplate "${TARGET_TEMPLATE}" "after re-adding"
 expect_field "${PIPE}" EnrichmentParameters.InputTemplate "${ENRICHMENT_TEMPLATE}" "after re-adding"
 expect_kept_key_and_logging "after re-adding"
+expect_source_parameters "after re-adding"
 
 echo ""
 echo "==> Phase 5: remove Enrichment TOGETHER with EnrichmentParameters; remove ONLY the pipe's KmsKeyIdentifier; start the pipe"
@@ -299,4 +324,4 @@ echo "    pipe, function, both queues, log group gone, state removed (✓)"
 
 trap - EXIT INT TERM
 echo ""
-echo "PASS: pipes-input-template-removal (#6233 removed InputTemplates cleared; siblings kept; #7538 removed key + logging kept; #7603/#8649 pipe detached on the cc-api key's Cloud Control delete and still delivering; no-op + drift clean; enrichment + parameters removed together)"
+echo "PASS: pipes-input-template-removal (#6233 removed InputTemplates cleared; siblings kept; #7538 removed key + logging kept; #7603/#8649 pipe detached on the cc-api key's Cloud Control delete and still delivering; #9760 removed SourceParameters kept, and restored by a rollback; no-op + drift clean; enrichment + parameters removed together)"

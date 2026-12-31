@@ -6,6 +6,7 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as pipes from 'aws-cdk-lib/aws-pipes';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 
 export class PipesInputTemplateRemovalStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -15,6 +16,7 @@ export class PipesInputTemplateRemovalStack extends cdk.Stack {
     const removeKey = process.env.CDKD_TEST_REMOVE_KEY === 'true';
     const dropKeyProp = removeKey || process.env.CDKD_TEST_DROP_KEY_PROP === 'true';
     const running = process.env.CDKD_TEST_RUNNING === 'true';
+    const failAfterPipe = process.env.CDKD_TEST_FAIL_AFTER_PIPE === 'true';
 
     const source = new sqs.Queue(this, 'Source', { removalPolicy: cdk.RemovalPolicy.DESTROY });
     const target = new sqs.Queue(this, 'Target', {
@@ -48,7 +50,7 @@ export class PipesInputTemplateRemovalStack extends cdk.Stack {
     });
     logGroup.grantWrite(role);
 
-    new pipes.CfnPipe(this, 'Pipe', {
+    const pipe = new pipes.CfnPipe(this, 'Pipe', {
       roleArn: role.roleArn,
       source: source.queueArn,
       target: target.queueArn,
@@ -67,10 +69,35 @@ export class PipesInputTemplateRemovalStack extends cdk.Stack {
       ...(removal || removeEnrichment
         ? {}
         : { enrichmentParameters: { inputTemplate: '{"enriched": <$.body>}' } }),
+      // The baseline filter matches every SQS message, so the delivery phase still delivers.
+      ...(failAfterPipe
+        ? {
+            sourceParameters: {
+              filterCriteria: { filters: [{ pattern: '{"eventSource":["cdkd:undone"]}' }] },
+              sqsQueueParameters: { batchSize: 5 },
+            },
+          }
+        : removal
+          ? {}
+          : {
+              sourceParameters: {
+                filterCriteria: { filters: [{ pattern: '{"eventSource":["aws:sqs"]}' }] },
+                sqsQueueParameters: { batchSize: 20, maximumBatchingWindowInSeconds: 5 },
+              },
+            }),
       targetParameters: {
         ...(removal ? {} : { inputTemplate: '{"wrapped": <$.body>}' }),
         sqsQueueParameters: { messageGroupId: 'cdkd-6233-group' },
       },
     });
+
+    if (failAfterPipe) {
+      // SSM refuses a name under /aws, after the pipe's update was applied.
+      new ssm.CfnParameter(this, 'Refused', {
+        name: '/aws/cdkd-9760-refused',
+        type: 'String',
+        value: 'x',
+      }).addDependency(pipe);
+    }
   }
 }

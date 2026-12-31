@@ -202,7 +202,10 @@ async function updatePipe(
       };
       const sourceParameters = toUpdateSourceParameters(
         desired['SourceParameters'],
-        previousProperties['SourceParameters']
+        previousProperties['SourceParameters'],
+        context?.replayingState === true || isDriftRevert(context)
+          ? { observed: context?.restoredObservedProperties?.['SourceParameters'] }
+          : undefined
       );
       if (sourceParameters !== undefined) input.SourceParameters = sourceParameters;
       // Mark before the call: the settle wait can fail after the change was accepted.

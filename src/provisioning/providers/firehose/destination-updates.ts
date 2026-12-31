@@ -180,6 +180,20 @@ export function mapSplunkConfigToUpdate(
   return result;
 }
 
+/**
+ * UpdateDestination keeps an omitted DocumentIdOptions; CloudFormation resets a removed one, unlike
+ * its siblings.
+ */
+export function withDocumentIdReset(
+  next: Record<string, unknown>,
+  previous: Record<string, unknown>
+): Record<string, unknown> {
+  if (next['DocumentIdOptions'] !== undefined || previous['DocumentIdOptions'] === undefined) {
+    return next;
+  }
+  return { ...next, DocumentIdOptions: { DefaultDocumentIdFormat: 'FIREHOSE_DEFAULT' } };
+}
+
 export async function applyAmazonopensearchserviceDestinationUpdate(
   this: FirehoseProvider,
   logicalId: string,

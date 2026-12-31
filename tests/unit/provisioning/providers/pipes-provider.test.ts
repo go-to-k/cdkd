@@ -186,24 +186,84 @@ describe('toUpdateSourceParameters (issue #4423)', () => {
     });
   }
 
-  it('sends a block the template dropped EMPTY, so AWS resets it to the system defaults', () => {
-    expect(
-      toUpdateSourceParameters(undefined, { SqsQueueParameters: { BatchSize: 5 } })
-    ).toEqual({ SqsQueueParameters: {} });
-  });
-
-  it('removes a dropped FilterCriteria with the documented empty filter list', () => {
+  // Measured against CloudFormation (#9760).
+  describe('a dropped block', () => {
     const filter = { Filters: [{ Pattern: '{"a":[1]}' }] };
-    expect(
-      toUpdateSourceParameters({ SqsQueueParameters: { BatchSize: 1 } }, { FilterCriteria: filter })
-    ).toEqual({ FilterCriteria: { Filters: [] }, SqsQueueParameters: { BatchSize: 1 } });
-    expect(toUpdateSourceParameters({ FilterCriteria: filter }, {})).toEqual({
-      FilterCriteria: filter,
+    const sqs = { SqsQueueParameters: { BatchSize: 20, MaximumBatchingWindowInSeconds: 7 } };
+
+    it('template: a dropped SourceParameters sends nothing, so the batch and the filter stay', () => {
+      expect(toUpdateSourceParameters(undefined, { ...sqs, FilterCriteria: filter })).toBeUndefined();
+    });
+
+    it('template: a dropped SQS block beside a kept filter is not sent', () => {
+      expect(
+        toUpdateSourceParameters({ FilterCriteria: filter }, { ...sqs, FilterCriteria: filter })
+      ).toEqual({ FilterCriteria: filter });
+      expect(toUpdateSourceParameters({}, sqs)).toBeUndefined();
+    });
+
+    it('template: a FilterCriteria dropped from a kept SourceParameters is sent as an empty list', () => {
+      for (const next of [{}, sqs]) {
+        expect(toUpdateSourceParameters(next, { ...sqs, FilterCriteria: filter })).toEqual({
+          ...next,
+          FilterCriteria: { Filters: [] },
+        });
+      }
+    });
+
+    it('restore: resets the SQS batch explicitly and clears the filter', () => {
+      for (const next of [undefined, {}]) {
+        expect(toUpdateSourceParameters(next, { ...sqs, FilterCriteria: filter }, { observed: undefined })).toEqual({
+          SqsQueueParameters: { BatchSize: 10 },
+          FilterCriteria: { Filters: [] },
+        });
+      }
+    });
+
+    it('restore: puts back the values AWS held before the undone change, which no template declared', () => {
+      const held = { SqsQueueParameters: { BatchSize: 30, MaximumBatchingWindowInSeconds: 9 }, FilterCriteria: filter };
+      const undone = { SqsQueueParameters: { BatchSize: 5 }, FilterCriteria: { Filters: [{ Pattern: '{"b":[2]}' }] } };
+      expect(toUpdateSourceParameters(undefined, undone, { observed: held })).toEqual(held);
+      expect(
+        toUpdateSourceParameters(undefined, undone, { observed: { SqsQueueParameters: { BatchSize: 10 } } })
+      ).toEqual({ SqsQueueParameters: { BatchSize: 10 }, FilterCriteria: { Filters: [] } });
+      expect(
+        toUpdateSourceParameters(undefined, undone, {
+          observed: { FilterCriteria: { Filters: [{ Pattern: '{{resolve:ssm:p}}' }] } },
+        })
+      ).toEqual({ SqsQueueParameters: { BatchSize: 10 }, FilterCriteria: { Filters: [] } });
+      expect(toUpdateSourceParameters(undefined, {}, { observed: held })).toBeUndefined();
+    });
+
+    it('update() restores on a rollback and a drift revert, and keeps on a deploy', async () => {
+      const cases = [
+        [{}, undefined],
+        [{ replayingState: true }, { SqsQueueParameters: { BatchSize: 10 } }],
+        [
+          { replayingState: true, restoredObservedProperties: { SourceParameters: { SqsQueueParameters: { BatchSize: 30 } } } },
+          { SqsQueueParameters: { BatchSize: 30 } },
+        ],
+        [{ desiredFromAwsReadback: true }, { SqsQueueParameters: { BatchSize: 10 } }],
+      ] as const;
+      for (const [context, expected] of cases) {
+        mockSend.mockReset();
+        const accepted = new Date('2026-10-03T00:00:10.000Z');
+        route({
+          UpdatePipeCommand: () => ({ LastModifiedTime: accepted }),
+          DescribePipeCommand: () => described({ LastModifiedTime: accepted }),
+        });
+        const { SourceParameters: _dropped, ...next } = KINESIS_PREVIOUS;
+        await new PipesPipeProvider({ sleep: noSleep }).update(
+          'Pipe', NAME, TYPE, next, { ...next, SourceParameters: sqs }, context
+        );
+        const [update] = sent(UpdatePipeCommand);
+        expect(update!.input.SourceParameters, JSON.stringify(context)).toEqual(expected);
+      }
     });
   });
 
   it('is undefined when neither side declares SourceParameters', () => {
-    expect(toUpdateSourceParameters(undefined, undefined)).toBeUndefined();
+    expect(toUpdateSourceParameters(undefined, undefined, { observed: undefined })).toBeUndefined();
   });
 });
 

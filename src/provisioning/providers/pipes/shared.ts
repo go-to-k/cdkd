@@ -6,6 +6,7 @@ import type {
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { parseCfnTimestamp } from '../../../utils/cfn-timestamp.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { refuseMalformedDesiredTags, tagMapAsList } from '../../tag-list.js';
 
 export const PIPE_TYPE = 'AWS::Pipes::Pipe';
@@ -58,6 +59,13 @@ export const MOVING_STATES: ReadonlySet<string> = new Set([
   'STOPPING',
   'DELETING',
 ]);
+
+/** The source blocks a template can drop while keeping the source; AWS requires the others. */
+const SOURCE_BLOCK_DEFAULTS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+  ['FilterCriteria', { Filters: [] }],
+  // Not {}: that keeps the batch size and clears the window, refused above a batch of 10.
+  ['SqsQueueParameters', { BatchSize: 10 }],
+];
 
 export const PIPE_POLL_INTERVAL_MS = 5_000;
 export const PIPE_SETTLE_MAX_WAIT_MS = 15 * 60_000;
@@ -229,10 +237,7 @@ export function toUpdateParameterBlock<T>(
   return { ...(converted ?? {}), InputTemplate: '' } as T;
 }
 
-/**
- * What UpdatePipe does with an omitted target block is unmeasured: report it, don't claim it was
- * cleared.
- */
+/** UpdatePipe keeps an omitted target or enrichment block, and so does CloudFormation. */
 export function parameterMembersLeftInPlace(
   block: 'TargetParameters' | 'EnrichmentParameters',
   desired: unknown,
@@ -257,7 +262,7 @@ export function parameterMembersLeftInPlaceWarning(
   const subject = one ? 'property' : 'properties';
   return caller === 'rollback'
     ? safeMsg`${logicalId} (${PIPE_TYPE}): ${subject} ${names.join(', ')} ${one ? 'is' : 'are'} absent from the state being restored; UpdatePipe keeps a member it is not sent, so the rollback leaves the value the failed deploy applied in place.`
-    : safeMsg`${logicalId} (${PIPE_TYPE}): ${subject} ${names.join(', ')} ${one ? 'was' : 'were'} removed from the template; cdkd leaves the current AWS value in place (whether CloudFormation resets it is unmeasured). Declare the intended value explicitly to change it.`;
+    : safeMsg`${logicalId} (${PIPE_TYPE}): ${subject} ${names.join(', ')} ${one ? 'was' : 'were'} removed from the template; cdkd leaves the current AWS value in place, as CloudFormation does. Declare the intended value explicitly to change it.`;
 }
 
 /** An offset-less Kinesis StartingPositionTimestamp is read as UTC. */
@@ -278,15 +283,27 @@ export function toSdkSourceParameters(value: unknown): PipeSourceParameters | un
 }
 
 /**
- * A dropped source block is sent as {}, which was measured to keep its live values. A removed
- * FilterCriteria needs { Filters: [] } or the live filter stays.
+ * As CloudFormation, a deploy keeps the live values of a dropped block, and of the filter too when
+ * all of SourceParameters is dropped. `restore` (a rollback or a drift revert) puts back what
+ * `observed` recorded, or AWS's defaults, or the pipe keeps what the undone change set.
  */
 export function toUpdateSourceParameters(
   desired: unknown,
-  previous: unknown
+  previous: unknown,
+  restore?: { readonly observed: unknown }
 ): UpdatePipeSourceParameters | undefined {
-  const next = asRecord(desired) ?? {};
+  if (restore === undefined && asRecord(desired) === undefined) return undefined;
   const prev = asRecord(previous) ?? {};
+  const next = { ...asRecord(desired) };
+  if (restore !== undefined) {
+    const observed = asRecord(restore.observed) ?? {};
+    for (const [block, fallback] of SOURCE_BLOCK_DEFAULTS) {
+      if (next[block] !== undefined || prev[block] === undefined) continue;
+      const recorded = asRecord(observed[block]);
+      next[block] =
+        recorded === undefined || isRedactedRecordedValue(recorded) ? fallback : recorded;
+    }
+  }
   const out: Record<string, unknown> = {};
   if (next['FilterCriteria'] !== undefined) {
     out['FilterCriteria'] = next['FilterCriteria'];
@@ -295,15 +312,12 @@ export function toUpdateSourceParameters(
   }
   for (const [block, members] of UPDATABLE_SOURCE_MEMBERS) {
     const desiredBlock = asRecord(next[block]);
-    if (desiredBlock) {
-      const kept: Record<string, unknown> = {};
-      for (const [key, value] of Object.entries(desiredBlock)) {
-        if (members.has(key) && value !== undefined) kept[key] = value;
-      }
-      out[block] = kept;
-    } else if (next[block] === undefined && prev[block] !== undefined) {
-      out[block] = {};
+    if (!desiredBlock) continue;
+    const kept: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(desiredBlock)) {
+      if (members.has(key) && value !== undefined) kept[key] = value;
     }
+    out[block] = kept;
   }
   return Object.keys(out).length === 0 ? undefined : (out as UpdatePipeSourceParameters);
 }

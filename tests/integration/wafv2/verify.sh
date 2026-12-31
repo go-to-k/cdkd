@@ -191,6 +191,7 @@ assert_acl "DataProtections[1] field type" \
   '.DataProtectionConfig.DataProtections[1].Field.FieldType' '"QUERY_STRING"'
 assert_acl "DataProtections[1] action" '.DataProtectionConfig.DataProtections[1].Action' '"SUBSTITUTION"'
 assert_acl "ALBLowReputationMode" '.OnSourceDDoSProtectionConfig.ALBLowReputationMode' '"ALWAYS_ON"'
+assert_acl "RequestBody limit" '.AssociationConfig.RequestBody' '{"API_GATEWAY":{"DefaultSizeInspectionLimit":"KB_32"}}'
 assert_acl "AnalyticsConfig mode" '.AnalyticsConfig.Mode' '"CROSS_REGION"'
 
 echo "==> Phase 1: drift of the #2762 members against their TEMPLATE values must be clean"
@@ -246,12 +247,19 @@ assert_acl "ALBLowReputationMode re-sent unchanged" \
 assert_acl "AnalyticsConfig mode after update" '.AnalyticsConfig.Mode' '"DISABLED"'
 drift_clean "drift clean after the update" CDKD_TEST_WAF_UPDATE=true
 
-echo "==> Phase 3: redeploy with CDKD_TEST_WAF_REMOVAL=true (all three dropped)"
+echo "==> Phase 3: redeploy with CDKD_TEST_WAF_REMOVAL=true (all three dropped, RequestBody emptied)"
+CDKD_TEST_WAF_REMOVAL=true node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
+EMPTIED="$(jq -c '.Resources.WebAcl.Properties.AssociationConfig' "cdk.out/${STACK}.template.json")"
+if [ "${EMPTIED}" != '{"RequestBody":{}}' ]; then
+  echo "FAIL: premise: the removal template's AssociationConfig is '${EMPTIED}', expected '{\"RequestBody\":{}}'" >&2
+  exit 1
+fi
 CDKD_TEST_WAF_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
 
+assert_acl "RequestBody limit cleared (go-to-k/cdkd#9760)" '.AssociationConfig' 'null'
 assert_acl "DataProtectionConfig cleared" '.DataProtectionConfig' 'null'
 DDOS_MODE="$(acl_field '.OnSourceDDoSProtectionConfig.ALBLowReputationMode')"
 if [ "${DDOS_MODE}" = '"ALWAYS_ON"' ]; then
