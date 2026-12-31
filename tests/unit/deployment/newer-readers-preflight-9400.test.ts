@@ -23,6 +23,18 @@ import {
 } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
+// Topics stand in for a type with an identity a re-run reads (#9741).
+vi.mock('../../../src/deployment/recorded-identity-attributes.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/deployment/recorded-identity-attributes.js')>();
+  return {
+    ...actual,
+    SURVIVOR_IDENTITY_ATTRIBUTES: { ...actual.SURVIVOR_IDENTITY_ATTRIBUTES, 'AWS::SNS::Topic': 'test' },
+    DELETE_IDENTITY_ATTRIBUTES: { ...actual.DELETE_IDENTITY_ATTRIBUTES, 'AWS::SNS::Topic': 'test' },
+    CREATE_RESPONSE_IDENTITY: { ...actual.CREATE_RESPONSE_IDENTITY, 'AWS::SNS::Topic': 'test' },
+  };
+});
+
 const TYPE = 'AWS::SNS::Topic';
 const CR = 'Custom::Thing';
 const rec = (physicalId: string, deps: string[] = [], extra: Partial<ResourceState> = {}) =>
@@ -30,7 +42,8 @@ const rec = (physicalId: string, deps: string[] = [], extra: Partial<ResourceSta
     physicalId,
     resourceType: TYPE,
     properties: { DisplayName: physicalId },
-    attributes: {},
+    // The identity a re-create link journals for this logical id's copies (#9741).
+    attributes: { test: `incarnation-${physicalId[0]}` },
     dependencies: deps,
     provisionedBy: 'sdk',
     ...extra,
@@ -115,6 +128,11 @@ describe('newerReaderHit: the walk (#9400)', () => {
 
 /** A newer replay's re-create of T's old copy, saved in the journal (#9446). */
 const RECREATED_T = { T: { 't-0': 't-new' } };
+/** The same re-create with the identity its create returned, which the run reads again (#9741). */
+const LINKED_T = {
+  recreatedCopies: RECREATED_T,
+  recreatedLinks: { T: [{ from: 't-0', to: 't-new', identity: 'incarnation-t' }] },
+};
 /** The newer segment's own copy of T, since replaced: the record's t-new is no copy of its (#9446). */
 const T_R0 = 't-r0';
 
@@ -131,7 +149,7 @@ describe('newerReaderHit: every act but a skip (#9400)', () => {
     expect(hit([readopt], { A: rec('a-new'), ...t }, ['T'])).toEqual({ reader: 'T', target: 'A' });
   });
 
-  it("classifies as the run does: a CREATE the newest replay re-created under a moved id", () => {
+  it("classifies as the run does: a CREATE the newest replay re-created under a moved id", async () => {
     // S1 created A as a-1; S3's replay re-created it as a-3 and noted the move.
     const createA = op('A', {
       changeType: 'CREATE',
@@ -139,7 +157,11 @@ describe('newerReaderHit: every act but a skip (#9400)', () => {
       properties: { DisplayName: 'a-3' },
     });
     const moves: RevisionMoves = new Map([['A', new Map([['a-1', 'a-3']])]]);
-    addRecreatedCopies(moves, { A: { 'a-1': 'a-3' } });
+    addRecreatedCopies(
+      moves,
+      { A: { 'a-1': 'a-3' } },
+      { A: [{ from: 'a-1', to: 'a-3', identity: 'incarnation-a' }] }
+    );
     expect(hit([createA], { A: rec('a-3'), ...t }, ['T', 'A'], [], moves)).toEqual({
       reader: 'T',
       target: 'A',
@@ -560,9 +582,10 @@ describe("a nested child's plan reads the moves its revert would (#9400)", () =>
     const plan = async (carried: Record<string, unknown>) =>
       (await previewNestedChildRevert(backendWith(carried) as never, 'P~C', 'us-east-1', 'r1', false)).join('\n');
     const restoredMoves = { X: { 'x-old': 'x-moved' } };
-    const shownNow1 = await plan({ restoredMoves, recreatedCopies: RECREATED_T });
-    expect(shownNow1).not.toMatch(/^ *REFUSED:/m);
-    expect(shownNow1).toMatch(/May be REFUSED at run time/);
+    // #9741: a copy only an earlier run re-created is never taken as already reverted.
+    expect(await plan({ restoredMoves, ...LINKED_T })).toContain('REFUSED');
+    // An older cdkd's link has no identity: the run skips it, and so does the plan (#9741).
+    expect(await plan({ restoredMoves, recreatedCopies: RECREATED_T })).toContain('REFUSED');
     // Equal properties modulo a move are no evidence that a reversal re-created T (#9446).
     expect(await plan({ restoredMoves })).toContain('REFUSED');
     expect(await plan({})).toContain('REFUSED');
@@ -747,7 +770,7 @@ describe("a nested child's plan shares its moves across parent segments, as its 
         segments: [
           seg('r1', [reverseA, sameModuloMove]),
           seg('r0', [op('T', { changeType: 'CREATE', physicalId: T_R0 })]),
-          seg('r2', [], { restoredMoves: { X: { 'x-old': 'x-moved' } }, recreatedCopies: RECREATED_T }),
+          seg('r2', [], { restoredMoves: { X: { 'x-old': 'x-moved' } }, ...LINKED_T }),
         ],
       }),
     };
@@ -755,13 +778,10 @@ describe("a nested child's plan shares its moves across parent segments, as its 
       previewNestedChildRevert(backend as never, 'P~C', 'us-east-1', 'r1', false, new Map(), moves);
     const shared = new Map<string, RevisionMoves>();
     await previewNestedChildRevert(backend as never, 'P~C', 'us-east-1', 'r2', false, new Map(), shared);
-    const shownNow2 = (await plan(shared)).join('\n');
-    expect(shownNow2).not.toMatch(/^ *REFUSED:/m);
-    expect(shownNow2).toMatch(/May be REFUSED at run time/);
+    // #9741: the carried copy only an earlier run re-created is left, as the run leaves it.
+    expect((await plan(shared)).join('\n')).toContain('REFUSED');
     // A newer parent run's child segment loads on its own too, as the revert's does (#9446).
-    const shownNow3 = (await plan()).join('\n');
-    expect(shownNow3).not.toMatch(/^ *REFUSED:/m);
-    expect(shownNow3).toMatch(/May be REFUSED at run time/);
+    expect((await plan()).join('\n')).toContain('REFUSED');
   });
 });
 
@@ -847,7 +867,7 @@ describe("the parent's plan hands each child's moves from one parent segment to 
               childSeg('r0', [op('T', { changeType: 'CREATE', physicalId: T_R0 })]),
               childSeg('r2', [], {
                 restoredMoves: { X: { 'x-old': 'x-moved' } },
-                recreatedCopies: RECREATED_T,
+                ...LINKED_T,
               }),
             ],
           }),
@@ -857,9 +877,8 @@ describe("the parent's plan hands each child's moves from one parent segment to 
       orphanLogicalIds: new Set(),
     } as never);
     expect(info.filter((line) => line.includes('replays its own journal'))).toHaveLength(2);
-    const shownNow4 = info.join('\n');
-    expect(shownNow4).not.toMatch(/^ *REFUSED:/m);
-    expect(shownNow4).toMatch(/May be REFUSED at run time/);
+    // #9741: the carried copy only an earlier run re-created is left, as the run leaves it.
+    expect(info.join('\n')).toContain('REFUSED');
   });
 });
 

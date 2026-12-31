@@ -12,6 +12,8 @@ import { InterruptedWaitError } from '../interrupt-watch.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { maskCallerIdentity } from './caller-identity.js';
+import { getLogger } from '../../utils/logger.js';
+import { waitReads } from '../status-read-again.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import { UNREVIEWED_LIST_SHRINKS } from './list-shrink-verdicts.js';
 import {
@@ -98,10 +100,13 @@ export function droppedEntries(previous: unknown, desired: unknown): unknown[] {
 }
 
 async function until(what: string, settled: () => Promise<boolean>): Promise<void> {
-  for (let poll = 0; !(await settled()); poll++) {
+  const reads = waitReads(getLogger(), what, 'ends-on-interrupt');
+  for (let poll = 0; !(await reads.next(settled)); poll++) {
     if (poll === POLLS) {
       throw markNonRetryable(
-        new Error(safeMsg`AWS accepted ${what} but did not finish it in time. Retry the deploy.`)
+        new Error(
+          safeMsg`AWS accepted ${what} but did not finish it in time${reads.note()}. Retry the deploy.`
+        )
       );
     }
     const waiting = `the wait for ${what}`;

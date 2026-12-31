@@ -49,7 +49,7 @@ import {
   READ_AFTER_CREATE_GRACE_POLLS,
 } from './lambda-web-function-arns.js';
 import { deadlineRetrySleep } from '../../deployment/resource-deadline.js';
-import { readsStatusAgain } from '../status-read-again.js';
+import { readsStatusAgain, waitReads } from '../status-read-again.js';
 import { sendDeleteOrJoin } from '../final-snapshot/in-flight-delete.js';
 
 const ENDPOINT_READBACK_KEYS = [
@@ -604,11 +604,17 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
     mask: ((text: string) => string) | undefined,
     physicalId?: string
   ): Promise<GetWebFunctionEndpointResponse> {
+    const reads = waitReads(
+      this.logger,
+      `Lambda web function endpoint ${logicalIdShown(logicalId)}`,
+      'ends-on-interrupt',
+      mask
+    );
     for (let attempt = 1; attempt <= LAMBDA_WEB_MAX_POLL_ATTEMPTS; attempt++) {
-      let resp: GetWebFunctionEndpointResponse;
+      let resp: GetWebFunctionEndpointResponse | undefined;
       try {
-        resp = await this.client.send(
-          new GetWebFunctionEndpointCommand({ functionName, endpointName })
+        resp = await reads.next(() =>
+          this.client.send(new GetWebFunctionEndpointCommand({ functionName, endpointName }))
         );
       } catch (error) {
         if (
@@ -620,6 +626,10 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
           continue;
         }
         throw error;
+      }
+      if (resp === undefined) {
+        await sleep(LAMBDA_WEB_POLL_INTERVAL_MS);
+        continue;
       }
       if (resp.state === 'Failed') {
         throw this.wrapStatusReasonError(
@@ -660,7 +670,7 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
     }
     throw new Error(
       `Lambda web function endpoint ${logicalIdShown(logicalId)} did not finish ${operation} within ` +
-        `${(LAMBDA_WEB_MAX_POLL_ATTEMPTS * LAMBDA_WEB_POLL_INTERVAL_MS) / 1000}s.`
+        `${(LAMBDA_WEB_MAX_POLL_ATTEMPTS * LAMBDA_WEB_POLL_INTERVAL_MS) / 1000}s${reads.note()}.`
     );
   }
 

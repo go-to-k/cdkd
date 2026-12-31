@@ -1,4 +1,5 @@
 import { leavingSharedIds } from '../same-id-holder.js';
+import { assertCrossRunIdentitySent } from './recreated-copy-vouch.js';
 import { oldCopyGoneCause } from '../old-copy-mismatch.js';
 import type { ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
@@ -327,9 +328,11 @@ export function gatedDeleteSend(req: GatedDeleteRequest): () => Promise<DeleteAn
     const holders = registryHolders(target, registry);
     if (holdsAny(holders)) throw deleteHeldError(target, holders);
   };
-  const attempt = (): Promise<DeleteAnswer> => {
+  // Async so a refusal rejects like any failed send.
+  const attempt = async (): Promise<DeleteAnswer> => {
+    assertCrossRunIdentitySent(target, req.resourceType, req.context);
     req.beforeSend?.();
-    return withReplayDeletePrinting(req.printing, () =>
+    return await withReplayDeletePrinting(req.printing, () =>
       leavingSharedIds(provider, target).delete(
         target.logicalId,
         target.physicalId,

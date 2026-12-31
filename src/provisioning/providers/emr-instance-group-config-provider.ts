@@ -71,6 +71,7 @@ import {
 import { rethrowIfThrottled } from '../../deployment/guard-read-retry.js';
 import { sdkWaitCapMs } from '../resource-timeout-registry.js';
 import { continueAfterDeadline, deadlineSleep } from '../../deployment/resource-deadline.js';
+import { failedReadNote, type FailedReads } from '../status-read-again.js';
 
 const DEFAULT_MAX_WAIT_MS = 60 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_MS = 15_000;
@@ -656,7 +657,7 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
     mask?: MaskerFn
   ): Promise<void> {
     const startTime = Date.now();
-    const transientState = { count: 0 };
+    const transientState: FailedReads = { count: 0 };
     let initialState: InstanceGroupState | undefined;
     let hasLeftInitialState = false;
     const capMs = sdkWaitCapMs('AWS::EMR::InstanceGroupConfig', this.maxWaitMs);
@@ -706,7 +707,7 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
       await deadlineSleep(this.pollIntervalMs);
     }
     throw new ProvisioningError(
-      `Timed out waiting for EMR instance group ${groupId} to reach RUNNING with ${expectedCount} instance(s) (${Math.round(capMs / 60000)} min)`,
+      `Timed out waiting for EMR instance group ${groupId} to reach RUNNING with ${expectedCount} instance(s) (${Math.round(capMs / 60000)} min)${failedReadNote(transientState.error)}`,
       resourceType,
       logicalId,
       groupId
@@ -791,7 +792,7 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
   findGroupForPoll(
     clusterId: string,
     groupId: string,
-    transientState: { count: number },
+    transientState: FailedReads,
     maxConsecutiveTransient?: number
   ): Promise<InstanceGroup | undefined> {
     return findGroupForPoll.call(this, clusterId, groupId, transientState, maxConsecutiveTransient);

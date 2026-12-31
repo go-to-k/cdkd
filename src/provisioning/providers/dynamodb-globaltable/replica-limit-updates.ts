@@ -77,7 +77,13 @@ export async function sendOwnRegionLimits(
   const { physicalId, logicalId, maskSecrets, currentRegion } = scope;
   const send = async (RegionName: string, update: Limits): Promise<void> => {
     const opts = RegionName === currentRegion ? {} : { region: RegionName };
-    await this.waitForGlobalTableSettled(physicalId, logicalId, maskSecrets, opts);
+    await this.waitForGlobalTableSettled(
+      physicalId,
+      logicalId,
+      maskSecrets,
+      'ends-on-interrupt',
+      opts
+    );
     markUnsettled('Replicas');
     throwIfDeadlineExpired();
     await this.dynamoDBClient.send(
@@ -86,7 +92,13 @@ export async function sendOwnRegionLimits(
         ReplicaUpdates: [{ Update: { RegionName, ...update } }],
       })
     );
-    await this.waitForGlobalTableSettled(physicalId, logicalId, maskSecrets, opts);
+    await this.waitForGlobalTableSettled(
+      physicalId,
+      logicalId,
+      maskSecrets,
+      'ends-on-interrupt',
+      opts
+    );
   };
   const live = scope.describeResp.Table;
   const replicas: unknown = scope.properties['Replicas'];

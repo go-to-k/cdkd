@@ -64,6 +64,8 @@ import {
   awsErrorName,
   GlobalClusterDetachError,
 } from './shared.js';
+import { failedReadNote, isTransientReadFailure, waitReads } from '../../status-read-again.js';
+import { endWaitIfInterrupted } from '../../interrupt-watch.js';
 
 export async function deleteDBCluster(
   this: RDSProvider,
@@ -108,6 +110,7 @@ export async function deleteDBCluster(
           subject: 'cluster',
           isRefusal: isClusterBusyRefusal,
           logicalId,
+          onInterrupt: 'finishes',
           remainingMs: enclosingDeadlineRemainingMs(),
           maxWaitMs: PROTECTION_FLIP_RETRY_WAIT_MS,
           command: 'destroy',
@@ -169,6 +172,7 @@ export async function deleteDBClusterOnce(
               subject: 'cluster',
               isRefusal: isClusterBusyRefusal,
               logicalId,
+              onInterrupt: 'ends-on-interrupt',
               remainingMs: enclosingDeadlineRemainingMs(),
               maxWaitMs: PROTECTION_FLIP_RETRY_WAIT_MS,
               command: 'destroy',
@@ -424,10 +428,12 @@ export async function detachFromGlobalCluster(
   progress: DeleteProgress,
   mask: (text: string) => string
 ): Promise<boolean> {
+  const reads = waitReads(this.logger, `DBCluster ${logicalId}`, 'ends-on-interrupt', mask);
   let cluster = await this.describeDBCluster(physicalId);
   for (let i = 0; removeProtection && cluster?.DeletionProtection === true && i < 6; i++) {
     await this.sleep(5_000);
-    cluster = await this.describeDBCluster(physicalId);
+    const read = await reads.answer(() => this.describeDBCluster(physicalId));
+    if (read) cluster = read.value;
   }
   if (cluster === undefined) return false;
   if (beforeDelete && cluster.DeletionProtection === true) {
@@ -447,10 +453,11 @@ export async function detachFromGlobalCluster(
     sdkWaitCapMs('AWS::RDS::DBCluster', RDS_DELETE_WAIT_MS)
   );
   let delay = 5_000;
+  let unanswered: unknown;
   const backOff = async (): Promise<void> => {
     if (Date.now() - startTime >= detachWaitMs) {
       throw new GlobalClusterDetachError(
-        safeMsg`timed out waiting for ${physicalId} to leave global cluster ${globalClusterId}`
+        safeMsg`timed out waiting for ${physicalId} to leave global cluster ${globalClusterId}${failedReadNote(unanswered) || reads.note()}`
       );
     }
     await this.sleep(delay);
@@ -460,6 +467,7 @@ export async function detachFromGlobalCluster(
   // AWS refuses to detach a primary with secondaries as a busy fault no wait clears, so fail at
   // once.
   for (;;) {
+    unanswered = undefined;
     let members:
       | Array<{ DBClusterArn?: string | undefined; IsWriter?: boolean | undefined }>
       | undefined;
@@ -472,7 +480,10 @@ export async function detachFromGlobalCluster(
       const name = awsErrorName(error);
       if (name === 'GlobalClusterNotFoundFault') {
         members = [];
-      } else if (!TRANSIENT_DETACH_FAULTS.has(name)) {
+      } else if (TRANSIENT_DETACH_FAULTS.has(name) || isTransientReadFailure(error)) {
+        endWaitIfInterrupted(`Global cluster detach of ${logicalId}`);
+        unanswered = error;
+      } else {
         throw this.wrapGlobalClusterDetachError(
           error,
           mask,
@@ -491,7 +502,8 @@ export async function detachFromGlobalCluster(
     if (own === undefined) {
       for (let status = cluster.Status; status === 'modifying';) {
         await backOff();
-        status = (await this.describeDBCluster(physicalId))?.Status;
+        const read = await reads.answer(() => this.describeDBCluster(physicalId));
+        if (read) status = read.value?.Status;
       }
       return false;
     }
@@ -513,6 +525,7 @@ export async function detachFromGlobalCluster(
     break;
   }
 
+  unanswered = undefined;
   for (;;) {
     // A detach cannot be undone, and the reads above took time.
     await confirm?.();
@@ -550,6 +563,7 @@ export async function detachFromGlobalCluster(
   }
 
   for (;;) {
+    unanswered = undefined;
     let stillMember: boolean | undefined;
     try {
       const response = await this.getClient().send(
@@ -562,7 +576,10 @@ export async function detachFromGlobalCluster(
       const name = awsErrorName(error);
       if (name === 'GlobalClusterNotFoundFault') {
         stillMember = false;
-      } else if (!TRANSIENT_DETACH_FAULTS.has(name)) {
+      } else if (TRANSIENT_DETACH_FAULTS.has(name) || isTransientReadFailure(error)) {
+        endWaitIfInterrupted(`Global cluster detach of ${logicalId}`);
+        unanswered = error;
+      } else {
         throw this.wrapGlobalClusterDetachError(
           error,
           mask,
@@ -572,10 +589,11 @@ export async function detachFromGlobalCluster(
       }
     }
     if (stillMember === false) {
-      const after = await this.describeDBCluster(physicalId);
-      if (after === undefined) return true;
-      this.logger.debug(safeMsg`DBCluster ${physicalId} status after the detach: ${after.Status}`);
-      if (after.Status === 'available') return true;
+      const read = await reads.answer(() => this.describeDBCluster(physicalId));
+      const after = read?.value;
+      if (read && after === undefined) return true;
+      this.logger.debug(safeMsg`DBCluster ${physicalId} status after the detach: ${after?.Status}`);
+      if (after?.Status === 'available') return true;
     }
     await backOff();
   }

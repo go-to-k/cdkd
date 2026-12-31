@@ -42,6 +42,8 @@ export interface UpdateLiveModel {
     purpose: string,
     requireModel?: boolean
   ): Promise<Record<string, unknown> | undefined>;
+  /** The failure of a read AWS did not answer for now, so another one can. */
+  unanswered?(): Promise<string | undefined>;
   /** Whether the read failed for good, with this text in the error. */
   failedWith?(text: string): Promise<boolean>;
   invalidate(): void;
@@ -80,15 +82,25 @@ export function updateLiveModel(
       const remedy = result.transient
         ? 'Re-run the deploy once fewer Cloud Control calls run in this account and region'
         : 'Check the resource and read permissions, then retry';
+      // A read that confirms comes after the write.
+      const sent = purpose.startsWith('confirm ')
+        ? 'AWS accepted the change but it is not confirmed'
+        : 'so nothing was sent to Cloud Control';
       throw new ProvisioningError(
         safeMsg`Failed to update resource ${ids.logicalId}: cdkd could not read the current ` +
           safeMsg`${ids.resourceType} model from Cloud Control (${result.failure}${reason}), ` +
-          safeMsg`and the update needs it to ${purpose}, so nothing was sent to Cloud Control. ${remedy} ` +
+          safeMsg`and the update needs it to ${purpose}, ${sent}. ${remedy} ` +
           `(go-to-k/cdkd#8073).`,
         ids.resourceType,
         ids.logicalId,
         ids.physicalId
       );
+    },
+    unanswered: async () => {
+      const result = await outcome();
+      return !('model' in result) && (result.transient || result.unanswered === true)
+        ? result.failure
+        : undefined;
     },
     failedWith: async (text) => {
       const result = await outcome();

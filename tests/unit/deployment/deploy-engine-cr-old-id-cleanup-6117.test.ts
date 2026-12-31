@@ -161,6 +161,7 @@ describe("a custom resource Update that answers a new physical id (#6117)", () =
     return new DeployEngine(
       {
         getState: vi.fn(),
+        addRollbackJournalEvidence: vi.fn().mockResolvedValue(undefined),
         saveState: vi.fn(async (_s: string, _r: string, state: StackState) => {
           saved.push(structuredClone(state));
           return 'etag';

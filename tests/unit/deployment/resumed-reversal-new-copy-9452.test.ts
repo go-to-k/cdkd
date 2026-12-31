@@ -24,6 +24,7 @@ import type {
 import type { ResourceState, SupersededResourceRecord } from '../../../src/types/state.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import { parseRollbackJournal } from '../../../src/types/rollback-journal.js';
+import { noteRunLink } from '../../../src/deployment/rollback-executor/recreated-copy-vouch.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
@@ -269,7 +270,7 @@ describe('a resumed replay reads the stamp for what the reversal did (#9452)', (
     // The journal records that a reversal which ran re-created T's copy there (#9446): a re-point
     // move alone makes the copy a newer deploy's, which this op leaves alone and stamps nothing for.
     const moves: RevisionMoves = new Map([['X', new Map([['t-new', 't-moved']])]]);
-    addRecreatedCopies(moves, { T: { 't-new': 't-moved' } });
+    noteRunLink(moves, 'T', { from: 't-new', to: 't-moved' });
     await replayRollback([op], state, 'S', ctx, {
       revisionMoves: moves,
       afterOp: async () => undefined,

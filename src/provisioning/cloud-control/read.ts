@@ -39,6 +39,7 @@ import { InterruptedWaitError, startInterruptWatch } from '../interrupt-watch.js
 import { recordDetectedCcInstanceVolumes } from '../providers/ec2/instance-volume-identity.js';
 import { overlayLiveDeleteOnTermination } from './ec2-instance-read.js';
 import { deadlineSleep, enclosingDeadlineRemainingMs } from '../../deployment/resource-deadline.js';
+import { isTransientReadFailure } from '../status-read-again.js';
 import { withCurrentVersionMembers } from './versioned-read-members.js';
 
 /** Never log the model body at warn: it can hold resolved secrets. Key names only. */
@@ -150,7 +151,13 @@ export async function readCcResourceModel(
 /** `failure` carries the error class only: a message may echo a withheld identifier. */
 export type CcModelReadOutcome =
   | { model: Record<string, unknown> }
-  | { failure: string; transient: boolean; mentions?: (text: string) => boolean };
+  | {
+      failure: string;
+      transient: boolean;
+      /** AWS did not answer for now: throttled, a server error or a lost connection. */
+      unanswered?: boolean;
+      mentions?: (text: string) => boolean;
+    };
 
 const MODEL_READ_MAX_THROTTLE_RETRIES = 4;
 
@@ -230,6 +237,7 @@ export async function readCcResourceModelOutcome(
     return {
       failure: `GetResource failed (${typeof name === 'string' && name !== '' ? displayIdent(name) : 'unknown error'})`,
       transient: isThrottlingError(error),
+      unanswered: isTransientReadFailure(error),
       mentions: (text) => error instanceof Error && error.message.includes(text),
     };
   }

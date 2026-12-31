@@ -346,3 +346,18 @@ export function replaceDeadIdentity(
   if (!Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, resourceType)) return dropped;
   return { ...dropped, [DELETE_IDENTITY_ATTRIBUTES[resourceType]!]: madeIdentity };
 }
+
+/**
+ * The SDK creates whose recorded identity is the value the create call itself returned, never a
+ * read after it: a name retaken during a later wait would otherwise record the other owner's id.
+ * Each names the create command whose response carries it (pinned by the ratchet test). An IAM
+ * create that finishes its own earlier attempt adopts only on that attempt's reported identity.
+ */
+export const CREATE_RESPONSE_IDENTITY: Readonly<Record<string, string>> = {
+  'AWS::IAM::Role': 'CreateRoleCommand',
+  'AWS::IAM::ManagedPolicy': 'CreatePolicyCommand',
+  'AWS::IAM::User': 'CreateUserCommand',
+  'AWS::IAM::Group': 'CreateGroupCommand',
+  'AWS::IAM::InstanceProfile': 'CreateInstanceProfileCommand',
+  'AWS::ECR::Repository': 'CreateRepositoryCommand',
+};

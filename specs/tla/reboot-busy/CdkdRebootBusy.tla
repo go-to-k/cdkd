@@ -17,8 +17,9 @@
    Each tick abstracts one wait. Bound is a sample of the spells the 30
    minute budget covers, not an AWS guarantee. A deadline, a refusal of
    another kind and a reboot whose answer was lost are covered by the
-   provider tests. The first Ctrl-C does not end this wait, as with every
-   other RDS wait of an update. *)
+   provider tests. A Ctrl-C ends this wait only at a status read AWS did
+   not answer, as with every other RDS wait of an update (#9884); that end
+   is not modelled. *)
 EXTENDS Naturals
 
 CONSTANTS Bound, Budget

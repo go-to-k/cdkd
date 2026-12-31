@@ -1,6 +1,7 @@
 import type {
   HeldCopies,
   LeftLiveReaderCopy,
+  RecreatedLinks,
   RestoredRecords,
 } from '../../types/rollback-journal.js';
 
@@ -10,6 +11,7 @@ export interface RollbackEvidenceWriter {
     region: string,
     evidence: {
       recreatedCopies?: Record<string, Record<string, string>>;
+      recreatedLinks?: RecreatedLinks;
       heldCopies?: HeldCopies;
       leftCopies?: HeldCopies;
       restored?: RestoredRecords;

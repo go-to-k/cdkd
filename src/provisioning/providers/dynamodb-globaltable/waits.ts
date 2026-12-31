@@ -27,7 +27,7 @@ import {
 } from './capacity.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
-import { readsStatusAgain } from '../../status-read-again.js';
+import { readsStatusAgain, waitReads } from '../../status-read-again.js';
 
 export async function waitForTableActive(
   this: DynamoDBGlobalTableProvider,
@@ -45,10 +45,15 @@ export async function waitForTableActive(
     ownMaxAttempts,
     DYNAMODB_DELETE_POLL_COST_MS
   );
+  const reads = waitReads(this.logger, `Table ${tableName}`, 'ends-on-interrupt', maskSecrets);
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const response = await this.dynamoDBClient.send(
-      new DescribeTableCommand({ TableName: tableName })
+    const response = await reads.next(() =>
+      this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
     );
+    if (response === undefined) {
+      await deadlineSleep(1000);
+      continue;
+    }
     const status = response.Table?.TableStatus;
     this.logger.debug(
       maskSecrets(
@@ -76,7 +81,9 @@ export async function waitForTableActive(
     await deadlineSleep(1000);
   }
   throw new ProvisioningError(
-    maskSecrets(`Table ${maskSecrets(tableName)} did not reach ACTIVE within ${maxAttempts}s`),
+    maskSecrets(
+      `Table ${maskSecrets(tableName)} did not reach ACTIVE within ${maxAttempts}s${reads.note()}`
+    ),
     'AWS::DynamoDB::GlobalTable',
     logicalId,
     tableName
@@ -97,12 +104,15 @@ export async function waitForTableActiveAfterUpdate(
 ): Promise<void> {
   const wait = beginDeleteWait(maxAttempts, budget, 'AWS::DynamoDB::GlobalTable');
   let tableReachedActive = false;
+  const reads = waitReads(this.logger, `Table ${tableName}`, 'ends-on-interrupt', maskSecrets);
   while (wait.nextPoll()) {
-    const response = await this.dynamoDBClient.send(
-      new DescribeTableCommand({ TableName: tableName })
+    const response = await reads.next(() =>
+      this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
     );
-    tableReachedActive = response.Table?.TableStatus === 'ACTIVE';
-    if (tableReachedActive && !hasTransitionalTableIndex(response.Table)) return;
+    if (response !== undefined) {
+      tableReachedActive = response.Table?.TableStatus === 'ACTIVE';
+      if (tableReachedActive && !hasTransitionalTableIndex(response.Table)) return;
+    }
     await deadlineSleep(1000);
   }
   const budgetNote = wait.note();
@@ -118,7 +128,7 @@ export async function waitForTableActiveAfterUpdate(
   }
   throw new ProvisioningError(
     maskSecrets(
-      `Table ${tableName} did not reach ACTIVE within ${wait.pollsRun}s after UpdateTable${budgetNote}`
+      `Table ${tableName} did not reach ACTIVE within ${wait.pollsRun}s after UpdateTable${budgetNote}${reads.note()}`
     ),
     'AWS::DynamoDB::GlobalTable',
     logicalId,
@@ -174,11 +184,17 @@ export async function waitForReplicaActive(
     ownMaxAttempts,
     DYNAMODB_DELETE_POLL_COST_MS
   );
+  const reads = waitReads(
+    this.logger,
+    `Replica ${region} of ${tableName}`,
+    'ends-on-interrupt',
+    maskSecrets
+  );
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const response = await this.dynamoDBClient.send(
-      new DescribeTableCommand({ TableName: tableName })
+    const response = await reads.next(() =>
+      this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
     );
-    const replica = response.Table?.Replicas?.find((r) => r.RegionName === region);
+    const replica = response?.Table?.Replicas?.find((r) => r.RegionName === region);
     if (replica?.ReplicaStatus === 'ACTIVE') return;
     this.logger.debug(
       maskSecrets(
@@ -189,7 +205,7 @@ export async function waitForReplicaActive(
   }
   throw new ProvisioningError(
     maskSecrets(
-      `Replica ${region} for table ${maskSecrets(tableName)} did not reach ACTIVE within ${maxAttempts}s`
+      `Replica ${region} for table ${maskSecrets(tableName)} did not reach ACTIVE within ${maxAttempts}s${reads.note()}`
     ),
     'AWS::DynamoDB::GlobalTable',
     logicalId,

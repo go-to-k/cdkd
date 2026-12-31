@@ -32,6 +32,11 @@ export class RollbackDeferredOldGoneStack extends cdk.Stack {
       this.staleArm(stalePhase);
       return;
     }
+    const livePhase = process.env.LIVE_PHASE;
+    if (livePhase !== undefined) {
+      this.liveArm(livePhase);
+      return;
+    }
     const listedPhase = process.env.LISTED_PHASE;
     if (listedPhase !== undefined) {
       this.listedArm(listedPhase);
@@ -75,6 +80,41 @@ export class RollbackDeferredOldGoneStack extends cdk.Stack {
       });
       breaker.node.addDependency(fn, profile);
     }
+  }
+
+  /**
+   * #9741: LiveRole (no name: cdkd generates it) is created in one failed deploy, then replaced
+   * create-first in a second; verify.sh deletes the first copy, so the rollback's reversal
+   * re-creates it and journals the RoleId its create returned.
+   */
+  private liveArm(phase: string): void {
+    new ssm.CfnParameter(this, 'LiveAnchor', {
+      name: `${this.stackName}-live-anchor`,
+      type: 'String',
+      value: 'anchor',
+    });
+    if (phase === 'none') return;
+    const role = new iam.CfnRole(this, 'LiveRole', {
+      path: phase === 'replace' ? '/cdkd-9741/' : '/',
+      assumeRolePolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { Service: 'lambda.amazonaws.com' },
+            Action: 'sts:AssumeRole',
+          },
+        ],
+      },
+    });
+    role.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    const breaker = new ssm.CfnParameter(this, 'LiveBreaker', {
+      name: `${this.stackName}-live-breaker`,
+      type: 'String',
+      value: 'not-a-number',
+      allowedPattern: '^[0-9]+$',
+    });
+    breaker.node.addDependency(role);
   }
 
   /**

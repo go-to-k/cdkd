@@ -3,12 +3,8 @@ import { NotFoundException, type DescribePipeCommandOutput } from '@aws-sdk/clie
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure, describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
-import {
-  isThrottlingError,
-  isTransientServerError,
-  markNonRetryable,
-  markRedactedCause,
-} from '../../../deployment/retryable-errors.js';
+import { markNonRetryable, markRedactedCause } from '../../../deployment/retryable-errors.js';
+import { failedReadNote, isTransientReadFailure } from '../../status-read-again.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
@@ -40,10 +36,12 @@ export async function waitForSettled(
   let sawUnsettled = false;
   try {
     let lastState: string | undefined;
+    let unanswered: unknown;
     for (;;) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
       try {
         const response = await this.describe(name);
+        unanswered = undefined;
         const state = response.CurrentState;
         lastState = state;
         const stale =
@@ -89,7 +87,8 @@ export async function waitForSettled(
       } catch (error) {
         if (error instanceof ProvisioningError) throw error;
         const lag = error instanceof NotFoundException && phase === 'create';
-        if (!lag && !isThrottlingError(error) && !isTransientServerError(error)) throw error;
+        if (!lag && !isTransientReadFailure(error)) throw error;
+        unanswered = lag ? undefined : error;
         this.logger.debug(
           safeMsg`Pipe ${logicalId}: state read failed transiently (${describeAwsFailure(error).summary}), re-polling`
         );
@@ -99,7 +98,7 @@ export async function waitForSettled(
         throw markNonRetryable(
           new ProvisioningError(
             `Pipe ${logicalId} did not settle within ${Math.round(maxWaitMs / 1000)}s of its ` +
-              `${phase} (last state: ${lastState ?? 'unknown'})`,
+              `${phase} (last state: ${lastState ?? 'unknown'})${failedReadNote(unanswered)}`,
             resourceType,
             logicalId,
             name

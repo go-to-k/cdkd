@@ -152,6 +152,7 @@ describe('DeployEngine - NO_CHANGE readers of a fallback replacement under a new
       getState: vi.fn().mockResolvedValue({ state: priorState(), etag: 'etag-old' }),
       saveState: vi.fn().mockResolvedValue('etag-new'),
       appendRollbackJournalSegment: vi.fn().mockResolvedValue(undefined),
+      addRollbackJournalEvidence: vi.fn().mockResolvedValue(undefined),
       deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
       loadRollbackJournal: vi.fn().mockResolvedValue(null),
       purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),

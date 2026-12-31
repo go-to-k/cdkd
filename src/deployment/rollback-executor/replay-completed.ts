@@ -87,6 +87,7 @@ import {
   noteEarlierReplayCopy,
   REVERSAL_ACTIONS,
   settleLostCopyRevert,
+  settlesMismatchSkip,
   stringDependencies,
   warnListedReaders,
   type LateFailedOpsRun,
@@ -586,16 +587,13 @@ export async function replayRollbackUnbound(
         : undefined;
       const kind = unrestoredAfter(op, forwardRecord, after, result.failures > failuresBefore);
       if (kind !== undefined) unrestoredCopies.set(op.logicalId, kind);
-      if (settledLostIds.has(op.logicalId) || settledHeldIds.has(op.logicalId)) {
+      if (
+        settledLostIds.has(op.logicalId) ||
+        settledHeldIds.has(op.logicalId) ||
+        settlesMismatchSkip(action, result.failures > failuresBefore, ctx, op)
+      ) {
         supersededSkips.add(op);
         settledSkips.add(op);
-      }
-      if (action === 'skip-mismatch' && result.failures === failuresBefore) {
-        supersededSkips.add(op);
-        settledSkips.add(op);
-        ctx.logger.debug(
-          safeMsg`  Rollback: ${safe(op.logicalId)}'s readers are swept: a later attempt owns its record`
-        );
       }
       if (keptForReaders.has(op)) supersededSkips.add(op);
       if (reverses && op.oldDeletedBeforeCreate === true) await repointReaders(op, undefined);
@@ -715,7 +713,10 @@ export async function replayRollbackUnbound(
         createdInSegment,
         options.onRolledBackCreate,
         undefined,
-        movedIdCleanups
+        movedIdCleanups,
+        undefined,
+        // A reader on a copy only an earlier run re-created skips like any op (#9741).
+        movedView
       );
       if (result.failures > failuresBefore || result.skipped > skippedBefore) {
         failedOps.add(readerOp);

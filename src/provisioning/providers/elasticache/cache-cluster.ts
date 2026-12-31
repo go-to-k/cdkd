@@ -31,7 +31,7 @@ import {
   throwIfReadinessAborted,
 } from '../../deferred-readiness.js';
 import { isCacheClusterGone } from '../../final-snapshot/in-flight-delete.js';
-import { readsStatusAgain } from '../../status-read-again.js';
+import { readsStatusAgain, waitReads } from '../../status-read-again.js';
 
 export function cacheClusterCreatePreflight(
   logicalId: string,
@@ -270,10 +270,11 @@ export async function waitForClusterAvailable(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 10_000;
+  const reads = waitReads(this.logger, `CacheCluster ${cacheClusterId}`, 'ends-on-interrupt');
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
-    const cluster = await this.describeCacheCluster(cacheClusterId);
+    const cluster = (await reads.answer(() => this.describeCacheCluster(cacheClusterId)))?.value;
     const status = cluster?.CacheClusterStatus;
 
     this.logger.debug(`CacheCluster ${cacheClusterId} status: ${status}`);
@@ -325,13 +326,13 @@ export async function waitForClusterAvailable(
   }
 
   throw new Error(
-    expectedNodeType === undefined && removedNodeIds.length === 0
+    (expectedNodeType === undefined && removedNodeIds.length === 0
       ? `Timed out waiting for CacheCluster ${cacheClusterId} to become available`
       : safeMsg`Timed out waiting for CacheCluster ${cacheClusterId} to become available` +
-          (expectedNodeType === undefined ? '' : safeMsg` with node type ${expectedNodeType}`) +
-          (removedNodeIds.length === 0
-            ? ''
-            : safeMsg` without cache nodes ${removedNodeIds.join(', ')}`)
+        (expectedNodeType === undefined ? '' : safeMsg` with node type ${expectedNodeType}`) +
+        (removedNodeIds.length === 0
+          ? ''
+          : safeMsg` without cache nodes ${removedNodeIds.join(', ')}`)) + reads.note()
   );
 }
 

@@ -111,6 +111,8 @@ function install(ops?: Record<string, unknown>[], resources?: StackState['resour
     listStacks: vi.fn().mockResolvedValue([{ stackName: STACK, region: REGION }]),
     listRawKeys: vi.fn().mockResolvedValue([]),
     getState: vi.fn().mockResolvedValue(readAtKeyRegion(record, REGION)),
+    // A re-create's links reach the journal before any state save that records its copy (#9741).
+    addRollbackJournalEvidence: vi.fn().mockResolvedValue(undefined),
     loadRollbackJournal: vi.fn().mockResolvedValue({
       journalVersion: 1,
       stackName: STACK,

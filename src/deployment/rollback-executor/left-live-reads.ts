@@ -243,8 +243,9 @@ export function withLeftLiveReads(
       writer.at(segment as JournalSegmentKey & { leftLiveReads?: readonly LeftLiveRead[] });
     },
     save: async () => {
-      await evidence.save();
+      const saved = await evidence.save();
       if (!(await saveReads())) onUnsaved();
+      return saved;
     },
     markLeft: async (...args) => (await saveReads(true)) && evidence.markLeft(...args),
     pop: async (...args) => {

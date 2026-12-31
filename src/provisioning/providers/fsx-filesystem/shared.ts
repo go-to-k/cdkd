@@ -2,7 +2,7 @@ import { coerceCfnBoolean } from '../../config-shape.js';
 import type { FileSystem } from '@aws-sdk/client-fsx';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { isTransientReadFailure } from '../../status-read-again.js';
+import { isTransientReadFailureByName } from '../../status-read-again.js';
 
 export const DEFAULT_MAX_WAIT_MS = 60 * 60 * 1000;
 export const DEFAULT_POLL_INTERVAL_MS = 15_000;
@@ -134,20 +134,9 @@ export const isAdministrativeActionInProgress = (error: unknown): error is Error
   error.name === 'BadRequest' &&
   /in progress/i.test(describeAwsFailure(error).detail);
 
-/** Match `.detail`, never `.summary`: the test is on AWS's own wording. */
-export const isTransientFsxError = (error: unknown): boolean => {
-  const name = error instanceof Error ? error.name : '';
-  return (
-    isTransientReadFailure(error) ||
-    name === 'ThrottlingException' ||
-    name === 'ServiceLimitExceeded' ||
-    name === 'InternalServerError' ||
-    name === 'TimeoutError' ||
-    /rate exceeded|too many requests|timed? ?out|ECONNRESET|EPIPE|socket hang up/i.test(
-      describeAwsFailure(error).detail
-    )
-  );
-};
+export const isTransientFsxError = (error: unknown): boolean =>
+  isTransientReadFailureByName(error) ||
+  (error instanceof Error && error.name === 'ServiceLimitExceeded');
 
 /** FSx stores alias names lowercased, so compare and send them lowercased. */
 export const aliasDelta = (next: unknown, prev: unknown): { add: string[]; remove: string[] } => {

@@ -40,6 +40,7 @@ import {
   leavesProxyWithoutAuth,
 } from './shared.js';
 import { keptFields } from '../../kept-list-members.js';
+import { waitReads } from '../../status-read-again.js';
 
 export async function update(
   this: RDSDBProxyProvider,
@@ -184,16 +185,17 @@ export async function waitForAvailableAfterModify(
   const client = this.getClient();
   const deadline = Date.now() + sdkWaitCapMs('AWS::RDS::DBProxy', POLL_TIMEOUT_MS);
   let status: string | undefined;
+  const reads = waitReads(this.logger, `DBProxy ${physicalId}`, 'ends-on-interrupt', mask);
   const watch = startInterruptWatch(mask(`DBProxy ${physicalId} wait after modify`));
   try {
     while (Date.now() < deadline) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
       try {
-        const describe = await client.send(
-          new DescribeDBProxiesCommand({ DBProxyName: physicalId })
+        const describe = await reads.next(() =>
+          client.send(new DescribeDBProxiesCommand({ DBProxyName: physicalId }))
         );
-        const proxy = describe.DBProxies?.[0];
-        if (!proxy) {
+        const proxy = describe?.DBProxies?.[0];
+        if (describe && !proxy) {
           throw new ProvisioningError(
             mask(`DBProxy ${physicalId} was not found while waiting for it after modify`),
             resourceType,
@@ -201,7 +203,7 @@ export async function waitForAvailableAfterModify(
             physicalId
           );
         }
-        status = proxy.Status;
+        if (proxy) status = proxy.Status;
       } catch (error) {
         if (error instanceof ProvisioningError) throw error;
         throw this.wrapCaughtError(
@@ -229,7 +231,7 @@ export async function waitForAvailableAfterModify(
   }
   throw new ProvisioningError(
     mask(
-      `Timed out waiting for DBProxy ${physicalId} to become available after modify (last status: ${status ?? 'unknown'})`
+      `Timed out waiting for DBProxy ${physicalId} to become available after modify (last status: ${status ?? 'unknown'})${reads.note()}`
     ),
     resourceType,
     logicalId,

@@ -98,8 +98,8 @@ describe('listedReadersOfDeletedCopies (#9399)', () => {
   it('names a reader of a new copy a newer segment re-created under another id', () => {
     const moves = {
       withMoves: (record: ResourceState) => record.properties,
-      recreatedFrom: (logicalId: string, from: string, copy: string) =>
-        logicalId === 'T' && from === 't-new' && copy === 't-moved',
+      recreatedFrom: (logicalId: string, from: string, copy: ResourceState) =>
+        logicalId === 'T' && from === 't-new' && copy.physicalId === 't-moved',
     };
     const ops = [{ ...replaced('T', 't'), properties: { Side: 'b' } }, replaced('L', 'l')];
     const start = { T: rec('t-moved', [], { properties: { Side: 'b' } }), L: rec('l-new', ['T']) };

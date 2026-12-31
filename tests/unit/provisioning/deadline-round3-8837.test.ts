@@ -471,6 +471,7 @@ describe('RDS-family modify retry under --resource-timeout (#8837)', () => {
         logger: providerLogger as never,
         label: 'RDS DBInstance',
         logicalId: 'Db',
+        onInterrupt: 'ends-on-interrupt',
         remainingMs: 10_000_000,
       })
     );

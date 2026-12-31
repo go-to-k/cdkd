@@ -63,6 +63,7 @@ import {
 } from './revision-readers.js';
 import { deleteMarkedRecreate } from './replay-reverse-replacement/failures.js';
 import { noteRecreatedRecord } from './replay-delete-marks.js';
+import { recreatedLinkIdentities } from './recreated-copy-vouch.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
 import {
   copyIdentityOf,
@@ -524,6 +525,11 @@ export async function recreateFailedReplacedDeleted(
         fromId: op.previousState?.physicalId,
         createdId: createResult.physicalId,
         replacedId: op.physicalId,
+        ...recreatedLinkIdentities(
+          op.previousState?.resourceType ?? op.resourceType,
+          createResult,
+          op.previousState
+        ),
       },
       [...(s.options.listedCopies?.() ?? []), ...(ctx.supersededResources ?? [])]
         .map((entry) => entry?.state?.physicalId)
