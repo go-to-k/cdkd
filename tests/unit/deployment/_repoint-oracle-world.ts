@@ -297,12 +297,14 @@ export function planNamesRefusal(plan: string[], refusal: RunRefusal): boolean {
   const id = escape(refusal.reader);
   const row = new RegExp(`^\\s*- (?:\\([^)]*\\) )?(?:\\S+\\s+)?${id} \\(`);
   const line = new RegExp(`^ *(REFUSED|May be REFUSED at run time):.*\\b${id}\\b`);
-  // A child's refusal line printed after a grandchild's rows reads as the grandchild's.
+  // A child's refusal line printed after a grandchild's rows reads as the grandchild's: credit it
+  // only where it names this stack's reader, which no grandchild line names.
   return plan.some(
     (l, i) =>
       (blocks[i]!.stack === refusal.stack ||
-        (/^ *(REFUSED|May be REFUSED at run time):/.test(l) &&
-          blocks[i]!.stack.startsWith(`${refusal.stack}~`))) &&
+        (blocks[i]!.stack.startsWith(`${refusal.stack}~`) &&
+          /^ *(REFUSED|May be REFUSED at run time):/.test(l) &&
+          l.includes(`Not rolling back this journal segment: ${refusal.reader},`))) &&
       blocks[i]!.runId === refusal.runId &&
       (refusal.code === NEWER_READER
         ? /^ *(REFUSED|May be REFUSED at run time):/.test(l)

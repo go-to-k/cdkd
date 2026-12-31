@@ -419,7 +419,12 @@ function dropDoubt(s: Scenario, at: { stack: string; runId: string | undefined }
   const warns = (runId: string | undefined) =>
     newer.some((g) => g.runId === runId && splitImportedOps(g.operations, g).displaced.length > 0);
   return newer.some(
-    (g, i) => g.reason === 'nested-pending-parent' && !warns(g.runId) && wrote(g) && newer.slice(i + 1).some(wrote)
+    (g, i) =>
+      g.reason === 'nested-pending-parent' &&
+      g.runId !== at.runId &&
+      !warns(g.runId) &&
+      wrote(g) &&
+      newer.slice(i + 1).some(wrote)
   );
 }
 
