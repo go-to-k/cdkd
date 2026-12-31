@@ -2,9 +2,11 @@ import { withLogMuted } from '../../../utils/log-mute.js';
 import { isMarkedChildRow } from '../../../state/nested-child-record.js';
 import { withoutRevertedMark } from '../../masked-property-fingerprints/spelled-references.js';
 import {
+  heldBackMarks,
   maskedReadRunNote,
   runStacksForMaskedReads,
   type MaskedReadScope,
+  withoutHeldBackMarks,
 } from '../../masked-read-runs.js';
 import { noEchoParametersSettled } from '../update/noecho-macs.js';
 import { unknownConditionNames } from '../../unknown-conditions.js';
@@ -127,7 +129,7 @@ export function maskedReadScopeOf(
       // The nested stack can give a parameter of the same name another value.
       return !nodes.every(readsOnlyByLiterals) || readsMasked(nodes).catch(() => true);
     },
-    lacksOwnImport: (node) => readsMasked(readsIn(node)).catch(() => false),
+    lacksOwnImport: (node) => readsMasked(readsIn(node)).catch(() => undefined),
     stateOf: async (child) =>
       (await engine.stateBackend.getState(child, engine.stackRegion))?.state,
   };
@@ -276,11 +278,19 @@ export async function calculateDeployDiff(
     effectiveTemplate,
     subFloorTainted
   );
+  const readScope = () =>
+    maskedReadScopeOf(engine, {
+      stackName,
+      currentState,
+      effectiveTemplate,
+      context: diffResolverContext,
+    });
+  const heldBack = await heldBackMarks(readScope(), conditions);
   const compare = (calculator: DiffCalculator) => {
     engine.secretsRun.unrecordedReferences.clear();
     maskedInputs = maskedInputsFor();
     return calculator.calculateDiff(
-      currentState,
+      { ...currentState, resources: withoutHeldBackMarks(currentState.resources, heldBack) },
       effectiveTemplate,
       diffResolveFn,
       makeCanonicalizePropertiesFn(engine.providerRegistry),
@@ -504,12 +514,7 @@ export async function calculateDeployDiff(
     const runs = await runStacksForMaskedReads(
       changes,
       {
-        ...maskedReadScopeOf(engine, {
-          stackName,
-          currentState,
-          effectiveTemplate,
-          context: diffResolverContext,
-        }),
+        ...readScope(),
         unfinished: unfinishedChildren,
         notRun,
       },
@@ -532,7 +537,10 @@ export async function calculateDeployDiff(
             hidden,
             async () => engine.noEchoRun.noEchoMacs?.macs({ createKey: false })
           ),
-        onHeldBack: (note) => engine.logger.warn(note),
+        heldBack,
+        onHeldBack: (logicalId, note) => {
+          if (!isMarkedChildRow(currentState.resources[logicalId]!)) engine.logger.warn(note);
+        },
         onUnsendable: (logicalId, path, note) => {
           const record = currentState.resources[logicalId]!;
           // The row of a nested stack that holds such a property has its own warning.

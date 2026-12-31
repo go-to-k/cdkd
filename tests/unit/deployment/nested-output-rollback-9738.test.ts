@@ -40,6 +40,8 @@ interface Case {
   skipped?: true;
   /** Only a deploy with the other stack has every value: until then each deploy says so. */
   withOther?: true;
+  /** The reader is planned already, so a deploy without the other stack is refused. */
+  refused?: true;
 }
 const CASES: Record<string, Case> = {
   'Fn::ImportValue': { read: { 'Fn::ImportValue': 'mask-key' }, putBack: false, withOther: true },
@@ -89,8 +91,8 @@ const CASES: Record<string, Case> = {
     read: { Ref: 'Given' },
     given: { Given: { 'Fn::GetAtt': ['C', 'Outputs.Key'] } },
     beside: { 'Fn::ImportValue': 'mask-key' },
-    putBack: false,
-    withOther: true,
+    putBack: true,
+    refused: true,
   },
 };
 
@@ -149,6 +151,15 @@ describe.each(Object.entries(CASES))('%s', (_name, given) => {
     expect(inner()).toBe(left);
 
     publish(given, 'one-', 0);
+    if (given.refused) {
+      const alone = await deploy('R', '--exclusively');
+      expect(alone.exitCode).toBe(1);
+      expect(alone.lines.join('\n')).toMatch(/Failed to update L: .*'mask-key' \(producer P/);
+      expect(alone.lines.join('\n')).not.toContain('may still hold the value');
+      expect(inner()).toBe(left);
+      expect((await deploy('--all')).exitCode).toBe(0);
+      expect(inner()).toBe(`one-${SECRET}`);
+    }
     const notRun: number[] = [];
     const warned: number[] = [];
     const sent: number[] = [];
@@ -162,7 +173,7 @@ describe.each(Object.entries(CASES))('%s', (_name, given) => {
       notRun.push(lines.filter((line) => line.includes('N: its resources may still hold')).length);
       warned.push(lines.filter((line) => line.includes('L: Password may still hold')).length);
     }
-    expect(sent).toEqual([given.putBack ? 1 : 0, 0, 0]);
+    expect(sent).toEqual([given.putBack && !given.refused ? 1 : 0, 0, 0]);
     expect(warned).toEqual(given.withOther ? [1, 1, 1] : [0, 0, 0]);
     expect(notRun).toEqual(given.skipped ? [1, 1, 1] : [0, 0, 0]);
     if (!given.withOther) return;

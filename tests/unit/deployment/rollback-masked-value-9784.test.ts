@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { maskedUpdatesOf, withMaskedAttemptLeft, withMaskedValuesLeft } from '../../../src/deployment/rollback-executor/masked-values-left.js';
 import { classifyRollbackOp } from '../../../src/deployment/rollback-executor.js';
 import { app, SOURCES, type SourceName } from './_mask-write-app-9778.js';
-import { TwinWorld } from './_secret-twin-world.js';
+import { SERVICE, TwinWorld } from './_secret-twin-world.js';
 
 const FIRST = {
   secret: 'QZXWfirst9784',
@@ -30,12 +30,13 @@ class Story {
     this.world.answer = () => ({ Data: { Token: this.release.secret }, NoEcho: this.noEcho });
   }
 
-  publish(change: Partial<Release>, edit?: (properties: Json, web1: Json) => void): void {
+  publish(change: Partial<Release>, edit?: (properties: Json, web1: Json, resources: Json) => void): void {
     this.release = { ...FIRST, ...change };
     const { stacks, files, order } = app(SOURCES[this.source], this.release);
     if (edit) {
-      const web1 = (stacks['R'] as { Resources: Record<string, { Properties: Json }> }).Resources['Web1']!;
-      edit(web1.Properties, web1);
+      const { Resources } = stacks['R'] as { Resources: Record<string, { Properties: Json }> };
+      const web1 = Resources['Web1']!;
+      edit(web1.Properties, web1, Resources);
     }
     this.world.writeApp(stacks, files, order as never);
   }
@@ -170,6 +171,65 @@ describe('a rollback marks only what it left in AWS (go-to-k/cdkd#9784)', () => 
     expect((await s.run('deploy', [...ALL, '--tags', 'team=a'])).exitCode).toBe(0);
     // `Web10` was not sent, so its new tag was not either.
     expect(Object.keys(s.state().nestedStackTags ?? {})).not.toContain('Web10');
+  });
+});
+
+describe("the reader's stack alone lacks the other stack's value (go-to-k/cdkd#9784)", () => {
+  type Edit = Parameters<Story['publish']>[1];
+  const ALONE = ['R', '--exclusively', '--yes'];
+  /** Reads `Web1`, and the value of the other stack itself. */
+  const withDependent: Edit = (web1, _, resources) => {
+    resources['Dependent'] = {
+      Type: SERVICE,
+      Properties: {
+        ServiceName: { 'Fn::GetAtt': ['Web1', 'ServiceUrl'] },
+        Password: web1['Password'],
+        SourceConfiguration: {},
+      },
+    };
+  };
+  async function left(source: SourceName, base?: Edit): Promise<Story> {
+    story = new Story(source);
+    story.publish({}, base);
+    expect((await story.run('deploy', ALL)).exitCode).toBe(0);
+    story.publish({ lead: 'db://new:', attempt: 1 }, base);
+    expect((await story.run('deploy', ALL, ['last'])).exitCode).toBe(1);
+    expect(story.web1.Password).toBe(NEW);
+    expect(story.state().resources['Web1']!.unsettledProperties).toContain('Password');
+    story.world.sent.splice(0);
+    return story;
+  }
+
+  it.each<[string, SourceName, Edit]>([
+    ['nothing else changed', 'Fn::ImportValue', undefined],
+    ['nothing else changed', 'Fn::GetStackOutput', undefined],
+    ['a resource that reads it', 'Fn::ImportValue', withDependent],
+  ])('is deployed and says so each time until both are: %s, %s', TIMEOUT, async (_, source, base) => {
+    const s = await left(source, base);
+    s.publish({}, base);
+    for (const _again of [1, 2]) {
+      const { exitCode, output } = await s.run('deploy', ALONE);
+      expect(exitCode).toBe(0);
+      expect(output).toMatch(/Web1: Password may still hold .*A deploy of that stack together with this one sends it/);
+      expect(s.web1.Password).toBe(NEW);
+      expect(s.state().resources['Web1']!.unsettledProperties).toContain('Password');
+      expect(s.world.sent.filter((model) => model['ServiceName'] !== 'last')).toEqual([]);
+    }
+    expect((await s.run('deploy', ALL)).exitCode).toBe(0);
+    expect(s.web1.Password).toBe(OLD);
+    expect(s.state().resources['Web1']!.unsettledProperties).toBeUndefined();
+    const settled = await s.run('deploy', ALONE);
+    expect(settled.exitCode).toBe(0);
+    expect(settled.output).not.toContain('may still hold');
+  });
+
+  it('is refused where the resource changed, too', TIMEOUT, async () => {
+    const s = await left('Fn::ImportValue');
+    s.publish({ revision: 'r2' });
+    const { exitCode } = await s.run('deploy', ALONE);
+    expect(exitCode).toBe(1);
+    expect(s.world.sent).toEqual([]);
+    expect(s.state().resources['Web1']!.unsettledProperties).toContain('Password');
   });
 });
 

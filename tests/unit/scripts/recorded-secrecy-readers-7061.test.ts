@@ -922,6 +922,14 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/deploy-engine/reverted-nested-runs.ts#holdsOnlyReverted#holdsMaskLeaf(row.properties?.[name])': {
+    count: 1,
+    why: 'over-asks: a nested stack left out for it is named by a warning on every deploy',
+  },
+  'src/deployment/masked-read-runs.ts#heldBackMarks#holdsMaskLeaf(record.properties?.[name])': {
+    count: 1,
+    why: 'over-asks: an unsettled value that spells the mask is held back only where the run lacks another stack\'s value',
+  },
   'src/deployment/masked-read-runs.ts#runStacksForMaskedReads#holdsMaskLeaf(attributes)': {
     count: 1,
     why: 'go-to-k/cdkd#9738: asks whether any attribute can be masked, to plan nothing where none is; a hit only goes on to the plan, and it prints no value',
