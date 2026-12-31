@@ -1,6 +1,9 @@
 import type { RollbackPlanItem } from '../../../deployment/rollback-executor.js';
-import type { ReplayMoves } from '../../../deployment/rollback-executor/plan/classify.js';
-import { readsCrossRunIdentity } from '../../../deployment/rollback-executor/replay-reverse-replacement.js';
+import { readsCrossRunIdentity } from '../../../deployment/rollback-executor/cross-run-identity-skip.js';
+import {
+  IDENTITY_READ_ACTS,
+  type ReplayMoves,
+} from '../../../deployment/rollback-executor/plan/classify.js';
 import { skipKeepsLinkedCopy } from '../../../deployment/rollback-executor/replay-single.js';
 import type { ResourceState } from '../../../types/state.js';
 import { safe } from './render.js';
@@ -10,7 +13,7 @@ type Stop = 'sure' | 'may';
 export interface LinkStops {
   /** Rows the run skips on a copy a re-create link names, keeping the step: it goes no further. */
   sure: RollbackPlanItem[];
-  /** Reversals whose AWS identity read decides whether the run stops there. */
+  /** Steps whose AWS identity read of the record's copy decides whether the run stops there. */
   may: RollbackPlanItem[];
 }
 
@@ -23,7 +26,7 @@ export function linkStopItems(
     sure: plan.filter((item) => skipKeepsLinkedCopy(item.action, item.op, view, moves)),
     may: plan.filter(
       (item) =>
-        item.action === 'reverse-replacement' &&
+        (item.action === 'reverse-replacement' || IDENTITY_READ_ACTS.has(item.action)) &&
         Object.hasOwn(view, item.op.logicalId) &&
         readsCrossRunIdentity(item.op.logicalId, view[item.op.logicalId]!.physicalId)
     ),

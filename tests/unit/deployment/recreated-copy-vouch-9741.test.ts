@@ -335,7 +335,8 @@ describe('a copy only an earlier run re-created, under any op (#9741)', () => {
       previousResourceType: ROLE,
       properties: { P: 2 },
     } as CompletedOperation;
-    const moves = replayMovesOf(carried([{ from: 'z', to: 'r', identity: 'AROA1' }]));
+    // The earlier run's re-create of the op's own copy vouches for it (#9445: a revert needs that).
+    const moves = replayMovesOf(carried([{ from: 'r', to: 'r', identity: 'AROA1' }]));
     const current = { ...record('r', 'AROA1'), properties: { P: 1 }, unsettledProperties: ['Secret'] };
     expect(classifyRollbackOp(op, { T: current }, new Set(), moves)).toBe('revert');
     const left = { ...op, maskedValuesLeft: ['Secret'] } as CompletedOperation;
@@ -400,5 +401,29 @@ describe('the vouch registry and self-links (#9741)', () => {
     const moves = new Map();
     noteRecreatedCopy(moves, {}, { logicalId: 'T', fromId: 'q', createdId: 'q', replacedId: 'q' }, []);
     expect(runLinksRecord(moves, () => true)).toEqual({ T: [{ from: 'q', to: 'q' }] });
+  });
+});
+
+describe('an in-place update on a copy an earlier run re-created under a new id (#9445)', () => {
+  const op = {
+    logicalId: 'T',
+    changeType: 'UPDATE',
+    resourceType: ROLE,
+    provisionedBy: 'sdk',
+    physicalId: 'd',
+    previousState: { ...record('d', 'AROA0'), properties: { P: 1 } },
+    properties: { P: 2 },
+  } as CompletedOperation;
+  const current = { ...record('d2', 'AROA1'), properties: { P: 2 } };
+  const moves = () => replayMovesOf(carried([{ from: 'd', to: 'd2', identity: 'AROA1' }]));
+
+  it('reverts it on a vouched link, refuses it on none', () => {
+    expect(classifyRollbackOp(op, { T: current }, new Set(), moves())).toBe('revert');
+    expect(classifyRollbackOp(op, { T: current }, new Set(), replayMovesOf(new Map()))).toBe('refuse-stale-update');
+  });
+
+  it('refuses it while another row records the same id', () => {
+    const state = { T: current, U: { ...record('d2', 'AROA1') } };
+    expect(classifyRollbackOp(op, state, new Set(), moves())).toBe('refuse-stale-update');
   });
 });

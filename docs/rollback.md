@@ -117,13 +117,16 @@ reverts them once the failure is fixed, and `--orphan` for the replacement
 leaves both. Otherwise the rollback names `cdkd deploy`.
 
 A rollback re-run that finds a resource on a copy an earlier, interrupted run
-re-created acts on that copy only by a delete, and only when the record carries
-the identity the re-create's create call returned (a RoleId, a creation time).
+re-created acts on that copy only by a delete or an in-place revert, and only
+when the record carries the identity the re-create's create call returned (a
+RoleId, a creation time).
 Names are reused: a fixed-name resource deleted and created again between the
 two runs gets the same id. The delete compares that identity with the live
 resource and sends nothing when another resource holds the name; a reversal
 that re-creates the old copy first reads the identity before it creates
-anything. An in-place revert on such a copy is sent as before. This holds for an IAM role, user, group, instance profile or managed
+anything; an in-place revert (or a step that only restores the DeletionPolicy
+in state) first reads the identity right before it would send, and reverts
+only while AWS still answers it. This holds for an IAM role, user, group, instance profile or managed
 policy and an ECR repository deployed through the SDK. Any other step on such a
 copy (one that would take it as already reverted, unless the earlier run's
 journal records that its reversal or revert landed, or a copy of another type, a

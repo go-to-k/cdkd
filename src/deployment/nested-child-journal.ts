@@ -1,4 +1,8 @@
-import { takeLinkSkips } from './rollback-executor/recreated-copy-vouch.js';
+import {
+  carriedCopyAt,
+  recreatedCopyAt,
+  takeLinkSkips,
+} from './rollback-executor/recreated-copy-vouch.js';
 import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
@@ -10,7 +14,9 @@ import {
 import type { RestoredRecords } from '../types/rollback-journal.js';
 import { recreatedCopiesSaver, type RevisionMoves } from './rollback-executor/revision-readers.js';
 import { journalKept, withLeftLiveReads } from './rollback-executor/left-live-reads.js';
-import { newerIdsLeftBy, newerIdsOf, NOTHING_NEWER, stillRestored } from '../state/newer-ids.js';
+import { newerJournalIds } from '../state/newer-ids.js';
+
+export { newerJournalIds } from '../state/newer-ids.js';
 import { restoredByReplay } from './rollback-executor/restored-records.js';
 import {
   copiesBeside,
@@ -340,29 +346,6 @@ async function readOwnRecord(
     // Unreadable: the caller treats undefined as a record that may own anything.
   }
   return undefined;
-}
-
-/**
- * Every id a deploy newer than `segment` wrote, whether or not its segment is still journaled, bar
- * those a rollback proved put back. `restoredBy`: the ones this run's replay of a newer segment did.
- */
-export function newerJournalIds(
-  all: readonly RollbackJournalSegment[],
-  segment: RollbackJournalSegment,
-  records: Readonly<Record<string, ResourceState>>,
-  restoredBy: (newer: RollbackJournalSegment) => RestoredRecords | undefined = () => undefined
-): Set<string> {
-  const at = all.indexOf(segment);
-  let left = NOTHING_NEWER;
-  for (const newer of at < 0 ? [] : all.slice(at + 1).reverse()) {
-    left = newerIdsLeftBy(
-      newer,
-      newerIdsOf(newer, left, records),
-      left,
-      restoredBy(newer) ?? stillRestored(newer.ownRestoredRecords, records)
-    );
-  }
-  return newerIdsOf(segment, left, records);
 }
 
 /**
@@ -796,7 +779,12 @@ async function revertNestedChildScoped(args: {
         failures++;
         break;
       }
-      reverts = new RevertWriteMarks(split.replay, stateResources);
+      reverts = new RevertWriteMarks(
+        split.replay,
+        stateResources,
+        (l, id) => carriedCopyAt(revisionMoves, l, id),
+        (l, id) => recreatedCopyAt(revisionMoves, l, id)
+      );
       const result = await withNestedStackContext(childCtx, () =>
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>

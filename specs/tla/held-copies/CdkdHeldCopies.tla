@@ -49,7 +49,8 @@
    re-run after an interrupt loads them back with the segment
    (`loadSegmentMoves`).  Assumed: evidence loaded so vouches as
    CdkdLiveIdentity.tla says (#9741: an admitted type whose record carries
-   the link's identity, a done arm only on the reversal stamp); otherwise
+   the link's identity, a done arm only on a stamp, which a step that
+   recorded a skip never journals, #9445); otherwise
    the re-run skips the op and keeps the journal, outside this model.
 
    A mark is written when an op leaves the record on a copy of its generation:

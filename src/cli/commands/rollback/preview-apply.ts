@@ -1,8 +1,12 @@
+import { onRecordedCopy } from '../../../deployment/rollback-executor/replay-revert.js';
+import { crossRunIdentities } from '../../../deployment/rollback-executor/recreated-copy-vouch.js';
+import { movedIdLeftForCleanup } from '../../../deployment/rollback-executor/plan/classify.js';
 import {
   recordUnderIdIsNotOwn,
   withPreviousPolicies,
   type RollbackPlanItem,
   type FailedOpPlanItem,
+  type CompletedOperation,
 } from '../../../deployment/rollback-executor.js';
 import type { ResourceState } from '../../../types/state.js';
 import { seedsDeleteFirstGuard } from '../../../deployment/rollback-executor/plan.js';
@@ -28,6 +32,20 @@ export function planItemWillBeRefused(
     skipFinalSnapshot,
     properties
   );
+}
+
+/** The record `replayRevert` leaves: on the record's own copy when it is not the op's (#9445). */
+function revertedPreviewRecord(
+  op: CompletedOperation,
+  previous: ResourceState,
+  current: ResourceState | undefined
+): ResourceState {
+  if (current === undefined) return previous;
+  if (movedIdLeftForCleanup(op)) return { ...previous, physicalId: current.physicalId };
+  const otherCopy = typeof op.physicalId === 'string' && current.physicalId !== op.physicalId;
+  return otherCopy || crossRunIdentities(op.logicalId, current.physicalId) !== undefined
+    ? onRecordedCopy(previous, current, undefined)
+    : previous;
 }
 
 export function applyPlanToPreview(
@@ -59,6 +77,14 @@ export function applyPlanToPreview(
         if (op.changeType === 'CREATE') delete previewState[op.logicalId];
         break;
       case 'revert':
+        if (op.previousState) {
+          previewState[op.logicalId] = revertedPreviewRecord(
+            op,
+            op.previousState,
+            previewState[op.logicalId]
+          );
+        }
+        break;
       case 'reverse-replacement':
       case 'reverse-replacement-readopt':
         if (op.previousState) previewState[op.logicalId] = op.previousState;
