@@ -177,14 +177,6 @@ export async function setRollbackJournalFailedOperations(
   }
   if (!journal || !newest || (segmentMatch === undefined && !newest.failedOperations)) return;
   const held = keysBefore(journal);
-  // A revert sent may not have landed whole: the older segments hold off its copy until a read.
-  const kept = new Set(remaining.map((op) => op.logicalId));
-  const was = newest.failedOperations ?? [];
-  const older = journal.segments[journal.segments.length - 2];
-  const stripped = was.filter((op) => !kept.has(op.logicalId));
-  if (older !== undefined && stripped.length > 0) {
-    setLeftAttempts(older, mergeLeftAttempts(older.leftAttempts, leftAttemptsOf(stripped, was)));
-  }
   if (remaining.length === 0) delete newest.failedOperations;
   else newest.failedOperations = remaining;
   // A re-run no longer sees the failed secret update that was stripped.

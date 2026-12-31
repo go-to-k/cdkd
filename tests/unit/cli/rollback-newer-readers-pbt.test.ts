@@ -1336,6 +1336,15 @@ describe('cdkd rollback: the newer-reader pre-flight and the attempt guard again
     expect(reach.holdChecks).toBeGreaterThan(holds);
   });
 
+  // A delete of what a left newer failed update reads: the guard decides it, which the property
+  // alone reaches on only some seeds.
+  // prettier-ignore
+  it('holds the delete of what a newer failed update AWS holds part of reads', async () => {
+    const admits = calls.matched;
+    await check({"ids":4,"reads":[[],[true],[true,true],[true,true,true]],"absent":[true,true,true,false],"deploys":[[{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"create","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false}],[{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"update","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":true,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false}]],"orphan":[true,false,true,false],"refuseDelete":[true,true,true,true],"refuseUpdate":[true,true,true,true],"revertFailed":false,"assigned":false,"crash":{"split":1,"at":2}} as Spec);
+    expect(calls.matched).toBeGreaterThan(admits);
+  });
+
   // Worlds an earlier design of #9838 got wrong. A read retires an entry where AWS holds the
   // record (f-9101, f-9102, w-p1) and the denied and empty twins hold there; f-9104 dies mid-run.
   // prettier-ignore

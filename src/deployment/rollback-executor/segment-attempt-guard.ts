@@ -89,16 +89,20 @@ export function nestedLeftAttempts(
   );
 }
 
-/** What a replayed segment leaves the older ones: entries not retired, and its failed ops. */
+/** What a replayed segment leaves the older ones: entries not retired, and its failed ops not reverted. */
 export function leftByReplay(
   guard: AttemptGuard | undefined,
   entries: readonly LeftAttempt[],
-  failed: readonly FailedOperation[]
+  failed: readonly FailedOperation[],
+  sent: ReadonlySet<FailedOperation>,
+  remaining: ReadonlySet<FailedOperation>
 ): LeftAttempt[] {
   return mergeLeftAttempts(
     guard?.remaining() ?? entries,
-    // A revert sent may not have landed whole.
-    leftAttemptsOf(failed, failed)
+    leftAttemptsOf(
+      failed.filter((op) => !sent.has(op) || remaining.has(op)),
+      failed
+    )
   );
 }
 
@@ -111,6 +115,7 @@ export function nestedAttemptGuards(
   backend: LeftAttemptsWriter
 ) {
   const leftNow = new Map<RollbackJournalSegment, LeftAttempt[]>();
+  const remaining = new Set<FailedOperation>();
   let current: { entries: LeftAttempt[]; guard: AttemptGuard | undefined } | undefined;
   return {
     begin(segment: RollbackJournalSegment): void {
@@ -119,12 +124,17 @@ export function nestedAttemptGuards(
       current = { entries, guard };
       setScopedAttemptGuard(guard);
     },
+    /** The failed ops a pass of this segment sent and left unreverted. */
+    noteRemaining(ops: readonly FailedOperation[] | undefined): void {
+      for (const op of ops ?? []) remaining.add(op);
+    },
     /** After `segment`'s replay ended clean: what it leaves the older ones. */
-    end(segment: RollbackJournalSegment): void {
+    end(segment: RollbackJournalSegment, sent: readonly FailedOperation[] | undefined): void {
       if (current === undefined) return;
+      const failed = segment.failedOperations ?? [];
       leftNow.set(
         segment,
-        leftByReplay(current.guard, current.entries, segment.failedOperations ?? [])
+        leftByReplay(current.guard, current.entries, failed, new Set(sent ?? []), remaining)
       );
     },
     close(): void {

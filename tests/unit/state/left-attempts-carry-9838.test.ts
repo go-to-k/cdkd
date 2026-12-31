@@ -8,9 +8,7 @@ import {
   dropRollbackJournalSegments,
   popRollbackJournalSegment,
   reduceRollbackJournalToFailedOperations,
-  setRollbackJournalFailedOperations,
 } from '../../../src/state/s3-state-backend/rollback-journal.js';
-import { stripFailedOpsJournal } from '../../../src/cli/commands/rollback/deferred-readers.js';
 import { carrySupersededIds } from '../../../src/state/s3-state-backend/shared.js';
 import {
   leftAttemptOf,
@@ -142,30 +140,6 @@ describe('carrying left attempts', () => {
     expect(segments()[0]!.leftAttempts).toEqual([ENTRY]);
   });
 
-  it('a strip of reverted failed ops marks them on the older segment in the same PUT', async () => {
-    const other = failed({ logicalId: 'O', physicalId: 'o-1', previousState: { ...failed().previousState!, physicalId: 'o-1' } });
-    const { backend, segments } = store([segment(1), segment(2, { failedOperations: [failed(), other] })]);
-    await setRollbackJournalFailedOperations.call(backend, 'S', 'us-east-1', [other]);
-    expect(segments()[1]!.failedOperations?.map((op) => op.logicalId)).toEqual(['O']);
-    expect(segments()[0]!.leftAttempts).toEqual([ENTRY]);
-  });
-
-  it('the strip marks the older segment in memory as on disk, after the write', async () => {
-    const below: { leftAttempts?: LeftAttempt[] } = {};
-    const op = failed();
-    const journal = {
-      segment: { failedOperations: [op] },
-      writable: () => true,
-      below,
-      set: async () => expect(below).not.toHaveProperty('leftAttempts'),
-      logger: { warn: () => {} },
-      stackName: 'S',
-      region: 'us-east-1',
-    };
-    await stripFailedOpsJournal(journal, []);
-    expect(below.leftAttempts).toEqual([ENTRY]);
-  });
-
   it('a pop of a segment with nothing left carries nothing', async () => {
     const { backend, segments } = store([segment(1), segment(2)]);
     await popRollbackJournalSegment.call(backend, 'S', 'us-east-1');
@@ -199,10 +173,17 @@ describe('carrying left attempts', () => {
     expect(segments()[0]).not.toHaveProperty('leftAttempts');
   });
 
-  it('a nested child leaves what its guard kept and every failed op, a revert it sent too', () => {
+  it('a nested child leaves what its guard kept and what it did not send or revert', () => {
     const sent = failed({ logicalId: 'A', physicalId: 'a-1' });
     const unsent = failed({ logicalId: 'B', physicalId: 'b-1' });
-    const shown = leftByReplay(undefined, [ENTRY], [sent, unsent]).map((e) => e.logicalId);
-    expect(shown.sort()).toEqual(['A', 'B', 'Q']);
+    const unreverted = failed({ logicalId: 'C', physicalId: 'c-1' });
+    const shown = leftByReplay(
+      undefined,
+      [ENTRY],
+      [sent, unsent, unreverted],
+      new Set([sent, unreverted]),
+      new Set([unreverted])
+    ).map((e) => e.logicalId);
+    expect(shown.sort()).toEqual(['B', 'C', 'Q']);
   });
 });

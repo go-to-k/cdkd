@@ -759,7 +759,6 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                   const failedJournal: FailedOpsJournal = {
                     segment,
                     writable: () => !declinedRewrite,
-                    below: journal.segments.at(-2),
                     saved: () => stateSaved && !displacedUnsaved,
                     set: failedOpsSetter(setup.stateBackend, stackName, region, evidence.saveReads),
                     logger,
