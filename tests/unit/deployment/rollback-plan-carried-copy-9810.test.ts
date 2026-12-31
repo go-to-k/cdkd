@@ -127,6 +127,38 @@ describe('plan of a copy only an earlier rollback run re-created', () => {
   });
 });
 
+describe('a re-adoption of a kept old copy', () => {
+  it('reads no identity: the plan shows no stop', async () => {
+    const shown = await planText({
+      segments: [
+        { ops: [topicUpdate('O')] },
+        {
+          ops: [
+            {
+              logicalId: 'C',
+              changeType: 'UPDATE',
+              resourceType: 'AWS::IAM::Role',
+              provisionedBy: 'sdk',
+              physicalId: 'c-new',
+              wasReplaced: true,
+              oldResourceRetained: true,
+              properties: { Description: 'new' },
+              previousState: role('c-old', 'old', 'AROAOLD'),
+            } as unknown as CompletedOperation,
+          ],
+          extra: {
+            recreatedCopies: { C: { 'c-new': 'c-copy-1' } },
+            recreatedLinks: { C: [{ from: 'c-new', to: 'c-copy-1', identity: 'AROACOPYONE' }] },
+          },
+        },
+      ],
+      state: { C: role('c-copy-1', 'new', 'AROACOPYONE'), O: topic('O-1', 'new') },
+    });
+    expect(segmentOf(shown, 2)).toMatch(/re-adopt/);
+    expect(shown).not.toMatch(/STOPS here|May stop here/);
+  });
+});
+
 describe('a nested stack\'s stop reaches only its own parent', () => {
   it('a sibling, and the stopped stack\'s own older segments, take no stop', async () => {
     const { linkStop, noteChildStop, takeChildStop } = await import(

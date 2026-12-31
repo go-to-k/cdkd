@@ -292,3 +292,15 @@ export function markPlannedLeft(
   // Binds the older segments as the pop's carry does; a failed op not replayed leaves its copy.
   takeLeftCopies(moves, segment, view);
 }
+
+/** By child, what each segment this preview already planned (by timestamp) puts back. */
+const PLANNED = new WeakMap<RevisionMoves, Map<string, RestoredRecords>>();
+
+export function plannedSegments(moves: RevisionMoves): Map<string, RestoredRecords> {
+  let planned = PLANNED.get(moves);
+  if (planned === undefined) {
+    planned = new Map();
+    PLANNED.set(moves, planned);
+  }
+  return planned;
+}

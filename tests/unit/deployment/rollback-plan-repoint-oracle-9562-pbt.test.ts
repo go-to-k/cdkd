@@ -537,11 +537,21 @@ async function findings(s: Scenario): Promise<string[]> {
   if (printed.refused.length === 0) {
     const blocks = planBlocks(printed.plan);
     // Past a stop the plan names, a run that skipped on a re-created copy never got there.
-    const linkSkipped = printed.errors.some((l) => l.includes('which a run of this rollback re-created from this resource, but'));
+    // The ids the run skipped on a copy only an earlier run re-created, so it stopped after them.
+    const linkSkipped = printed.errors.flatMap((l) => {
+      const m =
+        /Skipping (\S+) — its record holds .*which a run of this rollback re-created from this resource, but/.exec(l) ??
+        /skipping (\S+): AWS no longer answers the identity of the copy an earlier run/.exec(l);
+      return m ? [m[1]!] : [];
+    });
     // Only the stack's older segments: the rest of a parent's segment still replays after a child stops.
-    const stopAt = printed.plan.findIndex((l) => /^ *(STOPS here|May stop here at run time):/.test(l));
+    const stopAt = printed.plan.findIndex(
+      (l) =>
+        /^ *(STOPS here|May stop here at run time): .*nested stack's revert above stops/.test(l) ||
+        linkSkipped.some((id) => new RegExp(`^ *(STOPS here|May stop here at run time): (if )?the run skips (\\S+, )*${id}\\b`).test(l))
+    );
     const topSegment = (i: number) => printed.plan.slice(0, i + 1).filter((l) => /^ {2}Segment \d/.test(l)).length;
-    const unreached = (i: number) => linkSkipped && stopAt >= 0 && topSegment(i) > topSegment(stopAt);
+    const unreached = (i: number) => linkSkipped.length > 0 && stopAt >= 0 && topSegment(i) > topSegment(stopAt);
     for (const [i, l] of printed.plan.entries()) {
       const m = newerRefusal.exec(l);
       const at = m && `${blocks[i]!.stack}|${blocks[i]!.runId}|${m[1]}`;
@@ -647,6 +657,10 @@ function classOf(f: string): string {
  * `PROBE_SPEC=<file> PROBE_OUT=<file>` dumps one spec's plan, run log and journals instead.
  */
 const SHAPES: Array<[string, string]> = [
+  [
+    "past a nested refusal main's walk stops at, a later parent segment previews the child as main does",
+    '{"stack":{"nSeg":3,"x":{"seg":0,"mode":"create-first","recreateOld":true},"g":{"seg":1,"already":true},"c":{"seg":0,"vouched":false,"act":"update","reader":true},"b":{"seg":0,"dep":"X"},"r":{"target":"A","custom":true,"place":"outside","seg":1,"moves":"fresh","accepted":true},"ru":{"seg":2},"o":{"target":"G"},"held":true,"f":{"seg":2,"recovered":true,"different":false},"su":{"older":0,"newer":0,"drift":false},"prevDeps":{"seg":2,"reader":"B","to":"remove"},"rows":[{"mode":"revert","reads":"X"},{"mode":"revert","reads":"G"},{"mode":"revert","reads":"X"}],"child":{"nSeg":3,"x":{"seg":1,"mode":"delete-first","recreateOld":false},"b":{"seg":1,"dep":"X"},"r":{"target":"X","custom":false,"place":"created-other","seg":2,"moves":"fresh","accepted":false},"held":false,"own":false,"rows":[null,{"mode":"skip","reads":"G"},{"mode":"skip","reads":"X"}],"child":{"nSeg":2,"held":false,"own":false,"rows":[null,null]}}},"revertFailed":false,"sharedRun":true}',
+  ],
   [
     "a copy only an earlier run re-created stops the run: an older segment's refusal is never reached",
     '{"stack":{"nSeg":3,"x":{"seg":1,"mode":"delete-first","recreateOld":true},"g":{"seg":0,"already":true},"c":{"seg":1,"vouched":false,"act":"create","reader":true},"a":{"seg":2},"b":{"seg":0,"dep":"A"},"r":{"target":"X","custom":true,"place":"created-other","seg":2,"moves":"none","accepted":true},"ru":{"seg":1},"o":{"target":"A"},"held":true,"f":{"seg":1,"recovered":true,"different":false},"su":{"older":0,"newer":1,"drift":true},"rows":[{"mode":"revert","reads":"G"},{"mode":"revert","reads":"none"},{"mode":"revert","reads":"none"}],"child":{"nSeg":3,"x":{"seg":1,"mode":"own-update","recreateOld":true},"g":{"seg":0,"already":false},"c":{"seg":0,"vouched":true,"act":"create","reader":false},"a":{"seg":0},"r":{"target":"X","custom":false,"place":"created-other","seg":1,"moves":"created","accepted":true},"ru":{"seg":0},"o":{"target":"X"},"held":true,"own":true,"f":{"seg":2,"recovered":true,"different":false},"su":{"older":0,"newer":2,"drift":false},"prevDeps":{"seg":1,"reader":"B","to":"remove"},"rows":[null,null,null]}},"revertFailed":false,"sharedRun":true}',

@@ -390,6 +390,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       stackName,
       orphanLogicalIds,
     });
+    // The plan's vouches are its own: the run vouches again for what it acts on.
+    clearCrossRunVouches();
     logger.info('');
 
     if (!skipConfirmation) {

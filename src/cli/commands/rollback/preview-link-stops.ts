@@ -23,7 +23,7 @@ export function linkStopItems(
     sure: plan.filter((item) => skipKeepsLinkedCopy(item.action, item.op, view, moves)),
     may: plan.filter(
       (item) =>
-        item.action.startsWith('reverse-replacement') &&
+        item.action === 'reverse-replacement' &&
         Object.hasOwn(view, item.op.logicalId) &&
         readsCrossRunIdentity(item.op.logicalId, view[item.op.logicalId]!.physicalId)
     ),
@@ -61,9 +61,9 @@ export function linkStop(
     items.map((item) => safe(item.op.logicalId)).join(', ');
   const own: Stop | undefined =
     stops.sure.length > 0 ? (undecided ? 'may' : 'sure') : stops.may.length > 0 ? 'may' : undefined;
-  if (own !== undefined) {
-    emit(linkStopLine(ids(stops.sure.length > 0 ? stops.sure : stops.may), own === 'sure'));
-  } else if (child !== undefined) emit(linkStopLine('', child === 'sure'));
+  if (stops.sure.length > 0) emit(linkStopLine(ids(stops.sure), own === 'sure'));
+  if (stops.may.length > 0 && own !== 'sure') emit(linkStopLine(ids(stops.may), false));
+  if (child !== undefined && stronger(own, child) !== own) emit(linkStopLine('', child === 'sure'));
   return stronger(own, child);
 }
 

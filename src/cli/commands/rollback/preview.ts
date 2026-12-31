@@ -38,11 +38,7 @@ import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { asIsMessage, isPasteableIdent, safeMsg } from '../../../utils/display-safe.js';
 import type { StateSetup } from '../state.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
-import type {
-  LeftLiveReaderCopy,
-  RollbackJournal,
-  RestoredRecords,
-} from '../../../types/rollback-journal.js';
+import type { LeftLiveReaderCopy, RollbackJournal } from '../../../types/rollback-journal.js';
 import {
   backendErrorText,
   nestedNameDescribedNote,
@@ -73,6 +69,7 @@ export {
 import {
   childDoubts,
   plannedKey,
+  plannedSegments,
   heldLabel,
   holdLabel,
   keeps,
@@ -526,18 +523,6 @@ const CHILD_GATE = new WeakMap<RevisionMoves, PlannedGate>();
 /** By child, whether its revert has written yet (preview-holds.ts `wrote`). */
 const CHILD_WROTE = new WeakMap<RevisionMoves, { value: boolean }>();
 
-/** By child, what each segment this preview already planned (by timestamp) puts back. */
-const PLANNED = new WeakMap<RevisionMoves, Map<string, RestoredRecords>>();
-
-function plannedSegments(moves: RevisionMoves): Map<string, RestoredRecords> {
-  let planned = PLANNED.get(moves);
-  if (planned === undefined) {
-    planned = new Map();
-    PLANNED.set(moves, planned);
-  }
-  return planned;
-}
-
 export async function previewNestedChildRevert(
   backend: Pick<S3StateBackend, 'getState' | 'loadRollbackJournal'>,
   childStackName: string,
@@ -671,6 +656,8 @@ async function previewChildPass(
     }
     walk.silence(repoints, childGate);
     let ownStop: 'sure' | 'may' | undefined;
+    // Where main's walk stops this pass: a later parent segment previews the child from that view.
+    let mainView: Record<string, ResourceState> | undefined;
     for (let s = segments.length - 1; s >= 0; s--) {
       loadSegmentMoves(revisionMoves, segments[s]!);
       repoints.nextSegment();
@@ -756,6 +743,7 @@ async function previewChildPass(
           !(sureHit.copy === undefined && mayYetSettle(view, sureHit.reader, revertedNow))
         ) {
           CHILD_UNDECIDED.add(revisionMoves);
+          mainView ??= { ...view };
         }
         lines.push(safeMsg`    May be REFUSED at run time: ${asIsMessage(refusal)}`);
       } else if (moveDecides) lines.push(MOVED_REFUSAL);
@@ -980,6 +968,10 @@ async function previewChildPass(
       }
     }
     noteChildStop(childStackName, ownStop);
+    if (mainView !== undefined) {
+      for (const id of Object.keys(view)) delete view[id];
+      Object.assign(view, mainView);
+    }
     for (const op of failed.left)
       lines.push(`      - ${childFailedOpLeftWarning(op, childStackName)}`);
     if (lines.length === 1) lines.push('        (nothing to undo)');
