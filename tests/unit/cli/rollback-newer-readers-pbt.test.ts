@@ -73,6 +73,12 @@ const calls = vi.hoisted(() => ({
   liveOf: null as null | ((physicalId: string) => Record<string, unknown> | undefined),
   /** A hold where AWS holds no value a named entry's attempt sent. */
   unshown: null as null | ((revision: number, target: string) => void),
+  /** A retirement, or a send the guard could not check, where a full read shows an attempt landed. */
+  missed: null as null | ((revision: number, what: string) => void),
+  /** A send the guard could not check, by revision. */
+  unproved: null as null | ((revision: number) => void),
+  /** Whether a read of AWS shows each key as AWS holds it (the full, live reader). */
+  fullRead: (): boolean => false,
   /** An admit an entry matched, by revision: the guard decided something there. */
   decided: null as null | ((revision: number) => void),
   retired: null as null | ((revision: number) => void),
@@ -113,10 +119,40 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
     ...actual,
     attemptGuard: (args: Parameters<typeof actual.attemptGuard>[0]) => {
       if (calls.guardOff?.() === true) return undefined;
-      const guard = actual.attemptGuard(args);
+      const revision = calls.revision();
+      // An attempt landed where AWS holds a plain value it sent, on a key the record names, and not
+      // the record's value there.
+      const landedOn = (entry: (typeof args.entries & object)[number]): boolean => {
+        const record = args.records[entry.logicalId];
+        const live = calls.liveOf?.(entry.physicalId);
+        if (record === undefined || live === undefined || entry.keys === '*') return false;
+        const props = record.properties ?? {};
+        return (entry.sent ?? []).some((sent) =>
+          Object.entries(sent).some(
+            ([key, value]) =>
+              Object.hasOwn(props, key) &&
+              !mentionsMask(value) &&
+              !mentionsMask(props[key]) &&
+              same(live[key], value) &&
+              !same(live[key], props[key])
+          )
+        );
+      };
+      let entriesNow: readonly (typeof args.entries & object)[number][] = [];
+      const guard = actual.attemptGuard({
+        ...args,
+        warn: (message) => {
+          calls.unproved?.(revision);
+          const id = /^Rollback: (\S+) \(/.exec(message)?.[1];
+          const entry = entriesNow.find((e) => e.logicalId === id);
+          if (calls.fullRead() && !calls.dead() && entry !== undefined && landedOn(entry)) {
+            calls.missed?.(revision, `cannot check ${id}`);
+          }
+          args.warn?.(message);
+        },
+      });
       if (guard === undefined) return undefined;
       calls.built++;
-      const revision = calls.revision();
       calls.guard = { revision, remaining: () => guard.remaining() };
       const names = (message: string, id: string) =>
         message.includes(`touches ${id} `) || message.includes(`${id}, whose copy`);
@@ -127,8 +163,17 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
           const reads = calls.guardReads;
           const before = guard.remaining().length;
           const retired = () => guard.remaining().length < before && calls.guardReads > reads;
+          entriesNow = guard.remaining() as typeof entriesNow;
+          const checkRetired = () => {
+            if (!retired() || calls.dead()) return;
+            const left = new Set(guard.remaining());
+            for (const entry of entriesNow) {
+              if (!left.has(entry) && landedOn(entry)) calls.missed?.(revision, `retires ${entry.logicalId}`);
+            }
+          };
           try {
             const verdict = await guard.admit(target);
+            checkRetired();
             if (verdict === 'none' && calls.guardReads > reads) calls.readOnUnmatched++;
             if (verdict !== 'none') {
               calls.matched++;
@@ -1026,6 +1071,10 @@ async function runWorld(
     retiredAt: new Set<number>(),
     /** The revisions where an admit matched an entry. */
     decidedAt: new Set<number>(),
+    /** The revisions where the guard sent a write it could not check. */
+    unprovedAt: new Set<number>(),
+    /** Whether the first rollback died at its crash point. */
+    died: false,
     /** Every harm, by revision. */
     harmBy: new Map<number, string>(),
     /** The harms that run through no failed update the run leaves, by revision. */
@@ -1132,6 +1181,10 @@ async function runWorld(
   calls.liveOf = (physicalId) => w.live.get(physicalId) as Record<string, unknown> | undefined;
   calls.unshown = (revision, target) =>
     out.findings.push(`run-${revision} holds ${target} where AWS holds no value a newer attempt sent`);
+  calls.missed = (revision, what) =>
+    out.findings.push(`run-${revision} ${what} where a full read shows a newer attempt landed`);
+  calls.unproved = (revision) => out.unprovedAt.add(revision);
+  calls.fullRead = () => w.readShape === 'full' && w.readMode === 'live';
   calls.retired = (revision) => out.retiredAt.add(revision);
   calls.on = (args: PreflightArgs, hit, replay) => {
     try {
@@ -1202,7 +1255,10 @@ async function runWorld(
   try {
     if (first.length > 0) await rollback();
     if (s.crash != null) {
-      if (gate.dead) reach.died++;
+      if (gate.dead) {
+        reach.died++;
+        out.died = true;
+      }
       gate.at = Infinity;
       gate.dead = false;
       // The later deploys run onto what the dead rollback left.
@@ -1251,6 +1307,9 @@ async function runWorld(
     calls.liveOf = null;
     calls.decided = null;
     calls.unshown = null;
+    calls.missed = null;
+    calls.unproved = null;
+    calls.fullRead = () => false;
     calls.retired = null;
     calls.guard = null;
   }
@@ -1292,7 +1351,11 @@ async function earned(s: Spec, revision: number): Promise<boolean> {
 
 /** Whether some deploy's failed in-place update left part of its attempt in AWS. */
 const landedAny = (s: Spec): boolean =>
-  s.deploys.some((plans) => plans.some((p) => p.failed && p.applied !== false && p.partial)) ||
+  s.deploys.some((plans) =>
+    plans.some(
+      (p) => (p.kind === 'update' || p.kind === 'none') && p.failed && p.applied !== false && p.partial
+    )
+  ) ||
   (s.revertFailed && (s.partialUpdate ?? []).some(Boolean));
 
 async function check(s: Spec): Promise<void> {
@@ -1315,7 +1378,7 @@ async function check(s: Spec): Promise<void> {
   // guard-off run has there too is main's.
   if (s.readShape === 'recorded' || s.readShape === 'writeOnly') {
     for (const [revision, found] of real.harmBy) {
-      if (!findings.includes(found)) continue;
+      if (!findings.includes(found) || !real.unprovedAt.has(revision)) continue;
       if (!(await runWorld(s, revision)).harmedAt.has(revision)) continue;
       reach.readResidual++;
       findings = findings.filter((finding) => finding !== found);
@@ -1360,9 +1423,12 @@ async function check(s: Spec): Promise<void> {
       // A hold sends fewer writes, so a crash lands one step later: main dying anywhere in the same (#9790)
       // rollback is the comparison.
       const crash = s.crash;
+      // Only as far as the holds took writes out of the run.
+      const off = await runWorld(s, Infinity);
+      const shift = Math.max(0, off.sent.length - real.sent.length);
       const lost = async (id: string): Promise<boolean> => {
-        if (!crash) return false;
-        for (let at = 1; at <= 24; at++) {
+        if (!crash || !real.died || shift === 0) return false;
+        for (let at = crash.at + 1; at <= crash.at + 3 * shift; at++) {
           if ((await runWorld({ ...s, crash: { ...crash, at } }, Infinity)).unrecorded.includes(id)) return true;
         }
         return false;
@@ -1552,7 +1618,7 @@ describe('cdkd rollback: the newer-reader pre-flight and the attempt guard again
     await check(world);
     expect(reach.calls).toBeGreaterThan(before.calls);
     if (retires) expect(reach.retireChecks).toBeGreaterThan(before.retires);
-  });
+  }, 120_000);
 
   // No newer failed update is left: no guard is built, and the run reads nothing more than main's.
   it('builds no guard and reads nothing more where no entry is left', async () => {
@@ -1609,5 +1675,6 @@ describe('cdkd rollback: the newer-reader pre-flight and the attempt guard again
     expect(reach.guardReads).toBeGreaterThan(before.guardReads);
     expect(reach.holdChecks).toBeGreaterThan(before.holdChecks);
     expect(reach.retireChecks).toBeGreaterThan(before.retireChecks);
+    expect(reach.unlandedWorlds).toBeGreaterThan(before.unlandedWorlds);
   }, 3_600_000);
 });

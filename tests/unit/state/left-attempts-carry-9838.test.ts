@@ -2,6 +2,7 @@
  * go-to-k/cdkd#9838: the newer failed updates a rollback leaves as AWS holds them go onto the older
  * segment in the same PUT that removes theirs, by every route that removes one.
  */
+import { mergeLeftAttempts } from '../../../src/types/rollback-journal-left-attempts.js';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   addRollbackJournalEvidence,
@@ -107,6 +108,12 @@ describe('which failed ops leave an attempt', () => {
       'S'
     );
     expect(parsed.segments[0]!.leftAttempts).toEqual([older]);
+  });
+
+  it('a merge with an entry that names no values knows none', () => {
+    const { sent: _sent, ...older } = ENTRY;
+    expect(mergeLeftAttempts([ENTRY], [older])[0]).not.toHaveProperty('sent');
+    expect(mergeLeftAttempts([ENTRY], [{ ...ENTRY, sent: [{ V: 'newer' }] }])[0]!.sent).toEqual([{ V: 'new' }, { V: 'newer' }]);
   });
 
   it('refuses an entry whose values are not one bag per attempt', () => {

@@ -177,10 +177,12 @@ const unprovable = (why: string): AttemptVerdict => ({ verdict: 'unprovable', wh
 async function attemptLandedOn(
   entry: LeftAttempt,
   record: ResourceState,
-  registry: Pick<ProviderRegistry, 'getProviderFor'>
+  registry: Pick<ProviderRegistry, 'getProviderFor'>,
+  pending: boolean
 ): Promise<AttemptVerdict> {
   const recorded = record.properties ?? {};
   const attempts = entry.sent ?? [];
+  if (pending) return unprovable('a Cloud Control request of the newer deploy may still apply');
   if (entry.keys === '*' || attempts.length === 0) {
     return unprovable('cdkd does not know what the newer attempt sent');
   }
@@ -247,6 +249,7 @@ async function attemptLandedOn(
       live = own.live;
       unsure = own.unsure;
     }
+    if (Object.hasOwn(live, 'Tags')) live = { ...live, Tags: withoutAwsTags(live['Tags']) };
     const cmp = await sentValueComparator(
       provider,
       record.resourceType,
@@ -268,8 +271,12 @@ async function attemptLandedOn(
       Object.hasOwn(recorded, key)
         ? !sentValueUnheld(cmp, key, recorded, recordedSent, live, record.physicalId)
         : complete && !Object.hasOwn(live, key);
-    const addsTo = (key: string, sent: Record<string, unknown>): boolean =>
-      sentValueUnheld(cmp, key, sent, sentDesiredOf(cmp, sent), recorded, record.physicalId);
+    // Whether `inner` holds no member `outer` lacks at `key` (both spelled as desired values).
+    const within = (key: string, inner: Record<string, unknown>, outer: Record<string, unknown>) =>
+      !sentValueUnheld(cmp, key, inner, sentDesiredOf(cmp, inner), outer, record.physicalId);
+    const container = (value: unknown): boolean => value !== null && typeof value === 'object';
+    const plain = (sent: Record<string, unknown>, key: string): boolean =>
+      !mentionsMask(sent[key]) && !mentionsDynamicReference(JSON.stringify(sent[key]) ?? '');
     let proven = !untried && unsure.length === 0;
     for (const key of tried) {
       if (unread(key) || unsure.some((path) => unsettledItemsTopKey(path) === key)) {
@@ -277,16 +284,27 @@ async function attemptLandedOn(
         continue;
       }
       const sents = attempts.filter(
-        (sent) => Object.hasOwn(sent, key) && !deepEqual(sent[key], recorded[key])
+        (sent) =>
+          Object.hasOwn(sent, key) && !deepEqual(sent[key], recorded[key]) && plain(sent, key)
       );
       const onRecord = holdsRecord(key);
-      const shown = sents.filter((sent) => holdsSent(key, sent));
-      // AWS holds a sent value where it no longer holds the record's, or holds a member the attempt
-      // sent and the record lacks: either is the attempt's.
-      if (shown.length > 0 && (!onRecord || shown.some((sent) => addsTo(key, sent)))) {
-        return { verdict: 'landed' };
+      // AWS may hold a default the record never named: that is no proof the attempt landed.
+      if (Object.hasOwn(recorded, key)) {
+        for (const sent of sents) {
+          if (!holdsSent(key, sent)) continue;
+          // AWS holds a member the attempt added or changed, or, where it only took members away,
+          // holds nothing beyond what it sent and no longer the record's value.
+          const adds = !within(key, sent, recorded);
+          if (adds || (!onRecord && within(key, live, sent))) return { verdict: 'landed' };
+        }
       }
-      if (shown.length > 0 || !onRecord) proven = false;
+      // A retirement needs AWS to hold the record and nothing beyond it, from a read that shows
+      // every member: an SDK read may be shaped by the record it is given.
+      const whole =
+        onRecord &&
+        (!Object.hasOwn(live, key) || within(key, live, recorded)) &&
+        (complete || !sents.some((sent) => container(sent[key])));
+      if (!whole) proven = false;
     }
     return proven
       ? { verdict: 'unlanded' }
@@ -294,6 +312,16 @@ async function attemptLandedOn(
   } catch {
     return unprovable('cdkd could not read it from AWS');
   }
+}
+
+/** `aws:` tags are AWS's own: no deploy sets them. */
+function withoutAwsTags(tags: unknown): unknown {
+  const own = (key: unknown): boolean => !(typeof key === 'string' && key.startsWith('aws:'));
+  if (Array.isArray(tags)) return tags.filter((tag) => own((tag as { Key?: unknown } | null)?.Key));
+  if (typeof tags === 'object' && tags !== null) {
+    return Object.fromEntries(Object.entries(tags).filter(([key]) => own(key)));
+  }
+  return tags;
 }
 
 function holdError(
@@ -340,6 +368,8 @@ export function attemptGuard(args: {
   nestedChild: boolean;
   /** Logical ids whose write `--orphan` does not leave out: their holds name only the deploy. */
   unorphanable?: ReadonlySet<string>;
+  /** The logical ids a journaled Cloud Control request may still change: never retired. */
+  pending?: ReadonlySet<string>;
   /** Told once per entry a read cannot check. */
   warn?: (message: string) => void;
 }): AttemptGuard | undefined {
@@ -370,7 +400,12 @@ export function attemptGuard(args: {
           args.unorphanable?.has(target.logicalId) !== true,
           why
         );
-      const found = await attemptLandedOn(entry, record, args.registry);
+      const found = await attemptLandedOn(
+        entry,
+        record,
+        args.registry,
+        args.pending?.has(entry.logicalId) === true
+      );
       if (found.verdict === 'landed') {
         throw hold("a read of AWS shows it holds what the newer deploy's failed update sent there");
       }

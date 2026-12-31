@@ -53,6 +53,7 @@ function setup(
     /** Route the copy through Cloud Control, whose model names every key AWS holds. */
     cc?: boolean;
     warn?: (message: string) => void;
+    pending?: string[];
   } = {}
 ) {
   const reads: string[] = [];
@@ -84,6 +85,7 @@ function setup(
     nestedChild: opts.nestedChild ?? false,
     ...(opts.unorphanable !== undefined && { unorphanable: opts.unorphanable }),
     ...(opts.warn !== undefined && { warn: opts.warn }),
+    ...(opts.pending !== undefined && { pending: new Set(opts.pending) }),
   });
   return { guard: guard!, reads, order, persisted };
 }
@@ -247,11 +249,6 @@ describe('attemptGuard (#9838)', () => {
 
   it.each<[string, Parameters<typeof setup>[0]]>([
     ['AWS holds the sent value on a key the record names', { live: { V: 'new', K: 'k' } }],
-    ['AWS holds the sent value on a key the record lacks', { entries: [entry({ keys: ['Z'], sent: [{ Z: 'added' }] })], live: { V: 'old', K: 'k', Z: 'added' }, cc: true }],
-    ['an SDK read shows a key the record lacks', {
-      entries: [entry({ keys: ['Z'], sent: [{ Z: 'added' }] })],
-      live: { V: 'old', K: 'k', Z: 'added' },
-    }],
     ['AWS holds a nested member the attempt added', {
       entries: [entry({ keys: ['Env'], sent: [{ Env: { Vars: { A: '1', B: '2' } } }] })],
       records: { Q: record({ properties: { Env: { Vars: { A: '1' } } } }) },
@@ -281,6 +278,12 @@ describe('attemptGuard (#9838)', () => {
       entries: [entry({ keys: ['Tags'], sent: [{ Tags: [{ Key: 'a', Value: '1' }, { Key: 'b', Value: '2' }] }] })],
       records: { Q: record({ properties: { Tags: [{ Key: 'a', Value: '1' }] } }) },
       live: { Tags: [{ Key: 'a', Value: '1' }, { Key: 'aws:cloudformation:stack-name', Value: 'S' }] },
+      cc: true,
+    }],
+    ['a member the attempt removed, which AWS still holds as the record names', {
+      entries: [entry({ keys: ['Env'], sent: [{ Env: { Vars: { A: '1' } } }] })],
+      records: { Q: record({ properties: { Env: { Vars: { A: '1', B: '2' } } } }) },
+      live: { Env: { Vars: { A: '1', B: '2' } } },
       cc: true,
     }],
   ])('retires the entry on %s', async (_what, opts) => {
@@ -315,11 +318,29 @@ describe('attemptGuard (#9838)', () => {
       },
     }, /cannot show what the newer attempt sent/],
     ['an SDK read shows none of a key the record lacks', { entries: [entry({ keys: ['Z'], sent: [{ Z: 'added' }] })] }, /cannot show what the newer attempt sent/],
-    ['the attempt removed a member the record names', {
-      entries: [entry({ keys: ['Env'], sent: [{ Env: { Vars: { A: '1' } } }] })],
-      records: { Q: record({ properties: { Env: { Vars: { A: '1', B: '2' } } } }) },
+    ['AWS holds the sent value on a key the record lacks, which may be its default', { entries: [entry({ keys: ['Z'], sent: [{ Z: 'added' }] })], live: { V: 'old', K: 'k', Z: 'added' }, cc: true }, /cannot show what the newer attempt sent/],
+    ['an SDK read shows the sent value on a key the record lacks', { entries: [entry({ keys: ['Z'], sent: [{ Z: 'added' }] })], live: { V: 'old', K: 'k', Z: 'added' } }, /cannot show what the newer attempt sent/],
+    ['a Cloud Control request of the newer deploy may still apply', { pending: ['Q'], live: { V: 'old', K: 'k' } }, /Cloud Control request of the newer deploy may still apply/],
+    ['the attempt removed a tag and AWS holds another value there', {
+      entries: [entry({ keys: ['Tags'], sent: [{ Tags: [{ Key: 'a', Value: '1' }] }] })],
+      records: { Q: record({ properties: { Tags: [{ Key: 'a', Value: '1' }, { Key: 'b', Value: '2' }] } }) },
+      live: { Tags: [{ Key: 'a', Value: '1' }, { Key: 'b', Value: '3' }] },
+      cc: true,
+    }, /cannot show what the newer attempt sent/],
+    ['AWS holds part of the members the attempt added', {
+      entries: [entry({ keys: ['Env'], sent: [{ Env: { Vars: { A: '1', B: '2', C: '3' } } }] })],
+      records: { Q: record({ properties: { Env: { Vars: { A: '1' } } } }) },
       live: { Env: { Vars: { A: '1', B: '2' } } },
       cc: true,
+    }, /cannot show what the newer attempt sent/],
+    ['an SDK read shaped by the record shows only the members the record names', {
+      entries: [entry({ keys: ['Indexes'], sent: [{ Indexes: [{ IndexName: 'A' }, { IndexName: 'B' }] }] })],
+      records: { Q: record({ properties: { Indexes: [{ IndexName: 'A' }] } }) },
+      live: { Indexes: [{ IndexName: 'A' }] },
+    }, /cannot show what the newer attempt sent/],
+    ['one attempt sent a dynamic reference and AWS holds neither value', {
+      entries: [entry({ sent: [{ V: 'new' }, { V: '{{resolve:ssm:/p}}' }] })],
+      live: { V: 'other', K: 'k' },
     }, /cannot show what the newer attempt sent/],
   ])('sends as without the guard, and warns, when %s', async (_what, opts, why) => {
     const warn = vi.fn();

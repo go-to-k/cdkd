@@ -17,7 +17,7 @@ export interface LeftAttempt {
   /** The logical ids its template read. */
   reads: KeysOrAll;
   /**
-   * What each attempt sent on `keys`, newest first, as its journaled `attemptedProperties` spells
+   * What each attempt sent on `keys`, one bag per attempt, as its journaled `attemptedProperties` spells
    * it (secrets masked). Absent: no attempt's values are known, so no read proves one landed.
    */
   sent?: Record<string, unknown>[];
@@ -56,11 +56,13 @@ export const sameAttemptCopy = (a: LeftAttempt, b: LeftAttempt): boolean =>
 const unionKeys = (a: KeysOrAll, b: KeysOrAll): KeysOrAll =>
   a === '*' || b === '*' ? '*' : [...new Set([...a, ...b])].sort();
 
-/** Each distinct attempt's values once, in the order first seen; absent when there are none. */
+/** Each distinct attempt's values once, in the order first seen; absent when either side has none. */
 function unionSent(
   a: Record<string, unknown>[] | undefined,
   b: Record<string, unknown>[] | undefined
 ): Record<string, unknown>[] | undefined {
+  // An entry with no values had an attempt no one knows: the union knows none either.
+  if (a === undefined || b === undefined) return undefined;
   const out: Record<string, unknown>[] = [];
   const seen = new Set<string>();
   for (const bag of [...(a ?? []), ...(b ?? [])]) {

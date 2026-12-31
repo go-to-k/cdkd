@@ -54,10 +54,17 @@ export function segmentAttemptGuard(
   /** Whether the journal may still be written. */
   writable: () => boolean = () => true
 ): AttemptGuard | undefined {
+  const pending = new Set(
+    run.journal.segments
+      .flatMap((s) => s.failedOperations ?? [])
+      .filter((op) => op.pendingCloudControlRequest !== undefined)
+      .map((op) => op.logicalId)
+  );
   return attemptGuard({
     entries: run.entries ?? segment.leftAttempts,
     records: run.stateResources,
     registry: run.providerRegistry,
+    pending,
     stackName: run.stackName,
     warn: (message) => getLogger().warn(message),
     nestedChild: run.nestedChild === true,
