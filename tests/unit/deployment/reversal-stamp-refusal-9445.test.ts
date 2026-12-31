@@ -44,6 +44,25 @@ describe('the stamp choke point refuses a skipped or failed step (#9445)', () =>
     });
   }
 
+  it('leaves no stamp in memory on a refused step that set one on the op itself, and keeps one loaded before it', () => {
+    const { stamps, result } = setup();
+    const set = op();
+    stamps.begin(set, result);
+    set.maskedValuesLeft = [];
+    result.skipped++;
+    stamps.addMaskedValuesLeft(set, set);
+    stamps.end(set);
+    expect(set.maskedValuesLeft).toBeUndefined();
+
+    const loaded = { ...op(), maskedValuesLeft: ['Password'] } as CompletedOperation;
+    stamps.begin(loaded, result);
+    loaded.maskedValuesLeft = [];
+    result.skipped++;
+    stamps.addMaskedValuesLeft(loaded, loaded);
+    stamps.end(loaded);
+    expect(loaded.maskedValuesLeft).toEqual(['Password']);
+  });
+
   it('drops a pending stamp when the step records a skip after it, and keeps one a later save owes on a failure (#9452)', async () => {
     const skipped = setup();
     const a = op();

@@ -185,7 +185,9 @@ export class PendingReversalStamps {
   private readonly record: RecordReversal | undefined;
   private readonly stamped = new Map<CompletedOperation, ReversalFact | undefined>();
   private readonly refused = new Set<CompletedOperation>();
-  private step: { op: CompletedOperation; at: Counts; now: Counts } | undefined;
+  private step:
+    | { op: CompletedOperation; at: Counts; now: Counts; left: string[] | undefined }
+    | undefined;
 
   constructor(record: RecordReversal | undefined) {
     this.record = record;
@@ -198,7 +200,7 @@ export class PendingReversalStamps {
   /** `op`'s step starts: a skip or failure it records from here on refuses its stamps. The counts now. */
   begin(op: CompletedOperation, counts: Counts): Counts {
     const at = { skipped: counts.skipped, failures: counts.failures };
-    this.step = { op, at, now: counts };
+    this.step = { op, at, now: counts, left: op.maskedValuesLeft };
     return at;
   }
 
@@ -218,6 +220,11 @@ export class PendingReversalStamps {
   private refuse(op: CompletedOperation): void {
     this.refused.add(op);
     this.pending.delete(op);
+    // The step's revert may have set it on `op` in memory; a reader later in this run must not see it.
+    if (this.step?.op === op) {
+      if (this.step.left === undefined) delete op.maskedValuesLeft;
+      else op.maskedValuesLeft = this.step.left;
+    }
   }
 
   private refusedNow(op: CompletedOperation): boolean {
