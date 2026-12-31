@@ -117,10 +117,11 @@ export function reportSdkUnwiredDecisions(
     if (keptOnSdk.length > 0 && heldOnCc) {
       const list = keptOnSdk.map((v) => v.property).join(', ');
       this.logger.warn(
-        safeMsg`${logicalId} (${resourceType}): --prefer-sdk-route had no effect for ${list} — ` +
+        safeMsg`${logicalId} (${resourceType}): --prefer-sdk-route had no effect for ${list} on an in-place update — ` +
           `Cloud Control already sent a part of this resource that cdkd's SDK provider cannot send, ` +
-          `so Cloud Control keeps writing the resource. It returns to the SDK provider after a ` +
-          `deploy whose template no longer declares that part.`
+          `so Cloud Control keeps updating it. A replacement in this deploy goes to the SDK ` +
+          `provider, without that part. To return the resource in place, first deploy a template ` +
+          `that no longer declares that part.`
       );
     } else if (keptOnSdk.length > 0) {
       const reasonList = keptOnSdk.map((v) => safeMsg`${v.property}: ${v.rationale}`).join('; ');
