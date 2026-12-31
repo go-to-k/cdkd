@@ -409,7 +409,6 @@ AWS::EC2::RouteServerAssociation	FREE	(b) Links a route server to a VPC; the VPC
 AWS::EC2::RouteServerEndpoint	FREE	(c) A managed interface in SubnetId that carries BGP sessions; it keeps only live connections, and peers are declared apart.
 AWS::EC2::RouteServerPeer	FREE	(a) PeerAddress and BgpOptions fully declare the BGP session; routes learned through it are advertised again by the device.
 AWS::EC2::RouteServerPropagation	FREE	(b) Links a route server to a route table; propagated routes are derived from BGP, and static routes in the table stay.
-AWS::EC2::SecondaryNetwork	FREE	(a) NetworkType and Ipv4CidrBlock are the whole RDMA network definition; subnets and interfaces in it are separate resources.
 AWS::EC2::SpotFleet	GUARD	Cancelling the request can terminate the instances it launched, with any data on instance store or delete-on-termination EBS volumes.
 AWS::EC2::SqlHaStandbyDetectedInstance	FREE	(b) Enrols an existing InstanceId for SQL Server standby license detection; HaStatus is derived from the surviving instance.
 AWS::EC2::SubnetCidrBlock	FREE	(b) Associates an IPv6 block with a subnet; the range belongs to the VPC or IPAM pool, and the subnet survives the change.
@@ -672,7 +671,6 @@ AWS::Lex::BotVersion	GUARD	An immutable snapshot of the DRAFT bot; creating it a
 AWS::LicenseManager::LicenseAssetGroup	FREE	(c) Group settings and ruleset ARNs are declared; the matching license assets are discovered again from the account inventory.
 AWS::LicenseManager::LicenseConfiguration	GUARD	AMIs, instances and hosts are associated with the configuration by API to track consumption, and a new configuration has no associations.
 AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider	FREE	(b) Registers the provider with an access token held in Secrets Manager at SecretArn; subscription details are fetched again.
-AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint	FREE	(b) Links a registered identity provider to managed RDS license servers; the directory and its credentials secret survive.
 AWS::Lightsail::Alarm	FREE	(a) Threshold, MetricName, evaluation and notification settings are the whole alarm; the metric data belongs to the monitored resource.
 AWS::Lightsail::Certificate	FREE	(a) DomainName and SubjectAlternativeNames define the request; an equal certificate is issued after DNS validation and no key is exported.
 AWS::Lightsail::ContactMethod	FREE	(a) Only Protocol and ContactEndpoint, an email address or phone number the user owns; a new one just needs verification again.

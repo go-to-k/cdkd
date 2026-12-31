@@ -179,11 +179,6 @@ describe('delete-first replacement types (go-to-k/cdkd#9704)', () => {
     ],
     ['AWS::Logs::AccountPolicy', { PolicyType: 'b' }, { PolicyName: 'b' }],
     ['AWS::EKS::IdentityProviderConfig', { ClusterName: 'b' }, { IdentityProviderConfigName: 'b', Oidc: 'b' }],
-    [
-      'AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint',
-      { IdentityProviderArn: 'b' },
-      { LicenseServerSettings: 'b' },
-    ],
   ])('%s goes delete-first only for the slot the old copy holds', (type, moved, kept) => {
     expect(replacesDeleteFirst(type, type, changing(type, moved))).toBe(false);
     expect(replacesDeleteFirst(type, type, changing(type, kept))).toBe(true);

@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-30",
+  "generatedAt": "2026-12-31",
   "deleteActions": {
     "AWS::ACMPCA::Certificate": ["acm-pca:GetCertificate"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:DeleteCertificateAuthority","acm-pca:DescribeCertificateAuthority"],
@@ -154,7 +154,6 @@
     "AWS::Athena::SystemTables": ["athena:DeleteSystemTableConfiguration","athena:GetSystemTableConfiguration"],
     "AWS::Athena::WorkGroup": ["athena:DeleteWorkGroup","athena:GetWorkGroup","athena:UntagResource"],
     "AWS::AuditManager::Assessment": ["auditmanager:DeleteAssessment","auditmanager:UntagResource"],
-    "AWS::AuditManager::AssessmentFramework": ["auditmanager:DeleteAssessmentFramework"],
     "AWS::AutoScaling::AutoScalingGroup": ["autoscaling:DeleteAutoScalingGroup","autoscaling:Describe*","autoscaling:UpdateAutoScalingGroup","managed-fleets:DeleteAutoScalingGroup","managed-fleets:Get*"],
     "AWS::AutoScaling::LaunchConfiguration": ["autoscaling:DeleteLaunchConfiguration","autoscaling:DescribeLaunchConfigurations"],
     "AWS::AutoScaling::LifecycleHook": ["autoscaling:DeleteLifecycleHook","autoscaling:DescribeLifecycleHooks"],
@@ -659,7 +658,6 @@
     "AWS::EC2::RouteServerPeer": ["ec2:DeleteRouteServerPeer","ec2:DeleteTags","ec2:DescribeRouteServerPeers","ec2:DescribeTags","ec2:RevokeSecurityGroupIngress"],
     "AWS::EC2::RouteServerPropagation": ["ec2:DisableRouteServerPropagation","ec2:GetRouteServerPropagations"],
     "AWS::EC2::RouteTable": ["ec2:DeleteRouteTable","ec2:DescribeRouteTables"],
-    "AWS::EC2::SecondaryNetwork": ["ec2:DeleteSecondaryNetwork","ec2:DescribeSecondaryNetworks","ec2:DescribeTags"],
     "AWS::EC2::SecurityGroup": ["ec2:DeleteSecurityGroup","ec2:DescribeInstances","ec2:DescribeSecurityGroups"],
     "AWS::EC2::SecurityGroupEgress": ["ec2:DescribeSecurityGroupRules","ec2:RevokeSecurityGroupEgress"],
     "AWS::EC2::SecurityGroupIngress": ["ec2:DescribeSecurityGroupRules","ec2:RevokeSecurityGroupIngress"],
@@ -1104,7 +1102,6 @@
     "AWS::LicenseManager::LicenseConfiguration": ["license-manager:DeleteLicenseConfiguration","license-manager:GetLicenseConfiguration","license-manager:ListTagsForResource"],
     "AWS::LicenseManager::ReportGenerator": ["license-manager:DeleteLicenseManagerReportGenerator"],
     "AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider": ["license-manager-linux-subscriptions:DeregisterSubscriptionProvider","license-manager-linux-subscriptions:GetRegisteredSubscriptionProvider","license-manager-linux-subscriptions:ListTagsForResource"],
-    "AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint": ["ds:GetAuthorizedApplicationDetails","ds:UnauthorizeApplication","ec2:DeleteNetworkInterface","ec2:DescribeNetworkInterfaces","license-manager-user-subscriptions:DeleteLicenseServerEndpoint","license-manager-user-subscriptions:ListLicenseServerEndpoints","license-manager-user-subscriptions:ListTagsForResource","route53:ChangeResourceRecordSets","route53:DeleteHostedZone","route53:GetHostedZone","route53:ListResourceRecordSets"],
     "AWS::Lightsail::Alarm": ["lightsail:DeleteAlarm","lightsail:GetAlarms"],
     "AWS::Lightsail::Bucket": ["lightsail:DeleteBucket","lightsail:GetBuckets"],
     "AWS::Lightsail::Certificate": ["lightsail:DeleteCertificate","lightsail:GetCertificates"],

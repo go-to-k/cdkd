@@ -118,7 +118,6 @@ AWS::Athena::DataCatalog
 AWS::Athena::SystemTables
 AWS::Athena::WorkGroup
 AWS::AuditManager::Assessment
-AWS::AuditManager::AssessmentFramework
 AWS::AutoScaling::AutoScalingGroup
 AWS::B2BI::Capability
 AWS::B2BI::Partnership
@@ -433,7 +432,6 @@ AWS::EC2::RouteServer
 AWS::EC2::RouteServerEndpoint
 AWS::EC2::RouteServerPeer
 AWS::EC2::RouteTable
-AWS::EC2::SecondaryNetwork
 AWS::EC2::SecurityGroup
 AWS::EC2::Snapshot
 AWS::EC2::Subnet
@@ -715,7 +713,6 @@ AWS::LicenseManager::LicenseAssetRuleSet
 AWS::LicenseManager::LicenseConfiguration
 AWS::LicenseManager::ReportGenerator
 AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider
-AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint
 AWS::Lightsail::Bucket
 AWS::Lightsail::Certificate
 AWS::Lightsail::Container

@@ -10,7 +10,7 @@
 # for the array / object paths a type's one-path property-shape verdict covers unprobed.
 # Measuring one deletes its line and lowers the ceiling (here and CEILING in the test). A line is
 # added only for an entry no measurement reaches today, raising both in the same reviewed PR.
-# Ceiling: 5066
+# Ceiling: 5063
 nested-required AWS::CustomerProfiles::IntentDefinition 61d84f0cbdd2
 nested-required AWS::DeviceFarm::DevicePool d7a6a0490a2e
 nested-required AWS::DeviceFarm::InstanceProfile d7a6a0490a2e
@@ -3856,7 +3856,6 @@ property-shape-unprobed AWS::Athena::DataCatalog 2 706b7fbcabfa
 property-shape-unprobed AWS::Athena::SystemTables 1 b4b29323506a
 property-shape-unprobed AWS::Athena::WorkGroup 39 6eeacc073c12
 property-shape-unprobed AWS::AuditManager::Assessment 12 975058eecaf1
-property-shape-unprobed AWS::AuditManager::AssessmentFramework 5 72ed598e1749
 property-shape-unprobed AWS::AutoScalingPlans::ScalingPlan 15 3c9236a59368
 property-shape-unprobed AWS::B2BI::Capability 9 138e817f74c5
 property-shape-unprobed AWS::B2BI::Partnership 14 efadb705a842
@@ -4191,7 +4190,6 @@ property-shape-unprobed AWS::EC2::NetworkInterfaceAttachment 1 b35d9ba1c36c
 property-shape-unprobed AWS::EC2::RouteServer 1 b4b29323506a
 property-shape-unprobed AWS::EC2::RouteServerEndpoint 1 b4b29323506a
 property-shape-unprobed AWS::EC2::RouteServerPeer 2 706b7fbcabfa
-property-shape-unprobed AWS::EC2::SecondaryNetwork 3 ac4548b1554d
 property-shape-unprobed AWS::EC2::Snapshot 1 b4b29323506a
 property-shape-unprobed AWS::EC2::SpotFleet 85 61b05e7aff5a
 property-shape-unprobed AWS::EC2::SubnetCidrReservation 1 b4b29323506a
@@ -4493,7 +4491,6 @@ property-shape-unprobed AWS::LicenseManager::LicenseAssetRuleSet 37 8983ed86bc15
 property-shape-unprobed AWS::LicenseManager::LicenseConfiguration 7 53c8bb5d8120
 property-shape-unprobed AWS::LicenseManager::ReportGenerator 7 b8673c7db722
 property-shape-unprobed AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider 1 b4b29323506a
-property-shape-unprobed AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint 9 4c58960f8d2a
 property-shape-unprobed AWS::Lightsail::Alarm 1 1b088aa9f494
 property-shape-unprobed AWS::Lightsail::Bucket 4 abe44968e54c
 property-shape-unprobed AWS::Lightsail::Certificate 2 706b7fbcabfa

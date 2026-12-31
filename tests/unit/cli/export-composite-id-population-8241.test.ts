@@ -31,6 +31,7 @@ import {
 import { IMPORT_UNSUPPORTED_RECREATABLE_TYPES } from '../../../src/cli/commands/export/plan-types.js';
 import { loadProviderRegistries } from '../_provider-registries.js';
 import { isNonProvisionable } from '../../../src/provisioning/unsupported-types.js';
+import { SPEC_ONLY } from '../../../scripts/registry-spec-gap.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
@@ -98,9 +99,9 @@ describe('export composite-id splitters: one verdict per registry composite (#82
 
   it('every type the spec calls composite is composite in the registry capture', () => {
     expect(
-      SPEC_COMPOSITES.filter((t) => !CANDIDATES.has(t)),
+      SPEC_COMPOSITES.filter((t) => !CANDIDATES.has(t) && !Object.hasOwn(SPEC_ONLY, `type ${t}`)),
       'the spec and the capture disagree: re-read the type (DescribeType answers export from the registry), ' +
-        'then refresh the capture or record the type here'
+        'then refresh the capture, or give a type AWS withdrew its SPEC_ONLY reason'
     ).toEqual([]);
   });
 

@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-30",
+  "generatedAt": "2026-12-31",
   "updateActions": {
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:TagCertificateAuthority","acm-pca:UntagCertificateAuthority","acm-pca:UpdateCertificateAuthority"],
     "AWS::ACMPCA::CertificateAuthorityActivation": ["acm-pca:ImportCertificateAuthorityCertificate","acm-pca:UpdateCertificateAuthority"],
@@ -136,7 +136,6 @@
     "AWS::Athena::SystemTables": ["athena:GetSystemTableConfiguration","athena:ListTagsForResource","athena:TagResource","athena:UntagResource"],
     "AWS::Athena::WorkGroup": ["athena:TagResource","athena:UntagResource","athena:UpdateWorkGroup","iam:PassRole","kms:Decrypt","kms:GenerateDataKey","s3:AbortMultipartUpload","s3:GetBucketLocation","s3:GetObject","s3:ListBucket","s3:ListBucketMultipartUploads","s3:ListMultipartUploadParts","s3:PutObject"],
     "AWS::AuditManager::Assessment": ["auditmanager:BatchCreateDelegationByAssessment","auditmanager:BatchDeleteDelegationByAssessment","auditmanager:ListTagsForResource","auditmanager:TagResource","auditmanager:UntagResource","auditmanager:UpdateAssessment","auditmanager:UpdateAssessmentStatus"],
-    "AWS::AuditManager::AssessmentFramework": ["auditmanager:TagResource","auditmanager:UntagResource","auditmanager:UpdateAssessmentFramework"],
     "AWS::AutoScaling::AutoScalingGroup": ["autoscaling:AttachLoadBalancerTargetGroups","autoscaling:AttachLoadBalancers","autoscaling:AttachTrafficSources","autoscaling:CancelInstanceRefresh","autoscaling:CreateOrUpdateTags","autoscaling:DeleteLifecycleHook","autoscaling:DeleteNotificationConfiguration","autoscaling:DeleteTags","autoscaling:Describe*","autoscaling:DetachLoadBalancerTargetGroups","autoscaling:DetachLoadBalancers","autoscaling:DetachTrafficSources","autoscaling:DisableMetricsCollection","autoscaling:EnableMetricsCollection","autoscaling:PutLifecycleHook","autoscaling:PutNotificationConfiguration","autoscaling:ResumeProcesses","autoscaling:StartInstanceRefresh","autoscaling:SuspendProcesses","autoscaling:UpdateAutoScalingGroup","cloudwatch:PutMetricAlarm","ec2:Describe*","ec2:Get*","ec2:RunInstances","elasticloadbalancing:Describe*","iam:CreateServiceLinkedRole","iam:PassRole","managed-fleets:DeregisterAutoScalingGroup","managed-fleets:Get*","managed-fleets:RegisterAutoScalingGroup","managed-fleets:UpdateAutoScalingGroup","ssm:Get*","vpc-lattice:DeregisterTargets","vpc-lattice:GetTargetGroup","vpc-lattice:ListTargets","vpc-lattice:RegisterTargets"],
     "AWS::AutoScaling::LifecycleHook": ["autoscaling:DescribeLifecycleHooks","autoscaling:PutLifecycleHook","iam:PassRole"],
     "AWS::AutoScaling::ScalingPolicy": ["autoscaling:DescribePolicies","autoscaling:PutScalingPolicy","cloudwatch:GetMetricData"],
@@ -598,7 +597,6 @@
     "AWS::EC2::RouteServerEndpoint": ["ec2:CreateTags","ec2:DeleteTags","ec2:DescribeRouteServerEndpoints","ec2:DescribeTags","ec2:ModifyRouteServerEndpoint"],
     "AWS::EC2::RouteServerPeer": ["ec2:CreateTags","ec2:DeleteTags","ec2:DescribeRouteServerPeers","ec2:DescribeTags","ec2:ModifyRouteServerPeer"],
     "AWS::EC2::RouteTable": ["ec2:CreateTags","ec2:DeleteTags","ec2:DescribeRouteTables"],
-    "AWS::EC2::SecondaryNetwork": ["ec2:CreateTags","ec2:DeleteTags","ec2:DescribeSecondaryNetworks","ec2:DescribeTags"],
     "AWS::EC2::SecurityGroup": ["ec2:AuthorizeSecurityGroupEgress","ec2:AuthorizeSecurityGroupIngress","ec2:CreateTags","ec2:DeleteTags","ec2:DescribeSecurityGroups","ec2:ModifySecurityGroupAttribute","ec2:ResetSecurityGroupAttribute","ec2:RevokeSecurityGroupEgress","ec2:RevokeSecurityGroupIngress","ec2:UpdateSecurityGroupRuleDescriptionsEgress","ec2:UpdateSecurityGroupRuleDescriptionsIngress"],
     "AWS::EC2::SecurityGroupEgress": ["ec2:UpdateSecurityGroupRuleDescriptionsEgress"],
     "AWS::EC2::SecurityGroupIngress": ["ec2:UpdateSecurityGroupRuleDescriptionsIngress"],
@@ -996,7 +994,6 @@
     "AWS::LicenseManager::LicenseConfiguration": ["license-manager:GetLicenseConfiguration","license-manager:ListTagsForResource","license-manager:TagResource","license-manager:UntagResource","license-manager:UpdateLicenseConfiguration"],
     "AWS::LicenseManager::ReportGenerator": ["license-manager:GetLicenseConfiguration","license-manager:GetServiceSettings","license-manager:TagResource","license-manager:UntagResource","license-manager:UpdateLicenseManagerReportGenerator"],
     "AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider": ["license-manager-linux-subscriptions:GetRegisteredSubscriptionProvider","license-manager-linux-subscriptions:ListTagsForResource","license-manager-linux-subscriptions:TagResource","license-manager-linux-subscriptions:UntagResource"],
-    "AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint": ["license-manager-user-subscriptions:ListLicenseServerEndpoints","license-manager-user-subscriptions:ListTagsForResource","license-manager-user-subscriptions:TagResource","license-manager-user-subscriptions:UntagResource"],
     "AWS::Lightsail::Alarm": ["lightsail:GetAlarms","lightsail:PutAlarm"],
     "AWS::Lightsail::Bucket": ["lightsail:GetBuckets","lightsail:GetInstance","lightsail:SetResourceAccessForBucket","lightsail:TagResource","lightsail:UntagResource","lightsail:UpdateBucket","lightsail:UpdateBucketBundle"],
     "AWS::Lightsail::Certificate": ["lightsail:GetCertificates","lightsail:TagResource","lightsail:UntagResource"],

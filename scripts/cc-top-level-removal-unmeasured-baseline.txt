@@ -37,7 +37,6 @@ AWS::Assurance::Environment EnvironmentScope IdentityStore OrganizationalUnitIds
 AWS::Athena::DataCatalog Status
 AWS::Athena::SystemTables Tags
 AWS::AuditManager::Assessment AssessmentReportsDestination Roles Status Tags
-AWS::AuditManager::AssessmentFramework ComplianceType Description Tags
 AWS::AutoScaling::AutoScalingGroup Context LaunchConfigurationName
 AWS::Backup::LogicallyAirGappedBackupVault MpaApprovalTeamArn
 AWS::BackupExternal::ApplianceNode Tags
@@ -265,7 +264,6 @@ AWS::LaunchWizard::Deployment Tags
 AWS::Lex::BotVersion Description
 AWS::LicenseManager::Grant GrantName HomeRegion LicenseArn Tags
 AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider Tags
-AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint Tags
 AWS::Lightsail::Alarm ContactProtocols
 AWS::Lightsail::Container PublicDomainNames
 AWS::Lightsail::Disk Location
