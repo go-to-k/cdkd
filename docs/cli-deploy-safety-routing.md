@@ -203,11 +203,10 @@ Removing the flag is usually enough to apply the property. The next deploy
 sees the property as an addition, moves the resource to Cloud Control, and
 updates it in place.
 
-A nested member the SDK provider does not send is the exception: a hosted
-zone's `HostedZoneConfig.HostedZoneTier`, or an AgentCore evaluator's
-`PromptCachingConfig`. State keeps the whole top-level property, so removing
-the flag alone sends nothing, and `cdkd diff` shows no change for it. Change
-that top-level property in the same deploy to get the member to AWS.
+The same holds for a nested member the SDK provider does not send, such as a
+hosted zone's `HostedZoneConfig.HostedZoneTier` or an AgentCore evaluator's
+`PromptCachingConfig`. State leaves out that member and keeps the rest of its
+top-level property.
 
 `cdkd diff` has no `--prefer-sdk-route`, so it previews the deploy without the
 flag. It shows the property as a pending change marked `[via CC API: <Prop>]`,

@@ -165,7 +165,7 @@ describe('routing', () => {
     expect(r.getProviderFor({ resourceType: ZONE, properties: PLAIN }).provisionedBy).toBe('sdk');
   });
 
-  it('is a route, not a drop: the record and diff narrowings never see it', () => {
+  it('is a route by value, not an SDK-unwired top-level property', () => {
     expect(findSdkUnwiredProperties(ZONE, GUARDED)).toEqual([]);
     expect(findActionableSdkUnwired(ZONE, GUARDED, new Set()).map((d) => d.property)).toEqual([
       'HostedZoneFeatures',

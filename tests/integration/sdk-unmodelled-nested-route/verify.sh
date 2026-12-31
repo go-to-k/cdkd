@@ -108,9 +108,22 @@ assert_comments() { # usage: assert_comments <phase-label> <a|b>
   [ "${dc}" = "${want}" ] || { echo "FAIL: $1: distribution ${DID} holds comment '${dc}', expected '${want}'" >&2; exit 1; }
 }
 
-deploy() { # usage: deploy <phase> <log-file>
-  env CDKD_TEST_PHASE="$1" \
-    node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "$2"
+deploy() { # usage: deploy <phase> <log-file> [deploy flags...]
+  local phase="$1" log="$2"
+  shift 2
+  env CDKD_TEST_PHASE="${phase}" \
+    node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@" 2>&1 | tee "${log}"
+}
+
+assert_unsent() { # usage: assert_unsent <phase-label>: AWS and state both lack the guardrail
+  local got
+  load_state
+  assert_layer "$1" "${ZONE}" sdk
+  assert_id "$1" "${ZONE}" "${ZID}"
+  got=$(live_guardrail "${ZID}") || { echo "FAIL: $1: cannot read zone ${ZID} through Cloud Control" >&2; exit 1; }
+  [ "${got}" = "DISABLED" ] || { echo "FAIL: $1: NS_OCCLUSION_CHECK is ${got} on ${ZID}; the SDK route was not expected to send it" >&2; exit 1; }
+  got=$(record "${ZONE}" '.properties | has("HostedZoneFeatures")')
+  [ "${got}" = "false" ] || { echo "FAIL: $1: state records HostedZoneFeatures, which AWS never got (issue 9849)" >&2; exit 1; }
 }
 
 LOG_DIR=""
@@ -180,7 +193,25 @@ HV=$(live_origin_http "${DID}") || { echo "FAIL: phase 1: cannot read distributi
 [ "${HV}" = "absent" ] || { echo "FAIL: phase 1: distribution ${DID} starts with OriginHttpVersion '${HV}', so http1.1 could not witness the send" >&2; exit 1; }
 echo "    OK: all on the SDK route (zone ${ZID}, distribution ${DID}, JWT authorizer ${AID})"
 
-echo "==> Phase 2: add the members -- the zone moves to Cloud Control; the distribution stays on the SDK provider"
+echo "==> Phase 1b: add the members under --prefer-sdk-route -- the zone's is left unsent and unrecorded (issue 9849)"
+PREFER_SDK=(--prefer-sdk-route AWS::Route53::HostedZone:HostedZoneFeatures)
+deploy route "${LOG_DIR}/prefer.log" "${PREFER_SDK[@]}"
+grep -F "${ZONE} (" "${LOG_DIR}/prefer.log" | grep -qF "ChangeGuardrails is not sent by cdkd's SDK provider" \
+  || { echo "FAIL: phase 1b: the deploy never warned that ${ZONE}'s ChangeGuardrails is not sent" >&2; exit 1; }
+assert_unsent "phase 1b"
+if grep -F "${DIST} (" "${LOG_DIR}/prefer.log" | grep -qF 'routing via Cloud Control API'; then
+  echo "FAIL: phase 1b: the deploy routed ${DIST} via Cloud Control for a member the SDK provider sends (issue 6932)" >&2
+  exit 1
+fi
+deploy route "${LOG_DIR}/prefer-again.log" "${PREFER_SDK[@]}"
+if grep -F "${ZONE}" "${LOG_DIR}/prefer-again.log" | grep -qF updated; then
+  echo "FAIL: phase 1b: a second deploy with the same flag updated ${ZONE}" >&2
+  exit 1
+fi
+assert_unsent "phase 1b (same flag again)"
+echo "    OK: guardrail unsent, left out of state, and no change on a second deploy with the flag"
+
+echo "==> Phase 2: drop only the flag -- the zone moves to Cloud Control; the distribution stays on the SDK provider"
 deploy route "${LOG_DIR}/route.log"
 line=$(grep -F "${ZONE} (" "${LOG_DIR}/route.log" | grep -F 'routing via Cloud Control API' || true)
 [ -n "${line}" ] || { echo "FAIL: phase 2: the deploy never said ${ZONE} routes via Cloud Control" >&2; exit 1; }
