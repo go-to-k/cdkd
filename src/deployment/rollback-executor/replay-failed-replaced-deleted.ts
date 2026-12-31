@@ -350,6 +350,7 @@ export async function recreateFailedReplacedDeleted(
     physicalId: op.physicalId,
     resourceType: oldType,
     kind: 'create',
+    properties: [prev.properties],
   });
   await awaitPendingLambdaFunctionsReferencedBy(op.logicalId, oldType, createProps());
   let createResult: CompletedCopy;

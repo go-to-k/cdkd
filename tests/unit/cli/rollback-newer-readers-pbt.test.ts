@@ -9,10 +9,10 @@
  *
  * Replay a failure with the `{ seed, path, endOnFailure: true }` fast-check prints.
  */
-import { appendFileSync } from 'node:fs'; // DEBUG
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import fc from 'fast-check';
 import { rollbackJournalFake } from '../_rollback-journal-fake.js';
+import { deepEqual } from '../../../src/deployment/rollback-executor/plan/classify.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const l = {
@@ -66,7 +66,7 @@ const calls = vi.hoisted(() => ({
   revision: (): number => 0,
   /** The last guard built, with its segment's revision. */
   guard: null as null | { revision: number; remaining: () => readonly unknown[] },
-  held: null as null | ((revision: number, target: string) => void),
+  held: null as null | ((revision: number, target: string, orphanExit: boolean) => void),
   /** Whether the run has died: a hold a dead write raises is the death, not a decision. */
   dead: (): boolean => false,
   /** A hold where an entry's record masks or leaves unsettled a key it compares. */
@@ -141,7 +141,7 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
             calls.matched++;
             if (retired()) calls.retired?.(revision);
             if (actual.isAttemptHold(error) && !calls.dead()) {
-              calls.held?.(revision, target.logicalId);
+              calls.held?.(revision, target.logicalId, String((error as Error).message).includes('--orphan'));
               if (undecidable()) calls.undecidable?.(revision);
             }
             throw error;
@@ -660,7 +660,13 @@ function install(w: World, refused: Set<string>, refusedUpdates: Set<string>, ga
         );
       }
       const was = w.live.get(physicalId);
-      if (partialUpdates.delete(physicalId)) {
+      // Only a `--revert-failed` revert: what it sends back over is a journaled failed op's attempt.
+      const failedRevert = (store.journal?.segments ?? []).some((seg) =>
+        (seg.failedOperations ?? []).some(
+          (op) => op.physicalId === physicalId && deepEqual(op.attemptedProperties ?? {}, previous)
+        )
+      );
+      if (failedRevert && partialUpdates.delete(physicalId)) {
         const sent = sentOnto(was, properties, previous);
         w.live.set(physicalId, { ...sent, Revision: was?.['Revision'] });
         return {
@@ -1060,9 +1066,12 @@ async function runWorld(
   calls.revision = revisionNow;
   calls.guard = null;
   calls.guardOff = base ? () => baseAt === Infinity || revisionNow() === baseAt : null;
-  calls.held = (revision, target) => {
+  let roundHeld = new Set<string>();
+  calls.held = (revision, target, orphanExit) => {
     out.heldAt.add(revision);
-    out.heldTargets.add(target);
+    // A hold that names only the deploy has that exit, which the oracle does not run.
+    if (orphanExit) out.heldTargets.add(target);
+    if (orphanExit) roundHeld.add(target);
   };
   calls.dead = () => gate.dead;
   calls.undecidable = (revision) => out.undecidableAt.add(revision);
@@ -1093,7 +1102,6 @@ async function runWorld(
       w.refusedCalls.clear();
       w.calledIds.clear();
       const known = failedAfter(revisionNow(), args.stateResources);
-      if (process.env['CDKD_ORACLE_DEBUG'] !== undefined) appendFileSync(process.env['CDKD_ORACLE_DEBUG'], JSON.stringify({ at: revisionNow(), base, records: Object.fromEntries(Object.entries(args.stateResources).map(([k, r]) => [k, { pid: r.physicalId, props: r.properties, deps: r.dependencies, unsettled: (r as {unsettledProperties?: unknown}).unsettledProperties }])), live: Object.fromEntries(w.live), known: [...known.keys()] }) + '\n');
       pending = {
         known,
         args,
@@ -1170,8 +1178,12 @@ async function runWorld(
       if (!out.exitHeld) break;
       orphan.push(...named);
       const before = out.findings.length;
+      roundHeld = new Set();
       await rollback();
       out.exitFindings.push(...out.findings.slice(before));
+      for (const id of roundHeld) {
+        if (orphan.includes(id)) out.exitFindings.push(`${id} is held again after --orphan ${id}`);
+      }
     }
   } finally {
     calls.on = null;
@@ -1183,11 +1195,6 @@ async function runWorld(
     calls.guard = null;
   }
   out.ran = w.built.length >= 2;
-  if (process.env['CDKD_ORACLE_DEBUG'] !== undefined) {
-    const err = (getLogger().error as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
-    const info = (getLogger().info as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
-    appendFileSync(process.env['CDKD_ORACLE_DEBUG'], '\n' + JSON.stringify({ baseAt, twinAt, readMode, out: { ...out, refusedAt: [...out.refusedAt], harmedAt: [...out.harmedAt], heldAt: [...out.heldAt], heldTargets: [...out.heldTargets], orphanFinal: orphan, retiredAt: [...out.retiredAt], preflightHarm: [...out.preflightHarm] }, built: w.built.map(b => ({ runId: b.runId, ops: b.operations.map(o => `${o.changeType}:${o.logicalId}:${o.physicalId}${(o as {wasReplaced?: boolean}).wasReplaced ? ':repl' : ''}`), failed: b.failedOperations })), info, warn: warnings(), err }, null, 1) + '\n');
-  }
   return out;
 }
 
@@ -1423,19 +1430,22 @@ describe('cdkd rollback: the newer-reader pre-flight and the attempt guard again
   // A `--revert-failed` revert AWS applies only part of leaves its attempt to the older segment,
   // so the older revert of what it reads is held.
   it('holds an older write under a newer revert that did not land whole', async () => {
-    const matched = calls.matched;
     // prettier-ignore
-    await check({"ids": 2, "reads": [[], [true]], "absent": [false, false], "deploys": [[{"kind": "update", "failed": true, "partial": true, "unsettled": false, "masked": false, "extra": 0, "applied": true, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "none", "failed": true, "partial": false, "unsettled": false, "masked": false, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}], [{"kind": "none", "failed": true, "partial": false, "unsettled": false, "masked": false, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "update", "failed": true, "partial": true, "unsettled": false, "masked": false, "extra": 0, "applied": true, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}]], "orphan": [false, false], "refuseDelete": [false, false], "refuseUpdate": [false, false], "partialUpdate": [false, true], "revertFailed": true, "assigned": false, "crash": null} as Spec);
-    expect(calls.matched).toBeGreaterThan(matched);
+    const world = {"ids": 2, "reads": [[], [true]], "absent": [false, false], "deploys": [[{"kind": "update", "failed": true, "partial": true, "unsettled": false, "masked": false, "extra": 0, "applied": true, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "none", "failed": true, "partial": false, "unsettled": false, "masked": false, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}], [{"kind": "none", "failed": true, "partial": false, "unsettled": false, "masked": false, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "update", "failed": true, "partial": true, "unsettled": false, "masked": false, "extra": 0, "applied": true, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}]], "orphan": [false, false], "refuseDelete": [false, false], "refuseUpdate": [false, false], "partialUpdate": [false, true], "revertFailed": true, "assigned": false, "crash": null} as Spec;
+    expect([...(await runWorld(world)).heldAt]).toEqual([1]);
+    await check(world);
   });
 
   // A create-first reversal re-creates the old copy, then the delete of the new one is held: both
   // copies stay in state, so the deploy that converges the stack settles them.
   it('keeps both copies in state when a create-first reversal is held at the new copy', async () => {
-    const exits = reach.exitChecks;
     // prettier-ignore
-    await check({"ids":5,"reads":[[],[true],[true,true],[true,true,true],[true,true,true,true]],"absent":[true,true,false,true,false],"deploys":[[{"kind":"replace","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":false,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"replace","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":false,"deleteFirst":true,"madeCopy":false,"noReads":false}],[{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"update","failed":true,"partial":true,"unsettled":true,"masked":true,"extra":0,"applied":true,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":true},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false}]],"orphan":[false,true,true,true,false],"refuseDelete":[true,true,true,true,true],"refuseUpdate":[true,true,true,true,true],"revertFailed":false,"assigned":false,"crash":null} as Spec);
-    expect(reach.exitChecks).toBeGreaterThan(exits);
+    const world = {"ids":5,"reads":[[],[true],[true,true],[true,true,true],[true,true,true,true]],"absent":[true,true,false,true,false],"deploys":[[{"kind":"replace","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":false,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"replace","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":false,"deleteFirst":true,"madeCopy":false,"noReads":false}],[{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"update","failed":true,"partial":true,"unsettled":true,"masked":true,"extra":0,"applied":true,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":true},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":true,"partial":false,"unsettled":true,"masked":true,"extra":0,"applied":false,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false}]],"orphan":[false,true,true,true,false],"refuseDelete":[true,true,true,true,true],"refuseUpdate":[true,true,true,true,true],"revertFailed":false,"assigned":false,"crash":null} as Spec;
+    const out = await runWorld(world, undefined, undefined, 'live', true);
+    expect(out.heldAt.size).toBeGreaterThan(0);
+    expect(out.unrecorded).toEqual([]);
+    expect(out.unrecordedOnExit).toEqual([]);
+    await check(world);
   });
 
   // Worlds an earlier design of #9838 got wrong. A read retires an entry where AWS holds the

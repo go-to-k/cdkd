@@ -295,7 +295,9 @@ export async function reduceRollbackJournalToFailedOperations(
   region: string,
   keep: (op: FailedOperation, segment: RollbackJournalSegment) => boolean,
   supersededLogicalIds: readonly string[] = [],
-  demote: (op: FailedOperation, segment: RollbackJournalSegment) => boolean = () => false
+  demote: (op: FailedOperation, segment: RollbackJournalSegment) => boolean = () => false,
+  /** The logical ids the deploy wrote: no attempt is left under them. */
+  written: readonly string[] = supersededLogicalIds
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal) return 0;
@@ -352,7 +354,7 @@ export async function reduceRollbackJournalToFailedOperations(
     count += failed.length;
   }
   journal.segments = kept;
-  dropLeftAttemptsOn(journal, supersededLogicalIds);
+  dropLeftAttemptsOn(journal, written);
   settleCopiesVersion(journal);
   await keepLeavingKeys(this, stackName, region, held, journal);
   if (kept.length === 0) {

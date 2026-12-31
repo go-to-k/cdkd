@@ -9,6 +9,11 @@ import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import type { FailedOperation } from './types.js';
 import { attemptGuard, setScopedAttemptGuard, type AttemptGuard } from './attempt-guard.js';
 import { leftAttemptsOf } from './left-attempts.js';
+import {
+  isJournaledOrphan,
+  recreatesDeletedOld,
+  replacementNeverSwapped,
+} from './plan/failed-ops.js';
 
 interface LeftAttemptsWriter {
   addRollbackJournalEvidence(
@@ -17,6 +22,15 @@ interface LeftAttemptsWriter {
     evidence: { leftAttempts: LeftAttempt[] },
     at: { timestamp: number; runId?: string }
   ): Promise<boolean | void>;
+}
+
+/** A failed op the replay sends whether or not `--orphan` names it. */
+function replayedDespiteOrphan(op: FailedOperation, _: number, ops: FailedOperation[]): boolean {
+  return (
+    isJournaledOrphan(op) ||
+    (op.changeType === 'UPDATE' && replacementNeverSwapped(op, ops)) ||
+    recreatesDeletedOld(op)
+  );
 }
 
 /**
@@ -52,6 +66,9 @@ export function segmentAttemptGuard(
     pending,
     stackName: run.stackName,
     nestedChild: run.nestedChild === true,
+    unorphanable: new Set(
+      (segment.failedOperations ?? []).filter(replayedDespiteOrphan).map((op) => op.logicalId)
+    ),
     persist: async (entries) => {
       if (!writable()) throw new Error('the rollback journal is not writable');
       await backend.addRollbackJournalEvidence(

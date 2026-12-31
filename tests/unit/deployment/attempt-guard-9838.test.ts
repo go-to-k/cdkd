@@ -10,6 +10,8 @@ import {
 } from '../../../src/deployment/rollback-executor/attempt-guard.js';
 import { replayOrphanRetain } from '../../../src/deployment/rollback-executor/replay-orphan-delete.js';
 import { replayFailedCreateRetain } from '../../../src/deployment/rollback-executor/replay-failed-create-retain.js';
+import { restoreHeldInlinePolicies } from '../../../src/deployment/rollback-executor/replay-inline-policy-restore.js';
+import { unprovenMarker } from '../../../src/deployment/rollback-executor/segment-attempt-guard.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource/read-state.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction/pairs.js';
@@ -43,6 +45,7 @@ function setup(
     pending?: string[];
     persist?: (entries: LeftAttempt[]) => Promise<void>;
     nestedChild?: boolean;
+    unorphanable?: ReadonlySet<string>;
   } = {}
 ) {
   const reads: string[] = [];
@@ -68,6 +71,7 @@ function setup(
       }),
     stackName: 'S',
     nestedChild: opts.nestedChild ?? false,
+    ...(opts.unorphanable !== undefined && { unorphanable: opts.unorphanable }),
   });
   return { guard: guard!, reads, order, persisted };
 }
@@ -135,19 +139,45 @@ describe('attemptGuard (#9838)', () => {
     expect(reads).toEqual([]);
   });
 
-  it.each([
-    ['AWS::IAM::Policy', { Roles: ['my-role'] }],
-    ['AWS::IAM::RolePolicy', { RoleName: 'my-role' }],
-  ])("matches a write to %s by the role it writes to, reading the role's copy", async (type, props) => {
-    const ROLE = 'AWS::IAM::Role';
+  const ROLE = 'AWS::IAM::Role';
+  const USER = 'AWS::IAM::User';
+  const GROUP = 'AWS::IAM::Group';
+  const SG = 'AWS::EC2::SecurityGroup';
+  it.each<[string, string, 'update' | 'delete', (Record<string, unknown> | undefined)[], string]>([
+    ['AWS::IAM::Policy', ROLE, 'delete', [{ Roles: ['my-role'] }], 'my-role'],
+    ['AWS::IAM::Policy', USER, 'delete', [{ Users: ['my-user'] }], 'my-user'],
+    ['AWS::IAM::Policy', GROUP, 'delete', [{ Groups: ['my-group'] }], 'my-group'],
+    ['AWS::IAM::ManagedPolicy', ROLE, 'update', [{ Roles: ['my-role'] }], 'my-role'],
+    ['AWS::IAM::ManagedPolicy', ROLE, 'delete', [{}], 'my-role'],
+    ['AWS::IAM::RolePolicy', ROLE, 'delete', [{ RoleName: 'my-role' }], 'my-role'],
+    ['AWS::IAM::UserPolicy', USER, 'delete', [{ UserName: 'my-user' }], 'my-user'],
+    ['AWS::IAM::GroupPolicy', GROUP, 'delete', [{ GroupName: 'my-group' }], 'my-group'],
+    ['AWS::IAM::UserToGroupAddition', USER, 'update', [{ GroupName: 'g', Users: ['my-user'] }], 'my-user'],
+    ['AWS::EC2::SecurityGroupIngress', SG, 'delete', [{ GroupId: 'sg-1' }], 'sg-1'],
+    ['AWS::IAM::Policy', ROLE, 'update', [{ Roles: ['other'] }, { Roles: ['my-role'] }], 'my-role'],
+    ['AWS::IAM::Policy', ROLE, 'delete', [{ Roles: ['MY-ROLE'] }], 'my-role'],
+    ['AWS::IAM::Policy', ROLE, 'delete', [{ Roles: [SECRET_MASK] }], 'my-role'],
+    ['AWS::IAM::RolePolicy', ROLE, 'delete', [{ RoleName: { Ref: 'RoleRef' } }], 'my-role'],
+  ])("matches a write to %s by the %s it writes to, reading that copy", async (type, principal, kind, properties, id) => {
     const { guard, reads } = setup({
-      entries: [entry({ logicalId: 'Role', physicalId: 'my-role', resourceType: ROLE, reads: [] })],
-      records: { Role: record({ physicalId: 'my-role', resourceType: ROLE }) },
+      entries: [entry({ logicalId: 'P', physicalId: id, resourceType: principal, reads: [] })],
+      records: { P: record({ physicalId: id, resourceType: principal }) },
     });
     await expect(
-      guard.admit({ logicalId: 'Pol', physicalId: undefined, resourceType: type, kind: 'delete', properties: [props] })
+      guard.admit({ logicalId: 'Pol', physicalId: undefined, resourceType: type, kind, properties })
     ).resolves.toBe('admitted');
-    expect(reads).toEqual(['my-role']);
+    expect(reads).toEqual([id]);
+  });
+
+  it('does not match a policy write that names another principal', async () => {
+    const { guard, reads } = setup({
+      entries: [entry({ logicalId: 'P', physicalId: 'my-role', resourceType: ROLE, reads: [] })],
+      records: { P: record({ physicalId: 'my-role', resourceType: ROLE }) },
+    });
+    await expect(
+      guard.admit({ logicalId: 'Pol', physicalId: undefined, resourceType: 'AWS::IAM::Policy', kind: 'delete', properties: [{ Roles: ['other'], Users: ['my-role'] }] })
+    ).resolves.toBe('none');
+    expect(reads).toEqual([]);
   });
 
   it("matches a write to what the record's dependencies name", async () => {
@@ -223,7 +253,14 @@ describe('attemptGuard (#9838)', () => {
     const error = await held(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' }));
     expect(error.message).toContain('no read of AWS can compare');
     expect(error.message).toContain('`cdkd deploy S`');
-    expect(error.message).toContain('`cdkd rollback S --orphan R`');
+    expect(error.message).toContain('while the rollback journal names it, `cdkd rollback S --orphan R`');
+  });
+
+  it('names only the deploy where --orphan does not leave the write out', async () => {
+    const { guard } = setup({ entries: [entry({ keys: '*' })], unorphanable: new Set(['R']) });
+    const error = await held(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' }));
+    expect(error.message).toContain('`cdkd deploy S`');
+    expect(error.message).not.toContain('--orphan');
   });
 
   it('names the top-level stack as the way out in a nested child', async () => {
@@ -275,6 +312,60 @@ describe('a Retain rollback that drops a record asks the guard first', () => {
     await expect(withAttemptGuard(holding(seen), () => run(stateResources))).rejects.toThrow('held');
     expect(seen).toEqual([{ logicalId: 'Q', physicalId: 'q-1', resourceType: TYPE, kind: 'move' }]);
     expect(stateResources.Q).toBeDefined();
+  });
+});
+
+describe('the inline-policy put-back asks the guard by the principal it writes to', () => {
+  it('sends nothing on a hold and counts a failure, so the segment stays journaled', async () => {
+    const create = vi.fn();
+    const ROLE = 'AWS::IAM::Role';
+    const { guard: real } = setup({
+      entries: [entry({ logicalId: 'Role', physicalId: 'my-role', resourceType: ROLE, keys: '*', reads: [] })],
+      records: { Role: record({ physicalId: 'my-role', resourceType: ROLE }) },
+    });
+    const seen: AdmitTarget[] = [];
+    const guard: AttemptGuard = {
+      admit: (target) => (seen.push(target), real.admit(target)),
+      remaining: () => real.remaining(),
+    };
+    const result = { warnings: 0, failures: 0 };
+    const logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
+    await withAttemptGuard(guard, () =>
+      restoreHeldInlinePolicies(
+        {
+          takeHeldRemovals: () => [
+            {
+              kind: 'role',
+              holders: [{ logicalId: 'Pol', principal: 'my-role', policyName: 'p', document: { Statement: [] } }],
+              unreadable: [],
+              unsettled: [],
+            },
+          ],
+        } as never,
+        {},
+        'S',
+        { logger, providerRegistry: { getProviderFor: () => ({ provider: { create }, provisionedBy: 'sdk' }) } } as never,
+        result
+      )
+    );
+    expect(seen).toEqual([
+      expect.objectContaining({ logicalId: 'Pol', resourceType: 'AWS::IAM::Policy', properties: [expect.objectContaining({ Roles: ['my-role'] })] }),
+    ]);
+    expect(create).not.toHaveBeenCalled();
+    expect(result).toEqual({ warnings: 0, failures: 1 });
+  });
+});
+
+describe('the mark of a revert not landed whole', () => {
+  const op = { logicalId: 'Q', physicalId: 'q-1', resourceType: TYPE } as never;
+  const backend = { addRollbackJournalEvidence: vi.fn(async () => true) };
+
+  it('lets an op that leaves no attempt go without a write', async () => {
+    const created = { ...(op as object), changeType: 'CREATE' } as never;
+    const below = { timestamp: 1 } as never;
+    const above = { timestamp: 2, failedOperations: [created] } as never;
+    await expect(unprovenMarker(backend, { journal: { segments: [below, above] }, stackName: 'S', region: 'r' }, above)([created])).resolves.toBe(true);
+    expect(backend.addRollbackJournalEvidence).not.toHaveBeenCalled();
   });
 });
 

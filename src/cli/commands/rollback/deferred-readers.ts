@@ -93,14 +93,14 @@ export interface FailedOpsJournal {
  */
 export async function stripFailedOpsJournal(
   journal: FailedOpsJournal,
-  stripped: FailedOperation[],
+  kept: FailedOperation[],
   unprovenReverts: readonly FailedOperation[] = []
 ): Promise<void> {
   const { segment } = journal;
   if (!journal.writable()) return;
-  const unproven = unprovenReverts.filter((op) => !stripped.includes(op));
+  const unproven = unprovenReverts.filter((op) => !kept.includes(op));
   const marked = unproven.length === 0 || (await journal.markLeft?.(unproven)) === true;
-  const remaining = marked ? stripped : [...stripped, ...unproven];
+  const remaining = marked ? kept : [...kept, ...unproven];
   const unchanged = remaining.length === (segment.failedOperations ?? []).length;
   if (unchanged && !stampUnwritten(remaining)) return;
   try {

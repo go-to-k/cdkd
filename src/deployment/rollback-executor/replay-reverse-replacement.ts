@@ -370,7 +370,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     physicalId: current.physicalId,
     resourceType: current.resourceType,
     kind: rollbackRetainsNewResource(current) ? 'move' : 'delete',
-    properties: [current.properties],
+    properties: [current.properties, op.previousState?.properties],
   });
   logger.info(
     `  Rollback: Reversing replacement of ${safe(op.logicalId)} ` +

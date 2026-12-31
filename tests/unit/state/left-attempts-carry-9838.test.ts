@@ -2,7 +2,7 @@
  * go-to-k/cdkd#9838: the newer failed updates a rollback leaves as AWS holds them go onto the older
  * segment in the same PUT that removes theirs, by every route that removes one.
  */
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   addRollbackJournalEvidence,
   dropRollbackJournalSegments,
@@ -155,6 +155,10 @@ describe('carrying left attempts', () => {
     const reduced = store([segment(1, { failedOperations: [kept], leftAttempts: [ENTRY, other] })]);
     await reduceRollbackJournalToFailedOperations.call(reduced.backend, 'S', 'us-east-1', (op: FailedOperation) => op.logicalId === 'K', ['O']);
     expect(reduced.segments()[0]!.leftAttempts).toEqual([ENTRY]);
+    // A nested child's deploy writes ids it supersedes none of.
+    const child = store([segment(1, { failedOperations: [kept], leftAttempts: [ENTRY, other] })]);
+    await reduceRollbackJournalToFailedOperations.call(child.backend, 'S', 'us-east-1', (op: FailedOperation) => op.logicalId === 'K', [], () => false, ['Q']);
+    expect(child.segments()[0]!.leftAttempts).toEqual([other]);
   });
 
   it('a revert sent that did not land whole is saved on the segment below before the strip drops it', async () => {
@@ -181,6 +185,14 @@ describe('carrying left attempts', () => {
     expect(order).toEqual(['mark', 'set:0']);
     expect((below as { leftAttempts?: unknown }).leftAttempts).toEqual([ENTRY]);
     expect(saved).toHaveLength(1);
+  });
+
+  it('a revert not landed whole on the oldest segment has nowhere to go, so it stays journaled', async () => {
+    const only = { ...segment(1), failedOperations: [failed()] };
+    const backend = { addRollbackJournalEvidence: vi.fn(async () => true) };
+    const mark = unprovenMarker(backend, { journal: { segments: [only] as never }, stackName: 'S', region: 'us-east-1' }, only as never);
+    await expect(mark(only.failedOperations)).resolves.toBe(false);
+    expect(backend.addRollbackJournalEvidence).not.toHaveBeenCalled();
   });
 
   it('a revert not landed whole whose mark cannot be saved stays journaled', async () => {

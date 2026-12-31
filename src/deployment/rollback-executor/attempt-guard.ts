@@ -66,16 +66,30 @@ const PRINCIPALS: Readonly<Record<string, readonly (readonly [key: string, type:
   'AWS::IAM::RolePolicy': [['RoleName', 'AWS::IAM::Role']],
   'AWS::IAM::UserPolicy': [['UserName', 'AWS::IAM::User']],
   'AWS::IAM::GroupPolicy': [['GroupName', 'AWS::IAM::Group']],
+  'AWS::IAM::UserToGroupAddition': [
+    ['GroupName', 'AWS::IAM::Group'],
+    ['Users', 'AWS::IAM::User'],
+  ],
+  'AWS::EC2::SecurityGroupIngress': [['GroupId', 'AWS::EC2::SecurityGroup']],
+  'AWS::EC2::SecurityGroupEgress': [['GroupId', 'AWS::EC2::SecurityGroup']],
 };
 
-/** The principals' copies a write to an IAM policy changes: `type|name`. */
+/** The principals' copies a write to an IAM policy changes: `type|name`, `type|*` for a name it cannot see. */
 function principalCopies(target: AdmitTarget): Set<string> {
   const out = new Set<string>();
+  // Its delete detaches it from every principal, recorded or attached since.
+  const everyone = target.kind === 'delete' && target.resourceType === 'AWS::IAM::ManagedPolicy';
   for (const [key, type] of PRINCIPALS[target.resourceType] ?? []) {
+    if (everyone) out.add(`${type}|*`);
     for (const bag of target.properties ?? []) {
       const named = bag?.[key];
       for (const name of Array.isArray(named) ? named : [named]) {
-        if (typeof name === 'string' && name !== '') out.add(`${type}|${name}`);
+        if (name === undefined || name === '') continue;
+        out.add(
+          typeof name === 'string' && !mentionsMask(name)
+            ? `${type}|${name.toLowerCase()}`
+            : `${type}|*`
+        );
       }
     }
   }
@@ -93,7 +107,13 @@ function matches(
     if (target.logicalId === entry.logicalId) return true;
     if (target.physicalId !== undefined && target.physicalId === entry.physicalId) return true;
   }
-  if (principalCopies(target).has(`${entry.resourceType}|${entry.physicalId}`)) return true;
+  const principals = principalCopies(target);
+  if (
+    principals.has(`${entry.resourceType}|${entry.physicalId.toLowerCase()}`) ||
+    principals.has(`${entry.resourceType}|*`)
+  ) {
+    return true;
+  }
   // A move keeps the copy live: what a reader reads in AWS stays as it is.
   if (target.kind === 'move') return false;
   if (entry.reads === '*' || entry.reads.includes(target.logicalId)) return true;
@@ -216,6 +236,7 @@ function holdError(
   target: AdmitTarget,
   stackName: string,
   nestedChild: boolean,
+  orphanable: boolean,
   why: string
 ): CdkdError {
   const what =
@@ -227,8 +248,10 @@ function holdError(
       `The rollback did not change ${what}: ${why}. ` +
         (nestedChild
           ? 'Re-deploy the top-level stack to converge it; its success sets the journal aside.'
-          : safeMsg`Run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} to converge the stack, ` +
-            safeMsg`or, while the rollback journal names it, ${proseQuoted(cdkdRemedy('cdkd rollback', stackName, '--orphan', target.logicalId), '`')} to leave it as it is.`),
+          : orphanable
+            ? safeMsg`Run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} to converge the stack, ` +
+              safeMsg`or, while the rollback journal names it, ${proseQuoted(cdkdRemedy('cdkd rollback', stackName, '--orphan', target.logicalId), '`')} to leave it as it is.`
+            : safeMsg`Run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} to converge the stack.`),
       ROLLBACK_NEWER_ATTEMPT_HELD
     )
   );
@@ -252,6 +275,8 @@ export function attemptGuard(args: {
   persist: (entries: LeftAttempt[]) => Promise<void>;
   stackName: string;
   nestedChild: boolean;
+  /** Logical ids whose write `--orphan` does not leave out: their holds name only the deploy. */
+  unorphanable?: ReadonlySet<string>;
 }): AttemptGuard | undefined {
   if ((args.entries ?? []).length === 0) return undefined;
   let entries = [...args.entries!];
@@ -270,7 +295,15 @@ export function attemptGuard(args: {
         entries = entries.filter((e) => e !== entry);
         continue;
       }
-      const hold = (why: string) => holdError(entry, target, args.stackName, args.nestedChild, why);
+      const hold = (why: string) =>
+        holdError(
+          entry,
+          target,
+          args.stackName,
+          args.nestedChild,
+          args.unorphanable?.has(target.logicalId) !== true,
+          why
+        );
       if (args.pending.has(entry.logicalId)) {
         throw hold('a Cloud Control request for it may still be in progress');
       }

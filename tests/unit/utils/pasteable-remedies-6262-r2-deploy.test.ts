@@ -659,7 +659,7 @@ describe('rollback-executor/replay-inline-policy-restore.ts', () => {
         {},
         'S',
         { logger: { warn } } as never,
-        { warnings: 0 }
+        { warnings: 0, failures: 0 }
       );
       return String(warn.mock.calls[0]![0]);
     };
