@@ -36,6 +36,8 @@ const record = (over: Partial<ResourceState> = {}): ResourceState => ({
   ...over,
 });
 
+const UNSETTLED_V = { unsettledProperties: ['V'] } as Partial<ResourceState>;
+
 function setup(
   opts: {
     entries?: LeftAttempt[];
@@ -46,6 +48,7 @@ function setup(
     persist?: (entries: LeftAttempt[]) => Promise<void>;
     nestedChild?: boolean;
     unorphanable?: ReadonlySet<string>;
+    provider?: Record<string, unknown>;
   } = {}
 ) {
   const reads: string[] = [];
@@ -56,6 +59,7 @@ function setup(
       order.push('read');
       return opts.read !== undefined ? opts.read() : (opts.live ?? { V: 'old', K: 'k' });
     }),
+    ...opts.provider,
   };
   const persisted: LeftAttempt[][] = [];
   const guard = attemptGuard({
@@ -220,6 +224,31 @@ describe('attemptGuard (#9838)', () => {
     await expect(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' })).resolves.toBe('admitted');
   });
 
+  it('retires an entry on an unsettled key when a read shows AWS holds the record', async () => {
+    const asked: string[][] = [];
+    const { guard, reads } = setup({
+      records: { Q: record(UNSETTLED_V) },
+      provider: { unsettledInTransition: async (_id: string, _l: string, _t: string, names: ReadonlySet<string>) => (asked.push([...names]), new Set()) },
+    });
+    await expect(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' })).resolves.toBe('admitted');
+    expect(asked).toEqual([['V']]);
+    expect(reads).toEqual(['q-1']);
+    expect(guard.remaining()).toEqual([]);
+  });
+
+  it('retires an entry on a key the record lacks when AWS shows none either', async () => {
+    const { guard, reads } = setup({ entries: [entry({ keys: ['Z'] })] });
+    await expect(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' })).resolves.toBe('admitted');
+    expect(reads).toEqual(['q-1']);
+    expect(guard.remaining()).toEqual([]);
+  });
+
+  it('says AWS is still changing it', async () => {
+    const { guard } = setup({ records: { Q: record(UNSETTLED_V) }, provider: { unsettledInTransition: async () => new Set(['V']) } });
+    const error = await held(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' }));
+    expect(error.message).toContain('AWS is still changing it');
+  });
+
   it('retires an entry whose copy AWS says is gone', async () => {
     const { guard } = setup({ live: RESOURCE_NOT_FOUND });
     await expect(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' })).resolves.toBe('admitted');
@@ -233,8 +262,13 @@ describe('attemptGuard (#9838)', () => {
     ['the read throws a not-found error rather than answering the typed not-found', { read: () => Promise.reject(Object.assign(new Error('gone?'), { name: 'ResourceNotFoundException' })) }],
     ['the read answers nothing', { live: 'not an object' }],
     ['the record masks the key', { records: { Q: record({ properties: { V: SECRET_MASK } }) }, live: { V: SECRET_MASK } }],
-    ['the key is unsettled', { records: { Q: record({ unsettledProperties: ['V'] } as Partial<ResourceState>) } }],
-    ['the record holds no such key', { entries: [entry({ keys: ['Z'] })] }],
+    ['AWS is still changing an unsettled key', { records: { Q: record(UNSETTLED_V) }, provider: { unsettledInTransition: async () => new Set(['V']) } }],
+    ['cdkd cannot ask whether an unsettled key is still changing', { records: { Q: record(UNSETTLED_V) }, provider: { unsettledInTransition: () => Promise.reject(new Error('denied')) } }],
+    ["the provider's read hides what a failed update sent to an unsettled key", { records: { Q: record(UNSETTLED_V) }, provider: { unsettledReadHides: () => true } }],
+    ['the record names items a failed update sent to an unsettled key', { records: { Q: record({ ...UNSETTLED_V, unsettledItems: { 'V.items': ['a'] } } as Partial<ResourceState>) } }],
+    ['the record names an unsettled key as replaced', { records: { Q: record({ ...UNSETTLED_V, unsettledReplacedKeys: ['V'] } as Partial<ResourceState>) } }],
+    ['AWS holds a key the record lacks', { entries: [entry({ keys: ['Z'] })], live: { V: 'old', K: 'k', Z: 'added' } }],
+    ['a read never shows the key the record lacks', { entries: [entry({ keys: ['Z'] })], provider: { getDriftUnknownPaths: () => ['Z.Inner'] } }],
     ['the attempt sent keys no one knows', { entries: [entry({ keys: '*' })] }],
     ['the record names a dynamic reference', { records: { Q: record({ properties: { V: '{{resolve:ssm:/p}}', K: 'k' } }) }, live: { V: 'plain', K: 'k' } }],
     ['AWS holds a tag the record lacks', { entries: [entry({ keys: ['Tags'] })], records: { Q: record({ properties: { Tags: [{ Key: 'a', Value: '1' }] } }) }, live: { Tags: [{ Key: 'a', Value: '1' }, { Key: 'b', Value: '2' }] } }],

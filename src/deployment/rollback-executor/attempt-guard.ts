@@ -17,7 +17,13 @@ import {
   sentValueUnheld,
   tagsHeld,
 } from '../unsettled-convergence.js';
-import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
+import { unsettledMoving } from '../unsettled-moving.js';
+import {
+  unsettledItemsOf,
+  unsettledItemsTopKey,
+  unsettledPropertiesOf,
+  unsettledReplacedKeysOf,
+} from '../../state/unsettled-properties.js';
 import { shownLogicalId } from './messages.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource/read-state.js';
 
@@ -161,10 +167,10 @@ function notingGone(provider: ResourceProvider): {
 /**
  * Whether a read of AWS shows `record`'s copy holding what the record names on every key the
  * attempt may have sent, or the copy gone, which then holds nothing. An attempt of unknown keys, a
- * masked, dynamic-reference, unsettled or unrecorded key, a refused, failed or partial read proves
- * nothing.
+ * masked or dynamic-reference key, an unsettled key the deploy's settle would not read,
+ * a key AWS is still changing, a refused, failed or partial read proves nothing.
  */
-type HeldVerdict = 'held' | 'gone' | 'differs' | 'uncomparable' | 'unreadable';
+type HeldVerdict = 'held' | 'gone' | 'differs' | 'uncomparable' | 'unreadable' | 'moving';
 
 async function recordHeldOn(
   entry: LeftAttempt,
@@ -174,33 +180,35 @@ async function recordHeldOn(
   const recorded = record.properties ?? {};
   if (entry.keys === '*' || entry.keys.length === 0) return 'uncomparable';
   const keys = entry.keys;
-  const unsettled = unsettledPropertiesOf(record);
   if (
     keys.some(
       (key) =>
-        !Object.hasOwn(recorded, key) ||
-        mentionsMask(recorded[key]) ||
-        mentionsDynamicReference(JSON.stringify(recorded[key]) ?? '') ||
-        unsettled.has(key)
+        mentionsMask(recorded[key]) || mentionsDynamicReference(JSON.stringify(recorded[key]) ?? '')
     )
   ) {
     return 'uncomparable';
   }
+  // A failed update marks every key it sends unsettled: hold only where the deploy's own settle
+  // would not trust a read either.
+  const unsettledProperties = unsettledPropertiesOf(record);
+  const unsettled = new Set(keys.filter((key) => unsettledProperties.has(key)));
+  const itemKeys = new Set([...unsettledItemsOf(record).keys()].map(unsettledItemsTopKey));
+  const replaced = unsettledReplacedKeysOf(record);
+  if ([...unsettled].some((key) => itemKeys.has(key) || replaced.has(key))) return 'uncomparable';
   try {
     const routed = routedProvider(record, registry);
     if (routed === undefined) return 'unreadable';
+    if (unsettled.size > 0 && routed.unsettledReadHides !== undefined) return 'uncomparable';
     const { provider, gone } = notingGone(routed);
-    const live = await readLive(
-      {
-        provider,
-        logicalId: entry.logicalId,
-        physicalId: record.physicalId,
-        resourceType: record.resourceType,
-        recordedProperties: recorded,
-        ccBaseline: ccBaselineOf(record),
-      },
-      new Set(keys)
-    );
+    const identity = {
+      provider,
+      logicalId: entry.logicalId,
+      physicalId: record.physicalId,
+      resourceType: record.resourceType,
+      recordedProperties: recorded,
+    };
+    if ((await unsettledMoving(identity, unsettled)).size > 0) return 'moving';
+    const live = await readLive({ ...identity, ccBaseline: ccBaselineOf(record) }, new Set(keys));
     // Only the provider's typed not-found: a refused or throttled read throws.
     if (live === 'unreadable' && gone()) return 'gone';
     if (live === 'unreadable' || live === undefined) return 'unreadable';
@@ -211,12 +219,20 @@ async function recordHeldOn(
       recorded
     );
     const sent = sentDesiredOf(cmp, recorded);
-    const held = keys.every(
-      (key) =>
-        Object.hasOwn(live, key) &&
-        !sentValueUnheld(cmp, key, recorded, sent, live, record.physicalId) &&
-        // Tags compare as a subset; an attempt may have added one the record lacks.
-        (!MERGE_SEMANTICS_KEYS.has(key) || tagsHeld(withoutAwsTags(live[key]), recorded[key]))
+    // A read never shows a write-only or ignored key: its absence proves nothing.
+    const unread = (key: string): boolean =>
+      cmp.ignorePaths.some(
+        (path) => path === key || (/^[.[]/.test(path.slice(key.length)) && path.startsWith(key))
+      ) || cmp.writeOnlyPaths.some((path) => path[0] === key);
+    if (keys.some((key) => !Object.hasOwn(recorded, key) && unread(key))) return 'uncomparable';
+    const held = keys.every((key) =>
+      // A key the record lacks, as one a failed deploy adds: held only where AWS shows none.
+      !Object.hasOwn(recorded, key)
+        ? live[key] === undefined
+        : Object.hasOwn(live, key) &&
+          !sentValueUnheld(cmp, key, recorded, sent, live, record.physicalId) &&
+          // Tags compare as a subset; an attempt may have added one the record lacks.
+          (!MERGE_SEMANTICS_KEYS.has(key) || tagsHeld(withoutAwsTags(live[key]), recorded[key]))
     );
     return held ? 'held' : 'differs';
   } catch {
@@ -319,6 +335,7 @@ export function attemptGuard(args: {
       if (verdict === 'differs')
         throw hold('a read of AWS shows it holds something other than its record names');
       if (verdict === 'unreadable') throw hold('cdkd could not read it from AWS');
+      if (verdict === 'moving') throw hold('AWS is still changing it');
       const left = entries.filter((e) => e !== entry);
       try {
         await args.persist(left);

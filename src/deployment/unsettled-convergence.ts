@@ -32,6 +32,7 @@ import {
 } from '../state/unsettled-properties.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { withGuardReadRetry } from './guard-read-retry.js';
+import { unsettledMoving } from './unsettled-moving.js';
 import {
   withoutKeptHeldBefore,
   withStickinessReadUnderPolicies,
@@ -53,7 +54,6 @@ import {
   withoutFailedValues,
 } from './kept-members.js';
 import { keptPositions } from '../provisioning/kept-list-members.js';
-import { isThrottlingError } from './retryable-errors/marks.js';
 import { deadlineSleep } from './resource-deadline.js';
 
 /** Keys whose update merges into what AWS holds rather than replacing it. */
@@ -177,26 +177,10 @@ export async function settleUnsettledPrevious(
   if (names.size === 0) return previous;
   const hides = provider.unsettledReadHides?.bind(provider) ?? ((): boolean => false);
   const sent = provider.unsettledReadHides === undefined ? [] : (args.sent ?? []);
-  if (provider.unsettledInTransition !== undefined) {
-    const inTransition = provider.unsettledInTransition.bind(provider);
-    const moving = await withGuardReadRetry(
-      () =>
-        inTransition(
-          args.physicalId,
-          args.logicalId,
-          args.resourceType,
-          names,
-          args.recordedProperties
-        ),
-      args.logicalId
-    ).catch((error: unknown) => {
-      if (isThrottlingError(error)) return names;
-      throw error;
-    });
-    if (moving.size > 0) {
-      if (await isGone(args)) throw goneRefusal(args);
-      throw refusal(args, moving, 'AWS is still changing it or cdkd could not confirm it settled');
-    }
+  const moving = await unsettledMoving(args, names);
+  if (moving.size > 0) {
+    if (await isGone(args)) throw goneRefusal(args);
+    throw refusal(args, moving, 'AWS is still changing it or cdkd could not confirm it settled');
   }
   const substituted = new Set([...names].filter((name) => !MERGE_SEMANTICS_KEYS.has(name)));
   const attemptedTags = [...(args.attemptedItems?.get('Tags') ?? [])].filter(isUsableAttemptedName);

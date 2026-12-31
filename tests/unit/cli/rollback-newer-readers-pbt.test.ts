@@ -69,8 +69,14 @@ const calls = vi.hoisted(() => ({
   held: null as null | ((revision: number, target: string, orphanExit: boolean) => void),
   /** Whether the run has died: a hold a dead write raises is the death, not a decision. */
   dead: (): boolean => false,
-  /** A hold where an entry's record masks or leaves unsettled a key it compares. */
+  /** A hold where an entry's record masks a key it compares, or its keys are unknown. */
   undecidable: null as null | ((revision: number) => void),
+  /** What AWS holds for a physical id, to tell a hold a read should have retired. */
+  liveOf: null as null | ((physicalId: string) => Record<string, unknown> | undefined),
+  /** A hold over an entry whose copy AWS shows holding its record on every key it compares. */
+  unretired: null as null | ((revision: number, logicalId: string) => void),
+  /** A hold over an entry whose copy AWS shows holding other than its record, as the oracle reads it. */
+  differed: null as null | ((revision: number) => void),
   retired: null as null | ((revision: number) => void),
   /** The guard's reads of AWS, and those an admit no entry matched made: never. */
   guardReads: 0,
@@ -104,7 +110,7 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
   const actual =
     await importOriginal<typeof import('../../../src/deployment/rollback-executor/attempt-guard.js')>();
   const { mentionsMask } = await import('../../../src/deployment/secret-redaction/recorded-secrecy.js');
-  const { unsettledPropertiesOf } = await import('../../../src/state/unsettled-properties.js');
+  const { deepEqual: same } = await import('../../../src/deployment/rollback-executor/plan/classify.js');
   return {
     ...actual,
     attemptGuard: (args: Parameters<typeof actual.attemptGuard>[0]) => {
@@ -114,15 +120,14 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
       calls.built++;
       const revision = calls.revision();
       calls.guard = { revision, remaining: () => guard.remaining() };
-      // No read can compare unknown, masked or unsettled keys: a hold over one is the residual.
+      // No read can compare unknown or masked keys: a hold over one is the residual.
       const undecidable = () =>
         guard.remaining().some((entry) => {
           const record = args.records[entry.logicalId];
           if (record === undefined) return false;
           const props = record.properties ?? {};
-          const unsettled = unsettledPropertiesOf(record);
           if (entry.keys === '*') return true;
-          return entry.keys.some((key) => mentionsMask(props[key]) || unsettled.has(key));
+          return entry.keys.some((key) => mentionsMask(props[key]));
         });
       const observed: typeof guard = {
         remaining: () => guard.remaining(),
@@ -143,6 +148,25 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
             if (actual.isAttemptHold(error) && !calls.dead()) {
               calls.held?.(revision, target.logicalId, String((error as Error).message).includes('--orphan'));
               if (undecidable()) calls.undecidable?.(revision);
+              const message = String((error as Error).message);
+              for (const entry of guard.remaining()) {
+                const record = args.records[entry.logicalId];
+                const live = calls.liveOf?.(entry.physicalId);
+                if (record === undefined || live === undefined || entry.keys === '*') continue;
+                if (!message.includes(`touches ${entry.logicalId} `) && !message.includes(`${entry.logicalId}, whose copy`)) continue;
+                const props = record.properties ?? {};
+                const holds = entry.keys.every(
+                  (key) => !mentionsMask(props[key]) && same(live[key], props[key])
+                );
+                if (holds) calls.unretired?.(revision, entry.logicalId);
+                // AWS holds part of the newer attempt, which may have taken the read: the hold's rule.
+                const differs = entry.keys.some(
+                  (key) => !mentionsMask(props[key]) && !same(live[key], props[key])
+                );
+                if (differs && message.includes('holds something other than its record names')) {
+                  calls.differed?.(revision);
+                }
+              }
             }
             throw error;
           }
@@ -235,7 +259,7 @@ interface Spec {
 
 const idPlan = fc.record({
   kind: fc.constantFrom<OpKind>('none', 'none', 'update', 'replace', 'create', 'delete'),
-  failed: fc.integer({ min: 0, max: 6 }).map((n) => n === 0),
+  failed: fc.integer({ min: 0, max: 3 }).map((n) => n === 0),
   partial: fc.boolean(),
   unsettled: fc.integer({ min: 0, max: 9 }).map((n) => n === 0),
   masked: fc.integer({ min: 0, max: 9 }).map((n) => n === 0),
@@ -327,6 +351,8 @@ function makeWorld(s: Spec) {
     unsettledIds: new Set<string>(),
     refusedCalls: new Set<string>(),
     calledIds: new Set<string>(),
+    /** Every call the rollbacks send AWS, in order. */
+    sent: [] as string[],
     state,
     /** Each deploy's segment as it journaled it. */
     built: [] as RollbackJournalSegment[],
@@ -496,6 +522,12 @@ function deployOnto(
           attemptedProperties: attempted,
           ...readsField,
         } as FailedOperation);
+        // As the engine: every key the attempt sends is marked unsettled before the send.
+        const sentKeys = Object.keys(attempted).filter(
+          (key) => !deepEqual(attempted[key as keyof typeof attempted], old.properties[key])
+        );
+        const marks = [...new Set([...(old.unsettledProperties ?? []), ...sentKeys])].sort();
+        if (marks.length > 0) resources[id] = { ...old, unsettledProperties: marks };
         continue;
       }
       const next = {
@@ -633,6 +665,7 @@ function install(w: World, refused: Set<string>, refusedUpdates: Set<string>, ga
         `${String(properties['QueueName'])}${w.assigned !== (w.twinAt === w.revisionNow()) ? `.r${++w.created}` : ''}`
       );
       if (w.live.has(physicalId)) throw new Error(`test: ${physicalId} is taken`);
+      w.sent.push(`create ${physicalId} ${JSON.stringify(properties)}`);
       w.live.set(physicalId, properties);
       return { physicalId, attributes: { Arn: arnOf(physicalId) } };
     },
@@ -644,6 +677,7 @@ function install(w: World, refused: Set<string>, refusedUpdates: Set<string>, ga
       previous: Record<string, unknown> = {}
     ) => {
       write(gate);
+      w.sent.push(`update ${physicalId} ${JSON.stringify(properties)}`);
       w.calledIds.add(physicalId);
       if (!w.live.has(physicalId)) throw new Error('test: no such queue');
       if (refusedUpdates.delete(physicalId)) {
@@ -686,6 +720,7 @@ function install(w: World, refused: Set<string>, refusedUpdates: Set<string>, ga
     },
     delete: async (id: string, physicalId: string, type: string) => {
       write(gate);
+      w.sent.push(`delete ${physicalId}`);
       w.calledIds.add(physicalId);
       if (refused.delete(physicalId)) {
         w.refusedCalls.add(physicalId);
@@ -963,9 +998,13 @@ async function runWorld(
     /** Live copies no record names: at the run's end, and once the exit leaves no journal. */
     unrecorded: [] as string[],
     unrecordedOnExit: [] as string[],
+    /** Every call the rollbacks sent AWS, in order. */
+    sent: [] as string[],
     retiredAt: new Set<number>(),
-    /** The revisions where a hold fell on a masked or unsettled key. */
+    /** The revisions where a hold fell on a masked or unknown key. */
     undecidableAt: new Set<number>(),
+    /** The revisions where a hold fell on a copy AWS shows holding other than its record. */
+    differedAt: new Set<number>(),
     /** The harms that run through no failed update the run leaves, by revision. */
     preflightHarm: new Map<number, string>(),
   };
@@ -1075,6 +1114,10 @@ async function runWorld(
   };
   calls.dead = () => gate.dead;
   calls.undecidable = (revision) => out.undecidableAt.add(revision);
+  calls.differed = (revision) => out.differedAt.add(revision);
+  calls.liveOf = (physicalId) => w.live.get(physicalId) as Record<string, unknown> | undefined;
+  calls.unretired = (revision, logicalId) =>
+    out.findings.push(`run-${revision} holds on ${logicalId}, whose copy AWS shows holding its record`);
   calls.retired = (revision) => out.retiredAt.add(revision);
   calls.on = (args: PreflightArgs, hit, replay) => {
     try {
@@ -1191,10 +1234,14 @@ async function runWorld(
     calls.held = null;
     calls.dead = () => false;
     calls.undecidable = null;
+    calls.liveOf = null;
+    calls.differed = null;
+    calls.unretired = null;
     calls.retired = null;
     calls.guard = null;
   }
   out.ran = w.built.length >= 2;
+  out.sent = w.sent;
   return out;
 }
 
@@ -1237,8 +1284,12 @@ async function check(s: Spec): Promise<void> {
   // A harm through no failed update the run leaves is the pre-flight's, which stays main's rule:
   // the guard-off run must harm there through none either (#9877).
   for (const [revision, found] of real.preflightHarm) {
-    // It may name another record: the guard-off run counts a call AWS refused as a change.
-    if (!(await runWorld(s, revision)).preflightHarm.has(revision)) continue;
+    // It may name another record: the guard-off run counts a call AWS refused as a change. Or the
+    // guard-off run sends AWS the very calls this run did: the guard changed nothing.
+    const off = await runWorld(s, revision);
+    if (!off.preflightHarm.has(revision) && JSON.stringify(off.sent) !== JSON.stringify(real.sent)) {
+      continue;
+    }
     reach.preflightHarm++;
     findings = findings.filter((finding) => finding !== found);
   }
@@ -1260,14 +1311,16 @@ async function check(s: Spec): Promise<void> {
       reach.maskedResidual++;
       continue;
     }
-    // Or a masked or unsettled key, which no read can compare, decides it: in the same world with
-    // every key plain and settled the hold goes, or is earned.
-    if (s.deploys.some((plans) => plans.some((p) => p.masked || p.unsettled))) {
+    if (real.differedAt.has(revision)) {
+      reach.differedResidual++;
+      continue;
+    }
+    // Or a masked key, which no read can compare, decides it: in the same world with every key
+    // plain the hold goes, or is earned. An unsettled key is read like any other.
+    if (s.deploys.some((plans) => plans.some((p) => p.masked))) {
       const plain: Spec = {
         ...s,
-        deploys: s.deploys.map((plans) =>
-          plans.map((p) => ({ ...p, masked: false, unsettled: false }))
-        ),
+        deploys: s.deploys.map((plans) => plans.map((p) => ({ ...p, masked: false }))),
       };
       if (!(await runWorld(plain)).heldAt.has(revision) || (await earned(plain, revision))) {
         reach.maskedResidual++;
@@ -1308,6 +1361,7 @@ const reach = {
   holdChecks: 0,
   retireChecks: 0,
   maskedResidual: 0,
+  differedResidual: 0,
   preflightHarm: 0,
   exitChecks: 0,
   reads: 0,
@@ -1322,7 +1376,7 @@ afterAll(() => {
   }
 });
 
-const RUNS = Number(process.env['CDKD_ORACLE_RUNS'] ?? 300);
+const RUNS = Number(process.env['CDKD_ORACLE_RUNS'] ?? 1000);
 const SEED = process.env['CDKD_ORACLE_SEED'];
 
 describe('cdkd rollback: the newer-reader pre-flight and the attempt guard against the replay', () => {
@@ -1412,9 +1466,10 @@ describe('cdkd rollback: the newer-reader pre-flight and the attempt guard again
 
   // #9869: a newer failed update the run leaves, which AWS holds part of and the older segment's
   // revert would repoint: the guard holds it there, and the guard-off run harms.
+  // prettier-ignore
   it('holds the write a newer failed update AWS holds part of reads (#9869)', async () => {
     const holds = reach.holdChecks;
-    await check({"ids": 6, "reads": [[], [true], [true, true], [true, true, true], [true, true, true, true], [true, true, true, true, true]], "absent": [true, true, true, false, true, true], "deploys": [[{"kind": "none", "failed": true, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "none", "failed": true, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "create", "failed": true, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "update", "failed": false, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "create", "failed": true, "partial": false, "unsettled": true, "masked": false, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "none", "failed": true, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}], [{"kind": "none", "failed": true, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "none", "failed": true, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "replace", "failed": true, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": false, "replaceFailed": false, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "replace", "failed": true, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": false, "replaceFailed": false, "deleteFirst": true, "madeCopy": false, "noReads": false}, {"kind": "none", "failed": true, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "none", "failed": true, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}], [{"kind": "none", "failed": true, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "none", "failed": true, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "none", "failed": true, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "replace", "failed": true, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": false, "replaceFailed": false, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "none", "failed": true, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": true, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}, {"kind": "none", "failed": true, "partial": false, "unsettled": true, "masked": true, "extra": 0, "applied": false, "replaceFailed": true, "deleteFirst": false, "madeCopy": false, "noReads": false}]], "orphan": [true, true, true, false, false, true], "refuseDelete": [true, true, true, false, true, true], "refuseUpdate": [true, true, true, true, false, true], "revertFailed": false, "assigned": false, "crash": null} as Spec);
+    await check({"ids":4,"reads":[[],[false],[false,false],[true,false,false]],"absent":[false,false,false,false],"deploys":[[{"kind":"replace","failed":false,"partial":true,"unsettled":false,"masked":false,"extra":-1,"applied":true,"replaceFailed":true,"deleteFirst":true,"madeCopy":true,"noReads":false},{"kind":"create","failed":false,"partial":false,"unsettled":false,"masked":false,"extra":-2,"applied":true,"replaceFailed":false,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"update","failed":false,"partial":true,"unsettled":false,"masked":false,"extra":1,"applied":true,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"none","failed":false,"partial":false,"unsettled":false,"masked":false,"extra":0,"applied":true,"replaceFailed":true,"deleteFirst":true,"madeCopy":false,"noReads":false}],[{"kind":"none","failed":false,"partial":true,"unsettled":false,"masked":false,"extra":-3,"applied":true,"replaceFailed":false,"deleteFirst":true,"madeCopy":true,"noReads":false},{"kind":"update","failed":true,"partial":true,"unsettled":false,"masked":false,"extra":2,"applied":true,"replaceFailed":true,"deleteFirst":true,"madeCopy":false,"noReads":true},{"kind":"create","failed":false,"partial":false,"unsettled":false,"masked":false,"extra":3,"applied":true,"replaceFailed":true,"deleteFirst":false,"madeCopy":false,"noReads":false},{"kind":"create","failed":true,"partial":false,"unsettled":false,"masked":false,"extra":-3,"applied":true,"replaceFailed":false,"deleteFirst":true,"madeCopy":true,"noReads":false}]],"orphan":[false,false,false,false],"refuseDelete":[false,false,false,true],"refuseUpdate":[false,false,false,false],"partialUpdate":[true,false,false,false],"revertFailed":false,"assigned":true,"crash":null});
     expect(reach.holdChecks).toBeGreaterThan(holds);
   });
 

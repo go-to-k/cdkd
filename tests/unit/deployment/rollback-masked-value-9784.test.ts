@@ -3,7 +3,7 @@ import { revertedPropertiesOf } from '../../../src/deployment/masked-property-fi
 import { runStacksForMaskedReads } from '../../../src/deployment/masked-read-runs.js';
 import { maskedUpdatesOf, withMaskedAttemptLeft, withMaskedValuesLeft } from '../../../src/deployment/rollback-executor/masked-values-left.js';
 import { classifyRollbackOp } from '../../../src/deployment/rollback-executor.js';
-import { app, SOURCES, type SourceName } from './_mask-write-app-9778.js';
+import { app, AUTHORS_MASK, SOURCES, type SourceName } from './_mask-write-app-9778.js';
 import { SERVICE, TwinWorld } from './_secret-twin-world.js';
 
 const FIRST = {
@@ -290,13 +290,39 @@ describe('the next deploy sends the old text again (go-to-k/cdkd#9784)', () => {
     await s.run('deploy', [...ALL, '--no-rollback'], ['last']);
     s.publish({ lead: 'db://new:', revision: 'r2', attempt: 2 });
     await s.run('deploy', [...ALL, '--no-rollback'], ['last']);
-    // The older deploy's reverts of what Last reads wait on the newer attempt Last still holds.
+    expect((await s.run('rollback', ['R', '--yes'])).exitCode).toBe(0);
+    await redeploys(s);
+  });
+
+  it('after two failed deploys, the newer of which Last took in', TIMEOUT, async () => {
+    const s = await begin('Fn::ImportValue');
+    s.publish({ revision: 'r2', attempt: 1 });
+    await s.run('deploy', [...ALL, '--no-rollback'], ['last']);
+    s.publish({ lead: 'db://new:', revision: 'r2', attempt: 2 });
+    s.world.failedAfterWrite.add('last');
+    await s.run('deploy', [...ALL, '--no-rollback']);
     const rollback = await s.run('rollback', ['R', '--yes']);
     expect(rollback.exitCode).toBe(2);
-    expect(rollback.output).toMatch(
-      /Rollback failed for Web1 \(UPDATE\): The rollback did not change Web1, which touches Last/
-    );
+    expect(rollback.output).toMatch(/touches Last .*holds something other than its record names/);
     await redeploys(s);
+  });
+
+  it("after two failed deploys whose Last sends a masked value", TIMEOUT, async () => {
+    const masked = (_p: Json, _w: Json, resources: Json): void => {
+      const last = resources['Last'] as { Properties: { Password: unknown } };
+      last.Properties.Password = AUTHORS_MASK;
+    };
+    story = new Story('Fn::ImportValue');
+    const s = story;
+    s.publish({}, masked);
+    expect((await s.run('deploy', ALL)).exitCode).toBe(0);
+    s.publish({ revision: 'r2', attempt: 1 }, masked);
+    await s.run('deploy', [...ALL, '--no-rollback'], ['last']);
+    s.publish({ lead: 'db://new:', revision: 'r2', attempt: 2 }, masked);
+    await s.run('deploy', [...ALL, '--no-rollback'], ['last']);
+    const rollback = await s.run('rollback', ['R', '--yes']);
+    expect(rollback.exitCode).toBe(2);
+    expect(rollback.output).toMatch(/touches Last .*names a value no read of AWS can compare/);
   });
 
   it('after the failed deploy put a plain value there', TIMEOUT, async () => {
