@@ -1,5 +1,6 @@
 import { onRecordedCopy } from '../../../deployment/rollback-executor/replay-revert.js';
 import { restoredOnUpdatedId } from '../../../deployment/rollback-executor/replay-retry.js';
+import { replacedOldResource } from '../../../deployment/deleted-outside-cdkd.js';
 import {
   identifierAfterUpdateWith,
   snapshotIdentifierFields,
@@ -120,7 +121,8 @@ function revertedFailedRecord(
     {
       resourceType: restored.resourceType,
       physicalId: current.physicalId,
-      previous: op.attemptedProperties ?? current.properties ?? {},
+      previous:
+        (replacedOldResource(op) ? undefined : op.attemptedProperties) ?? current.properties ?? {},
       desired: prev.properties ?? {},
     },
     snapshotIdentifierFields(restored.resourceType)
