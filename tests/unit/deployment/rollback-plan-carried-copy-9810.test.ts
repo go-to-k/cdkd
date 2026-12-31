@@ -54,7 +54,7 @@ function journal(vouched: boolean, act: 'create' | 'update'): Journal {
           provisionedBy: 'sdk',
           physicalId: 'c-0',
           properties: { Description: 'new' },
-          previousState: role('c-0', 'new', 'AROAORIGINAL'),
+          previousState: role('c-0', 'old', 'AROAORIGINAL'),
         }
   ) as unknown as CompletedOperation;
   return {
@@ -124,6 +124,30 @@ describe('plan of a copy only an earlier rollback run re-created', () => {
     expect(segmentOf(shown, 2)).toMatch(/^\s*- reverse-replace\s+C \(/m);
     expect(segmentOf(shown, 2)).toMatch(/^ *May stop here at run time: if the run skips C /m);
     expect(segmentOf(shown, 1)).toMatch(/decided at run time/);
+  });
+});
+
+describe('an in-place revert on a copy only an earlier run re-created (#9445)', () => {
+  it('vouched: the run reads its identity first, so the plan says it may stop there', async () => {
+    const shown = await planText(journal(true, 'update'));
+    expect(segmentOf(shown, 2)).toMatch(/^\s*- revert\s+C \(/m);
+    expect(segmentOf(shown, 2)).toMatch(/^ *May stop here at run time: if the run skips C /m);
+    expect(segmentOf(shown, 1)).toMatch(/decided at run time/);
+  });
+
+  it('unvouched: no revert is planned, and none of its stops', async () => {
+    const shown = await planText(journal(false, 'update'));
+    expect(segmentOf(shown, 2)).not.toMatch(/^\s*- revert\s+C \(/m);
+    expect(segmentOf(shown, 2)).not.toMatch(/May stop here at run time: if the run skips C /);
+  });
+
+  it('a vouched policy-only step reads the identity too', async () => {
+    const j = journal(true, 'update');
+    const op = j.segments[1]!.ops[0] as unknown as Record<string, unknown>;
+    op['previousState'] = { ...role('c-0', 'new', 'AROAORIGINAL'), deletionPolicy: 'Retain' };
+    const shown = await planText(j);
+    expect(segmentOf(shown, 2)).toMatch(/^\s*- revert\s+C \(.*\[DeletionPolicy \/ UpdateReplacePolicy only/m);
+    expect(segmentOf(shown, 2)).toMatch(/May stop here at run time: if the run skips C /);
   });
 });
 

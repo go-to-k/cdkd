@@ -23,7 +23,7 @@ export interface StackSpec {
   x?: { seg: number; mode: XMode; recreateOld: boolean };
   g?: { seg: number; already: boolean };
   /** C: a copy only an earlier run re-created (#9741), its link vouched by the identity or not. */
-  c?: { seg: number; vouched: boolean; act: 'create' | 'update'; reader: boolean };
+  c?: { seg: number; vouched: boolean; act: 'create' | 'update' | 'revert'; reader: boolean };
   a?: { seg: number };
   b?: { seg: number; dep: 'A' | 'X' | 'none' };
   r?: {
@@ -89,7 +89,7 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
       fc.record({
         seg: seg(nSeg),
         vouched: fc.boolean(),
-        act: fc.constantFrom<'create' | 'update'>('create', 'update'),
+        act: fc.constantFrom<'create' | 'update' | 'revert'>('create', 'update', 'revert'),
         reader: fc.boolean(),
       })
     ),
@@ -340,7 +340,8 @@ function buildStack(
             provisionedBy: 'sdk',
             physicalId: `${lower('C')}-0`,
             properties: { Description: 'new' },
-            previousState: role(`${lower('C')}-0`, 'new', 'AROAORIGINAL'),
+            // An in-place revert sends the old values: it reads the copy's identity first (#9445).
+            previousState: role(`${lower('C')}-0`, spec.c.act === 'revert' ? 'old' : 'new', 'AROAORIGINAL'),
           }) as never
     );
     if (spec.c.reader && spec.c.seg < last) {
