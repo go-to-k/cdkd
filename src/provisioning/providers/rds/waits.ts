@@ -1,7 +1,8 @@
 import { RebootDBInstanceCommand, type DBCluster, type DBInstance } from '@aws-sdk/client-rds';
 import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { isTerminalDbWaitStatus } from '../deletion-protection-compensation.js';
+import { isProceedDbStatus, isTerminalDbWaitStatus } from '../deletion-protection-compensation.js';
+import { modifyDbInstanceWhenAvailable } from '../db-instance-modify-retry.js';
 import type { RDSProvider } from '../rds-provider.js';
 import {
   instanceParameterGroupPendingReboot,
@@ -220,6 +221,17 @@ export async function waitForClusterDeleted(
   throw new Error(`Timed out waiting for DBCluster ${logicalId} to be deleted`);
 }
 
+/** Match the wording: the same fault also refuses a reboot no wait makes possible. */
+function isRebootWhileBusyRefusal(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.name === 'InvalidDBInstanceStateFault' &&
+    /can only reboot db instances with state in|in-progress management operation/i.test(
+      error.message
+    )
+  );
+}
+
 /**
  * Without the reboot a changed parameter group stays pending-reboot forever. --no-wait skips only
  * the wait for the reboot to finish.
@@ -233,17 +245,46 @@ export async function rebootForPendingParameterGroup(
   acceptStorageOptimization: boolean
 ): Promise<DBInstance> {
   const statuses = parameterGroupSettledStatuses(acceptStorageOptimization);
+  const isSettled = (instance: DBInstance): boolean =>
+    instanceParameterGroupSettled(instance, sentGroup, caRotationRestarts, statuses);
   const settled = await this.waitForInstanceState(
     logicalId,
     physicalId,
-    (instance) => instanceParameterGroupSettled(instance, sentGroup, caRotationRestarts, statuses),
+    isSettled,
     'parameter group change to settle'
   );
   if (!instanceParameterGroupPendingReboot(settled)) return settled;
   this.logger.info(
     safeMsg`Rebooting DBInstance ${logicalId} to apply its parameter group (pending-reboot), as CloudFormation does after an update`
   );
-  await this.getClient().send(new RebootDBInstanceCommand({ DBInstanceIdentifier: physicalId }));
+  // RDS reads `available` with nothing pending while it still switches monitoring or Performance
+  // Insights, and refuses the reboot until it is done.
+  let live: DBInstance | undefined = settled;
+  await modifyDbInstanceWhenAvailable({
+    send: async () => {
+      // A reboot whose answer was lost is refused when the SDK repeats it; do not reboot twice.
+      if (live !== undefined && isSettled(live) && !instanceParameterGroupPendingReboot(live)) {
+        return;
+      }
+      await this.getClient().send(
+        new RebootDBInstanceCommand({ DBInstanceIdentifier: physicalId })
+      );
+    },
+    readStatus: async () => {
+      live = await this.describeDBInstance(physicalId);
+      const status = live?.DBInstanceStatus;
+      // Hold the resend by the same condition as the first send.
+      const held = live !== undefined && isProceedDbStatus(status) && !isSettled(live);
+      return held ? 'modifying' : status;
+    },
+    sleep: (ms) => this.sleep(ms),
+    logger: this.logger,
+    label: 'RDS DBInstance',
+    action: 'reboot',
+    isRefusal: isRebootWhileBusyRefusal,
+    logicalId,
+    remainingMs: enclosingDeadlineRemainingMs(),
+  });
   if (process.env['CDKD_NO_WAIT'] === 'true') return settled;
   return this.waitForInstanceState(
     logicalId,
