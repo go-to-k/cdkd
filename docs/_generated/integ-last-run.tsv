@@ -710,7 +710,7 @@ s3-analytics-inventory	2026-12-03T15:02:26Z	PASS	145	verify.sh	rc ok, orph clean
 s3-asset-deploy	2026-12-24T02:04:25Z	PASS	110	verify.sh	#9072 us-east-1; rc 0, orph clean
 s3-autodelete-objects-disable	2026-12-26T18:48:50Z	PASS	101	verify.sh	PR 9430; rc ok, orph clean
 s3-bucket-policy-existing	2026-12-15T16:57:23Z	PASS	146	verify.sh	rc ok, orph clean, us-east-1
-s3-cloudfront	2026-12-30T15:07:50Z	PASS	471	verify.sh	PR 9850 at 4647465491: rc ok, orph clean
+s3-cloudfront	2026-12-31T16:23:27Z	PASS	391	verify.sh	PR 9917 at 428c0191a5: rc ok, orph clean, us-east-2
 s3-configuration-order	2026-12-30T04:33:38Z	PASS	115	verify.sh	us-east-2, rc=0, orph clean
 s3-directory-bucket	2026-12-30T04:29:15Z	PASS	281	verify.sh	rc ok, orph clean; PR #9751
 s3-event-notification	2026-12-03T15:02:26Z	PASS	405	verify.sh	rc ok, orph clean (#7649 bucket preflight)

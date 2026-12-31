@@ -193,6 +193,18 @@ if [ "${TENANT_GOT}" != "${TENANT_WANT}" ]; then
 fi
 echo "    OK: tenant-only distribution created (#7911)"
 
+RESET_TENANT_ID=$(jq -er '.outputs.ResetTenantId | select(length > 0)' <<<"${STATE}")
+reset_tenant_config() {
+  aws cloudfront get-distribution-config --id "${RESET_TENANT_ID}" --region "${REGION}" \
+    --query 'DistributionConfig' --output json
+}
+RESET_BEFORE=$(reset_tenant_config)
+if ! jq -e '.ConnectionMode == "tenant-only" and .TenantConfig.ParameterDefinitions ==
+  [{"Name":"tenantParam","Definition":{"StringSchema":{"Required":false,"DefaultValue":"d1"}}}]' <<<"${RESET_BEFORE}" >/dev/null; then
+  echo "FAIL: tenant parameter missing before the removal on ${RESET_TENANT_ID} (#9912)" >&2
+  exit 1
+fi
+
 DIST_ARN=$(aws cloudfront get-distribution --id "${DIST_ID}" --region "${REGION}" \
   --query 'Distribution.ARN' --output text)
 if [ -z "${DIST_ARN}" ] || [ "${DIST_ARN}" = "None" ]; then
@@ -288,7 +300,7 @@ DRIFT_JSON=$(node "${LOCAL_DIST}" drift "${STACK}" \
 set -e
 DIST_CLEAN=$(echo "${DRIFT_JSON}" | jq '[.[].clean[] | select(.type == "AWS::CloudFront::Distribution")] | length')
 DIST_DRIFTED=$(echo "${DRIFT_JSON}" | jq '[.[].drifted[] | select(.type == "AWS::CloudFront::Distribution")] | length')
-if [ "${DIST_CLEAN}" != "3" ] || [ "${DIST_DRIFTED}" != "0" ]; then
+if [ "${DIST_CLEAN}" != "4" ] || [ "${DIST_DRIFTED}" != "0" ]; then
   echo "FAIL: CloudFront::Distribution drift not clean on a fresh deploy (clean=${DIST_CLEAN}, drifted=${DIST_DRIFTED})" >&2
   echo "${DRIFT_JSON}" | jq '.[].drifted[] | select(.type == "AWS::CloudFront::Distribution")' >&2
   exit 1
@@ -337,8 +349,8 @@ for i in 1 2 3 4 5; do
   BAD=$(echo "${DRIFT_JSON}" | jq -c '[.[].drifted[] | select(.type == "AWS::CloudFront::Distribution" or .type == "AWS::IAM::Role") | {logicalId, paths: [.changes[].path]}]')
   ROLE_CLEAN=$(echo "${DRIFT_JSON}" | jq '[.[].clean[] | select(.logicalId == "EdgeTrustRole")] | length')
   DISTS_CLEAN=$(echo "${DRIFT_JSON}" | jq '[.[].clean[] | select(.type == "AWS::CloudFront::Distribution")] | length')
-  if [ "${BAD}" != "[]" ] || [ "${ROLE_CLEAN}" != "1" ] || [ "${DISTS_CLEAN}" != "3" ]; then
-    echo "FAIL: drift read ${i} reported ${BAD} (EdgeTrustRole clean matches=${ROLE_CLEAN}, distributions clean=${DISTS_CLEAN} of 3); a list AWS returned in another order read as drift (#7761). Live orders just before it: role=${ROLE_ORDER} l2=${HDR_ORDER} legacy=${LEGACY_HDR_ORDER}" >&2
+  if [ "${BAD}" != "[]" ] || [ "${ROLE_CLEAN}" != "1" ] || [ "${DISTS_CLEAN}" != "4" ]; then
+    echo "FAIL: drift read ${i} reported ${BAD} (EdgeTrustRole clean matches=${ROLE_CLEAN}, distributions clean=${DISTS_CLEAN} of 4); a list AWS returned in another order read as drift (#7761). Live orders just before it: role=${ROLE_ORDER} l2=${HDR_ORDER} legacy=${LEGACY_HDR_ORDER}" >&2
     exit 1
   fi
   echo "    read ${i} clean (role ${ROLE_ORDER}, L2 headers ${HDR_ORDER}, legacy headers ${LEGACY_HDR_ORDER})"
@@ -365,12 +377,16 @@ if [ -z "${ALT_LOG_BUCKET_DOMAIN}" ] || [ -z "${LOG_BUCKET_DOMAIN}" ] || [ "${LI
   echo "FAIL: #6854 premise: the distribution does not log to LogBucket (live '${LIVE_LOG_BUCKET}', LogBucketDomain '${LOG_BUCKET_DOMAIN}', AltLogBucketDomain '${ALT_LOG_BUCKET_DOMAIN}')" >&2
   exit 1
 fi
+if ! jq -e --arg bucket "${ALT_LOG_BUCKET_DOMAIN}" \
+    '.Logging == {Enabled:true, Bucket:$bucket, Prefix:"probe/", IncludeCookies:true}' <<<"${LEGACY_CONF}" >/dev/null; then
+  echo "FAIL: logging not enabled before removing the bucket on ${LEGACY_ID} (#9912)" >&2
+  exit 1
+fi
 DRIFTED_CONF=$(echo "${CONF}" | jq --arg alt "${ALT_LOG_BUCKET_DOMAIN}" \
   '.Comment = "drifted-out-of-band" | .Logging.Bucket = $alt')
-echo "${DRIFTED_CONF}" > /tmp/cdkd-cf-drift-conf.json
 aws cloudfront update-distribution --id "${DIST_ID}" --region "${REGION}" \
   --if-match "${ETAG}" \
-  --distribution-config "file:///tmp/cdkd-cf-drift-conf.json" >/dev/null
+  --distribution-config "${DRIFTED_CONF}" >/dev/null
 
 set +e
 DRIFT_JSON=$(node "${LOCAL_DIST}" drift "${STACK}" \
@@ -396,11 +412,9 @@ echo "    OK: cdkd drift detected the out-of-band Logging.Bucket switch (#6854)"
 echo "==> Reverting the out-of-band change"
 ETAG=$(aws cloudfront get-distribution-config --id "${DIST_ID}" --region "${REGION}" \
   --query 'ETag' --output text)
-echo "${CONF}" > /tmp/cdkd-cf-drift-conf.json
 aws cloudfront update-distribution --id "${DIST_ID}" --region "${REGION}" \
   --if-match "${ETAG}" \
-  --distribution-config "file:///tmp/cdkd-cf-drift-conf.json" >/dev/null
-rm -f /tmp/cdkd-cf-drift-conf.json
+  --distribution-config "${CONF}" >/dev/null
 echo "    OK: reverted; CloudFront::Distribution drift blind spot CLOSED"
 
 OAC_ID=$(echo "${STATE}" | jq -r '.outputs.OACId // empty')
@@ -493,7 +507,38 @@ if [ -z "${LEGACY_UPDATED}" ] || [ "${LEGACY_GOT}" != "${LEGACY_WANT}" ]; then
 fi
 echo "    OK: legacy distribution updated; removed MinTTL / Headers / Locations reset to CloudFormation's defaults (#7741)"
 
-echo "==> Asserting cdkd drift is clean on the updated legacy distribution (#7741)"
+if ! jq -e '.Logging == {Enabled:false, Bucket:"", Prefix:"", IncludeCookies:true}' <<<"${LEGACY_CONF}" >/dev/null; then
+  echo "FAIL: removing the logging bucket on ${LEGACY_ID} left $(jq -c .Logging <<<"${LEGACY_CONF}") (#9912)" >&2
+  exit 1
+fi
+
+TENANT_WANT='{"c":"cdkd #7911 tenant-only (updated)","m":"tenant-only","s":{"DefaultValue":"d1","Required":false}}'
+TENANT_GOT=""
+for _ in $(seq 1 12); do
+  TENANT_GOT=$(tenant_shape || true)
+  [ "${TENANT_GOT}" = "${TENANT_WANT}" ] && break
+  sleep 5
+done
+if [ "${TENANT_GOT}" != "${TENANT_WANT}" ]; then
+  echo "FAIL: tenant-only distribution ${TENANT_ID} after Phase 1.5 is ${TENANT_GOT}, expected ${TENANT_WANT} (#7911)" >&2
+  exit 1
+fi
+
+RESET_CLEARED=""
+for _ in $(seq 1 12); do
+  RESET_AFTER=$(reset_tenant_config)
+  if jq -e '.ConnectionMode == "tenant-only" and (has("TenantConfig") | not)' <<<"${RESET_AFTER}" >/dev/null; then
+    RESET_CLEARED=1
+    break
+  fi
+  sleep 5
+done
+if [ -z "${RESET_CLEARED}" ]; then
+  echo "FAIL: tenant-only distribution ${RESET_TENANT_ID} did not clear TenantConfig in place (#9912)" >&2
+  exit 1
+fi
+
+echo "==> Asserting cdkd drift is clean on the updated legacy and tenant-only distributions"
 set +e
 DRIFT_JSON=$(node "${LOCAL_DIST}" drift "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -508,17 +553,6 @@ if [ "${LEGACY_CLEAN}" != "1" ]; then
 fi
 echo "    OK: legacy distribution drift-clean after the update (#7741)"
 
-TENANT_WANT='{"c":"cdkd #7911 tenant-only (updated)","m":"tenant-only","s":{"DefaultValue":"d1","Required":false}}'
-TENANT_GOT=""
-for _ in $(seq 1 12); do
-  TENANT_GOT=$(tenant_shape || true)
-  [ "${TENANT_GOT}" = "${TENANT_WANT}" ] && break
-  sleep 5
-done
-if [ "${TENANT_GOT}" != "${TENANT_WANT}" ]; then
-  echo "FAIL: tenant-only distribution ${TENANT_ID} after Phase 1.5 is ${TENANT_GOT}, expected ${TENANT_WANT} (#7911)" >&2
-  exit 1
-fi
 TENANT_CLEAN=$(echo "${DRIFT_JSON}" | jq '[.[].clean[] | select(.logicalId | startswith("TenantDistribution"))] | length')
 if [ "${TENANT_CLEAN}" != "1" ]; then
   echo "FAIL: tenant-only distribution is not drift-clean after Phase 1.5 (clean matches=${TENANT_CLEAN}) (#7911)" >&2
@@ -526,6 +560,11 @@ if [ "${TENANT_CLEAN}" != "1" ]; then
   exit 1
 fi
 echo "    OK: tenant-only distribution updated in place and drift-clean (#7911)"
+
+if ! jq -e 'any(.[].clean[]; .logicalId == "ResetTenant")' <<<"${DRIFT_JSON}" >/dev/null; then
+  echo "FAIL: tenant-only distribution ${RESET_TENANT_ID} is not drift-clean after clearing TenantConfig (#9912)" >&2
+  exit 1
+fi
 
 POST_SIDS=$(update_sid_count "${POLICY_BUCKET}")
 if [ "${POST_SIDS}" != "1" ]; then
@@ -592,19 +631,21 @@ if [ -z "${LEGACY_GONE}" ]; then
   exit 1
 fi
 echo "    OK: legacy CloudFront distribution is gone (#7741)"
-TENANT_GONE=""
-for _ in $(seq 1 80); do
-  if gone_probe aws cloudfront get-distribution --id "${TENANT_ID}" --region "${REGION}"; then
-    TENANT_GONE=1
-    break
+for tenant in "${TENANT_ID}" "${RESET_TENANT_ID}"; do
+  TENANT_GONE=""
+  for _ in $(seq 1 80); do
+    if gone_probe aws cloudfront get-distribution --id "${tenant}" --region "${REGION}"; then
+      TENANT_GONE=1
+      break
+    fi
+    sleep 15
+  done
+  if [ -z "${TENANT_GONE}" ]; then
+    echo "FAIL: tenant-only CloudFront distribution ${tenant} still exists ~20min after destroy" >&2
+    exit 1
   fi
-  sleep 15
+  echo "    OK: tenant-only CloudFront distribution is gone"
 done
-if [ -z "${TENANT_GONE}" ]; then
-  echo "FAIL: tenant-only CloudFront distribution ${TENANT_ID} still exists ~20min after destroy (#7911)" >&2
-  exit 1
-fi
-echo "    OK: tenant-only CloudFront distribution is gone (#7911)"
 
 assert_gone "CloudFront key group ${KG_ID} still exists after destroy" aws cloudfront get-key-group --id "${KG_ID}"
 assert_gone "CloudFront public key ${PK_ID} still exists after destroy" aws cloudfront get-public-key --id "${PK_ID}"

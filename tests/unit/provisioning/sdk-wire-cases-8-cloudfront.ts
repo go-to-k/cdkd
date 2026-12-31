@@ -30,21 +30,7 @@ type Converter = {
   convertToSdkFormat(config: Record<string, unknown>): Record<string, unknown>;
 };
 
-/**
- * The live distribution `bag` describes: its config in SDK shape (the
- * provider's own CFn -> SDK conversion, what CloudFront would hold), a fixed
- * ETag and CallerReference, and a deployed distribution with its ARN for the
- * tag diff.
- *
- * Because the live config IS `prev`, a top-level `update-remove` probe cannot
- * tell a reset from a member left at its live value: both differ from the
- * `update(reduced, reduced)` side. The reset to `REMOVAL_RESET_DEFAULTS` is
- * pinned in `cloudfront-distribution-provider.test.ts`; a member with no
- * schema-documented default or off value (AnycastIpListId, ConnectionMode,
- * IPV6Enabled, Staging, TenantConfig) keeps its live value
- * with a warning by design (`REMOVAL_RESET_DEFAULTS`, cloudfront-distribution/shared.ts), the
- * absent-field removal class tracked by go-to-k/cdkd#1160.
- */
+// A removal and a value carried over from this live config can both differ from the reduced bag.
 function armDistribution(bag: Bag): void {
   const convert = new CloudFrontDistributionProvider() as unknown as Converter;
   const config = (bag['DistributionConfig'] as Record<string, unknown> | undefined) ?? {};
