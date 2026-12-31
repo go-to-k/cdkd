@@ -22,6 +22,7 @@
      src/deployment/deploy-engine/execute/rollback-step-save.ts
      src/cli/commands/rollback/superseded-segments.ts
      src/cli/commands/rollback/preview-holds.ts
+     src/cli/commands/rollback/preview-repoints.ts
      src/deployment/rollback-executor/plan/new-copy-readers.ts
 
    A COPY is a token; `idOf` is its physical id, which two tokens may share
@@ -261,7 +262,8 @@ Act(i, evs, hs) ==
 PlannedLeft == IF PreviewPlannedFirst THEN {}
                ELSE UNION {segs[j].lm : j \in {k \in 2..Len(segs) : ~segs[k].child}}
 
-\* What the plan's own newer held reversals leave (preview.ts `planHolds`, `markPlannedLeft`):
+\* What the plan's own newer held reversals leave (preview-holds.ts `predictHolds`,
+\* preview-repoints.ts `markPlannedLeft`):
 \* the record's copy, as the run's marks do.
 PlannedHeld == IF PreviewMarksPlanned
                  THEN UNION {IF (segs[j].hold \/ (segs[j].rt /\ PreviewGuessesRuntime))

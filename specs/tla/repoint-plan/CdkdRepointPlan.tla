@@ -18,6 +18,7 @@
      src/cli/commands/rollback/preview.ts
      src/cli/commands/rollback/preview-left-live.ts
      src/cli/commands/rollback/preview-repoints.ts
+     src/cli/commands/rollback/replay.ts
 
    Readers (all custom resources that depend on X and name o):
      J  journaled, unchanged by the failed deploy, in X's segment, its op
@@ -58,7 +59,9 @@
    does or decide a refusal from its own guesses (PlanIsolated): a preview
    that marks an op the run reads (a proven-distinct verdict), or restores a
    nested child's dependencies for a row the run skips, made the run refuse
-   where main passes, and the plan refuse where the run does not.  Where main's
+   where main passes, and the plan refuse where the run does not; the run
+   drops the cross-run vouches the plan's classification noted
+   (replay.ts `runRollbackReplayScoped`, `clearCrossRunVouches`).  Where main's
    check does not stop (`mainStops` false), the plan asks AWS as main does: an
    unproven answer is what the run reuses (PlanAsksAsMain).
 
