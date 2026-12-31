@@ -35,6 +35,9 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 OBSERVER_PREFIX="cdkd/${OBSERVER_STACK}/${REGION}"
+CHILD_KEY="cdkd/${OBSERVER_STACK}~Source/${REGION}/state.json"
+CHILD_GROUP="/apps/${OBSERVER_STACK}"
+FROM_CHILD="/cdkd-integ/${OBSERVER_STACK}/from-child"
 OBSERVER_STARTED=false
 GROUP_NAME="/apps/${STACK}"
 ARN_REFERENCE_NAME="/cdkd-integ/${STACK}/arn"
@@ -290,6 +293,7 @@ for key in state.json lock.json rollback-journal.json; do
   assert_gone "observer already has ${key}" aws s3api head-object \
     --bucket "${STATE_BUCKET}" --key "${OBSERVER_PREFIX}/${key}"
 done
+assert_gone "child state already exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_KEY}"
 OBSERVER_STARTED=true
 CDKD_TEST_OBSERVER=true env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${OBSERVER_STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -301,12 +305,49 @@ if ! grep -qF "${OBSERVER_STACK} (${REGION}): " "${LOG_DIR}/phase2c.log"; then
   echo "FAIL: drift did not report on the observer stack" >&2
   exit 1
 fi
+
+echo "==> Phase 2d: drift --revert with a deleted nested output source"
+child_value() {
+  aws ssm get-parameter --name "${FROM_CHILD}" --region "${REGION}" --query Parameter.Value --output text
+}
+child_arn() {
+  aws logs describe-log-groups --log-group-name-prefix "${CHILD_GROUP}" --region "${REGION}" --output json |
+    jq -r --arg name "${CHILD_GROUP}" '.logGroups[] | select(.logGroupName == $name) | .arn'
+}
+CHILD_ARN="$(child_arn)"
+if [ -z "${CHILD_ARN}" ] || [ "$(child_value)" != "log=${CHILD_ARN}" ] ||
+  ! jq -e --arg arn "${CHILD_ARN}" 'any(.resources.Source.attributes | to_entries[];
+    (.key | startswith("Outputs.")) and .value == $arn)' <<<"${OBSERVER_STATE}" >/dev/null; then
+  echo "FAIL: the child output did not carry the log group ARN to the parent" >&2
+  exit 1
+fi
+aws logs delete-log-group --log-group-name "${CHILD_GROUP}" --region "${REGION}"
+aws ssm put-parameter --name "${FROM_CHILD}" --value manual --overwrite --region "${REGION}" >/dev/null
+CHILD_LOG="${LOG_DIR}/phase2d.log"
+revert_identity_snapshot "${CHILD_LOG}.before" "${OBSERVER_STACK}" FromChild
+RC=0
+CDKD_TEST_OBSERVER=true node "${LOCAL_DIST}" drift "${OBSERVER_STACK}" --revert --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${CHILD_LOG}" 2>&1 || RC=$?
+cat "${CHILD_LOG}"
+revert_identity_verify "${CHILD_LOG}.before" "${CHILD_LOG}.after" 1 "${CHILD_LOG}" expect-refusal
+if [ "${RC}" -ne 2 ] || ! grep -qF 'FromChild (AWS::SSM::Parameter): refused to revert — its revert would send the id of ChildGroup (AWS::Logs::LogGroup)' "${CHILD_LOG}" ||
+  [ "$(child_value)" != manual ]; then
+  echo "FAIL: the nested output allowed a revert to the deleted ChildGroup" >&2
+  exit 1
+fi
 CDKD_TEST_OBSERVER=true node "${LOCAL_DIST}" destroy "${OBSERVER_STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "observer state survived destroy" aws s3api head-object \
   --bucket "${STATE_BUCKET}" --key "${OBSERVER_PREFIX}/state.json"
 assert_gone "observer bucket survived destroy" aws s3api head-bucket \
   --bucket "${OBSERVER_BUCKET}" --region "${REGION}"
+assert_gone "child state survived destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_KEY}"
+assert_gone "parent parameter survived destroy" aws ssm get-parameter --name "${FROM_CHILD}" --region "${REGION}"
+REMAINING_CHILD_ARN="$(child_arn)"
+if [ -n "${REMAINING_CHILD_ARN}" ]; then
+  echo "FAIL: ChildGroup survived destroy" >&2
+  exit 1
+fi
 OBSERVER_STARTED=false
 
 echo "==> Phase 3: redeploy with Target's VisibilityTimeout 30 -> 60 (CDKD_TEST_UPDATE=update)"

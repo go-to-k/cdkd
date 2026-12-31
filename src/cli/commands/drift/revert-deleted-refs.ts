@@ -30,7 +30,15 @@ function stringLeaves(value: unknown, into: Set<string>): Set<string> {
 const isBareToken = (value: string): boolean => /^[A-Za-z]+$/.test(value) || /^[0-9]+$/.test(value);
 
 function recordIds(record: WriterRecord, status: 'live' | 'deleted'): Set<string> {
-  const ids = stringLeaves(record.attributes, new Set());
+  const ids = new Set<string>();
+  // The parent stores a child's outputs as attributes, even when the child owns the ID.
+  if (status === 'live' && record.resourceType === 'AWS::CloudFormation::Stack') {
+    for (const [name, value] of Object.entries(record.attributes ?? {})) {
+      if (!name.startsWith('Outputs.')) stringLeaves(value, ids);
+    }
+  } else {
+    stringLeaves(record.attributes, ids);
+  }
   if (status === 'deleted') stringLeaves(record.physicalId, ids);
   // An attribute can echo an input (SSM Value), including one taken with --accept.
   const inputs = stringLeaves(record.properties, new Set());

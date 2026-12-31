@@ -20,10 +20,11 @@ it('only a distinct owner can excuse a deleted identity across the reports and t
   let checked = 0;
   for (const at of [region, 'us-west-2']) {
     for (const placement of ['same', 'other', 'writer']) {
-      for (const source of ['input', 'accepted', 'own', 'physical']) {
+      for (const source of ['input', 'accepted', 'output', 'own', 'physical', 'stackId']) {
         const copy = {
           ...role('copy'),
-          attributes: { Links: [{ Role: arn }] },
+          ...(source === 'output' || source === 'stackId' ? { resourceType: 'AWS::CloudFormation::Stack' } : {}),
+          attributes: source === 'output' ? { 'Outputs.Exp': arn } : { Links: [{ Role: arn }] },
           properties: source === 'input' || source === 'physical' ? { Target: [arn] } : {},
           observedProperties: source === 'accepted' ? { Target: [arn] } : {},
           physicalId: source === 'physical' ? arn : 'copy',
@@ -38,7 +39,7 @@ it('only a distinct owner can excuse a deleted identity across the reports and t
         } as unknown as DriftedOutcome;
         const origin = report('Source', { Target: gone, Reader: reader }, [deleted, change]);
         const observer = report('Observer', { Parent: role('observer') }, [], at);
-        const third = report('Third', { Copy: copy }, []);
+        const third = report('Third', { Copy: copy }, [], at);
         if (placement === 'same') origin.state.resources['Copy'] = copy;
         const loaded = [origin, ...(placement === 'writer' ? [third] : [])];
         const load = createCrossStackWriterLoader({
@@ -46,12 +47,13 @@ it('only a distinct owner can excuse a deleted identity across the reports and t
         }, loaded);
         observer.crossStackWriters = await load(observer.stackName, at, observer.state);
         expect(Object.values(observer.crossStackWriters.siblings)).toContainEqual(gone);
+        if (placement === 'writer') expect(Object.values(observer.crossStackWriters.siblings)).toContainEqual(copy);
         const reports = [observer, origin, ...(placement === 'other' ? [third] : [])];
         const refused = deletedReferenceRefusals(reports, () => [], () => false);
-        expect(refused.has(change), [at, placement, source].join('/')).toBe(source === 'input' || source === 'accepted');
+        expect(refused.has(change), [at, placement, source].join('/')).toBe(['input', 'accepted', 'output'].includes(source));
         checked++;
       }
     }
   }
-  expect(checked).toBe(24);
+  expect(checked).toBe(36);
 });

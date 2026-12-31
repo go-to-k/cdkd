@@ -118,8 +118,10 @@ case "${cmd}" in
       fi
       # destroy leaves run-time Lambda log groups and a failed listing proves nothing; A/B stack
       # functions carry only the stack name's first 25 chars.
-      scopes=("${stack}")
-      [ "${#stack}" -gt 25 ] && scopes+=("${stack:0:25}")
+      # Nested state keys keep "~", but generated Lambda names use "-".
+      log_stack="${stack//\~/-}"
+      scopes=("${log_stack}")
+      [ "${#log_stack}" -gt 25 ] && scopes+=("${log_stack:0:25}")
       for scope in "${scopes[@]}"; do
         for prefix in "/aws/lambda/${scope}-" "/aws/lambda/capacity-provider/${scope}-"; do
           if ! left=$(aws logs describe-log-groups --region "${region}" --log-group-name-prefix "${prefix}" \

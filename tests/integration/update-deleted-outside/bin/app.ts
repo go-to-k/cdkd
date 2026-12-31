@@ -15,4 +15,15 @@ new UpdateDeletedOutsideStack(app, 'CdkdUpdateDeletedOutsideExample', {
 if (process.env['CDKD_TEST_OBSERVER'] === 'true') {
   const observer = new cdk.Stack(app, 'CdkdDeletedObserverExample', { env });
   new s3.CfnBucket(observer, 'ObserverBucket');
+  const child = new cdk.NestedStack(observer, 'Source');
+  child.nestedStackResource!.overrideLogicalId('Source');
+  const group = new cdk.aws_logs.CfnLogGroup(child, 'ChildGroup', {
+    logGroupName: `/apps/${observer.stackName}`,
+    retentionInDays: 3,
+  });
+  new cdk.aws_ssm.CfnParameter(observer, 'FromChild', {
+    name: `/cdkd-integ/${observer.stackName}/from-child`,
+    type: 'String',
+    value: `log=${group.attrArn}`,
+  });
 }

@@ -192,6 +192,7 @@ describe('a revert never sends a new reference to a resource deleted in the same
           physicalId: 'child',
           resourceType: 'AWS::CloudFormation::Stack',
           properties: {},
+          attributes: { 'Outputs.Exp': s.output },
           dependencies: s.edge ? ['Gone'] : [],
         };
         const reports =
@@ -203,7 +204,11 @@ describe('a revert never sends a new reference to a resource deleted in the same
                   report('S~Child', REGION, { Reader: readerRecord }, [outcome]),
                 ]
               : [
-                report('S', REGION, { Reader: readerRecord, ...live }, [outcome], imports),
+                report('S', REGION, {
+                  Reader: readerRecord,
+                  ...(s.where === 'nestedChild' ? { Child: childRow } : {}),
+                  ...live,
+                }, [outcome], imports),
                 report(
                   s.where === 'nestedChild' ? 'S~Child' : 'T',
                   s.where === 'otherRegion' ? 'eu-west-1' : REGION,
