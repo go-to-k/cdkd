@@ -135,6 +135,7 @@ const DIFF_RECURSIVE_ORDER = [
   'ssm-readers.ts',
   'binding-refusals.ts',
   'orphan-splice.ts',
+  'masked-read-runs.ts',
   'moved-outputs.ts',
   'moved-permissions.ts',
   'outputs-failure.ts',
@@ -2567,6 +2568,8 @@ describe('the orphans container guard DOMINATES each reader (go-to-k/cdkd#3379)'
       if (file === 'src/deployment/deploy-engine/execute/pre-rollback-state.ts') return false;
       // The same record, saved after each step of the automatic rollback.
       if (file === 'src/deployment/deploy-engine/execute/rollback-step-save.ts') return false;
+      // Names the copies the same record's orphans keep, so the rollback saves none of them as left.
+      if (file === 'src/deployment/deploy-engine/rollback/perform.ts') return false;
       // Collects ids only, skipping a container or row of another shape.
       if (file === 'src/deployment/pending-key-holds.ts') return false;
       if (file === 'src/state/logical-id-rename.ts') return false;

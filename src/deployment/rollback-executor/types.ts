@@ -15,6 +15,7 @@ import type { SurvivorIdentityRead } from '../../types/resource.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import { type PreDeleteSnapshotClients } from '../../provisioning/final-snapshot.js';
 import { type RecordedSecretValues } from '../secret-redaction.js';
+import type { NoEchoDeleteValues } from '../noecho-delete-reresolution.js';
 import type { ReplayDeleteMarks } from './replay-delete-marks.js';
 
 export interface CompletedOperation {
@@ -143,6 +144,12 @@ export interface FailedOperation {
    */
   physicalIdRecoveredFromError?: boolean | undefined;
   createdResourceIdentity?: string | undefined;
+  /** What a custom resource's Create carried, as `ResourceState` records it: the Delete repeats it. */
+  typedPayloadLeaves?: ResourceState['typedPayloadLeaves'];
+  customResourceStackId?: ResourceState['customResourceStackId'];
+  /** Prove that today's template still reads the NoEcho value the Create sent. */
+  maskedPropertyFingerprints?: ResourceState['maskedPropertyFingerprints'];
+  maskedPropertyInputFingerprints?: ResourceState['maskedPropertyInputFingerprints'];
   deletionPolicy?: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate' | undefined;
   pendingCloudControlRequest?: PendingCloudControlRequest | undefined;
   pendingReplacementOf?: PendingReplacementOf | undefined;
@@ -218,6 +225,10 @@ export interface RollbackExecutorContext {
    * deploy's own rollback: a journal replayed later cannot name what a newer deploy sent.
    */
   ownsEveryAttempt?: ((logicalId: string) => boolean) | undefined;
+  /** What this run's own update of a resource was sent; its record does not hold that yet. */
+  sentReferences?: ((logicalId: string) => ReadonlyMap<string, string> | undefined) | undefined;
+  /** The same for its input fingerprints. */
+  sentInputs?: ((logicalId: string) => ReadonlyMap<string, string> | undefined) | undefined;
   deleteMarks?: ReplayDeleteMarks | undefined;
   beforeRevert?: ((logicalId: string) => Promise<void>) | undefined;
   noteSending?: ((logicalId: string) => void) | undefined;
@@ -236,6 +247,12 @@ export interface RollbackExecutorContext {
     | undefined;
   createdResourceRetryCommand?: string | undefined;
   orphanDeleteProven?: ReadonlySet<FailedOperation> | undefined;
+  /** The logical id's record is another resource's: no remedy may name it. */
+  recordNamesAnother?: boolean | undefined;
+  /** The NoEcho values the journal holds only as a mask, for a custom resource's Delete. */
+  noEchoDeleteValuesFor?:
+    | ((logicalId: string, attempted: ResourceState) => Promise<NoEchoDeleteValues | undefined>)
+    | undefined;
   /**
    * Replay re-resolves region-less {{resolve:...}} in `region`; refuse if it may come from one of
    * these producer regions.

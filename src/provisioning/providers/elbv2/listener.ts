@@ -31,7 +31,11 @@ import { reportCreatedResource, retractCreatedResource } from '../../created-res
 import { safeMsg } from '../../../utils/display-safe.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
-import { refuseSecretlessOidc } from './oidc-secret.js';
+import {
+  keepingStoredOidcSecret,
+  refuseSecretlessOidc,
+  storedOidcSecretIsFor,
+} from './oidc-secret.js';
 import {
   getPriorAttempts,
   markRefusedBeforeApplying,
@@ -54,6 +58,7 @@ import {
   listenerLeftInPlaceWarning,
 } from './shared.js';
 import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
+import { keptFields } from '../../kept-list-members.js';
 
 const LISTENER_TYPE = 'AWS::ElasticLoadBalancingV2::Listener';
 
@@ -413,7 +418,12 @@ export async function updateListener(
 
   try {
     const defaultActions = this.convertActions(
-      properties['DefaultActions'] as Array<Record<string, unknown>> | undefined
+      (properties['DefaultActions'] as Array<Record<string, unknown>> | undefined)?.map((action) =>
+        (context?.replayingState === true || fromReadback) &&
+        !storedOidcSecretIsFor(action, previousProperties['DefaultActions'], fromReadback)
+          ? action
+          : keepingStoredOidcSecret(action)
+      )
     );
     const certificates = this.convertCertificates(
       properties['Certificates'] as Array<Record<string, unknown>> | undefined
@@ -511,6 +521,7 @@ export async function updateListener(
       attributes: {
         ListenerArn: physicalId,
       },
+      ...keptFields(resourceType, properties, fromReadback),
     };
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;

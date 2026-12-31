@@ -645,24 +645,26 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
     expect(await intoSibling({ output: { 'Fn::ImportValue': 'x' }, preview })).toBe(true);
   });
 
-  it('follows a masked nested output only when what feeds it changes', async () => {
+  // These records hold no `nestedOutputDigests`, so the deploy sends the value again;
+  // `nested-output-unchecked-9738` covers the records that do.
+  it('follows a masked nested output of an earlier record whatever feeds it', async () => {
     const masked = {
       output: { Ref: 'In' },
       aDeclares: { In: { Type: 'String', NoEcho: true }, Other: { Type: 'String', Default: 'o' } },
       aStored: '***',
     };
     expect(await intoSibling({ ...masked, aParameters: { In: 'v2' } })).toBe(true);
-    expect(await intoSibling({ ...masked, aParameters: { In: 'v1' }, aNote: 'n2' })).toBe(false);
+    expect(await intoSibling({ ...masked, aParameters: { In: 'v1' }, aNote: 'n2' })).toBe(true);
     expect(
       await intoSibling({
         ...masked,
         aParameters: { In: 'v1', Other: 'p' },
         aRecordedParameters: { In: 'v1', Other: 'o' },
       })
-    ).toBe(false);
+    ).toBe(true);
   });
 
-  it('follows a masked nested output that becomes public, or whose settled branch changes', async () => {
+  it('follows a masked nested output of an earlier record whatever its text becomes', async () => {
     const aDeclares = {
       In: { Type: 'String', NoEcho: true },
       Other: { Type: 'String', Default: 'o' },
@@ -670,8 +672,8 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
     const same = { aDeclares, aStored: '***', aParameters: { In: 'v1' } };
     expect(await intoSibling({ ...same, output: 'public' })).toBe(true);
     expect(await intoSibling({ ...same, output: 'v1-public' })).toBe(true);
-    expect(await intoSibling({ ...same, output: { 'Fn::Base64': { Ref: 'In' } } })).toBe(false);
-    expect(await intoSibling({ ...same, output: { Ref: 'In' } })).toBe(false);
+    expect(await intoSibling({ ...same, output: { 'Fn::Base64': { Ref: 'In' } } })).toBe(true);
+    expect(await intoSibling({ ...same, output: { Ref: 'In' } })).toBe(true);
     const other = {
       ...same,
       aConditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
@@ -679,7 +681,7 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
       aRecordedParameters: { In: 'v1', Other: 'o' },
     };
     const either = (a: string, b: string) => ({ 'Fn::If': ['Yes', { Ref: a }, { Ref: b }] });
-    expect(await intoSibling({ ...other, output: either('In', 'Other') })).toBe(false);
+    expect(await intoSibling({ ...other, output: either('In', 'Other') })).toBe(true);
   });
 
   it('follows a masked nested output whose condition or masked input changes', async () => {

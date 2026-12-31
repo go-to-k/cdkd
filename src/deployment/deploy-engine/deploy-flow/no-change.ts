@@ -16,7 +16,7 @@ import {
 import { retryStateSaveOverOwnWrite } from '../../../state/state-save-conflict.js';
 import { supersededHolderOf, supersededResourcesOf } from '../../superseded-resources.js';
 import { carriedRecordsHoldNoEchoPlaintext } from '../carried-noecho.js';
-import { redactOutputs, rememberRecoverableMaskedOutputs } from '../masking.js';
+import { redactOutputs } from '../masking.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { settleJournalAfterSuccess } from '../rollback.js';
 import { forgetSettledCreates, sdkProviders } from '../../../provisioning/create-token-holders.js';
@@ -48,6 +48,7 @@ import {
   readRecordedConditionVerdicts,
 } from '../../condition-verdicts.js';
 import { buildDisplayOutputs, resolveOutputs } from '../outputs.js';
+import { handMaskedOutputsUp } from '../output-digests.js';
 import { withTemplateDependencies } from '../record-shape.js';
 import { type LoadedRecordSnapshot, recordRewrittenSinceLoad } from './record-rewrites.js';
 import type { DeployEngine } from '../../deploy-engine.js';
@@ -104,7 +105,7 @@ export async function deployWithoutChanges(
   let currentEtag = loadedEtag;
   let persistedOutputs: Record<string, unknown> = currentState.outputs ?? {};
   if (!engine.options.dryRun) {
-    const outputsBeforeRedaction = await withSharedDrainBudget(() =>
+    const resolved = await withSharedDrainBudget(() =>
       resolveOutputs(
         engine.outputsRun,
         engine.outputsDeps(),
@@ -117,15 +118,15 @@ export async function deployWithoutChanges(
         currentState.outputs
       )
     );
-    const resolvedOutputs = redactOutputs(engine.maskingDeps(), outputsBeforeRedaction);
-    rememberRecoverableMaskedOutputs(
-      engine.maskingDeps(),
+    const resolvedOutputs = redactOutputs(engine.maskingDeps(), resolved);
+    await handMaskedOutputsUp(engine, {
       stackName,
-      outputsBeforeRedaction,
-      resolvedOutputs,
-      engine.outputsRun.maskReadOutputs,
-      true
-    );
+      template: effectiveTemplate,
+      resources: currentState.resources,
+      conditions,
+      resolved,
+      redacted: resolvedOutputs,
+    });
     // Drain BEFORE deciding the outputs bag: a secret recorded during this await must be seen by
     // the save-time check.
     const observedRefresh =

@@ -21,6 +21,7 @@ export interface DiffChangeJson {
   nestedChildUnfinished?: true;
   nestedChildSsmKey?: true;
   nestedChildOutsideRead?: true;
+  nestedChildMaskedRead?: true;
   nestedStackTagsChanged?: true;
   providerReplacement?: string;
   updateUnsupported?: 'will' | 'may';
@@ -114,7 +115,9 @@ export function diffTreeToJson(node: DiffTreeNode): DiffNodeJson {
           ? { nestedChildSsmKey: true as const }
           : change.nestedChildOutsideRead === true
             ? { nestedChildOutsideRead: true as const }
-            : change.nestedChildHeal === true && { nestedChildHeal: true as const }),
+            : change.nestedChildMaskedRead === true
+              ? { nestedChildMaskedRead: true as const }
+              : change.nestedChildHeal === true && { nestedChildHeal: true as const }),
       ...(change.nestedStackTagsChanged === true && { nestedStackTagsChanged: true as const }),
       ...(change.providerReplacement !== undefined && {
         providerReplacement: change.providerReplacement,

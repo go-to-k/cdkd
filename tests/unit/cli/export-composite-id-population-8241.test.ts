@@ -8,14 +8,14 @@
  *   `tests/fixtures/cfn-primary-identifiers.json` (the daily coverage refresh
  *   re-captures it; it is what `DescribeType` answers at export time).
  *   `@aws-cdk/aws-service-spec` is read as an independent check: a type it
- *   calls composite must be composite in the capture too. Each has a splitter, a
- *   mechanical verdict (cdkd never deploys it, or export never imports it), or
- *   a line of {@link BASELINE_FILE}, which only shrinks. Without a splitter,
- *   export refuses the type with the "composite primary identifier" error; a
- *   splitter whose type turned single-member would be skipped, and the single-key
- *   path would send the whole joined physical id as the identifier. Each
- *   splitter's output, on a sample physical id, must be the identifier the
- *   sample expects; each expected identifier is written with the registry's
+ *   calls composite must be composite in the capture too. Each has a splitter or
+ *   a mechanical verdict (cdkd never deploys it, export never imports it, or
+ *   only Cloud Control manages it, so its physical id is the joined identifier,
+ *   go-to-k/cdkd#9853). Without either, export refuses the type with the
+ *   "composite primary identifier" error; a splitter whose type turned
+ *   single-member would be skipped, and the single-key path would send the
+ *   whole joined physical id as the identifier. Each splitter's output, on a
+ *   sample physical id, must be the identifier the sample expects; each expected identifier is written with the registry's
  *   members in the registry's order, so a registry change to either fails.
  */
 import { createRequire } from 'node:module';
@@ -29,12 +29,15 @@ import {
   physicalIdIsNotImportIdentifier,
 } from '../../../src/cli/commands/export/type-schema.js';
 import { IMPORT_UNSUPPORTED_RECREATABLE_TYPES } from '../../../src/cli/commands/export/plan-types.js';
+import { loadProviderRegistries } from '../_provider-registries.js';
 import { isNonProvisionable } from '../../../src/provisioning/unsupported-types.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
-const BASELINE_FILE = 'scripts/composite-id-splitter-unreviewed-baseline.txt';
-const BASELINE_CEILING = 315;
+
+const REGISTRIES = Object.values(loadProviderRegistries());
+const hasSdkProvider = (type: string): boolean =>
+  REGISTRIES.some((registry) => registry.getRegisteredTypes().includes(type));
 
 const readFixture = (name: string): unknown =>
   JSON.parse(readFileSync(resolve(REPO, 'tests/fixtures', name), 'utf8'));
@@ -81,14 +84,8 @@ function mechanicalVerdict(type: string): string | undefined {
   if (IMPORT_UNSUPPORTED_RECREATABLE_TYPES.has(type)) return 'export re-creates it, never imports';
   if (MEASURED_WITHOUT_READ_HANDLER.has(type)) return 'no read handler, so CloudFormation refuses its IMPORT';
   if (physicalIdIsNotImportIdentifier(type) !== undefined) return 'export refuses it: its physical id is not the import identifier';
+  if (!hasSdkProvider(type)) return 'Cloud Control only: its physical id is the joined identifier';
   return undefined;
-}
-
-function readBaseline(): string[] {
-  return readFileSync(resolve(REPO, BASELINE_FILE), 'utf8')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '' && !line.startsWith('#'));
 }
 
 describe('export composite-id splitters: one verdict per registry composite (#8241)', () => {
@@ -118,32 +115,14 @@ describe('export composite-id splitters: one verdict per registry composite (#82
     ).toEqual([]);
   });
 
-  it('every composite type has a verdict', () => {
-    const baseline = new Set(readBaseline());
-    const unclassified = [...CANDIDATES]
-      .filter((t) => !hasSplitter(t) && mechanicalVerdict(t) === undefined && !baseline.has(t))
-      .sort();
+  it('every composite type an SDK provider creates has a splitter or a verdict', () => {
+    const sdkComposites = [...CANDIDATES].filter(hasSdkProvider);
+    expect(sdkComposites.length).toBeGreaterThanOrEqual(20);
     expect(
-      unclassified,
-      'a type identified by several members has no export verdict: add a COMPOSITE_ID_SPLITTERS ' +
-        "entry from its provider's physical id format. Never add it to " +
-        BASELINE_FILE
+      sdkComposites.filter((t) => !hasSplitter(t) && mechanicalVerdict(t) === undefined).sort(),
+      'an SDK provider chooses its own physical id, so export cannot take it for the joined identifier: ' +
+        "add a COMPOSITE_ID_SPLITTERS entry from the provider's physical id format"
     ).toEqual([]);
-  });
-
-  it('the baseline only shrinks: no decided type, no stale line, no duplicate, an exact ceiling', () => {
-    const baseline = readBaseline();
-    expect(
-      baseline.filter((t) => hasSplitter(t) || mechanicalVerdict(t) !== undefined),
-      'a decided type: drop its line'
-    ).toEqual([]);
-    expect(
-      baseline.filter((t) => !CANDIDATES.has(t)),
-      'no longer a composite type: drop its line'
-    ).toEqual([]);
-    expect(baseline.length).toBe(new Set(baseline).size);
-    // The ratchet's ceiling: a literal, lowered when a line leaves.
-    expect(baseline.length).toBe(BASELINE_CEILING);
   });
 });
 
@@ -257,6 +236,44 @@ const SPLITTER_SAMPLES: Readonly<
     'auth123|api123',
     { ApiId: 'api123' },
     { AuthorizerId: 'auth123', ApiId: 'api123' },
+  ],
+  'AWS::ApiGateway::BasePathMapping': [
+    'api.example.com|',
+    { DomainName: 'api.example.com' },
+    { DomainName: 'api.example.com', BasePath: '(none)' },
+  ],
+  'AWS::ECS::Service': [
+    'arn:aws:ecs:us-east-1:123456789012:service/my-cluster/my-service',
+    { Cluster: 'my-cluster' },
+    {
+      ServiceArn: 'arn:aws:ecs:us-east-1:123456789012:service/my-cluster/my-service',
+      Cluster: 'my-cluster',
+    },
+  ],
+  'AWS::WAFv2::WebACL': [
+    'arn:aws:wafv2:us-east-1:123456789012:regional/webacl/my-acl/a1b2c3',
+    { Scope: 'REGIONAL' },
+    { Name: 'my-acl', Id: 'a1b2c3', Scope: 'REGIONAL' },
+  ],
+  'AWS::AppConfig::Environment': [
+    'abc1234|def5678',
+    { ApplicationId: 'abc1234' },
+    { ApplicationId: 'abc1234', EnvironmentId: 'def5678' },
+  ],
+  'AWS::EMR::InstanceFleetConfig': [
+    'if-2ABCDEF',
+    { ClusterId: 'j-1ABCDEF' },
+    { ClusterId: 'j-1ABCDEF', InstanceFleetId: 'if-2ABCDEF' },
+  ],
+  'AWS::EMR::InstanceGroupConfig': [
+    'ig-2ABCDEF',
+    { JobFlowId: 'j-1ABCDEF' },
+    { InstanceGroupId: 'ig-2ABCDEF', JobFlowId: 'j-1ABCDEF' },
+  ],
+  'AWS::Glue::Connection': [
+    'my-connection',
+    { CatalogId: '123456789012' },
+    { CatalogId: '123456789012', Name: 'my-connection' },
   ],
 };
 

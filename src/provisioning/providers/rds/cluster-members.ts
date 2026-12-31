@@ -142,6 +142,25 @@ export function clusterCreateMultiAzMembers(
 }
 
 /**
+ * RDS never got the size of an update it refused, so a revert takes the size the cluster has: it
+ * must neither record the attempted one nor grow the cluster to it.
+ */
+export async function withHeldStorage(
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  context: UpdateContext | undefined,
+  readLive: () => Promise<number | undefined>
+): Promise<Record<string, unknown>> {
+  if (context?.replayingState !== true || context.previousIsAttempted === undefined) {
+    return previousProperties;
+  }
+  const desired = clusterSizeValue(properties['AllocatedStorage']);
+  const attempted = clusterSizeValue(previousProperties['AllocatedStorage']);
+  if (typeof attempted !== 'number' || desired === attempted) return previousProperties;
+  return { ...previousProperties, AllocatedStorage: (await readLive()) ?? desired };
+}
+
+/**
  * AllocatedStorage and Iops are sent together on any storage change; a replay or drift revert
  * never shrinks storage.
  */

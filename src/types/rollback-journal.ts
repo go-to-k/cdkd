@@ -6,9 +6,15 @@ import {
   pendingReplacementOfProblem,
 } from './rollback-journal-pending-replacement.js';
 import type { StackState } from './state.js';
-import { isLeftLiveReads, type LeftLiveRead } from './rollback-journal-left-live-reads.js';
+import {
+  isLeftLiveReads,
+  isReaderCopy,
+  type LeftLiveRead,
+  type LeftLiveReaderCopy,
+} from './rollback-journal-left-live-reads.js';
 
 export {
+  mergedLeftLiveCopies,
   mergedLeftLiveReads,
   type LeftLiveRead,
   type LeftLiveReaderCopy,
@@ -18,7 +24,12 @@ import { displaySafe, safeMsg, UNRENDERABLE } from '../utils/display-safe.js';
 import { describeJsonParseFailure, utf8ByteLength } from '../utils/json-parse-failure.js';
 import { getLogger } from '../utils/logger.js';
 
-export const ROLLBACK_JOURNAL_VERSION = 1;
+/** The newest journal this cdkd reads. A journal is written at 1 unless it holds `leftLiveCopies`. */
+export const ROLLBACK_JOURNAL_VERSION = 2;
+/** The version of a journal with no `leftLiveCopies`, as every cdkd before 2 writes and reads it. */
+export const ROLLBACK_JOURNAL_BASE_VERSION = 1;
+/** The version `leftLiveCopies` takes: a cdkd that would drop them on a rewrite refuses it. */
+export const LEFT_LIVE_COPIES_JOURNAL_VERSION = 2;
 
 export type RollbackSegmentReason =
   | 'no-rollback-failure'
@@ -59,6 +70,8 @@ export interface JournalEvidence {
   restored?: RestoredRecords;
   /** Unioned with the segment's own: only the segment's removal drops one. */
   leftLiveReads?: LeftLiveRead[];
+  /** Unioned onto the segment below the one named (none for the oldest): only pops move them. */
+  leftLiveCopies?: LeftLiveReaderCopy[];
 }
 
 export interface RollbackJournalSegment {
@@ -126,6 +139,13 @@ export interface RollbackJournalSegment {
    * onto the older segment by the pop like `heldCopies`.
    */
   leftLiveReads?: LeftLiveRead[];
+  /**
+   * The copies a template's policy (`Retain`) left live, unnamed by state, as a newer segment's
+   * rollback ended: neither this segment nor an older one changes what they read. Written here,
+   * never on the segment whose rollback left them; the pop carries them onto the older segment.
+   * Present only at `LEFT_LIVE_COPIES_JOURNAL_VERSION`.
+   */
+  leftLiveCopies?: LeftLiveReaderCopy[];
   importedResources?: ImportedResourceMark[];
 }
 
@@ -657,6 +677,7 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
   if (j.journalVersion > ROLLBACK_JOURNAL_VERSION) {
     throw new UnknownRollbackJournalVersionError(j.journalVersion, stackName);
   }
+  const version = j.journalVersion;
   if (!Array.isArray(j.segments)) {
     throw new Error(`Rollback journal for '${shownStack}' is missing a 'segments' array.`);
   }
@@ -789,6 +810,26 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
           `segments[${s}].${field} must map logical ids to arrays of physical ids when present.`
         );
       }
+    }
+    const copies: unknown = seg['leftLiveCopies'];
+    if (
+      copies !== undefined &&
+      (version < LEFT_LIVE_COPIES_JOURNAL_VERSION ||
+        !Array.isArray(copies) ||
+        !copies.every(isReaderCopy))
+    ) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].leftLiveCopies must be an array of { logicalId, physicalId, resourceType } in a journalVersion ${LEFT_LIVE_COPIES_JOURNAL_VERSION} journal.`
+      );
+    }
+    // A copy that names no reads may read anything: it holds as one whose reads are unknown.
+    if (Array.isArray(copies)) {
+      seg['leftLiveCopies'] = (copies as LeftLiveReaderCopy[]).map((copy) =>
+        copy.reads === undefined && copy.readsUnknown !== true
+          ? { ...copy, readsUnknown: true as const }
+          : copy
+      );
     }
     if (seg['leftLiveReads'] !== undefined && !isLeftLiveReads(seg['leftLiveReads'])) {
       refuseMalformed(

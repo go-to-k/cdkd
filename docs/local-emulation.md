@@ -357,7 +357,7 @@ options. See [List and stop retained tasks](local-run-task.md#list-and-stop-reta
 | `--state-prefix <prefix>` | `cdkd` | S3 key prefix for state files. |
 | `--profile <profile>` | — | AWS profile. |
 | `--role-arn <arn>` | `CDKD_ROLE_ARN` | IAM role cdkd assumes for its own AWS calls. |
-| `--aws-emulator [url]` | `CDKD_AWS_EMULATOR`; bare flag: `https://127.0.0.1:9297` | Run against a local AWS Emulator. See [AWS Emulator](#aws-emulator). |
+| `--aws-emulator [url]` | `CDKD_AWS_EMULATOR`; bare flag: `https://127.0.0.1:9297` | Experimental. Run against a local AWS Emulator. See [AWS Emulator](#aws-emulator). |
 | `--ca-bundle <file>` | the host `AWS_CA_BUNDLE`, then the profile's `ca_bundle` | PEM CA bundle every workload container trusts. See [Local AWS endpoints](#local-aws-endpoints). |
 | `-y`, `--yes` | off | Answer interactive prompts with the recommended response. |
 | `--verbose` | off | Verbose logging. |

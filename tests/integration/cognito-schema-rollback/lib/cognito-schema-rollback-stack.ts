@@ -16,6 +16,10 @@ export class CognitoSchemaRollbackStack extends cdk.Stack {
       customAttributes['level'] = new cognito.NumberAttribute({ min: 1, max: 9, mutable: true });
     }
 
+    if (process.env.CDKD_TEST_REGION === 'true') {
+      customAttributes['region'] = new cognito.StringAttribute({ mutable: true });
+    }
+
     const pool = new cognito.UserPool(this, 'Pool', {
       userPoolName: 'cdkd-cognito-schema-rollback-test',
       signInAliases: { email: true },
@@ -23,6 +27,14 @@ export class CognitoSchemaRollbackStack extends cdk.Stack {
       passwordPolicy: { minLength: update ? 12 : 8 },
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
+
+    if (process.env.CDKD_TEST_REFUSED === 'true') {
+      // Cognito refuses a one-character ExternalId, so UpdateUserPool fails before any attribute is added.
+      (pool.node.defaultChild as cognito.CfnUserPool).smsConfiguration = {
+        externalId: 'x',
+        snsCallerArn: `arn:${this.partition}:iam::${this.account}:role/cdkd-test-no-such-role`,
+      };
+    }
 
     if (process.env.CDKD_TEST_FAIL === 'true') {
       const failing = new sqs.CfnQueue(this, 'FailingQueue', {

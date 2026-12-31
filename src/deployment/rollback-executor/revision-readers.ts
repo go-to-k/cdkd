@@ -732,7 +732,9 @@ export function recreatedCopiesSaver(
       const { moves, key } = at;
       return await saveRecreatedCopies(
         moves,
-        (evidence) => backend.addRollbackJournalEvidence(stackName, region, evidence, key),
+        async (evidence) => {
+          await backend.addRollbackJournalEvidence(stackName, region, evidence, key);
+        },
         (error) =>
           logger.warn(recreatedCopiesUnsavedLine(displaySafe(describeAwsFailure(error).detail)))
       );

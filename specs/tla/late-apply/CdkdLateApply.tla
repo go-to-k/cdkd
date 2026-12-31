@@ -382,7 +382,9 @@ Update(d, r, u, lagged, drop, vis, pend, stamp) ==
 \* applies must not fail every later deploy).  A removal (d = Removed) is
 \* confirmed only with ConfirmRemoval = TRUE (main, #8464): held once the read
 \* shows it gone; before, the confirmation skipped every name the desired side
-\* omits (late-apply-settle.ts, confirmableRemovals).
+\* omits (late-apply-settle.ts, confirmableRemovals).  Out of scope: a name AWS
+\* never shows gone, which is left out (a kept value, or the read-back name of a
+\* declared write-only spelling with no observed value to compare, #9856).
 \* <<visible', pending', record', succeeded>>.
 \* At the bound a deploy's record notes a kept previous value too
 \* (late-apply-settle.ts#confirmLateApplyRevert's `leftUnsettled`).

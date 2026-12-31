@@ -89,9 +89,10 @@ the nested stack's state, or import it again.
 
 ### A multi-field identifier cdkd has no mapping for
 
-Some types have an identifier with more than one field, and cdkd needs a
-mapping for each such type to build it. The export refuses a type it has no
-mapping for. To keep the resource, detach it with
+Some types have an identifier with more than one field. For a resource that one
+of cdkd's SDK providers manages, cdkd needs a mapping for the type to build it,
+and the export refuses a type it has no mapping for. A resource that Cloud
+Control manages needs no mapping. To keep the resource, detach it with
 [`cdkd state orphan --resource`](cli-state-writing.md#cdkd-state-orphan) and remove it from the app before exporting,
 then adopt it into the CloudFormation stack with a resource import
 (`cdk import`). Or destroy it and let CloudFormation create it fresh. Please

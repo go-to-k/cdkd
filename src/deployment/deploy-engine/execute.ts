@@ -2,9 +2,10 @@ import { stampSupersededJournalSegments } from '../../types/state/superseded-jou
 import { stampsJournalBeforeCleanup } from './stamp-before-cleanup.js';
 import { preRollbackStateOf } from './execute/pre-rollback-state.js';
 import { recordStackAccessKeys } from '../stack-access-keys.js';
-import { LeftoverRun } from './create-over-leftover.js';
+import { deleteDroppedCustomLeftovers, LeftoverRun } from './create-over-leftover.js';
 import { exportsToCompareAfterUpdates } from './late-export-check.js';
-import { redactOutputs, rememberRecoverableMaskedOutputs } from './masking.js';
+import { redactOutputs } from './masking.js';
+import { handMaskedOutputsUp } from './output-digests.js';
 import { phaseScopeForStack, timePhase } from '../../utils/phase-timings.js';
 import { writeRollbackJournalSegment } from './rollback.js';
 import { warnUnretriedReplacedDeletes } from './replacement.js';
@@ -417,6 +418,8 @@ async function executeDeploymentBody(
     }
     await engine.importRecheck.settle(stackName, false);
 
+    await deleteDroppedCustomLeftovers(engine, stackName, template.Resources ?? {});
+
     // Must stay inside this `try` and before any DELETE, so a refusal can still be rolled back.
     await refuseDeferredExportChanges(engine, {
       stackName,
@@ -501,13 +504,15 @@ async function executeDeploymentBody(
     );
     const resolvedOutputsBeforeRedaction = outputs;
     outputs = redactOutputs(engine.maskingDeps(), outputs);
-    rememberRecoverableMaskedOutputs(
-      engine.maskingDeps(),
+    await handMaskedOutputsUp(engine, {
       stackName,
-      resolvedOutputsBeforeRedaction,
-      outputs,
-      engine.outputsRun.maskReadOutputs
-    );
+      template,
+      resources: newResources,
+      conditions,
+      resolved: resolvedOutputsBeforeRedaction,
+      redacted: outputs,
+      changes,
+    });
     resolvedOutputFields = {
       outputs,
       // Write even when `[]`: an absent set reads as unknown.

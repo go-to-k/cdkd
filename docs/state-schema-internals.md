@@ -1328,7 +1328,7 @@ report it" row above:
 | request | what the handler receives |
 | --- | --- |
 | `Update` | sent on every deploy: `ResourceProperties` holds the real value, `OldResourceProperties` holds `***` at that position. A `ServiceToken` fed this way is not compared with the record, so a changed value is not refused ([a changed custom-resource ServiceToken](cli-deploy-custom-resources.md#a-changed-custom-resource-servicetoken)) |
-| `Delete` | `cdkd destroy` with the app: `ResourceProperties` holds the real value, re-resolved from today's template and parameters. `cdkd deploy --recreate-via-cc-api <logicalId>` re-resolves it the same way: it is the one deploy route that replaces a custom resource still in the template (deleting through its recorded handler and creating through the template's, on the custom-resource provider, so the record stays `provisionedBy: sdk`). No other deploy does (a changed `ServiceToken` is refused, and a `Type` change keeps the skip). Otherwise not sent: the delete is skipped, as for any resource whose DELETE needs a `NoEcho`-filled property (below) |
+| `Delete` | `cdkd destroy` with the app: `ResourceProperties` holds the real value, re-resolved from today's template and parameters. `cdkd deploy --recreate-via-cc-api <logicalId>` re-resolves it the same way: it is the one deploy route that replaces a custom resource still in the template (deleting through its recorded handler and creating through the template's, on the custom-resource provider, so the record stays `provisionedBy: sdk`). So does the deploy after a failed `Create`, for the `Delete` it sends before the new `Create`, while the `ServiceToken` is the same. No other deploy does (a changed `ServiceToken` is refused, and a `Type` change keeps the skip). Otherwise not sent: the delete is skipped, as for any resource whose DELETE needs a `NoEcho`-filled property (below) |
 
 On a `Delete`, cdkd re-resolves a position only while today's template still
 reads a `NoEcho` parameter there, for a resource of the same type, and, where
@@ -1902,6 +1902,18 @@ hands the items to the provider (`UpdateContext.unsettledItems`) and to
 `readUnsettled`: a live item whose name equals an attempted one EXACTLY joins
 the previous side, so the provider's own diff removes it when the template no
 longer names it; an item only AWS holds is still left, with the #5503 warning.
+`<Property>.dropped` names members instead of items: what an update that left the
+property unsettled dropped from the template, as paths (`/Origins/-/OriginPath`,
+where `-` is a list entry). The previous side of an SDK provider's re-send leaves
+out each member that neither the record, the template nor such a path names, when
+the drift baseline shows the same value: AWS filled it in, and a provider would
+otherwise reset it (issue [#9794](https://github.com/go-to-k/cdkd/issues/9794)).
+The single entry `/` stands for the whole property dropped, or for more or
+longer names than the field holds, and keeps that side whole. The entry `/-`
+says that AWS holds, or may still apply, a value that a failed update sent, so the provider's
+report of keeping it is not taken: the property stays unsettled until AWS shows
+the template's value. It is recorded where such an update sent another value than
+the baseline and the property is still unsettled, whatever AWS shows by then.
 A rebuilt record keeps only the items of names still unsettled after the
 proof, plus, for a removal the proof keeps because the read still shows it,
 the item names that read holds (`ResourceProvider.unsettledHeldItems`: an S3
@@ -2500,7 +2512,19 @@ CloudFormation does.
   outputs counts as not telling either (issue #9736). A nested stack's parameter that
   reads such outputs has one such hash for each, used or not, and one for the
   expression around them. An output whose text
-  cannot be checked is left out. Where the entry does not tell what was sent
+  cannot be checked enters with its `nestedOutputDigests` digest: a hash of the
+  child's `Value` with its other inputs resolved and the branches and list items
+  it does not take left out, each secret as its reference, or as the KMS HMAC of
+  a `NoEcho` value where cdkd's key exists. The secret's value is never hashed
+  without that key. An output without a digest, as in a row an older cdkd wrote or
+  for a value this deploy cannot supply (a custom resource's `NoEcho` answer
+  whose handler did not run) or whose template spells a secret, is left out. A
+  condition over a secret keeps both of its branches, so that no hash tells which
+  one is taken. A rollback cannot send a value recorded as `***`: where the update
+  it takes back was sent other digests, or none to compare, it adds the word
+  `reverted`, and the next deploy sends the property, or warns that nothing it runs
+  gives the value, and drops the word. The rows of the nested stacks that hold such a record get
+  `cdkd:ChildRecordChanged`, so that the deploy runs them. Where the entry does not tell what was sent
   but this deploy changes the output's recorded text, the property is sent;
   a text that only gains a reference is warned about, since an older cdkd may
   have recorded that secret as a value. An older cdkd ignores the field.
@@ -3083,7 +3107,7 @@ interface ResourceState {
   observedCaptureMissed?: true                // optional, no bump: the read right after cdkd's own create / update (or a rollback re-create) found the resource missing or failed, or the deploy failed before its drain installed the baseline (set when the record is built, issue #8575), so there is no observedProperties; drift reports the record as not compared (`captureMissed`) while it has no baseline, and an older binary ignores it (issue #8569)
   undeclaredWrittenKeys?: string[]            // optional, no bump: undeclared keys an in-place re-capture read set after an empty capture (another writer set them); drift keeps skipping one while it stays undeclared (issue #8255)
   unsettledProperties?: string[]              // v14+: top-level property names (never values) a failed or unconfirmed update may have changed in AWS; the next deploy treats them as changed
-  unsettledItems?: Record<string, string[]>   // v15+: per unsettled collection path, the identity names an accepted add call sent; names only
+  unsettledItems?: Record<string, string[]>   // v15+: per unsettled collection path, the identity names an accepted add call sent; under `<Property>.dropped`, the members an unsettled update dropped (issue #9794); names only
   unsettledReplacedKeys?: string[]            // optional, no bump: unsettled names whose `properties` value is the one a successful update replaced, while AWS may still apply the value it sent (issue #9108)
   attributes?: Record<string, unknown>         // Attributes for Fn::GetAtt
   attributesReadAfterApply?: string           // optional, no bump: sha256 of the stale-attribute check's inputs; while it matches, the record is not re-read (issue #7015)
@@ -3111,6 +3135,7 @@ interface ResourceState {
   noEchoValueMacs?: Record<string, Record<string, string | { fingerprint: string; macs?: Record<string, string> }>> // v17+, written only with a MAC: per property reading a NoEcho parameter, per parameter, a KMS HMAC of the value last sent (issue #6146); `cdkd:inputs` binds it to the input fingerprint it was sent with (no bump, issue #6209); `cdkd:passed` holds the MACs of passed-secret nested-child parameters a masked key reads (issue #7050; an entry holding only it still writes v17)
   secretNamedAttributes?: string[] // optional, no bump: on a nested-stack row, the `Outputs.<Key>` attributes holding a child resource's name taken from a secret; keys only, read to mask log lines, and to keep such an output, or any output of a row without this list, out of `wholeReferenceOutputs` (issues #3869, #7409)
   wholeReferenceOutputs?: string[] // optional, no bump: on a nested-stack row, the `Outputs.<Key>` attributes that hold text around a secret, checked when saved against the child's template and the row's recorded `Parameters` to hold each secret as its whole reference. A deploy does not read these as `***`, and an output of the parent that forwards one is recorded as its text with the reference; text around a passed secret that could not be checked stays `***` there (issue #9675)
+  nestedOutputDigests?: Record<string, string> // optional, no bump: on a nested-stack row, for each other `Outputs.<Key>` that holds a secret (as `***`, or as a text that could not be checked), a digest of what the output is built from: `<kind>:<inputs>:<keyed hashes>`. Its readers' `maskedPropertySpelledFingerprints` entries hash it in place of a text. Two digests of different kinds are not comparable (issue #9738)
   typedPayloadLeaves?: (string | number)[][]  // optional, no bump: custom resources only, the payload positions sent with their type kept (other numbers and booleans are sent as strings); `[]` = none, absent = the legacy rule (issue #6309)
   customResourceStackId?: string              // optional, no bump: custom resources only, the StackId sent on Create, carried verbatim (issue #7400)
   nameGeneration?: number                      // v13+, id stacks only: the generation its generated name was derived at; absent = 0

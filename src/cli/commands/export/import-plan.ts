@@ -161,6 +161,18 @@ export async function buildImportPlan(
       continue;
     }
 
+    // The record's id would otherwise be read as the new type's, importing or printing the wrong one.
+    if (stateEntry.resourceType !== resourceType) {
+      blocked.push({
+        logicalId,
+        resourceType,
+        reason:
+          `cdkd state records this resource as ${quotedOrNotShown(stateEntry.resourceType)}: its type changed ` +
+          `in the app and the change is not deployed. Deploy the stack first, then export.`,
+      });
+      continue;
+    }
+
     // `***` cannot be re-derived. Let through only NoEcho-parameter positions: CFn receives those
     // values through the parameter.
     const noEchoLeaves = withoutEmbeddedAttributeLeaves(
@@ -356,7 +368,8 @@ export async function buildImportPlan(
         stateEntry.attributes ?? {},
         schemaInfo,
         backfillDeps,
-        stateEntry.noEchoAttributeNames
+        stateEntry.noEchoAttributeNames,
+        stateEntry.provisionedBy
       );
     } catch (err) {
       blocked.push({

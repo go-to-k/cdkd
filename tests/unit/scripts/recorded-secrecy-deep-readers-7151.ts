@@ -64,6 +64,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'needs the KIND: a readable reference in `properties` where the snapshot is masked makes the change an uncertified baseline (exit 2), not a permanent mask; either way it is not compared, and nothing is printed or stored',
   },
+  'src/deployment/kept-members.ts#isSameContent#mentionsMask(b)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9794: a hit makes two values count as different, so the property stays unsettled; never a redaction decision',
+  },
+  'src/deployment/kept-members.ts#isSameContent#valueMentionsDynamicReference(b)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9794: a hit makes two values count as different, so the property stays unsettled; never a redaction decision',
+  },
   'src/deployment/unsent-members.ts#entryNames#all.some(mentionsMask)': {
     count: 1,
     why: 'a masked text names no entry; a wrong yes leaves the list as the baseline had it (go-to-k/cdkd#9714)',
@@ -809,8 +817,12 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9031: asks whether there is a recorded value to compare; only the output's name leaves",
   },
+  'src/cli/commands/diff-recursive/moved-outputs.ts#movedOutputsReader#holdsMaskLeaf(stored)': {
+    count: 1,
+    why: 'asks whether the stored text can be compared or the digest decides; only the name of an output leaves',
+  },
   "src/cli/commands/diff-recursive/moved-outputs.ts#movedOutputsReader#isMaskLeaf(stored)": {
-    count: 2,
+    count: 1,
     why: "go-to-k/cdkd#9031: asks whether there is a stored value to compare; only the output's name leaves",
   },
   "src/cli/commands/diff-recursive/deleted-subtree-taint.ts#deletedRowRecordTainted#isMaskLeaf(text)": {
@@ -864,6 +876,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   "src/provisioning/providers/dynamodb-globaltable/replica-secret-members.ts#recordHides#valueMentionsDynamicReference(text)": {
     count: 1,
     why: "go-to-k/cdkd#9263: a hit only withholds: drift does not compare the member, and a revert does not send or clear it",
+  },
+  'src/deployment/nested-output-digests.ts#needsDigest#holdsMaskLeaf(value)': {
+    count: 1,
+    why: 'asks which outputs need a digest beside their text; a hit adds one, and it holds no value',
+  },
+  'src/deployment/nested-output-digests.ts#needsDigest#mentionsDynamicReference(value)': {
+    count: 1,
+    why: 'asks which outputs need a digest beside their text; a hit adds one, and it holds no value',
   },
   'src/deployment/nested-outside-reads.ts#asRecordedMasks#mentionsMask(recorded)': {
     count: 1,

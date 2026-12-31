@@ -11,6 +11,7 @@ import { failedChildHoldsOperations } from '../../../deployment/unfinished-neste
 import { warnOfFailedReadersBehind } from '../../../deployment/rollback-executor/readers-behind.js';
 import {
   LEFT_LIVE_UNSAVED,
+  journalKept,
   withLeftLiveReads,
 } from '../../../deployment/rollback-executor/left-live-reads.js';
 import {
@@ -149,6 +150,8 @@ import { refuseDivergentRecordRegionForRollback, declineRefusedRewrite } from '.
 import { printRollbackPlanSegments } from './preview.js';
 import { discardOrphanedPending, setAsideSuperseded } from './superseded-segments.js';
 import {
+  carryCopiesDown,
+  copiesBeside,
   newerReaderHit,
   newerReaderRefusal,
 } from '../../../deployment/rollback-executor/newer-readers-preflight.js';
@@ -213,8 +216,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
 
   // Signal handlers go in before the lock, so a signal during acquisition cannot strand it.
   let interrupted = false;
-  // Not routed through isInterrupted: stopping in-arm retries can leave neither old nor new
-  // resource. The segment in flight must finish.
+  // Not via isInterrupted: stopping in-arm retries can leave neither copy; the segment must finish.
   let declinedRewrite = false;
   let declinedRewriteReason = '';
   let declinedRewriteRemedy = '';
@@ -275,8 +277,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       journal.segments,
       Array.isArray(record.state.orphans) ? record.state.orphans : []
     );
-    // Refuse before any replay: replaying older parent segments first would revert the child past
-    // the completed ops its failed deploy left in its journal.
+    // Refuse before any replay: older parent segments first would revert the child past its ops.
     for (const segment of journal.segments) {
       const failedRows = splitImportedOps(segment.failedOperations ?? [], segment).replay;
       for (const logicalId of revertedNestedRowIds(failedRows)) {
@@ -302,8 +303,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       }
     }
     const baseState = record.state;
-    // Refuse before any save: spreading a null resource bag silently saves an empty map over
-    // unreadable state.
+    // Refuse before any save: a null resource bag would save an empty map over unreadable state.
     const refusalRecovery = {
       profile: options.profile,
       stateBucket: setup.bucket,
@@ -445,15 +445,13 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       }),
       foreignHolder: makeForeignHolderScan(setup.stateBackend)({ stackName, region }),
       importedProducerRegions: producerRegionsFromState(baseState),
-      // `~` marks a nested child (whatever `parentStack` says); rolled back alone it lacks the
-      // parent's read regions.
+      // `~` marks a nested child (whatever `parentStack` says): alone it lacks the parent's regions.
       ...((stackName.includes('~') || baseState.parentStack !== undefined) && {
         producerRegionsIncomplete: true,
       }),
     };
 
-    // A state-save failure must not count as a rollback failure (AWS is already reverted): afterOp
-    // never throws.
+    // A failed state save is no rollback failure (AWS is already reverted): afterOp never throws.
     let currentEtag = record.etag;
     // Only a saved credential hold keeps its key from later deletes: an unsaved one fails the run.
     let displacedUnsaved = false;
@@ -469,8 +467,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         return;
       }
       displacedUnsaved = false;
-      // Drop `skippedOutputs`: the replay can add attributes that make a skipped output resolve
-      // while the diff still reports NO_CHANGE.
+      // Drop `skippedOutputs`: replayed attributes can resolve a skipped output the diff calls NO_CHANGE.
       const { skippedOutputs: _droppedByRollback, ...carriedState } = withoutSuperseded(baseState);
       const next = (): StackState => ({
         ...carriedState,
@@ -564,10 +561,11 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     );
     const gate = revertGate(() => reverts, saveLanded, stackName);
     Object.assign(ctx, gate);
+    const kept = journalKept(baseState, mintedOrphans, () => journal);
     const evidence = withLeftLiveReads(
       recreatedCopiesSaver(setup.stateBackend, stackName, region, logger),
       setup.stateBackend,
-      { stackName, region, logger, host: supersededHost, stateResources },
+      { stackName, region, logger, host: supersededHost, stateResources, kept },
       () => declinedRewrite,
       () => ([declinedRewrite, declinedRewriteReason, declinedRewriteRemedy] = LEFT_LIVE_UNSAVED)
     );
@@ -660,8 +658,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
             parentStackName: stackName,
             parentRegion: region,
             accountId: 'unknown',
-            // Use the stack's clients: a wrong-region NotFound reads as "source gone" and deletes
-            // with no snapshot.
+            // The stack's clients: a wrong-region NotFound reads as gone and deletes with no snapshot.
             awsClients: finalSnapshotClients,
             stateBucket: setup.bucket,
             exportIndexStore: setup.exportIndexStore,
@@ -706,6 +703,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     orphanLogicalIds,
                     moves: revisionMoves,
                     orphanedReaders: orphaned,
+                    ...copiesBeside(supersededHost, journal, segment),
                   });
                   if (newerHit !== undefined) {
                     newerRefusal = newerReaderRefusal(
@@ -716,7 +714,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     logger.error(newerRefusal.message);
                     return { failures: 1, warnings: 0, interrupted: false };
                   }
-                  const journal: FailedOpsJournal = {
+                  const failedJournal: FailedOpsJournal = {
                     segment,
                     writable: () => !declinedRewrite,
                     saved: () => stateSaved && !displacedUnsaved,
@@ -730,7 +728,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     stackName,
                     ctx,
                     printing: failedOpsPrinting,
-                    journal,
+                    journal: failedJournal,
                   };
                   const failedOpOptions = {
                     afterOp: saveAfterStep,
@@ -741,7 +739,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     onRolledBackCreate: (op: RolledBackCreate) => rolledBackCreates.push(op),
                     inlinePolicyWriters,
                     revisionMoves,
-                    ...journalStamps(journal, setup.stateBackend),
+                    ...journalStamps(failedJournal, setup.stateBackend),
                     ...resolversBeforeCompleted(completedOps, stateResources, orphanLogicalIds),
                     orphanLogicalIds,
                   };
@@ -771,7 +769,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     }
 
                     await stripFailedOpsJournal(
-                      journal,
+                      failedJournal,
                       remainingAfterFailedReplay(
                         failedOps,
                         failedToReplay,
@@ -895,6 +893,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         }
         await evidence.pop(setup.stateBackend, revisionMoves, segment, stateResources);
         journal.segments.pop();
+        carryCopiesDown(journal.segments, segment);
         newer.popped(segment, newerIds);
         // Drop after the pop, so after a failed pop the re-run still finds these segments.
         await dropSettledNestedJournals({

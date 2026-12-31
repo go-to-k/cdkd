@@ -46,9 +46,23 @@ async function canaryCompanions(
   ) {
     return undefined;
   }
+  return canaryCompanionsOf(physicalId, id, deps.lambda);
+}
+
+/** Undefined when Lambda's name limit cuts it, as a guessed name answers not-found. */
+export function canaryCompanionName(physicalId: string, id: string): string | undefined {
   const name = `cwsyn-${physicalId}-${id}`;
-  // Do not guess a truncated name: a wrong one answers not-found and reads as removed.
-  if (name.length > LAMBDA_FUNCTION_NAME_MAX) {
+  return name.length > LAMBDA_FUNCTION_NAME_MAX ? undefined : name;
+}
+
+/** Every Region of a multi-location canary has these under the same name, with the primary's Id. */
+export function canaryCompanionsOf(
+  physicalId: string,
+  id: string,
+  lambda: () => LambdaClient
+): RemnantCompanions {
+  const name = canaryCompanionName(physicalId, id);
+  if (name === undefined) {
     throw new Error(
       `the canary name is too long for cdkd to derive what Synthetics named for it; ` +
         `look for a Lambda function and layer whose names start with cwsyn- and end with ${id}`
@@ -58,7 +72,7 @@ async function canaryCompanions(
     names: [`Lambda function ${name}`, `Lambda layer ${name}`],
     sweep: async () => {
       try {
-        await deps.lambda().send(new DeleteFunctionCommand({ FunctionName: name }));
+        await lambda().send(new DeleteFunctionCommand({ FunctionName: name }));
       } catch (error) {
         if (!isLambdaNotFound(error)) throw error;
       }
@@ -68,9 +82,9 @@ async function canaryCompanions(
       do {
         let page;
         try {
-          page = await deps
-            .lambda()
-            .send(new ListLayerVersionsCommand({ LayerName: name, Marker: marker }));
+          page = await lambda().send(
+            new ListLayerVersionsCommand({ LayerName: name, Marker: marker })
+          );
         } catch (error) {
           if (isLambdaNotFound(error)) return;
           throw error;
@@ -83,9 +97,9 @@ async function canaryCompanions(
       for (const version of versions) {
         throwIfDeadlineExpired();
         try {
-          await deps
-            .lambda()
-            .send(new DeleteLayerVersionCommand({ LayerName: name, VersionNumber: version }));
+          await lambda().send(
+            new DeleteLayerVersionCommand({ LayerName: name, VersionNumber: version })
+          );
         } catch (error) {
           if (!isLambdaNotFound(error)) throw error;
         }

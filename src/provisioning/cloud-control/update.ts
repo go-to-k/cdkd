@@ -123,6 +123,7 @@ import {
   updateLiveModelOf,
   writeOnlyPropertiesOrRefuse,
 } from './update-live-read.js';
+import { ccS3SwitchKeepsWarning } from '../firehose-s3-switch.js';
 import { withInstanceDeleteOnTerminationOps } from './ec2-instance-block-devices.js';
 import { keysCarryingNoWriteOnlyValue, writeOnlyKeysSent } from './nested-write-only-keys.js';
 import { withMaskedReadMembersResent, withoutMaskedPlaceholders } from './read-masked-members.js';
@@ -230,6 +231,7 @@ export async function update(
           context,
           result,
           region: () => this.cloudControlClient.config.region(),
+          cloudControl: this.cloudControlClient,
           debug: (message) => idLog.debug(message),
           warn: (message) => idLog.warn(message),
         });
@@ -800,6 +802,8 @@ export async function applyUpdateInIdLogScope(
     );
 
     this.logger.debug(`Updated resource ${logicalId}`);
+    const keeps = ccS3SwitchKeepsWarning(logicalId, resourceType, properties, previousProperties);
+    if (keeps !== undefined) idLog.warn(keeps);
     physicalId = target.physicalId;
     const result: ResourceUpdateResult = { physicalId, wasReplaced: false, sentTopLevelKeys: sent };
 

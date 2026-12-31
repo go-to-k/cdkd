@@ -58,6 +58,8 @@ const UNSEEN_ROWS: Readonly<Record<string, string>> = {
       (name) => [`AWS::EC2::Instance#${name}`, PROVISIONING_ERROR]
     )
   ),
+  'AWS::Cognito::UserPool#Schema':
+    'refused after a read of the pool, which the sweep takes for a sent update',
   'AWS::EC2::NatGateway#AvailabilityZoneAddresses': PROVISIONING_ERROR,
   'AWS::KinesisFirehose::DeliveryStream#IcebergDestinationConfiguration':
     'the last destination key, so a switch from it is seen under the key that is added',

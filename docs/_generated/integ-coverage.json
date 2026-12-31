@@ -634,6 +634,7 @@
         "drift-sdk-unset-keys",
         "export",
         "export-common-shapes",
+        "export-composite-identifiers",
         "import-migrate-cfn-drift",
         "local-aws-emulator",
         "local-invoke-stage",
@@ -687,6 +688,9 @@
         "export-common-shapes": [
           "l2",
           "literal"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "import-migrate-cfn-drift": [
           "l1"
@@ -781,6 +785,7 @@
         "drift-nested-unset-members",
         "export",
         "export-common-shapes",
+        "export-composite-identifiers",
         "local-aws-emulator",
         "local-invoke-stage",
         "local-start-api",
@@ -810,6 +815,11 @@
           "l2"
         ],
         "export-common-shapes": [
+          "l2",
+          "literal"
+        ],
+        "export-composite-identifiers": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -851,6 +861,7 @@
         "drift-sdk-unset-keys",
         "export",
         "export-common-shapes",
+        "export-composite-identifiers",
         "local-aws-emulator",
         "local-invoke-stage",
         "local-start-api",
@@ -882,6 +893,10 @@
           "l2"
         ],
         "export-common-shapes": [
+          "l2",
+          "literal"
+        ],
+        "export-composite-identifiers": [
           "l2",
           "literal"
         ],
@@ -923,6 +938,7 @@
         "drift-revert",
         "export",
         "export-common-shapes",
+        "export-composite-identifiers",
         "import-migrate-cfn-drift",
         "local-aws-emulator",
         "local-invoke-stage",
@@ -961,6 +977,9 @@
         "export-common-shapes": [
           "l2",
           "literal"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "import-migrate-cfn-drift": [
           "l1",
@@ -1011,6 +1030,7 @@
       "integs": [
         "appconfig",
         "appconfig-environment-delete-protection",
+        "export-composite-identifiers",
         "force-delete-options",
         "migrate-from-cfn"
       ],
@@ -1019,6 +1039,9 @@
           "literal"
         ],
         "appconfig-environment-delete-protection": [
+          "literal"
+        ],
+        "export-composite-identifiers": [
           "literal"
         ],
         "force-delete-options": [
@@ -1544,9 +1567,13 @@
     {
       "resourceType": "AWS::CloudFormation::WaitConditionHandle",
       "integs": [
+        "cc-write-only-unread-removals",
         "wait-condition-handle"
       ],
       "signals": {
+        "cc-write-only-unread-removals": [
+          "literal"
+        ],
         "wait-condition-handle": [
           "literal"
         ]
@@ -1837,6 +1864,7 @@
         "cc-read-back-resends",
         "cc-to-sdk-reroute-common-types-2",
         "cc-write-only-create-only",
+        "cc-write-only-unread-removals",
         "cognito",
         "cognito-client-replace",
         "cognito-custom-attribute-add",
@@ -1852,6 +1880,7 @@
         "drift-sdk-unset-keys",
         "drift-unread-properties",
         "export-common-shapes",
+        "export-composite-identifiers",
         "import-attribute-readback-final",
         "import-migrate-cfn-drift",
         "local-start-alb-cognito-from-state",
@@ -1889,6 +1918,9 @@
         ],
         "cc-write-only-create-only": [
           "l2"
+        ],
+        "cc-write-only-unread-removals": [
+          "l1"
         ],
         "cognito": [
           "l1",
@@ -1940,6 +1972,9 @@
         "export-common-shapes": [
           "l2",
           "literal"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "import-attribute-readback-final": [
           "l1"
@@ -2252,6 +2287,7 @@
         "dynamodb-table-policy-baseline",
         "dynamodb-tableclass-switch",
         "dynamodb-ttl-attr-change",
+        "export-composite-identifiers",
         "fifo-sqs-event-source",
         "full-stack-demo",
         "generated-name-lifecycle",
@@ -2364,6 +2400,9 @@
         "dynamodb-ttl-attr-change": [
           "l2"
         ],
+        "export-composite-identifiers": [
+          "l2"
+        ],
         "fifo-sqs-event-source": [
           "l2",
           "literal"
@@ -2469,6 +2508,7 @@
         "ec2-eip-instance-association",
         "ec2-vpc",
         "export",
+        "globalaccelerator-list-order",
         "inline-parent-move",
         "network-firewall-keep-nat-gateways",
         "nlb-eip-destroy",
@@ -2490,6 +2530,9 @@
           "l1"
         ],
         "export": [
+          "l1"
+        ],
+        "globalaccelerator-list-order": [
           "l1"
         ],
         "inline-parent-move": [
@@ -2636,6 +2679,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -2671,6 +2715,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "export-composite-identifiers",
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
@@ -2856,6 +2901,9 @@
         "drift-cross-stack-writers": [
           "l2"
         ],
+        "drift-managed-instances-provider": [
+          "l2"
+        ],
         "drift-nested-unset-members": [
           "l2"
         ],
@@ -2962,6 +3010,9 @@
         ],
         "export": [
           "l1"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "fsx-lustre": [
           "l2"
@@ -3229,6 +3280,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -3261,6 +3313,7 @@
         "emr-cluster",
         "emr-instance-configs",
         "emr-instance-fleets",
+        "export-composite-identifiers",
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
@@ -3440,6 +3493,9 @@
         "drift-cross-stack-writers": [
           "l2"
         ],
+        "drift-managed-instances-provider": [
+          "l2"
+        ],
         "drift-nested-unset-members": [
           "l2"
         ],
@@ -3534,6 +3590,9 @@
           "l2"
         ],
         "emr-instance-fleets": [
+          "l2"
+        ],
+        "export-composite-identifiers": [
           "l2"
         ],
         "fsx-lustre": [
@@ -3878,6 +3937,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -3912,6 +3972,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "export-composite-identifiers",
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
@@ -4086,6 +4147,9 @@
         "drift-cross-stack-writers": [
           "l2"
         ],
+        "drift-managed-instances-provider": [
+          "l2"
+        ],
         "drift-nested-unset-members": [
           "l2"
         ],
@@ -4190,6 +4254,9 @@
         ],
         "export": [
           "l1"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "fsx-lustre": [
           "l2"
@@ -4443,6 +4510,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -4477,6 +4545,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "export-composite-identifiers",
         "failed-update-accepted-write",
         "fsx-lustre",
         "fsx-ontap",
@@ -4659,6 +4728,9 @@
         "drift-cross-stack-writers": [
           "l2"
         ],
+        "drift-managed-instances-provider": [
+          "l2"
+        ],
         "drift-nested-unset-members": [
           "l2"
         ],
@@ -4762,6 +4834,9 @@
         ],
         "export": [
           "l1"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "failed-update-accepted-write": [
           "l1"
@@ -5019,6 +5094,7 @@
         "diff-cross-stack-ssm",
         "docdb-neptune",
         "drift-cross-stack-writers",
+        "drift-managed-instances-provider",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-cc-sg-rule-direction",
@@ -5175,6 +5251,9 @@
           "l2"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-managed-instances-provider": [
           "l2"
         ],
         "drift-no-snapshot-spellings": [
@@ -5553,6 +5632,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -5592,6 +5672,7 @@
         "emr-cluster",
         "emr-instance-configs",
         "emr-instance-fleets",
+        "export-composite-identifiers",
         "firehose-msk-source",
         "fsx-lustre",
         "fsx-ontap",
@@ -5824,6 +5905,9 @@
         "drift-cross-stack-writers": [
           "l2"
         ],
+        "drift-managed-instances-provider": [
+          "l2"
+        ],
         "drift-nested-unset-members": [
           "l2"
         ],
@@ -5946,6 +6030,9 @@
           "l2"
         ],
         "emr-instance-fleets": [
+          "l2"
+        ],
+        "export-composite-identifiers": [
           "l2"
         ],
         "firehose-msk-source": [
@@ -6302,6 +6389,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -6334,6 +6422,7 @@
         "emr-cluster",
         "emr-instance-configs",
         "emr-instance-fleets",
+        "export-composite-identifiers",
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
@@ -6508,6 +6597,9 @@
         "drift-cross-stack-writers": [
           "l2"
         ],
+        "drift-managed-instances-provider": [
+          "l2"
+        ],
         "drift-nested-unset-members": [
           "l2"
         ],
@@ -6604,6 +6696,9 @@
           "l2"
         ],
         "emr-instance-fleets": [
+          "l2"
+        ],
+        "export-composite-identifiers": [
           "l2"
         ],
         "fsx-lustre": [
@@ -6887,6 +6982,7 @@
         "docdb-restore",
         "drift-cross-stack-writers",
         "drift-firewall-rule-group",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -6936,6 +7032,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "export-composite-identifiers",
         "failed-update-accepted-write",
         "firehose-msk-source",
         "fsx-lustre",
@@ -7202,6 +7299,9 @@
           "l1",
           "literal"
         ],
+        "drift-managed-instances-provider": [
+          "l2"
+        ],
         "drift-nested-unset-members": [
           "l2"
         ],
@@ -7360,6 +7460,9 @@
         ],
         "export": [
           "l1"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "failed-update-accepted-write": [
           "l1"
@@ -7762,6 +7865,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -7796,6 +7900,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "export-composite-identifiers",
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
@@ -7981,6 +8086,9 @@
         "drift-cross-stack-writers": [
           "l2"
         ],
+        "drift-managed-instances-provider": [
+          "l2"
+        ],
         "drift-nested-unset-members": [
           "l2"
         ],
@@ -8085,6 +8193,9 @@
         ],
         "export": [
           "l1"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "fsx-lustre": [
           "l2"
@@ -8434,6 +8545,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "diagnose-failed-deploy",
         "drift-ecs-capacity-association",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert",
@@ -8451,6 +8563,7 @@
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "ecs-taskdef-tags-launch-type",
+        "export-composite-identifiers",
         "iot-ecs-daemon-default-name",
         "local-ecs-service-connect",
         "local-engine-role-identity",
@@ -8476,6 +8589,9 @@
         "drift-ecs-capacity-association": [
           "l1",
           "literal"
+        ],
+        "drift-managed-instances-provider": [
+          "l2"
         ],
         "drift-nested-unset-members": [
           "l2"
@@ -8529,6 +8645,9 @@
         "ecs-taskdef-tags-launch-type": [
           "l1",
           "literal"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "iot-ecs-daemon-default-name": [
           "l1"
@@ -8589,6 +8708,7 @@
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "ecs-taskdef-tags-launch-type",
+        "export-composite-identifiers",
         "import-rule-event-bus",
         "local-ecs-service-connect",
         "local-engine-role-identity",
@@ -8655,6 +8775,10 @@
           "l1",
           "literal"
         ],
+        "export-composite-identifiers": [
+          "l2",
+          "literal"
+        ],
         "import-rule-event-bus": [
           "l1"
         ],
@@ -8711,6 +8835,7 @@
         "ecs-service-gateway-connectors",
         "ecs-service-update-props",
         "ecs-taskdef-tags-launch-type",
+        "export-composite-identifiers",
         "local-ecs-service-connect",
         "local-engine-role-identity",
         "local-invoke-aws-emulator-mixed-cfn",
@@ -8783,6 +8908,9 @@
         "ecs-taskdef-tags-launch-type": [
           "l1",
           "literal"
+        ],
+        "export-composite-identifiers": [
+          "l2"
         ],
         "local-ecs-service-connect": [
           "l1"
@@ -9126,6 +9254,7 @@
           "literal"
         ],
         "listener-cert-vgw-propagation": [
+          "l1",
           "literal"
         ],
         "local-aws-emulator": [
@@ -9249,6 +9378,7 @@
           "l1"
         ],
         "listener-cert-vgw-propagation": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -9323,6 +9453,7 @@
         "generated-name-lifecycle",
         "import-attribute-readback-network",
         "import-migrate-cfn-drift",
+        "listener-cert-vgw-propagation",
         "local-aws-emulator",
         "local-engine-role-identity",
         "local-run-task-wait",
@@ -9369,6 +9500,9 @@
         "import-migrate-cfn-drift": [
           "l1",
           "literal"
+        ],
+        "listener-cert-vgw-propagation": [
+          "l1"
         ],
         "local-aws-emulator": [
           "l1",
@@ -9438,6 +9572,7 @@
         "cc-to-sdk-reroute-common-types-12",
         "cc-to-sdk-reroute-common-types-4",
         "cc-update-read-back-defaults",
+        "cc-write-only-unread-removals",
         "declared-default-in-place",
         "drift-verbatim-readback",
         "eventbridge",
@@ -9476,6 +9611,9 @@
           "literal"
         ],
         "cc-update-read-back-defaults": [
+          "l1"
+        ],
+        "cc-write-only-unread-removals": [
           "l1"
         ],
         "declared-default-in-place": [
@@ -9693,11 +9831,16 @@
       "resourceType": "AWS::Glue::Connection",
       "integs": [
         "drift-unread-properties",
+        "export-composite-identifiers",
         "glue-update-hardening"
       ],
       "signals": {
         "drift-unread-properties": [
           "l1"
+        ],
+        "export-composite-identifiers": [
+          "l1",
+          "literal"
         ],
         "glue-update-hardening": [
           "l1"
@@ -10352,6 +10495,7 @@
         "cc-removal-read-back-groups",
         "cc-required-write-only-create-only",
         "cc-service-tags",
+        "cc-tag-entry-removals",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
@@ -10360,6 +10504,7 @@
         "cc-to-sdk-reroute-common-types-6",
         "cc-write-only-create-only",
         "cc-write-only-list-removals",
+        "cc-write-only-unread-removals",
         "cdk-cross-account-lookup-role",
         "ci-cd",
         "cloudtrail-trail",
@@ -10645,6 +10790,9 @@
         "cc-service-tags": [
           "l1"
         ],
+        "cc-tag-entry-removals": [
+          "l2"
+        ],
         "cc-to-sdk-reroute-common-types": [
           "l1",
           "literal"
@@ -10668,6 +10816,9 @@
           "l2"
         ],
         "cc-write-only-list-removals": [
+          "l2"
+        ],
+        "cc-write-only-unread-removals": [
           "l2"
         ],
         "cdk-cross-account-lookup-role": [
@@ -11818,6 +11969,7 @@
       "resourceType": "AWS::KinesisFirehose::DeliveryStream",
       "integs": [
         "cc-read-back-resends",
+        "cc-write-only-unread-removals",
         "cloudwatch-metric-stream-default-name",
         "create-only-resolved-move",
         "drift-nested-unset-members",
@@ -11830,6 +11982,10 @@
       ],
       "signals": {
         "cc-read-back-resends": [
+          "literal"
+        ],
+        "cc-write-only-unread-removals": [
+          "l1",
           "literal"
         ],
         "cloudwatch-metric-stream-default-name": [
@@ -11982,6 +12138,7 @@
         "cross-stack-early-delete-consumer",
         "cross-stack-export-in-use",
         "cross-stack-replace-consumer-rollback",
+        "custom-resource-failed-create",
         "custom-resource-getatt-data",
         "custom-resource-inline-response-module",
         "custom-resource-masked-service-token",
@@ -11991,6 +12148,7 @@
         "custom-resource-physid-replace",
         "custom-resource-provider",
         "custom-resource-resolved-secret",
+        "custom-resource-response-wait",
         "custom-resource-service-token-change",
         "custom-resource-url-expiry",
         "data-pipeline",
@@ -12246,6 +12404,9 @@
           "l2",
           "literal"
         ],
+        "custom-resource-failed-create": [
+          "l2"
+        ],
         "custom-resource-getatt-data": [
           "l2"
         ],
@@ -12277,6 +12438,9 @@
         "custom-resource-resolved-secret": [
           "l2",
           "literal"
+        ],
+        "custom-resource-response-wait": [
+          "l2"
         ],
         "custom-resource-service-token-change": [
           "l2",
@@ -13177,6 +13341,7 @@
         "ecs-service-update-props",
         "elasticache-snapshot-arns",
         "export",
+        "export-composite-identifiers",
         "export-stale-import",
         "fallback-recreate-children",
         "fsx-lustre",
@@ -13333,6 +13498,9 @@
           "l2"
         ],
         "export": [
+          "l2"
+        ],
+        "export-composite-identifiers": [
           "l2"
         ],
         "export-stale-import": [
@@ -14074,7 +14242,9 @@
         "cc-read-back-resends",
         "cc-removal-cfn-completes",
         "cc-removal-lifted-refusals",
+        "cc-tag-entry-removals",
         "cc-to-sdk-reroute-common-types-4",
+        "cc-write-only-unread-removals",
         "ci-cd",
         "cloudtrail-trail",
         "cloudwatch-metric-stream-default-name",
@@ -14211,7 +14381,13 @@
         "cc-removal-lifted-refusals": [
           "l1"
         ],
+        "cc-tag-entry-removals": [
+          "l2"
+        ],
         "cc-to-sdk-reroute-common-types-4": [
+          "l1"
+        ],
+        "cc-write-only-unread-removals": [
           "l1"
         ],
         "ci-cd": [
@@ -14825,6 +15001,7 @@
         "create-only-resolved-move",
         "created-before-failure-revert",
         "cross-region-concurrent-stacks",
+        "custom-resource-response-wait",
         "deep-getatt-chains",
         "deployment-events",
         "diff-cross-stack-ssm",
@@ -14975,6 +15152,9 @@
         "cross-region-concurrent-stacks": [
           "l2",
           "literal"
+        ],
+        "custom-resource-response-wait": [
+          "l2"
         ],
         "deep-getatt-chains": [
           "l1"
@@ -15346,6 +15526,7 @@
         "cc-to-sdk-reroute-common-types-11",
         "cc-write-only-create-only",
         "cc-write-only-secret-version",
+        "cc-write-only-unread-removals",
         "cfn-managed-dependency",
         "cloudfront-continuous-deployment",
         "cloudwatch-anomaly-detector",
@@ -15602,6 +15783,9 @@
         ],
         "cc-write-only-secret-version": [
           "l1"
+        ],
+        "cc-write-only-unread-removals": [
+          "literal"
         ],
         "cfn-managed-dependency": [
           "l2"
@@ -16377,6 +16561,7 @@
         "cross-stack-export-in-use",
         "cross-stack-references",
         "cross-stack-secret-import",
+        "custom-resource-failed-create",
         "custom-resource-getatt-data",
         "custom-resource-inline-response-module",
         "custom-resource-noecho-nested",
@@ -16631,6 +16816,9 @@
         ],
         "cross-stack-secret-import": [
           "l1",
+          "l2"
+        ],
+        "custom-resource-failed-create": [
           "l2"
         ],
         "custom-resource-getatt-data": [
@@ -17591,6 +17779,7 @@
       "resourceType": "AWS::StepFunctions::StateMachine",
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
+        "cc-write-only-unread-removals",
         "iam-propagation-stress",
         "import-attribute-readback-final",
         "rendered-definition-secrets",
@@ -17608,6 +17797,9 @@
         "cc-to-sdk-reroute-common-types-2": [
           "l1",
           "literal"
+        ],
+        "cc-write-only-unread-removals": [
+          "l1"
         ],
         "iam-propagation-stress": [
           "l2"
@@ -17658,6 +17850,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-10",
         "drift-no-snapshot-spellings",
+        "export-composite-identifiers",
         "getatt-iam-waf-s3vectors-evaluator",
         "import-attribute-readback-final",
         "unrecognized-key-autoroute",
@@ -17671,6 +17864,10 @@
         ],
         "drift-no-snapshot-spellings": [
           "l1"
+        ],
+        "export-composite-identifiers": [
+          "l1",
+          "literal"
         ],
         "getatt-iam-waf-s3vectors-evaluator": [
           "l1",
@@ -17707,6 +17904,8 @@
     "AWS::AccessAnalyzer::Analyzer",
     "AWS::AccessAnalyzer::ArchiveRule",
     "AWS::Amplify::App",
+    "AWS::Amplify::Branch",
+    "AWS::ApiGateway::BasePathMapping",
     "AWS::ApiGateway::ClientCertificate",
     "AWS::ApiGateway::GatewayResponse",
     "AWS::ApiGateway::Model",
@@ -17774,6 +17973,7 @@
     "AWS::Cognito::UserPoolClient",
     "AWS::Cognito::UserPoolDomain",
     "AWS::Cognito::UserPoolGroup",
+    "AWS::Cognito::UserPoolIdentityProvider",
     "AWS::Cognito::UserPoolResourceServer",
     "AWS::Cognito::UserPoolUser",
     "AWS::Cognito::UserPoolUserToGroupAttachment",
@@ -17871,7 +18071,10 @@
     "AWS::Events::EventBusPolicy",
     "AWS::GameLift::Fleet",
     "AWS::GameLift::Script",
+    "AWS::GlobalAccelerator::Accelerator",
     "AWS::GlobalAccelerator::CrossAccountAttachment",
+    "AWS::GlobalAccelerator::EndpointGroup",
+    "AWS::GlobalAccelerator::Listener",
     "AWS::Glue::DataCatalogEncryptionSettings",
     "AWS::Glue::DataQualityRuleset",
     "AWS::Glue::Registry",
@@ -17882,6 +18085,7 @@
     "AWS::HealthImaging::Datastore",
     "AWS::IAM::GroupPolicy",
     "AWS::IAM::RolePolicy",
+    "AWS::IAM::ServerCertificate",
     "AWS::IAM::UserPolicy",
     "AWS::IAM::VirtualMFADevice",
     "AWS::IVS::AdConfiguration",
@@ -18028,6 +18232,7 @@
     "AWS::StepFunctions::StateMachineVersion",
     "AWS::StorageGateway::NFSFileShare",
     "AWS::StorageGateway::SMBFileShare",
+    "AWS::Synthetics::Canary",
     "AWS::VerifiedPermissions::PolicyStore",
     "AWS::VpcLattice::AuthPolicy",
     "AWS::VpcLattice::Listener",

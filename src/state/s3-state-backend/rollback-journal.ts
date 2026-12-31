@@ -1,6 +1,6 @@
 import type { ResourceState } from '../../types/state.js';
 import { dropVoidProofs } from '../newer-ids.js';
-import type { RestoredRecords } from '../../types/rollback-journal.js';
+import type { LeftLiveReaderCopy, RestoredRecords } from '../../types/rollback-journal.js';
 import { withSnapshotUnderDeclaredKeys } from '../../provisioning/readback-key-aliases.js';
 import type { S3StateBackend } from '../s3-state-backend.js';
 import {
@@ -9,7 +9,9 @@ import {
 } from '../../deployment/secret-redaction/create-only-credential-copies.js';
 import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import {
-  ROLLBACK_JOURNAL_VERSION,
+  ROLLBACK_JOURNAL_BASE_VERSION,
+  LEFT_LIVE_COPIES_JOURNAL_VERSION,
+  mergedLeftLiveCopies,
   parseRollbackJournal,
   mergedLeftLiveReads,
   safeMoveKey,
@@ -151,7 +153,7 @@ export async function appendRollbackJournalSegment(
   const held = keysBefore(existing);
   if (existing && settled) dropFailedOperations(existing, settled);
   const journal: RollbackJournal = existing ?? {
-    journalVersion: ROLLBACK_JOURNAL_VERSION,
+    journalVersion: ROLLBACK_JOURNAL_BASE_VERSION,
     stackName,
     region,
     segments: [],
@@ -332,6 +334,7 @@ export async function reduceRollbackJournalToFailedOperations(
     count += failed.length;
   }
   journal.segments = kept;
+  settleCopiesVersion(journal);
   await keepLeavingKeys(this, stackName, region, held, journal);
   if (kept.length === 0) {
     await this.deleteRollbackJournal(stackName, region, { keysKept: true });
@@ -420,7 +423,8 @@ function setEvidence(
 export function carryEvidence(
   removed: RollbackJournalSegment,
   older: RollbackJournalSegment | undefined,
-  heldCopies?: HeldCopies
+  heldCopies?: HeldCopies,
+  journal?: RollbackJournal
 ): void {
   if (older === undefined) return;
   setEvidence(
@@ -430,6 +434,30 @@ export function carryEvidence(
     mergedLinks(older.recreatedLinks, removed.recreatedLinks)
   );
   setLeftLiveReads(older, older.leftLiveReads, removed.leftLiveReads);
+  setLeftLiveCopies(older, removed.leftLiveCopies, journal);
+}
+
+/** Adds `copies` to the segment's own, at the version a cdkd that would drop them refuses. */
+function setLeftLiveCopies(
+  segment: RollbackJournalSegment,
+  copies: readonly LeftLiveReaderCopy[] | undefined,
+  journal?: RollbackJournal
+): void {
+  if (copies === undefined || copies.length === 0) return;
+  segment.leftLiveCopies = mergedLeftLiveCopies(segment.leftLiveCopies, copies);
+  if (journal !== undefined) {
+    journal.journalVersion = Math.max(journal.journalVersion, LEFT_LIVE_COPIES_JOURNAL_VERSION);
+  }
+}
+
+/** Back to the base version once no segment holds a copy: an older cdkd reads the journal again. */
+function settleCopiesVersion(journal: RollbackJournal): void {
+  if (
+    journal.journalVersion === LEFT_LIVE_COPIES_JOURNAL_VERSION &&
+    !journal.segments.some((segment) => (segment.leftLiveCopies ?? []).length > 0)
+  ) {
+    journal.journalVersion = ROLLBACK_JOURNAL_BASE_VERSION;
+  }
 }
 
 function setLeftLiveReads(
@@ -452,7 +480,7 @@ export async function addRollbackJournalEvidence(
   evidence: JournalEvidence,
   /** The segment by timestamp, and by run where it has one: another run may share a timestamp. */
   at?: { timestamp: number; runId?: string }
-): Promise<void> {
+): Promise<boolean | void> {
   const journal = await this.loadRollbackJournal(stackName, region);
   const segment =
     at === undefined
@@ -472,8 +500,14 @@ export async function addRollbackJournalEvidence(
     if (evidence.restored !== undefined) segment.ownRestoredRecords = { ...evidence.restored };
   }
   setLeftLiveReads(segment, segment.leftLiveReads, evidence.leftLiveReads);
+  // Onto the segment below: this one's own replay is never refused by what it left. None for the
+  // oldest, whose removal removes the journal.
+  const below = journal.segments[journal.segments.indexOf(segment) - 1];
+  if (below !== undefined) setLeftLiveCopies(below, evidence.leftLiveCopies, journal);
   await keepLeavingKeys(this, stackName, region, held, journal);
   await putJournal(this, stackName, region, journal);
+  // Whether the copies, if any, have a segment to hold them on.
+  return below !== undefined || (evidence.leftLiveCopies ?? []).length === 0;
 }
 
 export async function popRollbackJournalSegment(
@@ -487,7 +521,9 @@ export async function popRollbackJournalSegment(
   /** The copies the popped segment's ops left in the record, marked on the older segment. */
   heldCopies?: HeldCopies,
   /** The ids of the popped segment's ops whose record its rollback put back. */
-  restored: RestoredRecords = {}
+  restored: RestoredRecords = {},
+  /** The copies its rollback left that no record names: they go onto the older segment. */
+  leftLiveCopies: readonly LeftLiveReaderCopy[] = []
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal || journal.segments.length === 0) {
@@ -512,8 +548,11 @@ export async function popRollbackJournalSegment(
     if (Object.keys(carried).length > 0) {
       older.restoredMoves = mergedMoves(older.restoredMoves, carried);
     }
-    carryEvidence(popped, older, heldCopies);
+    carryEvidence(popped, older, heldCopies, journal);
+    // A segment appended after this pop sits above them: it is never held.
+    setLeftLiveCopies(older, leftLiveCopies, journal);
   }
+  settleCopiesVersion(journal);
   // Only the stack's own rollback pops, and it deletes a key only published Outputs read.
   await keepLeavingKeys(this, stackName, region, held, journal, false);
   if (journal.segments.length === 0) {
@@ -589,12 +628,13 @@ export async function dropRollbackJournalSegments(
     if (!drop(segment)) kept.push(segment);
     else {
       carrySupersededIds(segment, kept[kept.length - 1]);
-      carryEvidence(segment, kept[kept.length - 1]);
+      carryEvidence(segment, kept[kept.length - 1], undefined, journal);
     }
   }
   const removed = journal.segments.length - kept.length;
   if (removed === 0) return 0;
   journal.segments = kept;
+  settleCopiesVersion(journal);
   await keepLeavingKeys(this, stackName, region, held, journal);
   if (kept.length === 0) {
     await this.deleteRollbackJournal(stackName, region, { keysKept: true });

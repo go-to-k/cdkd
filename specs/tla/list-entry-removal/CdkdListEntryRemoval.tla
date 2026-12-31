@@ -1,7 +1,7 @@
 ------------------------- MODULE CdkdListEntryRemoval -------------------------
 (* Taking an entry out of a write-only list on Cloud Control (#9761): the
    resources of a RAM share, the replica Regions of a payment key, the targets of
-   a stack set.  The handler adds the entries it is sent and removes the ones the
+   a stack set, the tags of a Lex test alias or a canary replica.  The handler adds the entries it is sent and removes the ones the
    PREVIOUS model has beyond them; Cloud Control builds that model from its own
    read, which never holds the list, so it removes none and reports success.  cdkd
    removes them with the service's own call after the update.
