@@ -1,10 +1,14 @@
 import * as cdk from 'aws-cdk-lib';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 // covers: AWS::SQS::Queue
 // covers: AWS::SSM::Parameter
+// covers: AWS::SecretsManager::Secret
+// covers: AWS::Lambda::Function
+// covers: AWS::Events::Rule
 // Fn::ForEach cannot be written through constructs: it is a key under Resources.
 class ChildStack extends cdk.NestedStack {
   _toCloudFormation(): unknown {
@@ -94,8 +98,21 @@ export class LanguageExtensionsStack extends cdk.Stack {
     const anchor = new sqs.CfnQueue(this, 'Anchor', {
       queueName: cdk.Fn.sub('${AWS::StackName}-anchor'),
     });
+    // Created by this deploy, so its name cannot be looked up while the child's macros expand.
+    const source = new ssm.CfnParameter(this, 'Source', {
+      type: 'String',
+      name: `/${this.stackName}/source`,
+      value: 'from-source',
+    });
     const child = new ChildStack(this, 'Child', {
-      parameters: { Stage: 'prod', Extra: anchor.attrQueueName, Zones: 'a,b' },
+      parameters: {
+        Stage: 'prod',
+        Extra: anchor.attrQueueName,
+        Zones: 'a,b',
+        Looked: source.ref,
+        Password: `{{resolve:secretsmanager:${process.env.CDKD_INTEG_LANGEXT_SECRET ?? 'unset'}:SecretString:password::}}`,
+        Quoted: 'say "hi" \\o/',
+      },
     });
     child.templateOptions.transforms = ['AWS::LanguageExtensions'];
     new ssm.CfnParameter(child, 'FromParent', {
@@ -107,6 +124,25 @@ export class LanguageExtensionsStack extends cdk.Stack {
     const stage = new cdk.CfnParameter(child, 'Stage', { type: 'String', default: 'dev' });
     new cdk.CfnParameter(child, 'Zones', { type: 'CommaDelimitedList', default: 'q' });
     const extra = new cdk.CfnParameter(child, 'Extra', { type: 'String', default: '' });
+    const looked = new cdk.CfnParameter(child, 'Looked', {
+      type: 'AWS::SSM::Parameter::Value<String>',
+      default: `/${this.stackName}/no-such-default`,
+    });
+    new ssm.CfnParameter(child, 'FromSource', {
+      type: 'String',
+      name: `/${this.stackName}/from-source`,
+      value: cdk.Fn.join('', ['got ', looked.valueAsString]),
+    });
+    const password = new cdk.CfnParameter(child, 'Password', { type: 'String' });
+    const quoted = new cdk.CfnParameter(child, 'Quoted', { type: 'String' });
+    const login = new secretsmanager.CfnSecret(child, 'Login', { description: 'cdkd integ' });
+    login.addPropertyOverride('SecretString', {
+      'Fn::ToJsonString': {
+        user: 'admin',
+        password: password.valueAsString,
+        inner: { 'Fn::ToJsonString': { quoted: quoted.valueAsString } },
+      },
+    });
     const isProd = new cdk.CfnCondition(child, 'IsProd', {
       expression: cdk.Fn.conditionEquals(stage.valueAsString, 'prod'),
     });
@@ -169,5 +205,36 @@ export class LanguageExtensionsStack extends cdk.Stack {
       },
     };
     return t;
+  }
+}
+
+/** The transform settles the condition before `AWS::Serverless` reads the schedule's state. */
+export class LanguageExtensionsSamStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+    this.addTransform('AWS::LanguageExtensions');
+    this.addTransform('AWS::Serverless-2016-10-31');
+    const isMe = new cdk.CfnCondition(this, 'IsMe', {
+      expression: cdk.Fn.conditionEquals(cdk.Aws.STACK_NAME, this.stackName),
+    });
+    new cdk.CfnResource(this, 'Tick', {
+      type: 'AWS::Serverless::Function',
+      properties: {
+        FunctionName: `${this.stackName}-tick`,
+        Runtime: 'nodejs22.x',
+        Handler: 'index.handler',
+        InlineCode: 'exports.handler = async () => {};',
+        Events: {
+          Hourly: {
+            Type: 'Schedule',
+            Properties: {
+              Name: `${this.stackName}-hourly`,
+              Schedule: 'rate(1 hour)',
+              Enabled: cdk.Fn.conditionIf(isMe.logicalId, false, true),
+            },
+          },
+        },
+      },
+    });
   }
 }

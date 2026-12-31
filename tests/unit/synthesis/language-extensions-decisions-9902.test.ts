@@ -323,17 +323,20 @@ describe('AWS::LanguageExtensions decisions on values the expansion does not hol
   });
 
   it.each([
-    [{ Default: '/default' }, '/default'],
-    [{}, '/given'],
-  ])('leaves the value behind an SSM parameter name to the deploy (%j)', async (def, name) => {
+    ['AWS::SSM::Parameter::Value<String>', { Default: '/default' }, 'String'],
+    ['AWS::SSM::Parameter::Value<String>', { AllowedPattern: '/.*' }, 'String'],
+    ['AWS::SSM::Parameter::Value<List<String>>', { Default: '/default' }, 'CommaDelimitedList'],
+  ])('looks up no SSM parameter name while it expands (%s, %j)', async (type, def, plain) => {
     const t: Bag = {
-      Parameters: { P: { Type: 'AWS::SSM::Parameter::Value<String>', ...def } },
+      Parameters: { P: { Type: type, ...def } },
       Conditions: { C: { 'Fn::Equals': [{ Ref: 'P' }, 'x'] } },
       Resources: { Q: { Type: 'T', Properties: { V: { Ref: 'P' }, W: { 'Fn::If': ['C', 1, 2] } } } },
     };
     const expanded = await expand(t, { nested: ['P'], known: { P: '/given' } });
-    expect(sentParameters).toEqual([{ ParameterKey: 'P', ParameterValue: name }]);
+    expect(sent[0]!['Parameters']).toEqual({ P: { Type: plain } });
+    expect(JSON.stringify(sentParameters)).not.toMatch(/default|given/);
     expect(expanded).toMatchObject({
+      Parameters: t['Parameters'] as Bag,
       Conditions: t['Conditions'] as Bag,
       Resources: { Q: { Properties: { V: { Ref: 'P' }, W: { 'Fn::If': ['C', 1, 2] } } } },
     });
@@ -392,7 +395,7 @@ describe('AWS::LanguageExtensions decisions on values the expansion does not hol
   it.each<[string, Bag, RegExp]>([
     ['a loop over a list only the deploy knows', { Resources: { 'Fn::ForEach::L': ['N', { Ref: 'Names' }, { 'I${N}': { Type: 'T' } }] } }, /Fn::ForEach collection reads parameter Names/],
     ['the length of such a list', { Resources: { Q: { Type: 'T', Properties: { V: { 'Fn::Length': { Ref: 'Names' } } } } } }, /Fn::Length there reads parameter Names/],
-    ['a mapping row inside a JSON document', { Resources: { Q: { Type: 'T', Properties: { V: { 'Fn::ToJsonString': { a: { 'Fn::FindInMap': ['M', { Ref: 'Stage' }, 'v'] } } } } } } }, /Fn::ToJsonString there holds a function/],
+    ['a mapping row that is no text inside a JSON document', { Mappings: { M: { prod: { v: 5 } } }, Resources: { Q: { Type: 'T', Properties: { V: { 'Fn::ToJsonString': { a: { 'Fn::FindInMap': ['M', { Ref: 'Stage' }, 'v'] } } } } } } }, /Fn::ToJsonString there holds a function/],
     ['a list only the deploy knows inside a JSON document', { Resources: { Q: { Type: 'T', Properties: { V: { 'Fn::ToJsonString': { a: { Ref: 'Names' } } } } } } }, /Fn::ToJsonString there reads parameter Names/],
     ['a resource named by a value of the deploy', { Resources: { Q: { Type: 'T', Properties: { V: { Ref: { 'Fn::Sub': 'Q${Stage}' } } } } } }, /Ref there names its target with a value of the stack/],
     ['a condition that counts such a list', { Conditions: { C: { 'Fn::Equals': [{ 'Fn::Length': { Ref: 'Names' } }, 1] } }, Resources: {} }, /Fn::Length there reads parameter Names/],

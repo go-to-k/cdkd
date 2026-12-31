@@ -19,6 +19,7 @@ import {
   recordKeptPlaceholder,
 } from './support.js';
 import { markNonRetryable } from '../retryable-errors.js';
+import { escapeJsonText, jsonTextDepth } from '../../utils/json-text-mark.js';
 import { type IntrinsicLeafResolution } from '../secret-redaction.js';
 import {
   type ParameterSpans,
@@ -29,6 +30,7 @@ import {
 import { resolveKeyUnit } from './params-conditions.js';
 import { nameIsNeverAResource, resolveRef } from './refs.js';
 import { resolvePseudoParameter } from './functions.js';
+import { recordEncodedText } from './functions/base64.js';
 import { resolveGetAtt } from './getatt.js';
 import { nestedOutputReadOf } from './cross-stack/attribute-read.js';
 import { AWS_NO_VALUE } from './ref-values.js';
@@ -266,6 +268,16 @@ export async function resolveSub(
       else if (Object.hasOwn(variableSources, varNameStr)) {
         record = nestedPartResolution(resolver, context, variableSources[varNameStr], replacement);
         parameterSpans = partParameterSpans(context, variableSources[varNameStr], replacement);
+      }
+      const depth = variables[varNameStr] === AWS_NO_VALUE ? 0 : jsonTextDepth(varNameStr);
+      const escaped = escapeJsonText(replacement, depth);
+      if (escaped !== replacement) {
+        const source = variableSources[varNameStr];
+        recordEncodedText(resolver, source, replacement, escaped, context);
+        replacement = escaped;
+        twinReplacement &&= escapeJsonText(twinReplacement, depth);
+        record = { input: escaped, substitutions: [], complete: false };
+        parameterSpans = [];
       }
     } else {
       const pseudoValue = await resolvePseudoParameter(resolver, varNameStr, context);

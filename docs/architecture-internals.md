@@ -742,9 +742,25 @@ changeset does not hold the stack's own name and ID, a `NoEcho` value, or what
 a parent stack passes. `src/synthesis/hidden-decisions.ts` keeps each choice
 that reads one of those out of the transform, and the deploy resolves it with
 the real value. What only the transform can evaluate (an `Fn::ForEach`
-collection, `Fn::Length`, a function other than `Fn::If`, `Fn::Join` or
-`Fn::Sub` inside `Fn::ToJsonString`) works when the parent passes a literal, and
-is refused otherwise.
+collection, `Fn::Length`, a list or a mapping's number inside
+`Fn::ToJsonString`) works when the parent passes a literal, and is refused
+otherwise.
+
+A value that `Fn::ToJsonString` places inside a JSON string and that only the
+deploy knows is escaped when the deploy resolves it, and the escaped spelling of
+a secret is masked like the secret. As in CloudFormation, a `NoEcho` parameter
+and a resource's attribute are inserted without escaping.
+
+An SSM parameter type is looked up during the expansion only when the deploy
+uses the same name: the template's own `Default`. A name from a parent stack is
+read when the child deploys.
+
+When another transform runs with `AWS::LanguageExtensions`, it sees what
+CloudFormation shows it. The top-level stack name is known, so a condition on it
+is settled before `AWS::Serverless` reads the template. A decision on a value
+passed by a parent stack cannot be settled there. A transform that runs later
+gets a stand-in text for it, and if it refuses that text, the error names the
+value.
 
 ### Nested stacks
 

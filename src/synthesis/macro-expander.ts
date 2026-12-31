@@ -36,6 +36,7 @@ import { type IncludeAssetLookup, stageIncludeSnippets } from './include-snippet
 import {
   hideUnsettledDecisions,
   LANGUAGE_EXTENSIONS,
+  type OtherMacros,
   type UnsettledParameter,
 } from './hidden-decisions.js';
 import { containsMacro, enumerateMacros } from './macro-detector.js';
@@ -48,6 +49,7 @@ import {
   stringSentinel,
   type TransientValue,
 } from './transient-stack-values.js';
+import { nameStack } from './stack-identity.js';
 import { displayAssemblyPath } from '../utils/assembly-path.js';
 import { ambientClientDefaults } from '../utils/ambient-client-defaults.js';
 import { displayAwsMessage, displayIdent, displaySafe, safeMsg } from '../utils/display-safe.js';
@@ -61,6 +63,8 @@ function displaySafeTransforms(names: readonly string[]): string {
 
 export interface ExpandMacrosOptions {
   region: string;
+  /** The `AWS::StackName` the template deploys under, where it is known before the deploy. */
+  stackName?: string;
   stateBucket?: string;
   cfnClient?: CloudFormationClient;
   s3ClientOpts?: CfnUploadS3ClientOpts;
@@ -199,10 +203,14 @@ async function expandMacrosAttempt(
 
   try {
     const { includeAsset } = opts;
+    const others = otherMacros(template, macros);
+    const token = newSentinelToken(others === 'alone' ? undefined : JSON.stringify(template));
+    const identity = others === 'alone' ? undefined : nameStack(template, opts.stackName, token);
+    const source = identity?.template ?? template;
     const staged =
       includeAsset === undefined || !stateBucket
-        ? template
-        : await stageIncludeSnippets(template, includeAsset, async (sourcePath) => {
+        ? source
+        : await stageIncludeSnippets(source, includeAsset, async (sourcePath) => {
             // One key segment: `state-bucket-ownership.ts` knows no deeper key here.
             const name = `${transientStackName}-include-${uploads.length}`;
             try {
@@ -228,17 +236,46 @@ async function expandMacrosAttempt(
               return undefined;
             }
           });
-    const { parameters, sentinels, token, literalNoEcho, unsettled } = buildParameterValues(
-      template,
+    const { parameters, sentinels, literalNoEcho, unsettled, declared } = buildParameterValues(
+      source,
       opts.nested,
       opts.nestedValues,
       macros.includes(LANGUAGE_EXTENSIONS),
+      others !== 'alone',
+      token,
       logger
     );
+    for (const { name, ref } of identity?.parameters ?? []) {
+      const sentinel = sentinels.find((s) => s.ref === name);
+      if (sentinel !== undefined) sentinel.ref = ref;
+      // CloudFormation knows both, so it settles what reads them.
+      unsettled.set(name, {});
+      declared.set(name, { Type: 'String', NoEcho: true });
+    }
     const hidden = macros.includes(LANGUAGE_EXTENSIONS)
-      ? hideUnsettledDecisions(staged, unsettled, token)
+      ? hideUnsettledDecisions(staged, unsettled, token, others)
       : undefined;
-    const serialized = JSON.stringify(hidden?.template ?? staged);
+    const body = (hidden?.template ?? staged) as Record<string, unknown>;
+    const serialized = JSON.stringify(
+      declared.size === 0
+        ? body
+        : {
+            ...body,
+            Parameters: { ...(body['Parameters'] as object), ...Object.fromEntries(declared) },
+          }
+    );
+    const standIns = [...(hidden?.held ?? [])].map(
+      (name) => identity?.parameters.find((p) => p.name === name)?.ref ?? name
+    );
+    const heldBack =
+      standIns.length === 0
+        ? []
+        : [
+            `cdkd does not know the value of ${standIns.map((n) => displayIdent(n)).join(', ')} ` +
+              `before the deploy, so the transforms after ${LANGUAGE_EXTENSIONS} received a ` +
+              `stand-in text for each function that reads it. Pass a literal value from the parent ` +
+              `stack, or write the property that transform checks without that function.`,
+          ];
 
     ownsClient = opts.cfnClient === undefined;
     cfn = opts.cfnClient ?? new CloudFormationClient({ ...ambientClientDefaults(), region });
@@ -338,9 +375,11 @@ async function expandMacrosAttempt(
       const status = displaySafe(desc?.Status ?? 'UNKNOWN');
       const failure = withEarlyValidationVerdict(
         new MacroExpansionError(
-          [`CloudFormation macro expansion failed (status=${status}): ${reason}`, ...unstaged].join(
-            '\n'
-          ),
+          [
+            `CloudFormation macro expansion failed (status=${status}): ${reason}`,
+            ...heldBack,
+            ...unstaged,
+          ].join('\n'),
           waiterError instanceof Error ? waiterError : undefined
         ),
         rawReason
@@ -407,7 +446,8 @@ async function expandMacrosAttempt(
     const guid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.exec(
       transientStackId ?? ''
     )?.[0];
-    const visible = hidden?.restore(expanded) ?? expanded;
+    const named = identity?.restore(expanded) ?? expanded;
+    const visible = hidden?.restore(named) ?? named;
     const restored = restoreTransientValues(visible, transientStackName, sentinels, [
       transientStackName.slice(TRANSIENT_STACK_PREFIX.length),
       ...(guid !== undefined ? [guid] : []),
@@ -415,7 +455,7 @@ async function expandMacrosAttempt(
       numberSentinel(token, 0).slice(1, 11),
     ]);
     refuseLiteralNoEcho(template, restored, literalNoEcho, macros);
-    return restored;
+    return restoreDeclarations(template, restored, declared);
   } finally {
     // DeleteStack on a REVIEW_IN_PROGRESS stack cascades to its changesets; an explicit
     // DeleteChangeSet first can race on DELETE_PENDING.
@@ -464,75 +504,126 @@ async function expandMacrosAttempt(
   }
 }
 
+/** When the other macros of the template run, seen from `AWS::LanguageExtensions`. */
+function otherMacros(template: unknown, macros: readonly string[]): OtherMacros {
+  if (macros.length === 1 || !macros.includes(LANGUAGE_EXTENSIONS)) return 'alone';
+  const top = enumerateMacros({ Transform: (template as { Transform?: unknown }).Transform });
+  return top.at(-1) === LANGUAGE_EXTENSIONS ? 'last' : 'before-others';
+}
+
+/** Puts back the declaration of each parameter the expansion was sent another one of. */
+function restoreDeclarations(
+  original: unknown,
+  expanded: CloudFormationTemplate,
+  declared: ReadonlyMap<string, unknown>
+): CloudFormationTemplate {
+  const parameters = expanded.Parameters as Record<string, unknown> | undefined;
+  if (declared.size === 0 || parameters === undefined) return expanded;
+  const own = ((original as { Parameters?: unknown }).Parameters ?? {}) as Record<string, unknown>;
+  const restored = Object.entries(parameters).flatMap(([name, definition]) =>
+    !declared.has(name)
+      ? [[name, definition] as const]
+      : Object.hasOwn(own, name)
+        ? [[name, own[name]] as const]
+        : []
+  );
+  const { Parameters: _sent, ...rest } = expanded;
+  return {
+    ...rest,
+    ...(restored.length > 0 && { Parameters: Object.fromEntries(restored) }),
+  } as CloudFormationTemplate;
+}
+
+/**
+ * A name of an SSM parameter the deploy does not use, or creates itself, must not be looked up
+ * now: the parameter goes as the plain type its value has.
+ */
+function withoutLookup(def: Record<string, unknown>, type: string): Record<string, unknown> {
+  return {
+    Type: holdsList(type) ? 'CommaDelimitedList' : 'String',
+    ...(def['NoEcho'] !== undefined && { NoEcho: def['NoEcho'] }),
+  };
+}
+
 function buildParameterValues(
   template: unknown,
   nested: ReadonlySet<string> | 'unknown' | undefined,
   nestedValues: ReadonlyMap<string, string> | undefined,
   standInTemplate: boolean,
+  mixed: boolean,
+  token: string,
   logger: Logger
 ): {
   parameters: { ParameterKey: string; ParameterValue: string }[];
   sentinels: TransientValue[];
-  token: string;
   literalNoEcho: { key: string; value: string }[];
   unsettled: Map<string, UnsettledParameter>;
+  /** What is sent in place of the template's own declaration. */
+  declared: Map<string, unknown>;
 } {
   const parameters: { ParameterKey: string; ParameterValue: string }[] = [];
   const sentinels: TransientValue[] = [];
   const literalNoEcho: { key: string; value: string }[] = [];
   const unsettled = new Map<string, UnsettledParameter>();
-  const token = newSentinelToken();
+  const declared = new Map<string, unknown>();
   if (!template || typeof template !== 'object' || Array.isArray(template)) {
-    return { parameters, sentinels, token, literalNoEcho, unsettled };
+    return { parameters, sentinels, literalNoEcho, unsettled, declared };
   }
   const params = (template as Record<string, unknown>)['Parameters'];
   if (!params || typeof params !== 'object' || Array.isArray(params)) {
-    return { parameters, sentinels, token, literalNoEcho, unsettled };
+    return { parameters, sentinels, literalNoEcho, unsettled, declared };
   }
   for (const [key, def] of Object.entries(params as Record<string, unknown>)) {
     if (!def || typeof def !== 'object' || Array.isArray(def)) continue;
-    const defObj = def as Record<string, unknown>;
-    const defDefault = defObj['Default'];
-    const defType = typeof defObj['Type'] === 'string' ? (defObj['Type'] as string) : undefined;
+    const own = def as Record<string, unknown>;
+    const ownType = typeof own['Type'] === 'string' ? own['Type'] : undefined;
     const passed = nested === 'unknown' || nested?.has(key) === true;
-    const noEcho = declaresNoEcho(defObj);
-    const given = standInTemplate && passed && !noEcho ? nestedValues?.get(key) : undefined;
-    // An SSM type is given a name; the value it stands for is read when the child deploys.
-    const ssm = defType !== undefined && isSsmParameterType(defType);
-    const known = ssm ? undefined : given;
+    const noEcho = declaresNoEcho(own);
+    const hasDefault = own['Default'] !== undefined && own['Default'] !== null;
+    const ssm = ownType !== undefined && isSsmParameterType(ownType);
+    const plain = ssm && (passed || noEcho || !hasDefault);
+    const defObj = plain ? withoutLookup(own, ownType) : own;
+    if (plain) declared.set(key, defObj);
+    const defDefault = defObj['Default'];
+    const defType = plain ? (defObj['Type'] as string) : ownType;
+    const known = standInTemplate && passed && !noEcho && !ssm ? nestedValues?.get(key) : undefined;
     const sentinel =
       known === undefined
         ? sentinelFor(defObj, defType, passed, token, sentinels.length)
         : undefined;
     if (sentinel !== undefined) {
-      const jsonUnsafe = isJsonUnsafe(defDefault);
+      // `AWS::LanguageExtensions` leaves a NoEcho value to the deploy, and the rest is marked.
+      const jsonUnsafe = (!standInTemplate || noEcho) && isJsonUnsafe(defDefault);
       sentinels.push({ sentinel, ref: key, ...(jsonUnsafe && { jsonUnsafe: true }) });
     }
-    const ssmName = ssm && (defDefault === undefined || defDefault === null) ? given : undefined;
     const value =
-      sentinel ?? known ?? ssmName ?? stringifyParamDefault(defDefault, defType, key, logger);
+      sentinel ??
+      known ??
+      (plain ? 'placeholder,placeholder' : stringifyParamDefault(defDefault, defType, key, logger));
     if (sentinel !== undefined) {
-      unsettled.set(key, {});
+      unsettled.set(key, { ...(noEcho && { noEcho }) });
     } else if (
       standInTemplate &&
       known === undefined &&
       (passed || noEcho || defDefault === undefined)
     ) {
       const text = stringSentinel(token, sentinels.length);
-      const jsonUnsafe = [defDefault, defObj['AllowedValues']].flat().some(isJsonUnsafe);
+      const jsonUnsafe = noEcho && [defDefault, defObj['AllowedValues']].flat().some(isJsonUnsafe);
       sentinels.push({ sentinel: text, ref: key, ...(jsonUnsafe && { jsonUnsafe: true }) });
       unsettled.set(key, {
         text,
-        ...(!passed && { known: true }),
+        ...(noEcho && { noEcho }),
+        ...(!passed && !plain && { known: true }),
         ...(defType !== undefined && holdsList(defType) && { list: true }),
       });
     }
     if (sentinel === undefined && noEcho && defDefault !== undefined && defDefault !== null) {
       literalNoEcho.push({ key, value });
     }
+    if (mixed && !noEcho && unsettled.has(key)) declared.set(key, { ...defObj, NoEcho: true });
     parameters.push({ ParameterKey: key, ParameterValue: value });
   }
-  return { parameters, sentinels, token, literalNoEcho, unsettled };
+  return { parameters, sentinels, literalNoEcho, unsettled, declared };
 }
 
 function isJsonUnsafe(value: unknown): boolean {

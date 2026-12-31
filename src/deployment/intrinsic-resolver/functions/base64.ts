@@ -40,42 +40,14 @@ const encodesInheritedShortSecret = (
   attributionRefusedReadsOf(value, inheritedSecrets) !== undefined &&
   literalTextHoldsSubFloorSecret(resolvedValue, inheritedSecrets);
 
-export async function resolveBase64(
+/** Registers `result`, an encoding of `resolvedValue`, wherever that text is known to be secret. */
+export function recordEncodedText(
   resolver: IntrinsicFunctionResolver,
   value: unknown,
+  resolvedValue: string,
+  result: string,
   context: ResolverContext
-): Promise<string> {
-  const resolvedValue = await resolver.resolveValue(value, context);
-
-  if (typeof resolvedValue !== 'string') {
-    throw markNonRetryable(
-      new Error(`Fn::Base64: value must resolve to a string, got ${typeof resolvedValue}`)
-    );
-  }
-
-  // Diff pass answers the mask, matching what deploy persists; not with a fresh NoEcho value,
-  // which must diff UPDATE.
-  if (
-    context.skipDynamicReferences === true &&
-    keepsSecretReferenceToken(resolvedValue) &&
-    !(
-      context.keepHeldText === 'as-sent' &&
-      yieldsHeldText(value) &&
-      !alreadyResolvedByParent(resolvedValue, context)
-    ) &&
-    !(
-      context.recordedSecretValues !== undefined &&
-      embedsFreshNoEchoValue(resolvedValue, context.recordedSecretValues)
-    )
-  ) {
-    resolver.logger.debug(
-      safeMsg`Resolved Fn::Base64: ${logOperand(resolver, logTextOfLeaf(resolver, resolvedValue, context), context)} resolved to ${SECRET_MASK} (an unresolved secret reference, compared as the mask the deploy persists)`
-    );
-    return SECRET_MASK;
-  }
-
-  const result = Buffer.from(resolvedValue).toString('base64');
-
+): void {
   // Needles match literally, so register the encoding. Template-only input ignores the position
   // twin: a literal may equal a masked piece.
   const inputLogText = logTextOfLeaf(resolver, resolvedValue, context);
@@ -127,6 +99,46 @@ export async function resolveBase64(
   ) {
     recordLogOnlyValue(sink, result);
   }
+}
+
+export async function resolveBase64(
+  resolver: IntrinsicFunctionResolver,
+  value: unknown,
+  context: ResolverContext
+): Promise<string> {
+  const resolvedValue = await resolver.resolveValue(value, context);
+
+  if (typeof resolvedValue !== 'string') {
+    throw markNonRetryable(
+      new Error(`Fn::Base64: value must resolve to a string, got ${typeof resolvedValue}`)
+    );
+  }
+
+  // Diff pass answers the mask, matching what deploy persists; not with a fresh NoEcho value,
+  // which must diff UPDATE.
+  if (
+    context.skipDynamicReferences === true &&
+    keepsSecretReferenceToken(resolvedValue) &&
+    !(
+      context.keepHeldText === 'as-sent' &&
+      yieldsHeldText(value) &&
+      !alreadyResolvedByParent(resolvedValue, context)
+    ) &&
+    !(
+      context.recordedSecretValues !== undefined &&
+      embedsFreshNoEchoValue(resolvedValue, context.recordedSecretValues)
+    )
+  ) {
+    resolver.logger.debug(
+      safeMsg`Resolved Fn::Base64: ${logOperand(resolver, logTextOfLeaf(resolver, resolvedValue, context), context)} resolved to ${SECRET_MASK} (an unresolved secret reference, compared as the mask the deploy persists)`
+    );
+    return SECRET_MASK;
+  }
+
+  const result = Buffer.from(resolvedValue).toString('base64');
+
+  const inputLogText = logTextOfLeaf(resolver, resolvedValue, context);
+  recordEncodedText(resolver, value, resolvedValue, result, context);
 
   resolver.logger.debug(
     `Resolved Fn::Base64: ${logOperand(resolver, inputLogText, context)} resolved to ${logOperand(resolver, inputLogText !== resolvedValue ? SECRET_MASK : result, context)}`

@@ -1057,6 +1057,8 @@ describe('expandMacros — Type-aware Parameter placeholders', () => {
   // table on the next provider-extension PR fires a regression here
   // instead of surfacing at deploy time against AWS's pre-macro
   // validator.
+  // Sent as the plain inner type, so that no name is looked up while the template expands.
+  const STAND_IN = expect.stringMatching(/^cdkdmx[0-9a-f]{16}p0x$/) as string;
   const CASES: ParamCase[] = [
     // Scalar / list scalar.
     { name: 'List<Number>', type: 'List<Number>', expected: '0' },
@@ -1146,12 +1148,12 @@ describe('expandMacros — Type-aware Parameter placeholders', () => {
     {
       name: 'AWS::SSM::Parameter::Value<String>',
       type: 'AWS::SSM::Parameter::Value<String>',
-      expected: 'placeholder',
+      expected: STAND_IN,
     },
     {
       name: 'AWS::SSM::Parameter::Value<AWS::EC2::VPC::Id>',
       type: 'AWS::SSM::Parameter::Value<AWS::EC2::VPC::Id>',
-      expected: 'placeholder',
+      expected: STAND_IN,
     },
     {
       name: 'AWS::SSM::Parameter::Value<List<String>>',
@@ -1181,17 +1183,17 @@ describe('expandMacros — Type-aware Parameter placeholders', () => {
     {
       name: 'AWS::SSM::Parameter::Value<List<String> (malformed: unclosed)',
       type: 'AWS::SSM::Parameter::Value<List<String>',
-      expected: 'placeholder',
+      expected: STAND_IN,
     },
     {
       name: 'AWS::SSM::Parameter::Value<List<>> (malformed: empty inner)',
       type: 'AWS::SSM::Parameter::Value<List<>>',
-      expected: 'placeholder',
+      expected: STAND_IN,
     },
     {
       name: 'AWS::SSM::Parameter::Value<List<> (malformed: bare List<)',
       type: 'AWS::SSM::Parameter::Value<List<>',
-      expected: 'placeholder',
+      expected: STAND_IN,
     },
   ];
 
@@ -1244,6 +1246,54 @@ describe('expandMacros — Type-aware Parameter placeholders', () => {
         ParameterValue: string;
       }>;
       expect(params).toEqual([{ ParameterKey: 'P', ParameterValue: expected }]);
+    }
+  );
+
+  const SSM = 'AWS::SSM::Parameter::Value<String>';
+  const SSM_LIST = 'AWS::SSM::Parameter::Value<List<String>>';
+  it.each(
+    [['AWS::LanguageExtensions'], ['AWS::Serverless-2016-10-31']].flatMap((macros) => [
+      { macros, def: { Type: SSM, Default: '/own' }, passed: false, sent: SSM },
+      { macros, def: { Type: SSM_LIST, Default: '/own' }, passed: false, sent: SSM_LIST },
+      { macros, def: { Type: SSM, Default: '/own' }, passed: true, sent: 'String' },
+      { macros, def: { Type: SSM }, passed: true, sent: 'String' },
+      { macros, def: { Type: SSM, Default: '/own', AllowedPattern: '/.*' }, passed: true, sent: 'String' },
+      { macros, def: { Type: SSM_LIST, Default: '/own' }, passed: true, sent: 'CommaDelimitedList' },
+      { macros, def: { Type: SSM }, passed: false, sent: 'String' },
+      { macros, def: { Type: SSM, Default: '/own', NoEcho: true }, passed: false, sent: 'String' },
+    ])
+  )(
+    'looks an SSM name up only where the deploy uses it ($macros, $def, passed: $passed)',
+    async ({ macros, def, passed, sent }) => {
+      waitUntilChangeSetCreateCompleteMock.mockResolvedValue({});
+      let body: Record<string, unknown> = {};
+      const send = vi.fn(async (command: { constructor: { name: string }; input: Record<string, unknown> }) => {
+        if (command.constructor.name === 'CreateChangeSetCommand') {
+          body = JSON.parse(command.input['TemplateBody'] as string) as Record<string, unknown>;
+          return { Id: 'cs', StackId: 's' };
+        }
+        if (command.constructor.name !== 'GetTemplateCommand') return {};
+        const { Transform: _transform, ...processed } = body;
+        return { TemplateBody: processed };
+      });
+      const Parameters = { P: def };
+      const expanded = await expandMacros(
+        {
+          Transform: macros,
+          Parameters,
+          Resources: { Q: { Type: 'AWS::SQS::Queue', Properties: { QueueName: { Ref: 'P' } } } },
+        },
+        { ...OPTS, cfnClient: { send } as never, ...(passed && { nested: new Set(['P']) }) }
+      );
+      expect(body['Parameters']).toMatchObject({ P: { Type: sent } });
+      if (sent !== def.Type) {
+        expect(JSON.stringify(send.mock.calls.map(([c]) => c.input))).not.toContain('/own');
+      }
+      expect(expanded).toMatchObject({
+        Parameters,
+        Resources: { Q: { Properties: { QueueName: { Ref: 'P' } } } },
+      });
+      expect(expanded.Parameters).toEqual(Parameters);
     }
   );
 

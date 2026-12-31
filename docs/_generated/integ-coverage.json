@@ -9726,6 +9726,7 @@
         "getatt-asg-arn-rule-name",
         "iam-propagation-stress",
         "import-rule-event-bus",
+        "language-extensions",
         "migrate-from-cfn",
         "nested-cleanup-at-root",
         "nested-stack-secret",
@@ -9777,6 +9778,9 @@
         ],
         "import-rule-event-bus": [
           "l1",
+          "literal"
+        ],
+        "language-extensions": [
           "literal"
         ],
         "migrate-from-cfn": [
@@ -12285,6 +12289,7 @@
         "lambda-versioning",
         "lambda-vpc-pending-consumers",
         "lambda-vpc-update-while-pending",
+        "language-extensions",
         "legacy-synthesizer-assets",
         "local-aws-emulator",
         "local-engine-role-identity",
@@ -12742,6 +12747,9 @@
         ],
         "lambda-vpc-update-while-pending": [
           "l2",
+          "literal"
+        ],
+        "language-extensions": [
           "literal"
         ],
         "legacy-synthesizer-assets": [
@@ -17567,6 +17575,7 @@
         "import-secret-observed",
         "lambda-esm-documentdb",
         "lambda-esm-self-managed-kafka",
+        "language-extensions",
         "local-aws-emulator",
         "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-from-state",
@@ -17688,6 +17697,10 @@
         ],
         "lambda-esm-self-managed-kafka": [
           "l2",
+          "literal"
+        ],
+        "language-extensions": [
+          "l1",
           "literal"
         ],
         "local-aws-emulator": [

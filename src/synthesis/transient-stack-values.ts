@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { MacroExpansionError } from '../utils/error-handler.js';
 import { displayIdent } from '../utils/display-safe.js';
 import { defineOwnKey } from '../utils/own-keys.js';
@@ -17,7 +17,9 @@ export interface TransientValue {
   jsonUnsafe?: boolean;
 }
 
-export function newSentinelToken(): string {
+/** `seed`: another macro may derive a logical ID from what it reads, so repeat the token. */
+export function newSentinelToken(seed?: string): string {
+  if (seed !== undefined) return createHash('sha256').update(seed).digest('hex').slice(0, 16);
   return randomBytes(8).toString('hex');
 }
 
