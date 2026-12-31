@@ -18,6 +18,7 @@ import {
   classicElbPoliciesShown,
 } from './cloud-control/elb-classic-policy-detach.js';
 import { classicElbListenersShown } from './cloud-control/elb-classic-ownership.js';
+import { withClassicElbMirrors } from './cloud-control/elb-classic-mirrors.js';
 import type { ApiGatewayV2Reimport } from './apigwv2-body-import-patch.js';
 import type { MaskerFn } from './masked-retry-logger.js';
 import type { DeleteContext, RegionCheckPhase } from './region-check.js';
@@ -833,6 +834,8 @@ export class CloudControlProvider implements ResourceProvider {
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
     baseline = withLateServiceDefaultsSettled(resourceType, baseline, aws, properties ?? {});
     baseline = withSiblingDerivedMembersLive(resourceType, baseline, aws, properties ?? {});
+    const mirrors = { declared: properties ?? {}, sentFrom: [], earlier: baseline, read: aws };
+    baseline = withClassicElbMirrors(resourceType, mirrors);
     const aligned = alignCidrSpellings(resourceType, baseline, aws);
     if (isRdsParameterGroup(resourceType)) {
       const io = {

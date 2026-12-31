@@ -1,3 +1,4 @@
+import { withClassicElbMirrors } from './elb-classic-mirrors.js';
 import { withUnsetListMember } from '../late-read-list-members.js';
 import { namesAsRead } from './own-arn-spelling.js';
 
@@ -40,10 +41,12 @@ export function sentAsReadLater<T extends Bag>(
   sent: T,
   read: Bag
 ): T {
+  const sides = { declared: sent, sentFrom: [], earlier: sent, read };
+  const mirrored = withClassicElbMirrors(resourceType, sides) as T;
   return withKeyIds(
     resourceType,
     physicalId,
-    withUnsetListMember(resourceType, sent, read),
+    withUnsetListMember(resourceType, mirrored, read),
     (path) => !KEY_ARN.test(String(valueAt(read, path)))
   );
 }

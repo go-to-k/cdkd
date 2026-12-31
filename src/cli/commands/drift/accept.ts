@@ -290,6 +290,9 @@ export async function runAccept(
           if (value === undefined) delete newBaseline[key];
           else newBaseline[key] = structuredClone(value);
         }
+        const recorded = [existing.properties, existing.observedProperties];
+        const rawValueAt = (path: string): ReturnType<typeof acceptRawReadValue> =>
+          acceptRawReadValue(outcome.resourceType, path, outcome.awsProperties, recorded);
         const accepted: PropertyDrift[] = [];
         for (const change of outcome.changes) {
           const withheld = withheldAcceptRefusal(change, outcome.withheld);
@@ -315,7 +318,7 @@ export async function runAccept(
             );
             continue;
           }
-          const raw = acceptRawReadValue(outcome.resourceType, change.path, outcome.awsProperties);
+          const raw = rawValueAt(change.path);
           setAtPath(
             newBaseline,
             changeAddress(change),
@@ -327,7 +330,8 @@ export async function runAccept(
           outcome.resourceType,
           newBaseline,
           accepted.map(changeAddress),
-          outcome.awsProperties
+          outcome.awsProperties,
+          [existing.properties]
         );
         if (outcome.withheld?.startsBaseline) {
           onlySiblingMembers = true;
@@ -382,9 +386,7 @@ export async function runAccept(
             onlySiblingMembers = true;
             continue;
           }
-          const written =
-            acceptRawReadValue(outcome.resourceType, change.path, outcome.awsProperties) ??
-            ({ value: change.awsValue } as const);
+          const written = rawValueAt(change.path) ?? ({ value: change.awsValue } as const);
           if (
             deepEqualUnordered(getAtPath(redactedBaseline, changeAddress(change)), written.value)
           ) {

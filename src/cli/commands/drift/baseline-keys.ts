@@ -1,4 +1,5 @@
 import { natSecondaryReadback } from './nat-secondary-readback.js';
+import { recordAttachedPolicies } from '../../../provisioning/cloud-control/elb-classic-mirrors.js';
 import { MIRRORED_TOP_LEVEL_VALUES } from '../../../provisioning/mirrored-values.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { holdsPrincipalForm } from '../../../analyzer/drift-principal-normalize.js';
@@ -559,8 +560,10 @@ export function recordMirrorSources(
   resourceType: string,
   baseline: Record<string, unknown>,
   kept: readonly (string | readonly string[])[],
-  from: Record<string, unknown>
+  from: Record<string, unknown>,
+  templates: readonly Record<string, unknown>[] = []
 ): void {
+  if (kept.length > 0) recordAttachedPolicies(resourceType, baseline, from, templates);
   if (!hasOwnKey(MIRRORED_TOP_LEVEL_VALUES, resourceType)) return;
   for (const [parent, members] of Object.entries(MIRRORED_TOP_LEVEL_VALUES[resourceType]!)) {
     for (const [member, source] of Object.entries(members)) {
