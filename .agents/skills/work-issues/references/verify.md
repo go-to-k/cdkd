@@ -243,9 +243,12 @@ without it**; where one needs it (any `local-*`), verify registry reach FIRST: `
 
 ### 8-h. Reviewer findings are inputs, not verdicts
 
-- **Fix what a reviewer DEMONSTRATES, nits included** — "pre-existing" or "not
-  a regression" is no decline in a file the PR holds (#3640;
-  `filing.md`'s scope tripwire still applies); WITHDRAW an addition whose part
+- **Fix what a reviewer DEMONSTRATES, nits included** — "pre-existing", "same as
+  main" or "not a regression" is never a decline, in any file and any
+  wording: main can hold the bug. In a file the PR holds, fix it; elsewhere
+  judge it by AGENTS.md's "File only what a user can hit", and fix or file a hit
+  as `filing.md` decides, scope tripwire included. If every fix found so far
+  breaks another case, file it. WITHDRAW an addition whose part
   draws new findings, of any severity, three rounds running (#7392) or, in a FIX
   round, more than it closed: cut it, record the residue (#8206). A right
   finding can carry a wrong FIX: check the
