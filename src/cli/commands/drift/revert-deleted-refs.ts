@@ -41,22 +41,23 @@ function indexOwner(record: WriterRecord, live: Set<string>): void {
   if (typeof id === 'string' && id && (!id.startsWith('arn:') || !inputs.has(id))) {
     // A child such as a queue policy can use its parent's id as its own.
     live.add(injectiveKey(type, id));
-    // A Lambda URL's FunctionArn can also be a live function's physical id.
-    if (id.startsWith('arn:'))
-      live.add(injectiveKey('arn', type.split('::').pop()!.toLowerCase() + 'arn', id));
+    // A URL's FunctionArn and an instance's VpcId identify a different resource.
+    const suffix = id.startsWith('arn:') ? 'arn' : 'id';
+    live.add(injectiveKey('physical', type.split('::').pop()!.toLowerCase() + suffix, id));
   }
   for (const [name, value] of Object.entries(record.attributes ?? {})) {
     if (typeof value !== 'string' || !value) continue;
-    if (value.startsWith('arn:')) {
-      if (!inputs.has(value) && isOwnArnAttribute(type, name)) live.add(injectiveKey(value));
+    if (value.startsWith('arn:') && isOwnArnAttribute(type, name)) {
+      if (!inputs.has(value)) live.add(injectiveKey(value));
     } else if (
       type !== 'AWS::CloudFormation::Stack' &&
       (!inputs.has(value) ||
         record.properties?.[name] === value ||
         record.observedProperties?.[name] === value)
     ) {
-      // Subnets share AvailabilityZoneId even when EC2 reads it back as a property too.
-      live.add(injectiveKey(type, name, value));
+      // A subnet and instance share AvailabilityZone. Two trails can share SnsTopicArn
+      // without either owning the topic itself.
+      live.add(injectiveKey('attribute', name, value));
     }
   }
 }
@@ -67,8 +68,9 @@ function deletedIds(record: WriterRecord, live: ReadonlySet<string>): string[] {
   for (const [name, value] of Object.entries(record.attributes ?? {})) {
     if (
       typeof value === 'string' &&
-      (live.has(injectiveKey(type, name, value)) ||
-        live.has(injectiveKey('arn', name.toLowerCase(), value)))
+      (live.has(injectiveKey('physical', name.toLowerCase(), value)) ||
+        (!(value.startsWith('arn:') && isOwnArnAttribute(type, name)) &&
+          live.has(injectiveKey('attribute', name, value))))
     )
       continue;
     stringLeaves(value, ids);

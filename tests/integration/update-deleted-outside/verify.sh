@@ -334,12 +334,17 @@ zone_value() {
 FIRST_SUBNET="$(jq -er '.resources.First.physicalId | select(startswith("subnet-"))' <<<"${OBSERVER_STATE}")"
 VPC_ID="$(jq -er '.resources.Network.physicalId | select(startswith("vpc-"))' <<<"${OBSERVER_STATE}")"
 ZONE_ID="$(jq -er '.resources.First.attributes.AvailabilityZoneId | select(length > 0)' <<<"${OBSERVER_STATE}")"
-if [ "$(zone_value)" != "${ZONE_ID}" ] ||
+INSTANCE_ID="$(jq -er '.resources.Instance.physicalId | select(test("^i-[0-9a-f]+$"))' <<<"${OBSERVER_STATE}")"
+ZONE="$(jq -er '.resources.Second.attributes.AvailabilityZone | select(length > 0)' <<<"${OBSERVER_STATE}")"
+SHARED_VALUE="${ZONE_ID}/${ZONE}/${VPC_ID}"
+if [ "$(zone_value)" != "${SHARED_VALUE}" ] ||
   [ "$(jq -er '.resources.Second.attributes.AvailabilityZoneId' <<<"${OBSERVER_STATE}")" != "${ZONE_ID}" ]; then
-  echo "FAIL: the two subnets and the parameter do not share an availability zone ID" >&2
+  echo "FAIL: the instance, subnets and parameter disagree on the shared zone or VPC" >&2
   exit 1
 fi
+aws ec2 terminate-instances --instance-ids "${INSTANCE_ID}" --region "${REGION}" >/dev/null
 aws ec2 delete-subnet --subnet-id "${FIRST_SUBNET}" --region "${REGION}"
+aws ec2 wait instance-terminated --instance-ids "${INSTANCE_ID}" --region "${REGION}"
 aws ssm put-parameter --name "${SHARED_ZONE}" --value manual --overwrite --region "${REGION}" >/dev/null
 test "$(zone_value)" = manual
 aws logs delete-log-group --log-group-name "${CHILD_GROUP}" --region "${REGION}"
@@ -356,8 +361,10 @@ if [ "${RC}" -ne 2 ] || ! grep -qF 'FromChild (AWS::SSM::Parameter): refused to 
   echo "FAIL: a forwarded ARN allowed a revert to the deleted ChildGroup" >&2
   exit 1
 fi
-if ! grep -qF 'First (AWS::EC2::Subnet): NOT reverted' "${CHILD_LOG}" || [ "$(zone_value)" != "${ZONE_ID}" ]; then
-  echo "FAIL: the independent revert did not restore the surviving subnet's shared zone ID" >&2
+if ! grep -qF 'First (AWS::EC2::Subnet): NOT reverted' "${CHILD_LOG}" ||
+  ! grep -qF 'Instance (AWS::EC2::Instance): NOT reverted' "${CHILD_LOG}" ||
+  [ "$(zone_value)" != "${SHARED_VALUE}" ]; then
+  echo "FAIL: the independent revert did not restore the surviving subnet's shared zone and VPC" >&2
   exit 1
 fi
 CDKD_TEST_OBSERVER=true node "${LOCAL_DIST}" destroy "${OBSERVER_STACK}" \

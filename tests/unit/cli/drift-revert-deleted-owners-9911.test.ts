@@ -43,6 +43,31 @@ it.each([
 });
 
 it.each([
+  { resourceType: 'AWS::EC2::Instance', properties: { SubnetId: 'subnet-a' },
+    attributes: { AvailabilityZone: 'us-east-1a', PrivateIp: '10.0.0.5' }, own: '10.0.0.5' },
+  { resourceType: 'AWS::RDS::DBProxy', properties: { VpcSubnetIds: ['subnet-a', 'subnet-b'] },
+    attributes: { Endpoint: 'gone.example' }, own: 'gone.example' },
+])('a deleted $resourceType does not own its network', ({ resourceType, properties, attributes, own }) => {
+  const target = { resourceType, physicalId: 'gone', properties, attributes: { VpcId: 'vpc-a', ...attributes } };
+  const vpc = { resourceType: 'AWS::EC2::VPC', physicalId: 'vpc-a', properties: {} };
+  const subnet = { resourceType: 'AWS::EC2::Subnet', physicalId: 'subnet-a',
+    properties: { AvailabilityZone: 'us-east-1a' }, attributes: { AvailabilityZone: 'us-east-1a' } };
+  const source = report('S', { Target: target, Subnet: subnet, Network: vpc }, [{ ...deleted, resourceType }]);
+  expect(deletedResourceIds([source])[0]!.ids).toEqual([own, 'gone']);
+});
+
+it('two trails can share a topic ARN, but neither owns the topic', () => {
+  const topic = 'arn:aws:sns:us-east-1:example:orders';
+  const trail = { resourceType: 'AWS::CloudTrail::Trail', physicalId: 'first', properties: { SnsTopicName: 'orders' },
+    attributes: { SnsTopicArn: topic } };
+  const other = { ...trail, physicalId: 'second' };
+  const source = (target: ResourceState) => report('S', { Target: target, Other: other }, [{ ...deleted, resourceType: target.resourceType }]);
+  expect(deletedResourceIds([source(trail)])[0]!.ids).toEqual(['first']);
+  expect(deletedResourceIds([source({ resourceType: 'AWS::SNS::Topic', physicalId: topic,
+    attributes: { TopicArn: topic }, properties: {} })])[0]!.ids).toEqual([topic]);
+});
+
+it.each([
   ['AWS::SQS::Queue', 'AWS::SQS::QueuePolicy', 'https://sqs.us-east-1.amazonaws.com/example/orders'],
   ['AWS::SNS::Topic', 'AWS::SNS::TopicPolicy', 'arn:aws:sns:us-east-1:example:orders'],
   ['AWS::Lambda::Function', 'AWS::Lambda::Url', 'arn:aws:lambda:us-east-1:example:function:orders'],

@@ -19,17 +19,23 @@ if (process.env['CDKD_TEST_OBSERVER'] === 'true') {
     cidrBlock: '10.0.0.0/16',
     tags: [{ key: 'Name', value: observer.stackName }],
   });
-  const [first] = ['First', 'Second'].map((id, index) =>
+  const [first, second] = ['First', 'Second'].map((id, index) =>
     new cdk.aws_ec2.CfnSubnet(observer, id, {
       vpcId: vpc.ref,
       availabilityZone: cdk.Fn.select(0, cdk.Fn.getAzs()),
       cidrBlock: `10.0.${index}.0/24`,
     })
   );
+  const instance = new cdk.aws_ec2.CfnInstance(observer, 'Instance', {
+    imageId: cdk.aws_ec2.MachineImage.latestAmazonLinux2023().getImage(observer).imageId,
+    instanceType: 't3.nano',
+    subnetId: second!.ref,
+    tags: [{ key: 'Name', value: observer.stackName }],
+  });
   new cdk.aws_ssm.CfnParameter(observer, 'SharedZone', {
     name: `/cdkd-integ/${observer.stackName}/shared-zone`,
     type: 'String',
-    value: first!.attrAvailabilityZoneId,
+    value: `${first!.attrAvailabilityZoneId}/${instance.attrAvailabilityZone}/${instance.attrVpcId}`,
   });
   const role = new cdk.aws_iam.Role(observer, 'LookupRole', {
     assumedBy: new cdk.aws_iam.ServicePrincipal('lambda.amazonaws.com'),
