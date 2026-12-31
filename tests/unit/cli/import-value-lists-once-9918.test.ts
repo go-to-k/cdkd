@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { resolveImportedProperties } from '../../../src/cli/commands/import/resolve-properties.js';
+import { computeStackDiff } from '../../../src/cli/commands/diff-recursive/compute-stack-diff.js';
+import { withReadOnceStateScan } from '../../../src/cli/commands/diff-recursive/read-once-backend.js';
+import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { buildResolvedParametersPerStack } from '../../../src/cli/commands/export/parameters.js';
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { getLogger } from '../../../src/utils/logger.js';
@@ -20,7 +23,7 @@ function fakeBackend() {
     exportNames: NAMES,
   });
   const listStacks = vi.fn(async () => [{ stackName: 'Platform', region: REGION }]);
-  const getState = vi.fn(async (name: string) =>
+  const getState = vi.fn(async (name: string, _region?: string, _options?: object) =>
     name === 'Platform' ? { state: producer, etag: 'e' } : null
   );
   return { listStacks, getState, backend: { listStacks, getState } as unknown as S3StateBackend };
@@ -55,6 +58,44 @@ describe('one bucket listing serves every Fn::ImportValue (go-to-k/cdkd#9918)', 
     );
     expect(listStacks).toHaveBeenCalledTimes(1);
     expect(getState.mock.calls.filter(([n]) => n === 'Platform')).toHaveLength(1);
+  });
+
+  it.each([
+    ['compared once', {}],
+    [
+      'compared twice',
+      { Mappings: { M: { k: { v: '{{resolve:secretsmanager:s:SecretString:k}}' } } } },
+    ],
+  ])('cdkd diff: across stacks %s, reading each producer read-only', async (_label, extra) => {
+    const { backend, listStacks, getState } = fakeBackend();
+    const view = withReadOnceStateScan(backend);
+    for (const stack of ['ServiceA', 'ServiceB']) {
+      const template = {
+        ...extra,
+        Resources: Object.fromEntries(
+          NAMES.map((n) => [
+            `P${n}`,
+            {
+              Type: 'AWS::SSM::Parameter',
+              Properties: { Type: 'String', Value: { 'Fn::ImportValue': n } },
+            },
+          ])
+        ),
+      } as unknown as CloudFormationTemplate;
+      const { changes } = await computeStackDiff(
+        record(stack, {}),
+        template,
+        REGION,
+        stack,
+        view,
+        new DiffCalculator()
+      );
+      expect(changes.size).toBe(NAMES.length);
+    }
+    expect(listStacks).toHaveBeenCalledTimes(1);
+    expect(getState.mock.calls.filter(([n]) => n === 'Platform')).toEqual([
+      ['Platform', REGION, { readOnly: true }],
+    ]);
   });
 
   it('cdkd export: across the parameters of sibling nested stacks', async () => {

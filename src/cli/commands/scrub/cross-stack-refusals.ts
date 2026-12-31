@@ -57,7 +57,10 @@ export function orderScrubTargets<
   return ordered;
 }
 
-export function memoizeCrossStackStateReads(backend: S3StateBackend): S3StateBackend {
+export function memoizeCrossStackStateReads(
+  backend: S3StateBackend,
+  readOptions?: Parameters<S3StateBackend['getState']>[2]
+): S3StateBackend {
   const view = Object.create(backend) as S3StateBackend;
   let listed: ReturnType<S3StateBackend['listStacks']> | undefined;
   const states = new Map<string, ReturnType<S3StateBackend['getState']>>();
@@ -73,7 +76,9 @@ export function memoizeCrossStackStateReads(backend: S3StateBackend): S3StateBac
     const key = producerRecordKey(stackName, stateRegion);
     let pending = states.get(key);
     if (!pending) {
-      pending = backend.getState(stackName, stateRegion);
+      pending = readOptions
+        ? backend.getState(stackName, stateRegion, readOptions)
+        : backend.getState(stackName, stateRegion);
       states.set(key, pending);
     }
     return pending;
