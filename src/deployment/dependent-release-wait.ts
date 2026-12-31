@@ -1,10 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHmac, randomBytes } from 'node:crypto';
 import { handlerVerdict } from '../provisioning/cloud-control/handler-settle.js';
-import {
-  messageReadsAsAlreadyDeleted,
-  withoutNeedleNames,
-} from '../provisioning/already-deleted-message.js';
+import { isWordedAsAlreadyDeleted } from '../provisioning/already-deleted-message.js';
 import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
 import {
   deleteChangedNothing,
@@ -277,9 +274,7 @@ function isUnwordedRefusal(held: HeldResource, error: unknown): boolean {
     !isRetryableDeleteFailure(error) &&
     callers.getStore()?.resends?.(error) !== true &&
     (isHandlerRefusal(error) || isServiceRefusal(error)) &&
-    !messageReadsAsAlreadyDeleted(
-      withoutNeedleNames(describeAwsFailure(error).detail, [logicalId, physicalId])
-    ) &&
+    !isWordedAsAlreadyDeleted(describeAwsFailure(error).detail, [logicalId, physicalId]) &&
     !STANDING_REFUSAL.test(withoutNames(retryClassificationText(error), held))
   );
 }

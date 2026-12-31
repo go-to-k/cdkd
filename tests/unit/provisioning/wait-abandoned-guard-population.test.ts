@@ -204,8 +204,8 @@ describe('every already-deleted classifier refuses an abandoned wait (#3236)', (
       for (const c of candidateExpressions(source, file)) {
         if (!c.text.includes('messageReadsAsAlreadyDeleted(')) continue;
         const rel = file.slice(SRC_ROOT.length + 1);
-        // `markIfMisreadAsGone` and `withoutNeedleNames` read them the other way round: a match
-        // KEEPS the resource. Counted below, so a new reader in that file is looked at.
+        // `markIfMisreadAsGone`, `withoutNeedleNames` and `isWordedAsAlreadyDeleted` read them the
+        // other way round: a match KEEPS the resource. Counted below, so a new reader in that file is looked at.
         if (rel === 'provisioning/already-deleted-message.ts') {
           keepers++;
           continue;
@@ -217,7 +217,7 @@ describe('every already-deleted classifier refuses an abandoned wait (#3236)', (
         ).toBe(true);
       }
     }
-    expect(keepers).toBe(2);
+    expect(keepers).toBe(3);
     expect([...new Set(readers)].sort()).toEqual([
       'deployment/already-deleted.ts',
       'deployment/deploy-engine/update-in-place/replace-fallback.ts',
