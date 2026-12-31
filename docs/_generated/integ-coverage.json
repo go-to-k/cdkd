@@ -16702,6 +16702,7 @@
         "parameter-held-reference",
         "pcs-cluster-serial-create",
         "perf-cross-backend-check",
+        "pipes-input-template-removal",
         "profile-region-default",
         "rds-dbinstance-getatt-attributes",
         "rds-full-stack",
@@ -17190,6 +17191,9 @@
         "perf-cross-backend-check": [
           "l2",
           "literal"
+        ],
+        "pipes-input-template-removal": [
+          "l1"
         ],
         "profile-region-default": [
           "l2",

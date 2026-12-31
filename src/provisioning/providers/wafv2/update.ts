@@ -9,7 +9,6 @@ import {
   type VisibilityConfig,
   type CaptchaConfig,
   type ChallengeConfig,
-  type AssociationConfig,
   type DataProtectionConfig,
   type OnSourceDDoSProtectionConfig,
   type MonetizationConfig,
@@ -23,6 +22,7 @@ import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../t
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { parseWebACLArn } from '../wafv2-arn.js';
 import {
+  associationConfigForWire,
   customResponseBodiesForWire,
   sanitizeDescription,
   applicationConfigForUpdate,
@@ -82,7 +82,7 @@ export async function update(
         CaptchaConfig: properties['CaptchaConfig'] as CaptchaConfig | undefined,
         ChallengeConfig: properties['ChallengeConfig'] as ChallengeConfig | undefined,
         TokenDomains: properties['TokenDomains'] as string[] | undefined,
-        AssociationConfig: properties['AssociationConfig'] as AssociationConfig | undefined,
+        AssociationConfig: associationConfigForWire(properties['AssociationConfig']),
         DataProtectionConfig: properties['DataProtectionConfig'] as
           | DataProtectionConfig
           | undefined,

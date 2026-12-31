@@ -1,4 +1,5 @@
 import type { PipesPipeProvider } from '../pipes-provider.js';
+import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import {
   UpdatePipeCommand,
@@ -29,12 +30,15 @@ import type { ResourceUpdateResult, UpdateContext } from '../../../types/resourc
 import { isDriftRevert, revertReplacementRefusal } from '../../revert-no-replace.js';
 import { createOnlySourceChanges } from './readback-params.js';
 import {
+  asRecord,
   desiredTagMap,
   parameterMembersLeftInPlace,
   parameterMembersLeftInPlaceWarning,
+  sourceParameterUnreadWarning,
   toSdkTargetParameters,
   toUpdateParameterBlock,
   toUpdateSourceParameters,
+  type SourceParameterRestore,
 } from './shared.js';
 
 export const PIPE_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
@@ -147,11 +151,14 @@ async function updatePipe(
   const desiredTags = desiredTagMap(desired['Tags'], logicalId, physicalId);
   this.logger.debug(mask(`Updating Pipe ${logicalId}: ${physicalId}`));
 
-  // The live read omits TargetParameters for a failed pipe, so re-send it when unsettled.
+  // The live read omits both for a failed pipe, so re-send them when unsettled.
   const targetUnknown = context?.unsettledProperties?.has('TargetParameters') === true;
+  const sourceUnknown =
+    context?.unsettledProperties?.has('SourceParameters') === true &&
+    previousProperties['SourceParameters'] === undefined;
   let settled: DescribePipeCommandOutput | undefined;
   try {
-    if (changedFields.length > 0 || targetUnknown) {
+    if (changedFields.length > 0 || targetUnknown || sourceUnknown) {
       const enrichmentParameters = toUpdateParameterBlock(
         desired['EnrichmentParameters'],
         previousProperties['EnrichmentParameters'],
@@ -202,7 +209,13 @@ async function updatePipe(
       };
       const sourceParameters = toUpdateSourceParameters(
         desired['SourceParameters'],
-        previousProperties['SourceParameters']
+        previousProperties['SourceParameters'],
+        sourceParameterRestore(
+          context,
+          sourceUnknown,
+          (message) => this.logger.warn(message),
+          logicalId
+        )
       );
       if (sourceParameters !== undefined) input.SourceParameters = sourceParameters;
       // Mark before the call: the settle wait can fail after the change was accepted.
@@ -210,6 +223,7 @@ async function updatePipe(
         context?.markUnsettled?.(key);
       }
       if (targetUnknown) context?.markUnsettled?.('TargetParameters');
+      if (sourceUnknown) context?.markUnsettled?.('SourceParameters');
       let accepted;
       try {
         accepted = await this.getClient().send(new UpdatePipeCommand(input));
@@ -297,4 +311,28 @@ async function updatePipe(
     );
   }
   return { physicalId, wasReplaced: false, attributes: this.attributesOf(settled) };
+}
+
+function sourceParameterRestore(
+  context: UpdateContext | undefined,
+  unknown: boolean,
+  warn: (message: string) => void,
+  logicalId: string
+): SourceParameterRestore | undefined {
+  if (isDriftRevert(context)) return { arm: 'restored', observed: undefined };
+  const unread: SourceParameterRestore['unread'] = (name, outcome) =>
+    warn(sourceParameterUnreadWarning(logicalId, name, outcome));
+  if (context?.replayingState === true) {
+    const observed = context.restoredObservedProperties?.['SourceParameters'];
+    return { arm: 'restored', observed, unknown, unread };
+  }
+  if (context?.unsettledProperties?.has('SourceParameters') === true) {
+    const observed = context.currentRecordObservedProperties?.['SourceParameters'];
+    // Absent: the recorded template declared no SourceParameters.
+    const recorded = context.unsettledRecordedValues?.['SourceParameters'];
+    const filterUndeclared =
+      asRecord(recorded)?.['FilterCriteria'] === undefined && !isRedactedRecordedValue(recorded);
+    return { arm: 'unsettled', observed, unknown, filterUndeclared, unread };
+  }
+  return undefined;
 }

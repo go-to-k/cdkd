@@ -91,7 +91,10 @@ function viewOf(
 }
 
 /** Live pipes by name: their `KmsKeyIdentifier`. Names listed by ListPipes: every key. */
-function servePipes(live: Record<string, string | undefined>, opts: { listFails?: boolean } = {}): void {
+function servePipes(
+  live: Record<string, string | undefined>,
+  opts: { listFails?: boolean; filters?: { Pattern: string }[] } = {}
+): void {
   pipesSend.mockImplementation(async (cmd: { constructor: { name: string }; input: any }) => {
     switch (cmd.constructor.name) {
       case 'DescribePipeCommand': {
@@ -105,6 +108,7 @@ function servePipes(live: Record<string, string | undefined>, opts: { listFails?
           CurrentState: 'RUNNING',
           LastModifiedTime: new Date(0),
           KmsKeyIdentifier: live[name],
+          ...(opts.filters && { SourceParameters: { FilterCriteria: { Filters: opts.filters } } }),
         };
       }
       case 'UpdatePipeCommand':
@@ -157,6 +161,15 @@ describe('a stack pipe keeping the leaving key as a removed KmsKeyIdentifier is 
     ]);
     expect(fake.dropped).toEqual([['Pipe', 'KmsKeyIdentifier']]);
     expect(String(log.warn.mock.calls[0]![0])).toContain('switched to the AWS owned key');
+  });
+
+  it('warns that a filter stays encrypted with the deleted key, only when there is one (#9760)', async () => {
+    for (const [filters, warned] of [[[{ Pattern: '{}' }], true], [[], false]] as const) {
+      log.warn.mockReset();
+      servePipes({ p: KEY_ID }, { filters: [...filters] });
+      await detach(viewOf({ Pipe: pipeRecord('p') }));
+      expect(String(log.warn.mock.calls[0]![0]).includes('Unable to decrypt your filter criteria')).toBe(warned);
+    }
   });
 
   it('a pipe on another key, an alias of another key, or no key is left alone', async () => {

@@ -1,3 +1,5 @@
+import { withPendingRemovalReadds } from '../../../../src/deployment/deploy-engine/update-in-place/pending-removal-readds.js';
+import type { ResourceState } from '../../../../src/types/state.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import {
   CreatePipeCommand,
@@ -186,24 +188,232 @@ describe('toUpdateSourceParameters (issue #4423)', () => {
     });
   }
 
-  it('sends a block the template dropped EMPTY, so AWS resets it to the system defaults', () => {
-    expect(
-      toUpdateSourceParameters(undefined, { SqsQueueParameters: { BatchSize: 5 } })
-    ).toEqual({ SqsQueueParameters: {} });
-  });
-
-  it('removes a dropped FilterCriteria with the documented empty filter list', () => {
+  // Measured against CloudFormation (#9760).
+  describe('a dropped block', () => {
     const filter = { Filters: [{ Pattern: '{"a":[1]}' }] };
-    expect(
-      toUpdateSourceParameters({ SqsQueueParameters: { BatchSize: 1 } }, { FilterCriteria: filter })
-    ).toEqual({ FilterCriteria: { Filters: [] }, SqsQueueParameters: { BatchSize: 1 } });
-    expect(toUpdateSourceParameters({ FilterCriteria: filter }, {})).toEqual({
-      FilterCriteria: filter,
+    const sqs = { SqsQueueParameters: { BatchSize: 20, MaximumBatchingWindowInSeconds: 7 } };
+
+    it('template: a dropped SourceParameters sends nothing, so the batch and the filter stay', () => {
+      expect(toUpdateSourceParameters(undefined, { ...sqs, FilterCriteria: filter })).toBeUndefined();
+    });
+
+    it('template: a dropped SQS block beside a kept filter is not sent', () => {
+      expect(
+        toUpdateSourceParameters({ FilterCriteria: filter }, { ...sqs, FilterCriteria: filter })
+      ).toEqual({ FilterCriteria: filter });
+      expect(toUpdateSourceParameters({}, sqs)).toBeUndefined();
+    });
+
+    it('template: a FilterCriteria dropped from a kept SourceParameters is sent as an empty list', () => {
+      for (const next of [{}, sqs]) {
+        expect(toUpdateSourceParameters(next, { ...sqs, FilterCriteria: filter })).toEqual({
+          ...next,
+          FilterCriteria: { Filters: [] },
+        });
+      }
+    });
+
+    it('restore: resets the SQS batch explicitly and clears the filter', () => {
+      for (const next of [undefined, {}]) {
+        expect(toUpdateSourceParameters(next, { ...sqs, FilterCriteria: filter }, { arm: 'restored', observed: undefined })).toEqual({
+          SqsQueueParameters: { BatchSize: 10 },
+          FilterCriteria: { Filters: [] },
+        });
+      }
+    });
+
+    it('restore: puts back the values AWS held before the undone change, which no template declared', () => {
+      const held = { SqsQueueParameters: { BatchSize: 30, MaximumBatchingWindowInSeconds: 9 }, FilterCriteria: filter };
+      const undone = { SqsQueueParameters: { BatchSize: 5 }, FilterCriteria: { Filters: [{ Pattern: '{"b":[2]}' }] } };
+      expect(toUpdateSourceParameters(undefined, undone, { arm: 'restored', observed: held })).toEqual(held);
+      expect(
+        toUpdateSourceParameters(undefined, undone, { arm: 'restored', observed: { SqsQueueParameters: { BatchSize: 10 } } })
+      ).toEqual({ SqsQueueParameters: { BatchSize: 10 }, FilterCriteria: { Filters: [] } });
+      expect(
+        toUpdateSourceParameters(undefined, undone, {
+          arm: 'restored',
+          observed: { FilterCriteria: { Filters: [{ Pattern: '{{resolve:ssm:p}}' }] } },
+        })
+      ).toEqual({ SqsQueueParameters: { BatchSize: 10 }, FilterCriteria: { Filters: [] } });
+      // The undone side cleared the filter by declaring SourceParameters without it.
+      expect(toUpdateSourceParameters(undefined, {}, { arm: 'restored', observed: held })).toEqual(held);
+      expect(toUpdateSourceParameters(undefined, undefined, { arm: 'restored', observed: held })).toBeUndefined();
+    });
+
+    it.each([
+      ['SqsQueueParameters', { MaximumBatchingWindowInSeconds: 5 }, { BatchSize: 50 }, { BatchSize: 10 }],
+      ['KinesisStreamParameters', {}, { BatchSize: 5, ParallelizationFactor: 4 }, { BatchSize: 100, ParallelizationFactor: 1 }],
+    ])('restore: puts back a member the undone change added to a kept %s', (block, kept, added, held) => {
+      const unread = vi.fn();
+      const run = (observed: unknown): unknown =>
+        toUpdateSourceParameters({ [block]: kept }, { [block]: { ...kept, ...added } }, { arm: 'restored', observed, unread });
+      expect(run({ [block]: { ...kept, ...held } })).toEqual({ [block]: { ...kept, ...held } });
+      expect(unread).not.toHaveBeenCalled();
+      expect(run(undefined)).toEqual({ [block]: kept });
+      expect(unread.mock.calls).toEqual([[`${block}.BatchSize`, 'kept']]);
+      expect(toUpdateSourceParameters({ [block]: kept }, { [block]: { ...kept, ...added } })).toEqual({ [block]: kept });
+    });
+
+    it('restore: names a block it resets without a usable reading', () => {
+      const undone = { ...sqs, FilterCriteria: filter };
+      const run = (observed: unknown): unknown[][] => {
+        const unread = vi.fn();
+        toUpdateSourceParameters(undefined, undone, { arm: 'restored', observed, unread });
+        return unread.mock.calls;
+      };
+      expect(run(undefined)).toEqual([['FilterCriteria', 'default'], ['SqsQueueParameters', 'default']]);
+      expect(run({ ...sqs, FilterCriteria: { Filters: [{ Pattern: '***' }] } })).toEqual([['FilterCriteria', 'default']]);
+      expect(run({ ...sqs, FilterCriteria: '***' })).toEqual([['FilterCriteria', 'default']]);
+      expect(run({ SqsQueueParameters: { BatchSize: 10 } })).toEqual([]);
+    });
+
+    it('unsettled: a deploy after an unfinished one puts back what AWS held, or clears as a deploy does', () => {
+      const live = { SqsQueueParameters: { BatchSize: 20, MaximumBatchingWindowInSeconds: 7 }, FilterCriteria: filter };
+      const run = (desired: unknown, observed: unknown, previous: unknown = live): unknown =>
+        toUpdateSourceParameters(desired, previous, { arm: 'unsettled', observed });
+      const held = { SqsQueueParameters: { BatchSize: 10 } };
+      expect(run(undefined, held)).toEqual({ ...held, FilterCriteria: { Filters: [] } });
+      expect(run(undefined, { ...held, FilterCriteria: filter }, {})).toEqual({ ...held, FilterCriteria: filter });
+      expect(run(undefined, undefined)).toBeUndefined();
+      expect(run(undefined, { ...held, FilterCriteria: { Filters: [{ Pattern: '***' }] } })).toEqual(held);
+      // Declared: an omitted filter and window clear, an omitted batch size returns to the held one.
+      expect(
+        run({ SqsQueueParameters: {} }, { SqsQueueParameters: { BatchSize: 4, MaximumBatchingWindowInSeconds: 3 }, FilterCriteria: filter })
+      ).toEqual({ SqsQueueParameters: { BatchSize: 4 }, FilterCriteria: { Filters: [] } });
+    });
+
+    it('unsettled: an undeclared live filter is cleared only when the recorded template declared one', async () => {
+      const held = { SqsQueueParameters: { BatchSize: 10 }, FilterCriteria: filter };
+      const next = { SqsQueueParameters: { BatchSize: 8 } };
+      const run = async (recorded: Record<string, unknown>, observed: object = held): Promise<unknown> => {
+        mockSend.mockReset();
+        const accepted = new Date('2026-10-03T00:00:10.000Z');
+        route({
+          UpdatePipeCommand: () => ({ LastModifiedTime: accepted }),
+          DescribePipeCommand: () => described({ LastModifiedTime: accepted }),
+        });
+        await new PipesPipeProvider({ sleep: noSleep }).update(
+          'Pipe', NAME, TYPE,
+          { ...KINESIS_PREVIOUS, SourceParameters: next },
+          { ...KINESIS_PREVIOUS, SourceParameters: held },
+          {
+            unsettledProperties: new Set(['SourceParameters']),
+            currentRecordObservedProperties: { SourceParameters: observed },
+            ...withPendingRemovalReadds(
+              new Set(['SourceParameters']), { properties: recorded } as unknown as ResourceState, {}, undefined
+            ).context,
+          }
+        );
+        return (sent(UpdatePipeCommand)[0]!.input.SourceParameters as Record<string, unknown>)['FilterCriteria'];
+      };
+      expect(await run({ SourceParameters: { SqsQueueParameters: { BatchSize: 10 } } })).toEqual(filter);
+      expect(await run({ SourceParameters: held })).toEqual({ Filters: [] });
+      expect(await run({ Name: 'p' })).toEqual(filter);
+      // The unfinished deploy added the filter: AWS held none before.
+      expect(
+        await run({ SourceParameters: { SqsQueueParameters: { BatchSize: 10 } } }, { SqsQueueParameters: { BatchSize: 10 } })
+      ).toEqual({ Filters: [] });
+    });
+
+    it.each(['restored', 'unsettled'] as const)('%s: an unread live value counts as possibly set', (arm) => {
+      const run = (desired: unknown, observed: unknown): unknown =>
+        toUpdateSourceParameters(desired, undefined, { arm, observed, unknown: true });
+      const held = { SqsQueueParameters: { BatchSize: 10 } };
+      expect(run(undefined, held)).toEqual({ ...held, FilterCriteria: { Filters: [] } });
+      expect(run(undefined, { ...held, FilterCriteria: filter })).toEqual({ ...held, FilterCriteria: filter });
+      expect(run({ SqsQueueParameters: { MaximumBatchingWindowInSeconds: 5 } }, held)).toEqual({
+        SqsQueueParameters: { BatchSize: 10, MaximumBatchingWindowInSeconds: 5 },
+        FilterCriteria: { Filters: [] },
+      });
+      const kinesis = { KinesisStreamParameters: { BatchSize: 100 } };
+      expect(run(undefined, kinesis)).toEqual({ FilterCriteria: { Filters: [] } });
+    });
+
+    // Every arm x declared x previous x observed: nothing is reset to a default without a warning.
+    it('never resets or leaves a block it could not read without naming it', () => {
+      const masked = { SqsQueueParameters: '***', FilterCriteria: '***' };
+      const bags = { undeclared: undefined, declared: { SqsQueueParameters: { MaximumBatchingWindowInSeconds: 5 } } };
+      const before = { hidden: undefined, empty: {}, block: { ...sqs, FilterCriteria: filter } };
+      for (const arm of ['restored', 'unsettled'] as const) {
+        for (const [side, desired] of Object.entries(bags)) {
+          for (const [was, previous] of Object.entries(before)) {
+            for (const observed of [undefined, masked]) {
+              const names: string[] = [];
+              const outcomes: string[] = [];
+              const sentBag = toUpdateSourceParameters(desired, previous, {
+                arm, observed, unknown: previous === undefined,
+                unread: (name, outcome) => { names.push(name); outcomes.push(outcome); },
+              });
+              const label = `${arm} ${side} ${was} ${JSON.stringify(observed)}`;
+              // A deploy clears a filter dropped from a declared SourceParameters, as CloudFormation.
+              const clears = arm === 'unsettled' && side === 'declared';
+              if (sentBag?.FilterCriteria && !clears) expect(names, label).toContain('FilterCriteria');
+              if (observed && !clears) expect(names, label).toContain('FilterCriteria');
+              if (outcomes.includes('default')) expect(arm, label).toBe('restored');
+              expect(JSON.stringify(sentBag ?? {}), label).not.toContain('***');
+            }
+          }
+        }
+      }
+    });
+
+    it('update() sends an UpdatePipe for a failed pipe whose SourceParameters the live read hid', async () => {
+      const observed = { SourceParameters: { SqsQueueParameters: { BatchSize: 10 } } };
+      const { SourceParameters: _dropped, ...next } = KINESIS_PREVIOUS;
+      const unsettledProperties = new Set(['SourceParameters']);
+      for (const context of [
+        { unsettledProperties, currentRecordObservedProperties: observed },
+        { unsettledProperties, replayingState: true, restoredObservedProperties: observed },
+      ]) {
+        mockSend.mockReset();
+        const accepted = new Date('2026-10-03T00:00:10.000Z');
+        route({
+          UpdatePipeCommand: () => ({ LastModifiedTime: accepted }),
+          DescribePipeCommand: () => described({ LastModifiedTime: accepted }),
+        });
+        await new PipesPipeProvider({ sleep: noSleep }).update('Pipe', NAME, TYPE, next, next, context);
+        expect(sent(UpdatePipeCommand).map((c) => c.input.SourceParameters)).toEqual([
+          { SqsQueueParameters: { BatchSize: 10 }, FilterCriteria: { Filters: [] } },
+        ]);
+      }
+    });
+
+    it('update() restores on a rollback, a drift revert and after an unfinished deploy, and keeps on a deploy', async () => {
+      const cases = [
+        [{}, undefined],
+        [{ replayingState: true }, { SqsQueueParameters: { BatchSize: 10 } }],
+        [
+          { replayingState: true, restoredObservedProperties: { SourceParameters: { SqsQueueParameters: { BatchSize: 30 } } } },
+          { SqsQueueParameters: { BatchSize: 30 } },
+        ],
+        [
+          {
+            unsettledProperties: new Set(['SourceParameters']),
+            currentRecordObservedProperties: { SourceParameters: { SqsQueueParameters: { BatchSize: 30 } } },
+          },
+          { SqsQueueParameters: { BatchSize: 30 } },
+        ],
+        [{ desiredFromAwsReadback: true }, { SqsQueueParameters: { BatchSize: 10 } }],
+      ] as const;
+      for (const [context, expected] of cases) {
+        mockSend.mockReset();
+        const accepted = new Date('2026-10-03T00:00:10.000Z');
+        route({
+          UpdatePipeCommand: () => ({ LastModifiedTime: accepted }),
+          DescribePipeCommand: () => described({ LastModifiedTime: accepted }),
+        });
+        const { SourceParameters: _dropped, ...next } = KINESIS_PREVIOUS;
+        await new PipesPipeProvider({ sleep: noSleep }).update(
+          'Pipe', NAME, TYPE, next, { ...next, SourceParameters: sqs }, context
+        );
+        const [update] = sent(UpdatePipeCommand);
+        expect(update!.input.SourceParameters, JSON.stringify(context)).toEqual(expected);
+      }
     });
   });
 
   it('is undefined when neither side declares SourceParameters', () => {
-    expect(toUpdateSourceParameters(undefined, undefined)).toBeUndefined();
+    expect(toUpdateSourceParameters(undefined, undefined, { arm: 'restored', observed: undefined })).toBeUndefined();
   });
 });
 

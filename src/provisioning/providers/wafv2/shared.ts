@@ -1,5 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { Rule, ApplicationConfig, CustomResponseBody, WebACL } from '@aws-sdk/client-wafv2';
+import type {
+  Rule,
+  ApplicationConfig,
+  AssociationConfig,
+  CustomResponseBody,
+  WebACL,
+} from '@aws-sdk/client-wafv2';
 import { definedAttributes } from '../../attribute-map.js';
 
 /** AWS rejects `Description: ''`, which readCurrentState emits as a placeholder. */
@@ -307,4 +313,13 @@ export function webAclAttributes(
         ? webAcl.Capacity
         : undefined,
   });
+}
+
+/** AWS refuses an empty RequestBody map, which CloudFormation accepts and sends as none. */
+export function associationConfigForWire(value: unknown): AssociationConfig | undefined {
+  if (isPlainObject(value) && isPlainObject(value['RequestBody'])) {
+    const { RequestBody: body, ...rest } = value;
+    if (Object.keys(body as object).length === 0) return rest as AssociationConfig;
+  }
+  return value as AssociationConfig | undefined;
 }

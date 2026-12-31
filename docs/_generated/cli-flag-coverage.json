@@ -4140,6 +4140,7 @@
         "partial-create-handback",
         "pcs-cluster-serial-create",
         "perf-cross-backend-check",
+        "pipes-input-template-removal",
         "rds-aurora",
         "rds-cluster-az-removal",
         "rds-cluster-endpoint-member-removal",
