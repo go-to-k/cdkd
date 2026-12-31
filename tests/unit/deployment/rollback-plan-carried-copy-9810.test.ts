@@ -4,7 +4,10 @@
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { planText, type Journal } from './_repoint-plan-harness.js';
-import type { CompletedOperation } from '../../../src/deployment/rollback-executor/types.js';
+import type {
+  CompletedOperation,
+  FailedOperation,
+} from '../../../src/deployment/rollback-executor/types.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const role = (physicalId: string, tag: string, roleId: string): ResourceState => ({
@@ -285,6 +288,102 @@ describe('a reversal whose new copy a refused row still reads', () => {
     const shown = segmentOf(await planText(journal(true)), 2);
     expect(shown).toMatch(/^\s*- \(REFUSED\) C \(/m);
     expect(shown).toMatch(/^\s*- \(REFUSED\) X \(.*still uses its new copy/m);
+  });
+});
+
+describe('a failed update the run reverts on a copy only an earlier run re-created', () => {
+  const journal = (vouched: boolean): Journal => ({
+    revertFailed: true,
+    segments: [
+      { ops: [topicUpdate('O')] },
+      {
+        ops: [
+          {
+            logicalId: 'X',
+            changeType: 'UPDATE',
+            resourceType: 'AWS::SNS::Topic',
+            provisionedBy: 'sdk',
+            physicalId: 'x-new',
+            wasReplaced: true,
+            properties: { Tag: 'new' },
+            previousState: topic('x-old', 'old'),
+          } as unknown as CompletedOperation,
+        ],
+        failed: [
+          {
+            logicalId: 'R',
+            changeType: 'UPDATE',
+            resourceType: 'AWS::IAM::Role',
+            provisionedBy: 'sdk',
+            physicalId: 'r-0',
+            previousState: { ...role('r-0', 'old', 'AROARORIGINAL'), dependencies: ['X'] },
+            attemptedProperties: { Description: 'new' },
+          } as unknown as FailedOperation,
+        ],
+        extra: {
+          recreatedCopies: { R: { 'r-0': 'r-copy-1' } },
+          ...(vouched && {
+            recreatedLinks: { R: [{ from: 'r-0', to: 'r-copy-1', identity: 'AROARCOPYONE' }] },
+          }),
+        },
+      },
+    ],
+    state: {
+      O: topic('O-1', 'new'),
+      X: topic('x-new', 'new'),
+      R: { ...role('r-copy-1', 'new', 'AROARCOPYONE'), dependencies: ['X'] },
+    },
+  });
+
+  it.each([true, false])(
+    'vouched %s: its revert keeps the copy, so the re-point the run then sends it may stop the run',
+    async (vouched) => {
+      const shown = segmentOf(await planText(journal(vouched)), 2);
+      expect(shown).toMatch(/^ *May stop here at run time: if the run skips R /m);
+    }
+  );
+});
+
+describe('a segment with a sure stop and a possible one', () => {
+  it('names both: the run may skip either', async () => {
+    const shown = await planText({
+      segments: [
+        { ops: [topicUpdate('O')] },
+        {
+          ops: [
+            {
+              logicalId: 'C',
+              changeType: 'CREATE',
+              resourceType: 'AWS::IAM::Role',
+              provisionedBy: 'sdk',
+              physicalId: 'c-0',
+              properties: { Description: 'new' },
+            } as unknown as CompletedOperation,
+            {
+              logicalId: 'D',
+              changeType: 'UPDATE',
+              resourceType: 'AWS::IAM::Role',
+              provisionedBy: 'sdk',
+              physicalId: 'd-new',
+              wasReplaced: true,
+              properties: { Description: 'new' },
+              previousState: role('d-old', 'old', 'AROADOLD'),
+            } as unknown as CompletedOperation,
+          ],
+          extra: {
+            recreatedCopies: { C: { 'c-0': 'c-copy-1' }, D: { 'd-new': 'd-copy-1' } },
+            recreatedLinks: { D: [{ from: 'd-new', to: 'd-copy-1', identity: 'AROADCOPYONE' }] },
+          },
+        },
+      ],
+      state: {
+        C: role('c-copy-1', 'new', 'AROACCOPYONE'),
+        D: role('d-copy-1', 'new', 'AROADCOPYONE'),
+        O: topic('O-1', 'new'),
+      },
+    });
+    expect(segmentOf(shown, 2)).toMatch(/^ *STOPS here: the run skips C on /m);
+    expect(segmentOf(shown, 2)).toMatch(/^ *It may also skip D on a copy only an earlier run re-created/m);
   });
 });
 

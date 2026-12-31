@@ -90,7 +90,13 @@ export function linkStop(
   const own: Stop | undefined =
     stops.sure.length > 0 ? (undecided ? 'may' : 'sure') : stops.may.length > 0 ? 'may' : undefined;
   if (stops.sure.length > 0) emit(linkStopLine(ids(stops.sure), own === 'sure'));
-  if (stops.may.length > 0 && own !== 'sure') emit(linkStopLine(ids(stops.may), false));
+  if (stops.may.length > 0) {
+    emit(
+      own === 'sure'
+        ? `    It may also skip ${ids(stops.may)} on a copy only an earlier run re-created`
+        : linkStopLine(ids(stops.may), false)
+    );
+  }
   if (child !== undefined && stronger(own, child) !== own) emit(linkStopLine('', child === 'sure'));
   return stronger(own, child);
 }

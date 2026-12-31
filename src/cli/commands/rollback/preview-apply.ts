@@ -1,4 +1,5 @@
 import { onRecordedCopy } from '../../../deployment/rollback-executor/replay-revert.js';
+import { restoredOnUpdatedId } from '../../../deployment/rollback-executor/replay-retry.js';
 import { crossRunIdentities } from '../../../deployment/rollback-executor/recreated-copy-vouch.js';
 import { movedIdLeftForCleanup } from '../../../deployment/rollback-executor/plan/classify.js';
 import {
@@ -129,7 +130,13 @@ export function applyFailedPlanToPreview(
         if (!recordUnderIdIsNotOwn(op, previewState)) delete previewState[op.logicalId];
         break;
       case 'revert-failed-update':
-        if (op.previousState) previewState[op.logicalId] = op.previousState;
+        if (op.previousState) {
+          const current = previewState[op.logicalId];
+          previewState[op.logicalId] =
+            current === undefined
+              ? op.previousState
+              : restoredOnUpdatedId(op.previousState, current);
+        }
         break;
       default:
         break;

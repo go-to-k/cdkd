@@ -545,7 +545,7 @@ async function findings(s: Scenario): Promise<string[]> {
       return m ? [m[1]!] : [];
     });
     const stopLine = (id: string) =>
-      new RegExp(`^ *(STOPS here|May stop here at run time): (if )?the run skips (\\S+, )*${id}\\b`);
+      new RegExp(`^ *((STOPS here|May stop here at run time): (if )?the run skips|It may also skip) (\\S+, )*${id}\\b`);
     // A child the plan says it does not preview has no rows to stop after.
     const unpreviewed = (id: string) => {
       const depth = /^K*/.exec(id)![0].length;

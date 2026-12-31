@@ -30,6 +30,8 @@ export interface StackSpec {
     reader: boolean;
     /** C's copy reads X: a reversal of X re-points it, an update on the carried copy (#9445). */
     readsX?: boolean;
+    /** C's update as a failed op of its segment, or as a replacement of C's old copy. */
+    shape?: 'completed' | 'failed' | 'replaced';
   };
   a?: { seg: number };
   b?: { seg: number; dep: 'A' | 'X' | 'none' };
@@ -99,6 +101,7 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
         act: fc.constantFrom<'create' | 'update' | 'revert'>('create', 'update', 'revert'),
         reader: fc.boolean(),
         readsX: fc.boolean(),
+        shape: fc.constantFrom<'completed' | 'failed' | 'replaced'>('completed', 'failed', 'replaced'),
       })
     ),
     a: opt(fc.record({ seg: seg(nSeg) })),
@@ -338,27 +341,55 @@ function buildStack(
         [C]: [{ from: `${lower('C')}-0`, to: copy, identity: 'AROACOPYONE' }],
       };
     }
-    segments[spec.c.seg]!.operations.push(
-      (spec.c.act === 'create'
-        ? {
-            logicalId: C,
-            changeType: 'CREATE',
-            resourceType: 'AWS::IAM::Role',
-            provisionedBy: 'sdk',
-            physicalId: `${lower('C')}-0`,
-            properties: { Description: 'new' },
-          }
-        : {
-            logicalId: C,
-            changeType: 'UPDATE',
-            resourceType: 'AWS::IAM::Role',
-            provisionedBy: 'sdk',
-            physicalId: `${lower('C')}-0`,
-            properties: { Description: 'new' },
-            // An in-place revert sends the old values: it reads the copy's identity first (#9445).
-            previousState: role(`${lower('C')}-0`, spec.c.act === 'revert' ? 'old' : 'new', 'AROAORIGINAL'),
-          }) as never
-    );
+    const cDeps = spec.c.readsX === true && oldIdOf.X !== undefined ? [id('X')] : [];
+    const cPrev = {
+      ...role(`${lower('C')}-0`, spec.c.act === 'revert' ? 'old' : 'new', 'AROAORIGINAL'),
+      dependencies: cDeps,
+    };
+    if (spec.c.act !== 'create' && spec.c.shape === 'failed') {
+      failed(spec.c.seg).push({
+        logicalId: C,
+        changeType: 'UPDATE',
+        resourceType: 'AWS::IAM::Role',
+        provisionedBy: 'sdk',
+        physicalId: `${lower('C')}-0`,
+        previousState: cPrev,
+        attemptedProperties: { Description: 'new' },
+      } as never);
+    } else if (spec.c.act !== 'create' && spec.c.shape === 'replaced') {
+      segments[spec.c.seg]!.operations.push({
+        logicalId: C,
+        changeType: 'UPDATE',
+        resourceType: 'AWS::IAM::Role',
+        provisionedBy: 'sdk',
+        physicalId: `${lower('C')}-0`,
+        wasReplaced: true,
+        properties: { Description: 'new' },
+        previousState: { ...cPrev, physicalId: `${lower('C')}-old`, attributes: { RoleId: 'AROAOLD' } },
+      } as never);
+    } else {
+      segments[spec.c.seg]!.operations.push(
+        (spec.c.act === 'create'
+          ? {
+              logicalId: C,
+              changeType: 'CREATE',
+              resourceType: 'AWS::IAM::Role',
+              provisionedBy: 'sdk',
+              physicalId: `${lower('C')}-0`,
+              properties: { Description: 'new' },
+            }
+          : {
+              logicalId: C,
+              changeType: 'UPDATE',
+              resourceType: 'AWS::IAM::Role',
+              provisionedBy: 'sdk',
+              physicalId: `${lower('C')}-0`,
+              properties: { Description: 'new' },
+              // An in-place revert sends the old values: it reads the copy's identity first (#9445).
+              previousState: role(`${lower('C')}-0`, spec.c.act === 'revert' ? 'old' : 'new', 'AROAORIGINAL'),
+            }) as never
+      );
+    }
     if (spec.c.reader && spec.c.seg < last) {
       const D = id('D');
       resources[D] = { ...topic(`${lower('D')}-1`, 'new', [C]) };
