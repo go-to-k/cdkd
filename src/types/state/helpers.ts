@@ -3,6 +3,8 @@ import type { StackOrphanRecord, StackState } from './stack-state.js';
 export function shouldRetainResource(
   deletionPolicy: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate' | undefined
 ): boolean {
+  // An unsettled intrinsic never means "delete".
+  if (typeof deletionPolicy === 'object' && deletionPolicy !== null) return true;
   return deletionPolicy === 'Retain' || deletionPolicy === 'RetainExceptOnCreate';
 }
 

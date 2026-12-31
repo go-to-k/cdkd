@@ -72,7 +72,7 @@ import { untrimmedRunOf } from './untrimmed-run.js';
 import { UNTRIMMED_COMPARISON_FAILED } from '../padded-comparison.js';
 import { warnUnprovenHeldKeys } from './held-noecho.js';
 import { parametersForConditions, resolveDeployParameters } from './deploy-flow/parameters.js';
-import { evaluateDeployConditions } from './deploy-flow/conditions.js';
+import { evaluateDeployConditions, settleDeployPolicies } from './deploy-flow/conditions.js';
 import { withoutUnsentNestedMembers } from './record-shape.js';
 import { validateAndBuildGraph } from './deploy-flow/validate.js';
 import { comparingQuietly } from '../earlier-comparison.js';
@@ -367,15 +367,22 @@ export async function doDeployWithPrefetch(
         stackIdFromInstance: true,
       };
     }
+    const conditionParameters = parametersForConditions(engine, parameterValues);
     const { conditions, conditionVerdicts } = await evaluateDeployConditions(engine, {
       stackName,
       template,
       currentState,
-      parameterValues: parametersForConditions(engine, parameterValues),
+      parameterValues: conditionParameters,
     });
 
     const effectiveTemplate = engine.templateParser.filterResourcesByCondition(
-      template,
+      await settleDeployPolicies(engine, {
+        stackName,
+        template,
+        currentState,
+        parameterValues: conditionParameters,
+        conditions,
+      }),
       conditions
     );
     engine.noEchoRun.constructPathTemplate = effectiveTemplate;

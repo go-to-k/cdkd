@@ -736,6 +736,16 @@ it has one, otherwise the `--region`, `AWS_REGION` or profile region. A transfor
 `AWS::LanguageExtensions` writes `AWS::Region`, `AWS::Partition` and
 `AWS::URLSuffix` in as literals of the region the changeset ran in.
 
+`AWS::LanguageExtensions` also chooses `Fn::If` branches, mapping rows and list
+members during the transform, from the values the changeset holds. The
+changeset does not hold the stack's own name and ID, a `NoEcho` value, or what
+a parent stack passes. `src/synthesis/hidden-decisions.ts` keeps each choice
+that reads one of those out of the transform, and the deploy resolves it with
+the real value. What only the transform can evaluate (an `Fn::ForEach`
+collection, `Fn::Length`, a function other than `Fn::If`, `Fn::Join` or
+`Fn::Sub` inside `Fn::ToJsonString`) works when the parent passes a literal, and
+is refused otherwise.
+
 ### Nested stacks
 
 Fully supported in both directions. Fresh `cdkd deploy` of nested-stack-bearing

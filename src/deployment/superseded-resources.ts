@@ -42,6 +42,7 @@ import {
   markDeleteStarted,
 } from '../provisioning/delete-started.js';
 import { isWaitAbandonedError } from '../provisioning/wait-abandoned.js';
+import { keepRetainedAccessKeys } from './stack-access-keys.js';
 import { markNotGone } from '../provisioning/not-gone.js';
 import { isMarkedNameTaken } from '../provisioning/name-taken.js';
 import { oldCopyGoneCause, takenNameKeptRemedy } from './old-copy-mismatch.js';
@@ -496,6 +497,15 @@ export async function deleteSupersededEntry(
   }
 ): Promise<SupersededDeleteOutcome> {
   const record = entry.state;
+  if (typeof entry.updateReplacePolicy === 'object') {
+    await keepRetainedAccessKeys(record.resourceType, entry.logicalId, record.physicalId);
+    return {
+      kind: 'notDeleted',
+      reason:
+        'an older cdkd recorded its UpdateReplacePolicy without resolving it, so cdkd cannot ' +
+        'tell whether to delete it',
+    };
+  }
   let judge: (() => Promise<HolderJudgement>) | undefined;
   // Must run before anything is sent, the snapshot included.
   if (Object.prototype.hasOwnProperty.call(entry, 'identity')) {

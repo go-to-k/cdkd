@@ -265,12 +265,20 @@ async function settle(
   );
   const declared: unknown = template?.Resources?.[logicalId];
   const declaredType = (declared as { Type?: unknown } | null | undefined)?.Type;
+  const declaredPolicy = (declared as { DeletionPolicy?: unknown } | null | undefined)
+    ?.DeletionPolicy;
   const rows = [
     ...(typeof declaredType === 'string'
       ? [
           {
             resourceType: declaredType,
-            deletionPolicy: (declared as { DeletionPolicy?: unknown }).DeletionPolicy,
+            // The record may predate the template's intrinsic, so only its "keep" is trusted.
+            deletionPolicy:
+              typeof declaredPolicy === 'object' &&
+              recorded?.resourceType === declaredType &&
+              keepsOnDestroy(recorded.deletionPolicy)
+                ? recorded.deletionPolicy
+                : declaredPolicy,
           },
         ]
       : []),
