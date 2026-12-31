@@ -244,11 +244,10 @@ without it**; where one needs it (any `local-*`), verify registry reach FIRST: `
 ### 8-h. Reviewer findings are inputs, not verdicts
 
 - **Fix what a reviewer DEMONSTRATES, nits included** — "pre-existing", "same as
-  main" or "not a regression" is never a decline, in any file: main can hold
-  the bug. Judge it by AGENTS.md's "File only what a user can hit"; a hit is
-  fixed here, or filed where `filing.md`'s scope tripwire fires. Declining
-  because one fix breaks another case needs a search for a fix that breaks
-  neither. WITHDRAW an addition whose part
+  main" or "not a regression" is never a decline, in any file and any
+  wording: main can hold the bug. Judge it by AGENTS.md's "File only what a user
+  can hit"; a hit is fixed or filed as `filing.md` decides, also when the first
+  fix breaks another case and no better one is found yet. WITHDRAW an addition whose part
   draws new findings, of any severity, three rounds running (#7392) or, in a FIX
   round, more than it closed: cut it, record the residue (#8206). A right
   finding can carry a wrong FIX: check the

@@ -146,8 +146,8 @@ review's sibling proves one (work-issues `implement.md` §5-b).
   - **Remaining work** — exactly one of: **TODO (issue #N)**, every entry filed
     as a GitHub issue before reporting and carrying `Session-fit` / `Severity` /
     `Effort` / `Estimate`, one per line, no bare tokens; **Won't-do**, with its
-    reason (never "same as main") and where it is recorded; or **Nothing remaining**, after an actual
-    audit.
+    reason (never that it predates the PR) and where it is recorded; or
+    **Nothing remaining**, after an audit.
   - **State** — **WAITING (on: ...)** with the signal armed before the line is
     written, or **STOPPED**, legitimate only when the work is finished.
   - **Session close** — **CLOSEABLE** (every field of the template's checklist
