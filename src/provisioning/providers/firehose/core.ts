@@ -125,7 +125,7 @@ export async function waitForActive(
         break;
       }
       const description = resp?.DeliveryStreamDescription;
-      if (!reads.failed) last = description?.DeliveryStreamStatus;
+      if (resp) last = description?.DeliveryStreamStatus;
       if (last === 'ACTIVE') {
         this.logger.debug(`Firehose ${logicalId} is ACTIVE`);
         return;

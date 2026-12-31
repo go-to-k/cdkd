@@ -4,6 +4,7 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import {
   DeleteHostedZoneCommand,
   GetHostedZoneCommand,
+  type GetHostedZoneCommandOutput,
   UpdateHostedZoneFeaturesCommand,
 } from '@aws-sdk/client-route-53';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -112,8 +113,9 @@ export async function ensureAcceleratedRecoveryDisabledForDelete(
   ): Promise<string | undefined> => {
     const reads = waitReads(this.logger, `Hosted zone ${physicalId}`);
     while (Date.now() < deadline) {
-      const status = await reads.next(readStatus);
-      if (!reads.failed && (status === undefined || targets.has(status))) return status;
+      const read = await reads.answer(readStatus);
+      const status = read?.value;
+      if (read && (status === undefined || targets.has(status))) return status;
       if (status !== undefined && TERMINAL_FAILED.has(status)) {
         throw new ProvisioningError(
           `Cannot delete hosted zone ${logicalId} (${physicalId}): AcceleratedRecoveryStatus transitioned to '${status}' while waiting for ${label} — operator must resolve before destroy can proceed`,
@@ -134,7 +136,7 @@ export async function ensureAcceleratedRecoveryDisabledForDelete(
     }
     // The message holds pasteable commands: show logical id and zone id only when plain.
     throw new ProvisioningError(
-      `Timed out after ${timeoutMs}ms waiting for AcceleratedRecoveryStatus to reach ${label} on hosted zone ${logicalIdShown(logicalId)} ${isPlainImportValue(physicalId) ? `(${physicalId})` : VALUE_NOT_SHOWN}; re-run ${proseQuoted(cdkdRemedy('cdkd state destroy'), '`')} or disable manually via ${pasteableAwsCommand()`aws route53 update-hosted-zone-features --hosted-zone-id ${physicalId} --no-enable-accelerated-recovery`.render()}`,
+      `Timed out after ${timeoutMs}ms waiting for AcceleratedRecoveryStatus to reach ${label} on hosted zone ${logicalIdShown(logicalId)} ${isPlainImportValue(physicalId) ? `(${physicalId})` : VALUE_NOT_SHOWN}${reads.note()}; re-run ${proseQuoted(cdkdRemedy('cdkd state destroy'), '`')} or disable manually via ${pasteableAwsCommand()`aws route53 update-hosted-zone-features --hosted-zone-id ${physicalId} --no-enable-accelerated-recovery`.render()}`,
       'AWS::Route53::HostedZone',
       logicalId,
       physicalId
@@ -254,8 +256,9 @@ export async function waitForAcceleratedRecoveryMutable(
   const reads = waitReads(this.logger, `Hosted zone ${zoneId}`);
   while (Date.now() < deadline) {
     let status: string | undefined;
+    let resp: GetHostedZoneCommandOutput | undefined;
     try {
-      const resp = await reads.next(() => client.send(new GetHostedZoneCommand({ Id: zoneId })));
+      resp = await reads.next(() => client.send(new GetHostedZoneCommand({ Id: zoneId })));
       status = resp?.HostedZone?.Features?.AcceleratedRecoveryStatus;
     } catch (err) {
       if (
@@ -267,7 +270,7 @@ export async function waitForAcceleratedRecoveryMutable(
       }
       throw err;
     }
-    if (reads.failed) {
+    if (resp === undefined) {
       status = lastStatus;
     } else if (status === undefined) {
       if (purpose.settledAt !== 'ENABLED') return;
@@ -295,7 +298,7 @@ export async function waitForAcceleratedRecoveryMutable(
     }
   }
   throw new ProvisioningError(
-    `Timed out after ${timeoutMs}ms waiting for AcceleratedRecoveryStatus to reach a mutable state on hosted zone ${zoneId} ${purpose.retry}${purpose.settledAt !== undefined ? ` (last status: ${lastStatus ?? 'none'})` : ''}`,
+    `Timed out after ${timeoutMs}ms waiting for AcceleratedRecoveryStatus to reach a mutable state on hosted zone ${zoneId} ${purpose.retry}${purpose.settledAt !== undefined ? ` (last status: ${lastStatus ?? 'none'})` : ''}${reads.note()}`,
     resourceType,
     logicalId,
     zoneId

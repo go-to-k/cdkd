@@ -141,7 +141,7 @@ export async function waitForTableSseSettled(
       );
       const table = response?.Table;
       const sseStatus = table?.SSEDescription?.Status;
-      if (!reads.failed) last = `${table?.TableStatus ?? 'unknown'} / SSE ${sseStatus ?? 'absent'}`;
+      if (response) last = `${table?.TableStatus ?? 'unknown'} / SSE ${sseStatus ?? 'absent'}`;
       if (
         table?.TableStatus === 'ACTIVE' &&
         sseStatus !== 'UPDATING' &&

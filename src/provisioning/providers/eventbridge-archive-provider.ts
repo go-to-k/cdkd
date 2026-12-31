@@ -51,7 +51,7 @@ import {
   deadlineSleep,
   deadlineRetrySleep,
 } from '../../deployment/resource-deadline.js';
-import { isTransientReadFailure } from '../status-read-again.js';
+import { failedReadNote, isTransientReadFailure } from '../status-read-again.js';
 
 const RESOURCE_TYPE = 'AWS::Events::Archive';
 
@@ -345,15 +345,28 @@ export class EventBridgeArchiveProvider implements ResourceProvider {
     const watch = startInterruptWatch(`EventBridge archive ${logicalId} ${operation} wait`);
     try {
       for (;;) {
-        let resp: Awaited<ReturnType<typeof this.describeArchive>>;
+        let unanswered: unknown;
+        let resp: Awaited<ReturnType<typeof this.describeArchive>> | undefined;
         try {
           resp = await this.describeArchive(name);
         } catch (error) {
           if (!isTransientReadFailure(error)) throw error;
-          if (Date.now() >= deadline) throw error;
+          unanswered = error;
+        }
+        if (resp === undefined) {
+          if (Date.now() >= deadline) {
+            throw markNonRetryable(
+              new ProvisioningError(
+                `EventBridge archive ${logicalId} was not seen settled ${Math.round(timeoutMs / 1000)}s after the ${operation} call${failedReadNote(unanswered)}`,
+                RESOURCE_TYPE,
+                logicalId,
+                name
+              )
+            );
+          }
           this.logger.debug(mask(`EventBridge archive ${name}: state read failed transiently`));
           if (watch.isInterrupted()) throw watch.onInterrupted();
-          await deadlineRetrySleep(pollIntervalMs, error, (ms) => sleep(ms));
+          await deadlineRetrySleep(pollIntervalMs, unanswered, (ms) => sleep(ms));
           continue;
         }
         const state = resp.State;

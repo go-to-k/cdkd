@@ -325,7 +325,7 @@ export async function waitForKinesisDestinationSettled(
             maskSecrets(
               `The resource timeout expired while waiting for Kinesis streaming destination ` +
                 `${streamArn} on ${tableName} to settle (last status: ` +
-                `${last?.DestinationStatus ?? 'none read'})`
+                `${last?.DestinationStatus ?? 'none read'})${reads.note()}`
             )
           )
         );

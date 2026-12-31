@@ -322,14 +322,16 @@ export async function applyProvisionedProductTags(
   try {
     const reads = waitReads(log, `${logicalId} provisioned product`);
     let state: ProvisionedProductState | undefined;
+    let read: { value: ProvisionedProductState | undefined } | undefined;
     const settleBy = now() + WAIT_LIMIT_MS;
     for (;;) {
       try {
-        state = await reads.next(() => client.describe(physicalId));
+        read = await reads.answer(() => client.describe(physicalId));
       } catch (error) {
         return fail('could not read the provisioned product', error);
       }
-      if (!reads.failed) {
+      if (read) {
+        state = read.value;
         if (state === undefined) return fail('found the provisioned product gone');
         if (state.status === undefined || !BUSY_STATUSES.has(state.status)) break;
       }

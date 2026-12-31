@@ -195,7 +195,7 @@ export async function waitForAvailableAfterModify(
           client.send(new DescribeDBProxiesCommand({ DBProxyName: physicalId }))
         );
         const proxy = describe?.DBProxies?.[0];
-        if (!proxy && !reads.failed) {
+        if (describe && !proxy) {
           throw new ProvisioningError(
             mask(`DBProxy ${physicalId} was not found while waiting for it after modify`),
             resourceType,

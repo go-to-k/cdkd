@@ -61,17 +61,18 @@ async function waitWhile(
   client: EC2Client,
   site: InstanceRestartSite,
   transient: string
-): Promise<string | undefined> {
+): Promise<{ state: string | undefined; unread: string }> {
   const sleep = site.sleep ?? ((ms: number) => deadlineSleep(ms));
   const reads = waitReads(site, site.logicalId);
-  let state = await reads.next(() => stateOf(client, site.physicalId));
-  if (reads.failed) state = transient;
-  for (let waited = 0; state === transient && waited < WAIT_CAP_MS; waited += POLL_MS) {
+  const readState = () => reads.answer(() => stateOf(client, site.physicalId));
+  let read = await readState();
+  let state = read?.value;
+  for (let waited = 0; (!read || state === transient) && waited < WAIT_CAP_MS; waited += POLL_MS) {
     await sleep(POLL_MS);
-    const read = await reads.next(() => stateOf(client, site.physicalId));
-    if (!reads.failed) state = read;
+    read = await readState();
+    if (read) state = read.value;
   }
-  return state;
+  return { state, unread: reads.note() };
 }
 
 /**
@@ -115,7 +116,13 @@ async function restartIfStopped(client: EC2Client, site: InstanceRestartSite): P
   const { logicalId, physicalId } = site;
   const command = `aws ec2 start-instances --instance-ids ${physicalId}`;
   try {
-    const state = await waitWhile(client, site, 'stopping');
+    const { state, unread } = await waitWhile(client, site, 'stopping');
+    if (unread !== '') {
+      site.warn(
+        safeMsg`${logicalId}: the failed update may have stopped instance ${physicalId}, and cdkd could not read its state${unread}, so it did not start it again. If it is stopped, start it with: ${command}`
+      );
+      return;
+    }
     if (state === 'stopping') {
       site.warn(
         safeMsg`${logicalId}: the failed update is stopping instance ${physicalId}, and it did not finish stopping within ${WAIT_CAP_MS / 60_000} minutes, so cdkd did not start it again. Once it is stopped, start it with: ${command}`
@@ -124,14 +131,14 @@ async function restartIfStopped(client: EC2Client, site: InstanceRestartSite): P
     }
     if (state !== 'stopped') return;
     await client.send(new StartInstancesCommand({ InstanceIds: [physicalId] }));
-    const after = await waitWhile(client, site, 'pending');
+    const { state: after, unread: unreadAfter } = await waitWhile(client, site, 'pending');
     if (after === 'running') {
       site.warn(
         safeMsg`${logicalId}: the failed update had stopped instance ${physicalId}; cdkd started it again, as CloudFormation's rollback does.`
       );
     } else {
       site.warn(
-        safeMsg`${logicalId}: the failed update had stopped instance ${physicalId}; cdkd started it again, but it reads ${after ?? 'no state'} rather than running. Check it, and start it with: ${command}`
+        safeMsg`${logicalId}: the failed update had stopped instance ${physicalId}; cdkd started it again, but it reads ${after ?? 'no state'} rather than running${unreadAfter}. Check it, and start it with: ${command}`
       );
     }
   } catch (err) {

@@ -58,7 +58,7 @@ import type {
   UpdateContext,
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
-import { isTransientReadFailure } from '../status-read-again.js';
+import { failedReadNote, isTransientReadFailure } from '../status-read-again.js';
 
 const RESOURCE_TYPE = 'AWS::EC2::TransitGatewayMeteringPolicy';
 const NOT_FOUND = 'InvalidTransitGatewayMeteringPolicyId.NotFound';
@@ -365,13 +365,16 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
     const deadline = Date.now() + halfTimeoutWaitCapMs(RESOURCE_TYPE, timeoutMs);
     const watch = startInterruptWatch(`Transit gateway metering policy ${logicalId} wait`);
     let last: TransitGatewayMeteringPolicy | undefined;
+    let unanswered: unknown;
     try {
       for (;;) {
         if (watch.isInterrupted()) throw watch.onInterrupted();
         try {
           last = await this.describe(policyId);
+          unanswered = undefined;
         } catch (error) {
           if (!isTransientReadFailure(error)) throw error;
+          unanswered = error;
           this.logger.debug(
             mask(
               `Transit gateway metering policy ${policyId}: not readable yet (${describeAwsFailure(error).summary})`
@@ -386,7 +389,8 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
               safeMsg`Transit gateway metering policy ${logicalId} (${policyId}) is ${last?.State ?? 'unreadable'}` +
                 (leaving
                   ? ', so it will not become available'
-                  : ', and the wait for it to become available ran out'),
+                  : ', and the wait for it to become available ran out' +
+                    failedReadNote(unanswered)),
               RESOURCE_TYPE,
               logicalId,
               policyId

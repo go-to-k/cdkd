@@ -21,9 +21,9 @@ import { CREATE_READY_STATES, TERMINAL_STATES, emrClusterProtectionSite } from '
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 import {
-  isTransientReadFailure,
   failedReadNote,
   type FailedReads,
+  isTransientReadFailureByName,
 } from '../../status-read-again.js';
 
 export async function deleteImpl(
@@ -183,19 +183,8 @@ export async function describeForPoll(
     transientState.error = undefined;
     return response.Cluster;
   } catch (error) {
-    const name = error instanceof Error ? error.name : '';
-    // Use `.detail`, not `.summary`: the substring test matches AWS's own wording.
     const msg = describeAwsFailure(error).detail;
-    const transient =
-      isTransientReadFailure(error) ||
-      name === 'ThrottlingException' ||
-      name === 'InternalServerException' ||
-      name === 'InternalServerError' ||
-      name === 'TimeoutError' ||
-      /rate exceeded|too many requests|throttl|timed? ?out|ECONNRESET|EPIPE|socket hang up/i.test(
-        msg
-      );
-    if (transient) {
+    if (isTransientReadFailureByName(error)) {
       transientState.count += 1;
       transientState.error = error;
       this.logger.debug(

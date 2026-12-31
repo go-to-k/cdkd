@@ -449,7 +449,7 @@ export async function waitForMetadataTables(
   for (;;) {
     let result: MetadataConfigurationResult | undefined;
     try {
-      result = await reads.next(() => this.readMetadataConfigurationResult(bucketName));
+      result = (await reads.answer(() => this.readMetadataConfigurationResult(bucketName)))?.value;
     } catch (err) {
       if (!stateBorne) throw err;
       this.logger.warn(
@@ -485,7 +485,7 @@ export async function waitForMetadataTables(
     if (pending === undefined) return;
     if (Date.now() >= deadline) {
       this.logger.warn(
-        safeMsg`Gave up waiting for ${pending} of bucket ${this.shown(bucketName)}'s S3 Metadata configuration; it may still finish, and an Fn::GetAtt on its ARN fails until then. Read it with aws s3api get-bucket-metadata-configuration`
+        safeMsg`Gave up waiting for ${pending} of bucket ${this.shown(bucketName)}'s S3 Metadata configuration${reads.note()}; it may still finish, and an Fn::GetAtt on its ARN fails until then. Read it with aws s3api get-bucket-metadata-configuration`
       );
       return;
     }

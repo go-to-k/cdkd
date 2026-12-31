@@ -13,7 +13,7 @@ import {
   sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import type { SecretMasker } from '../../../types/resource.js';
-import { isTransientReadFailure } from '../../status-read-again.js';
+import { failedReadNote, isTransientReadFailure } from '../../status-read-again.js';
 
 /**
  * The calls waited on here answer with a pending state and reads lag; returning early freezes the
@@ -54,6 +54,7 @@ async function pollUntilSettled<T>(
   }
   const watch = startInterruptWatch(maskSecrets(what));
   let last: T | undefined;
+  let unanswered: unknown;
   try {
     for (let poll = 1; poll <= maxPolls; poll++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
@@ -63,7 +64,7 @@ async function pollUntilSettled<T>(
           new Error(
             maskSecrets(
               `The resource timeout expired while waiting for ${what} (last state: ` +
-                `${describeLast(last)}); the change is not confirmed`
+                `${describeLast(last)})${failedReadNote(unanswered)}; the change is not confirmed`
             )
           )
         );
@@ -71,9 +72,11 @@ async function pollUntilSettled<T>(
       let verdict: 'settled' | 'pending' | Error = 'pending';
       try {
         last = await read();
+        unanswered = undefined;
         verdict = judge(last, poll);
       } catch (error) {
         if (!isTransientReadFailure(error)) throw error;
+        unanswered = error;
         opts.debug(
           maskSecrets(
             `A read while waiting for ${what} was throttled or failed server-side; reading again`
@@ -92,7 +95,7 @@ async function pollUntilSettled<T>(
     new Error(
       maskSecrets(
         `Timed out waiting for ${what}: still ${describeLast(last)} after ` +
-          `${(maxPolls * pollMs) / 1000} seconds; the change is not confirmed`
+          `${(maxPolls * pollMs) / 1000} seconds${failedReadNote(unanswered)}; the change is not confirmed`
       )
     )
   );

@@ -100,6 +100,7 @@ import { noteRefusal, objectResendOf, stopInterruptedResend } from './whole-obje
 import { applyRemovalAfterUpdate } from './after-update-steps.js';
 import { settleSystemTableKey } from './redshift-system-tables.js';
 import { confirmNatClear } from './nat-clear.js';
+import { readCcResourceModelOutcome } from './read.js';
 import { classicElbPoliciesHeld, confirmedUpdate } from './late-apply-settle.js';
 import { CLASSIC_ELB_RESOURCE_TYPE } from './elb-classic-policy-detach.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
@@ -833,7 +834,7 @@ export async function applyUpdateInIdLogScope(
         ) {
           const cleared = await confirmNatClear(
             result.attributes,
-            () => this.readCcResourceModel(resourceType, physicalId, idLog),
+            () => readCcResourceModelOutcome.call(this, resourceType, physicalId, idLog),
             (ms) => this.sleep(ms)
           );
           if (!cleared)

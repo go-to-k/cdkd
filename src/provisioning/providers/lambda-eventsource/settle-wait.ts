@@ -11,7 +11,7 @@ import {
   sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
-import { isTransientReadFailure } from '../../status-read-again.js';
+import { failedReadNote, isTransientReadFailure } from '../../status-read-again.js';
 
 const SETTLING_STATES: ReadonlySet<string> = new Set([
   'Creating',
@@ -58,6 +58,7 @@ export async function waitForMappingSettled(
   }
   const watch = startInterruptWatch(log.mask(what));
   let last: string | undefined;
+  let unanswered: unknown;
   try {
     for (let poll = 1; poll <= maxPolls; poll++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
@@ -67,7 +68,7 @@ export async function waitForMappingSettled(
           new Error(
             log.mask(
               `The resource timeout expired while waiting for ${what} (last state: ` +
-                `${last ?? 'none read'}); the change is not confirmed`
+                `${last ?? 'none read'})${failedReadNote(unanswered)}; the change is not confirmed`
             )
           )
         );
@@ -75,12 +76,14 @@ export async function waitForMappingSettled(
       let mapping;
       try {
         mapping = await client.send(new GetEventSourceMappingCommand({ UUID: uuid }));
+        unanswered = undefined;
       } catch (error) {
         const notYetVisible =
           error instanceof ResourceNotFoundException && poll <= notFoundGracePolls;
         if (!(notYetVisible || isTransientReadFailure(error))) {
           throw error;
         }
+        unanswered = notYetVisible ? undefined : error;
         log.debug(
           `A read while waiting for ${what} failed (${notYetVisible ? 'not yet visible' : 'throttled or server-side'}); reading again`
         );
@@ -132,7 +135,7 @@ export async function waitForMappingSettled(
     new Error(
       log.mask(
         `Timed out waiting for ${what}: still ${last ?? 'none read'} after ` +
-          `${(maxPolls * pollMs) / 1000} seconds; the change is not confirmed`
+          `${(maxPolls * pollMs) / 1000} seconds${failedReadNote(unanswered)}; the change is not confirmed`
       )
     )
   );

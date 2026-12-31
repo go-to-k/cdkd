@@ -237,7 +237,7 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
             )
           );
           const ep = describe?.DBProxyEndpoints?.[0];
-          if (!reads.failed) status = ep?.Status;
+          if (describe) status = ep?.Status;
           this.logger.debug(
             `DBProxyEndpoint ${dbProxyEndpointName} poll: status=${status ?? 'not-yet-visible'}`
           );
@@ -422,7 +422,7 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
             client.send(new DescribeDBProxyEndpointsCommand({ DBProxyEndpointName: physicalId }))
           );
           const ep = describe?.DBProxyEndpoints?.[0];
-          if (!ep && !reads.failed) {
+          if (describe && !ep) {
             throw new ProvisioningError(
               mask(`DBProxyEndpoint ${physicalId} was not found while waiting for it after modify`),
               resourceType,

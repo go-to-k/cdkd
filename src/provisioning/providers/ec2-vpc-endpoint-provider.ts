@@ -73,7 +73,7 @@ import {
   rethrowIfDeadlineStopped,
   throwIfDeadlineExpired,
 } from '../../deployment/resource-deadline.js';
-import { isTransientReadFailure } from '../status-read-again.js';
+import { failedReadNote, isTransientReadFailure } from '../status-read-again.js';
 
 const READBACK_KEYS: readonly string[] = [
   'IpAddressType',
@@ -355,14 +355,17 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     const deadline = Date.now() + halfTimeoutWaitCapMs(VPC_ENDPOINT_TYPE, timeoutMs);
     const watch = startInterruptWatch(`VPC endpoint ${logicalId} available wait`);
     let last: VpcEndpoint | undefined;
+    let unanswered: unknown;
     try {
       for (;;) {
         if (watch.isInterrupted()) throw watch.onInterrupted();
         await sleep(pollIntervalMs);
         try {
           last = await this.describe(endpointId);
+          unanswered = undefined;
         } catch (error) {
           if (!isTransientReadFailure(error)) throw error;
+          unanswered = error;
           this.logger.debug(
             mask(
               `VPC endpoint ${endpointId}: not readable yet (${describeAwsFailure(error).summary})`
@@ -396,7 +399,7 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
         if (Date.now() >= deadline) {
           throw markNonRetryable(
             new ProvisioningError(
-              safeMsg`VPC endpoint ${logicalId} (${endpointId}) was still ${endpointState(last) ?? 'unreadable'} when its available wait ran out`,
+              safeMsg`VPC endpoint ${logicalId} (${endpointId}) was still ${endpointState(last) ?? 'unreadable'} when its available wait ran out${failedReadNote(unanswered)}`,
               VPC_ENDPOINT_TYPE,
               logicalId,
               endpointId

@@ -38,6 +38,23 @@ export function isTransientReadFailure(error: unknown): boolean {
   );
 }
 
+const TRANSIENT_READ_NAMES: ReadonlySet<string> = new Set([
+  'InternalServerError',
+  'InternalServerException',
+  'TimeoutError',
+]);
+
+/**
+ * Also a server failure known by name alone. Never AWS's text: a refusal quotes the caller's own
+ * names, and `CodePipelineDeployRole` holds `EPIPE`.
+ */
+export function isTransientReadFailureByName(error: unknown): boolean {
+  return (
+    isTransientReadFailure(error) ||
+    (error instanceof Error && TRANSIENT_READ_NAMES.has(error.name))
+  );
+}
+
 /**
  * For the catch of a status read inside a bounded wait. Throwing there makes the caller send the
  * accepted write again, which AWS can refuse while the first one runs.
@@ -79,11 +96,11 @@ export interface FailedReads {
 }
 
 export interface WaitReads {
-  /** `undefined` with `failed` set when AWS did not answer for now; any other error is thrown. */
-  next<T>(read: () => Promise<T>): Promise<T | undefined>;
-  /** Whether the latest read got no answer: an `undefined` status then says nothing. */
-  readonly failed: boolean;
-  /** `failedReadNote` of the latest read. */
+  /** `undefined` when AWS did not answer for now; any other error is thrown. */
+  next<T extends NonNullable<unknown> | null>(read: () => Promise<T>): Promise<T | undefined>;
+  /** For a read whose own `undefined` means gone: `answer` then holds it. */
+  answer<T>(read: () => Promise<T>): Promise<{ readonly value: T } | undefined>;
+  /** `failedReadNote` of the latest read: empty when it was answered. */
   note(): string;
 }
 
@@ -95,22 +112,21 @@ export function waitReads(
 ): WaitReads {
   const sink = { debug: (message: string) => logger.debug(mask(message)) };
   let failure: unknown;
+  const answer = async <T>(read: () => Promise<T>): Promise<{ readonly value: T } | undefined> => {
+    try {
+      const value = await read();
+      failure = undefined;
+      return { value };
+    } catch (error) {
+      failure = undefined;
+      if (!readsStatusAgain(error, sink, what)) throw error;
+      failure = error;
+      return undefined;
+    }
+  };
   return {
-    async next(read) {
-      try {
-        const answer = await read();
-        failure = undefined;
-        return answer;
-      } catch (error) {
-        failure = undefined;
-        if (!readsStatusAgain(error, sink, what)) throw error;
-        failure = error;
-        return undefined;
-      }
-    },
-    get failed() {
-      return failure !== undefined;
-    },
+    next: async (read) => (await answer(read))?.value,
+    answer,
     note: () => failedReadNote(failure),
   };
 }

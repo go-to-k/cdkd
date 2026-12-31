@@ -11,7 +11,7 @@ import {
 } from '../../../deployment/resource-deadline.js';
 import { describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
-import { isTransientReadFailure } from '../../status-read-again.js';
+import { failedReadNote, isTransientReadFailure } from '../../status-read-again.js';
 
 /**
  * UNUSED counts as settled. Failures the wait itself decides are non-retryable: a retry would
@@ -73,6 +73,7 @@ export async function waitForProxyTargetsAvailable(
     ...registered.instances.map((id) => ({ kind: 'instance' as const, id })),
   ];
   let last = 'none read';
+  let unanswered: unknown;
   let failingPolls = 0;
   const watch = startInterruptWatch(log.mask(what));
   try {
@@ -83,7 +84,7 @@ export async function waitForProxyTargetsAvailable(
         throw markNonRetryable(
           new Error(
             log.mask(
-              `The resource timeout expired while waiting for ${what} (last read: ${last}); ` +
+              `The resource timeout expired while waiting for ${what} (last read: ${last})${failedReadNote(unanswered)}; ` +
                 `the registration is not confirmed`
             )
           )
@@ -92,10 +93,12 @@ export async function waitForProxyTargetsAvailable(
       let targets: DBProxyTarget[] | undefined;
       try {
         targets = await readTargets(client, dbProxyName, targetGroupName);
+        unanswered = undefined;
       } catch (error) {
         if (!isTransientReadFailure(error)) {
           throw wrapReadError(error);
         }
+        unanswered = error;
         log.debug(
           `A read while waiting for ${what} was throttled or failed server-side; reading again`
         );
@@ -150,7 +153,7 @@ export async function waitForProxyTargetsAvailable(
     new Error(
       log.mask(
         `Timed out waiting for ${what}: still ${last} after ${(maxPolls * pollMs) / 1000} ` +
-          `seconds; the registration is not confirmed`
+          `seconds${failedReadNote(unanswered)}; the registration is not confirmed`
       )
     )
   );

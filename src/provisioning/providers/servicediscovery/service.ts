@@ -623,7 +623,7 @@ export async function waitForInstancesDrained(
       const page = await reads.next(() =>
         client.send(new ListInstancesCommand({ ServiceId: serviceId, MaxResults: 1 }))
       );
-      if ((!reads.failed && (page?.Instances ?? []).length === 0) || Date.now() >= deadline) return;
+      if ((page && (page.Instances ?? []).length === 0) || Date.now() >= deadline) return;
       for (let waited = 0; waited < INSTANCE_DRAIN_POLL_MS; waited += 1000) {
         if (watch.isInterrupted()) throw watch.onInterrupted();
         await deadlineSleep(1000);

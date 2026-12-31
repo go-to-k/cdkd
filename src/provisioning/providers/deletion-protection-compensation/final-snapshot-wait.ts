@@ -4,6 +4,7 @@ import {
   deadlineRetrySleep,
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
+import { waitReads } from '../../status-read-again.js';
 
 export const PROTECTION_FLIP_RETRY_WAIT_MS = 10 * 60_000;
 
@@ -102,12 +103,14 @@ async function settleBeforeFinalSnapshot(
   let graceSleptMs = 0;
   let sawOff = false;
   let sawTransitional = false;
+  const reads = waitReads(opts.logger, `${label} ${logicalId}`);
   for (;;) {
-    const current = await opts.read();
-    if (current === undefined) return;
+    const read = await reads.answer(opts.read);
+    if (read && read.value === undefined) return;
+    const current = read?.value ?? { deletionProtection: undefined, status: undefined };
     const terminal = isTerminalDbStatus(current.status);
     const operational = current.status !== 'available' && isProceedDbStatus(current.status);
-    if (!isProceedDbStatus(current.status) && !terminal) sawTransitional = true;
+    if (read && !isProceedDbStatus(current.status) && !terminal) sawTransitional = true;
     if (current.deletionProtection === false) sawOff = true;
     if (current.deletionProtection === false && (terminal || operational)) return;
     if (current.deletionProtection === true && terminal) {
@@ -138,7 +141,7 @@ async function settleBeforeFinalSnapshot(
     delay = Math.min(delay * 2, 10_000);
   }
   throw new Error(
-    `--remove-protection turned DeletionProtection off, but the ${noun} did not return to 'available' within ${Math.max(1, Math.round(budgetMs / 60_000))} minutes, and the final snapshot its DeletionPolicy asks for needs it. The delete was not sent and the guard is put back; re-run the destroy once the ${noun} is 'available'`
+    `--remove-protection turned DeletionProtection off, but the ${noun} did not return to 'available' within ${Math.max(1, Math.round(budgetMs / 60_000))} minutes${reads.note()}, and the final snapshot its DeletionPolicy asks for needs it. The delete was not sent and the guard is put back; re-run the destroy once the ${noun} is 'available'`
   );
 }
 
@@ -163,6 +166,7 @@ export async function deleteAfterProtectionFlipWithFinalSnapshot(
   let delay = 5_000;
   let refusals = 0;
   let lastRefusal: unknown;
+  const reads = waitReads(opts.logger, `${opts.label} ${opts.logicalId}`);
   for (;;) {
     // No resend once the deadline fired during the read.
     throwIfDeadlineExpired(lastRefusal);
@@ -180,7 +184,9 @@ export async function deleteAfterProtectionFlipWithFinalSnapshot(
         if (Date.now() - startTime + delay >= budgetMs) throw error;
         await deadlineRetrySleep(delay, error, (ms) => opts.sleep(ms));
         delay = Math.min(delay * 2, 10_000);
-        const current = await opts.read();
+        const read = await reads.answer(opts.read);
+        if (read === undefined) continue;
+        const current = read.value;
         if (current === undefined) break;
         if (current.deletionProtection === false && isProceedDbStatus(current.status)) break;
         if (current.deletionProtection === true || isTerminalDbStatus(current.status)) throw error;

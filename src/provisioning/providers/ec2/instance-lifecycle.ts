@@ -182,6 +182,7 @@ export async function waitForVolumeAttachment(
         this.readVolumeAttachment(instanceId, volume, target === 'detached')
       );
       if (state === undefined) {
+        if (watch.isInterrupted()) throw watch.onInterrupted();
         await pause();
         continue;
       }

@@ -4,6 +4,7 @@ import {
   DescribeDBClustersCommand,
   DescribeDBInstancesCommand,
   type DBCluster,
+  type DBInstance,
 } from '@aws-sdk/client-neptune';
 import {
   deadlineSleep,
@@ -75,15 +76,14 @@ export async function waitForMemberAfterSecurityGroupChange(
   let delay = 5_000;
   const reads = waitReads(this.logger, `A member of Neptune DBCluster ${clusterLogicalId}`);
   while (Date.now() - startTime < maxWaitMs) {
-    let status: string | undefined;
+    let read: { value: DBInstance | undefined } | undefined;
     try {
-      status = (await reads.next(() => this.describeDBInstance(dbInstanceIdentifier)))
-        ?.DBInstanceStatus;
+      read = await reads.answer(() => this.describeDBInstance(dbInstanceIdentifier));
     } catch (error) {
       if (this.isNotFoundError(error, 'DBInstanceNotFoundFault')) return;
       throw error;
     }
-    if (!reads.failed && status !== 'modifying') return;
+    if (read && read.value?.DBInstanceStatus !== 'modifying') return;
     await this.sleep(delay);
     delay = Math.min(delay * 2, 10_000);
   }
@@ -129,8 +129,8 @@ export async function waitForSecurityGroupsApplied(
   let delay = 5_000;
   const reads = waitReads(this.logger, `Neptune DBCluster ${logicalId}`);
   while (Date.now() - startTime < maxWaitMs) {
-    const read = await reads.next(() => this.describeDBCluster(dbClusterIdentifier));
-    const cluster = reads.failed ? undefined : this.requireClusterWhileWaiting(read, logicalId);
+    const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
+    const cluster = read && this.requireClusterWhileWaiting(read.value, logicalId);
     const groups = cluster?.VpcSecurityGroups ?? [];
     const ids = groups
       .map((group) => group.VpcSecurityGroupId ?? '')
@@ -167,8 +167,8 @@ export async function waitForClusterAvailable(
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
-    const cluster = await reads.next(() => this.describeDBCluster(dbClusterIdentifier));
-    const status = cluster?.Status;
+    const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
+    const status = read?.value?.Status;
 
     this.logger.debug(`Neptune DBCluster ${dbClusterIdentifier} status: ${status}`);
 
@@ -232,8 +232,8 @@ export async function waitForInstanceAvailable(
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
-    const instance = await reads.next(() => this.describeDBInstance(dbInstanceIdentifier));
-    const status = instance?.DBInstanceStatus;
+    const read = await reads.answer(() => this.describeDBInstance(dbInstanceIdentifier));
+    const status = read?.value?.DBInstanceStatus;
 
     this.logger.debug(`Neptune DBInstance ${dbInstanceIdentifier} status: ${status}`);
 

@@ -109,11 +109,13 @@ export async function clearConnectionConnectivity(input: {
     }
     // Also after an earlier attempt's call: it may still be settling.
     const describe = () => client.send(new DescribeConnectionCommand({ Name: physicalId }));
-    let now = clears ? ((await reads.next(describe)) ?? held) : held;
+    let read = clears ? await reads.next(describe) : held;
+    let now = held;
     let failed = false;
     for (let poll = 0; ; poll++) {
+      now = read ?? now;
       const state = now.ConnectionState ?? '';
-      if (!reads.failed && now.InvocationConnectivityParameters === undefined) {
+      if (read && now.InvocationConnectivityParameters === undefined) {
         if (USABLE_STATES.has(state)) break;
         if (FAILED_STATES.has(state)) {
           // Not this call's doing: Cloud Control sends the authorization again, which may repair it.
@@ -135,7 +137,7 @@ export async function clearConnectionConnectivity(input: {
       if (!(await waitUnlessInterrupted(deadlineSleep, POLL_MS, WAITING))) {
         throw new InterruptedWaitError(WAITING);
       }
-      now = (await reads.next(describe)) ?? now;
+      read = await reads.next(describe);
     }
     keyGone = !now.KmsKeyIdentifier;
   } finally {

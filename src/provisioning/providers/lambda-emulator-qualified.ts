@@ -13,6 +13,7 @@ import { getLogger } from '../../utils/logger.js';
 import { configIntegerRefusal, coerceCfnInteger } from '../config-shape.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { errorNamed } from '../resource-absence.js';
+import { waitReads } from '../status-read-again.js';
 import { sdkWaitCapMs } from '../resource-timeout-registry.js';
 import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
@@ -118,15 +119,18 @@ export async function putProvisionedConcurrency(
   try {
     const deadline =
       Date.now() + sdkWaitCapMs('AWS::Lambda::Alias', PROVISIONED_CONCURRENCY_WAIT_MS);
+    const reads = waitReads(getLogger(), `provisioned concurrency on ${shown}`, mask);
     for (;;) {
-      const out = await client.send(
-        new GetProvisionedConcurrencyConfigCommand({
-          FunctionName: functionName,
-          Qualifier: qualifier,
-        })
+      const out = await reads.next(() =>
+        client.send(
+          new GetProvisionedConcurrencyConfigCommand({
+            FunctionName: functionName,
+            Qualifier: qualifier,
+          })
+        )
       );
-      if (out.Status === 'READY') return;
-      if (out.Status === 'FAILED') {
+      if (out?.Status === 'READY') return;
+      if (out?.Status === 'FAILED') {
         throw wrapStatusReasonError(
           mask,
           `provisioned concurrency on ${shown} FAILED`,
@@ -135,9 +139,11 @@ export async function putProvisionedConcurrency(
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
       if (Date.now() >= deadline) {
-        throw new Error(
-          mask(
-            `provisioned concurrency on ${shown} was not READY after ${sdkWaitCapMs('AWS::Lambda::Alias', PROVISIONED_CONCURRENCY_WAIT_MS) / 60_000} minutes (status ${out.Status ?? 'unknown'}).`
+        throw markNonRetryable(
+          new Error(
+            mask(
+              `provisioned concurrency on ${shown} was not READY after ${sdkWaitCapMs('AWS::Lambda::Alias', PROVISIONED_CONCURRENCY_WAIT_MS) / 60_000} minutes (status ${out?.Status ?? 'unknown'})${reads.note()}.`
+            )
           )
         );
       }
@@ -159,11 +165,12 @@ export async function waitForVersionSettled(
   try {
     const deadline =
       Date.now() + sdkWaitCapMs('AWS::Lambda::Version', PROVISIONED_CONCURRENCY_WAIT_MS);
+    const reads = waitReads(getLogger(), `version ${shown}`, mask);
     for (;;) {
-      const cfg = await client.send(
-        new GetFunctionConfigurationCommand({ FunctionName: versionArn })
+      const cfg = await reads.next(() =>
+        client.send(new GetFunctionConfigurationCommand({ FunctionName: versionArn }))
       );
-      if (cfg.State === 'Failed' || cfg.LastUpdateStatus === 'Failed') {
+      if (cfg?.State === 'Failed' || cfg?.LastUpdateStatus === 'Failed') {
         throw wrapStatusReasonError(
           mask,
           `version ${shown} is Failed`,
@@ -171,12 +178,14 @@ export async function waitForVersionSettled(
           cfg.State === 'Failed' ? cfg.StateReasonCode : cfg.LastUpdateStatusReasonCode
         );
       }
-      if (cfg.State !== 'Pending' && cfg.LastUpdateStatus !== 'InProgress') return;
+      if (cfg && cfg.State !== 'Pending' && cfg.LastUpdateStatus !== 'InProgress') return;
       if (watch.isInterrupted()) throw watch.onInterrupted();
       if (Date.now() >= deadline) {
-        throw new Error(
-          mask(
-            `version ${shown} did not settle within ${sdkWaitCapMs('AWS::Lambda::Version', PROVISIONED_CONCURRENCY_WAIT_MS) / 60_000} minutes (State ${cfg.State ?? 'unknown'}).`
+        throw markNonRetryable(
+          new Error(
+            mask(
+              `version ${shown} did not settle within ${sdkWaitCapMs('AWS::Lambda::Version', PROVISIONED_CONCURRENCY_WAIT_MS) / 60_000} minutes (State ${cfg?.State ?? 'unknown'})${reads.note()}.`
+            )
           )
         );
       }

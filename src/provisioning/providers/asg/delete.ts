@@ -41,7 +41,7 @@ import {
   EC2_INSTANCE_TYPE,
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
-import { readsStatusAgain } from '../../status-read-again.js';
+import { readsStatusAgain, waitReads } from '../../status-read-again.js';
 import {
   readEcsProtection,
   releaseScaleInProtection,
@@ -847,10 +847,13 @@ export async function scaleInThenDelete(
   let remaining: GroupInstance[] = group.Instances ?? [];
   let raisedPolls = 0;
   let lagPolls = toRelease.length > 0 ? RELEASE_LAG_POLLS : 0;
+  const reads = waitReads(provider.logger, `AutoScalingGroup ${logicalId}`, mask);
   while (withinBudget()) {
     throwIfDeadlineExpired();
     await pause();
-    const current = await provider.describeGroup(physicalId);
+    const read = await reads.answer(() => provider.describeGroup(physicalId));
+    if (read === undefined) continue;
+    const current = read.value;
     if (!current) return;
     assertRecordedGroup(current, context, logicalId, resourceType, physicalId, refusalCause);
     // Require two polls in a row: one read can lag the update.

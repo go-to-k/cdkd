@@ -63,7 +63,7 @@ import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
 import { continueAfterDeadline, deadlineSleep } from '../../deployment/resource-deadline.js';
-import { isTransientReadFailure } from '../status-read-again.js';
+import { failedReadNote, isTransientReadFailure } from '../status-read-again.js';
 
 const READBACK_KEYS: readonly string[] = [
   'BalancingStrategy',
@@ -477,6 +477,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     const sleep = (ms: number): Promise<void> => abortableSleep(this.groupWait.sleep, ms, signal);
     const watch = startInterruptWatch(`GameLift game server group ${logicalId} ACTIVE wait`);
     let group: GameServerGroup | undefined;
+    let unanswered: unknown;
     try {
       for (;;) {
         try {
@@ -485,6 +486,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
               new DescribeGameServerGroupCommand({ GameServerGroupName: arn })
             )
           ).GameServerGroup;
+          unanswered = undefined;
           const status = group?.Status;
           if (status === 'ACTIVE') return group;
           if (status === 'ERROR' || status === 'DELETE_SCHEDULED' || status === 'DELETING') {
@@ -505,7 +507,8 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
           }
         } catch (error) {
           if (error instanceof ProvisioningError) throw error;
-          if (!isTransientRead(error) || Date.now() >= deadline) throw error;
+          if (!isTransientRead(error)) throw error;
+          unanswered = error;
           this.logger.debug(
             mask(
               `Game server group ${arn}: status read failed (${describeAwsFailure(error).summary})`
@@ -515,7 +518,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
         if (Date.now() >= deadline) {
           throw markNonRetryable(
             new ProvisioningError(
-              safeMsg`GameLift game server group ${logicalId} was still ${group?.Status ?? 'unreadable'} when its ACTIVE wait ran out`,
+              safeMsg`GameLift game server group ${logicalId} was still ${group?.Status ?? 'unreadable'} when its ACTIVE wait ran out${failedReadNote(unanswered)}`,
               RESOURCE_TYPE,
               logicalId,
               arn

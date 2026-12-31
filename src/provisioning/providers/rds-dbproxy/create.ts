@@ -147,7 +147,7 @@ export async function create(
           client.send(new DescribeDBProxiesCommand({ DBProxyName: dbProxyName }))
         );
         const proxy = describe?.DBProxies?.[0];
-        if (!reads.failed) status = proxy?.Status;
+        if (describe) status = proxy?.Status;
         if (status === 'available') {
           endpoint = proxy?.Endpoint;
           dbProxyArn = proxy?.DBProxyArn;

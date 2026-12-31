@@ -274,7 +274,7 @@ export async function waitForClusterAvailable(
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
-    const cluster = await reads.next(() => this.describeCacheCluster(cacheClusterId));
+    const cluster = (await reads.answer(() => this.describeCacheCluster(cacheClusterId)))?.value;
     const status = cluster?.CacheClusterStatus;
 
     this.logger.debug(`CacheCluster ${cacheClusterId} status: ${status}`);

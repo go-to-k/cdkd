@@ -7,7 +7,7 @@ import type { MaskerFn } from '../../masked-retry-logger.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import type { AppSyncProvider } from '../appsync-provider.js';
-import { isTransientReadFailure } from '../../status-read-again.js';
+import { failedReadNote, isTransientReadFailure } from '../../status-read-again.js';
 
 export const SCHEMA_POLL_MAX_INTERVAL_MS = 5_000;
 export const SCHEMA_WAIT_MAX_MS = 15 * 60_000;
@@ -47,6 +47,7 @@ export async function waitForSchemaCreation(
   const watch = startInterruptWatch(`GraphQL schema ${logicalId} ${phase}`);
   try {
     let lastStatus: string | undefined = startStatus;
+    let unanswered: unknown;
     let interval = 1_000;
     for (;;) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
@@ -54,6 +55,7 @@ export async function waitForSchemaCreation(
         const response = await this.getClient().send(new GetSchemaCreationStatusCommand({ apiId }));
         const status = response.status;
         lastStatus = status;
+        unanswered = undefined;
         if (status !== undefined && APPLIED.has(status)) return;
         if (isRefusal(status)) throw wrapRefusedError(status, response.details);
         this.logger.debug(safeMsg`GraphQL schema ${logicalId}: ${status ?? 'no status'}, waiting`);
@@ -74,6 +76,7 @@ export async function waitForSchemaCreation(
               )
           );
         }
+        unanswered = error;
         this.logger.debug(
           safeMsg`GraphQL schema ${logicalId}: status read failed transiently (${describeAwsFailure(error).summary}), re-polling`
         );
@@ -83,7 +86,7 @@ export async function waitForSchemaCreation(
         throw markNonRetryable(
           new ProvisioningError(
             `GraphQL schema ${logicalId} was not applied within ${Math.round(maxWaitMs / 1000)}s ` +
-              `of its ${phase} (last status: ${lastStatus ?? 'unknown'}). AppSync may still be ` +
+              `of its ${phase} (last status: ${lastStatus ?? 'unknown'})${failedReadNote(unanswered)}. AppSync may still be ` +
               `applying it: check 'aws appsync get-schema-creation-status --api-id ${mask(apiId)}', ` +
               'then deploy again.',
             resourceType,

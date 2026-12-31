@@ -6,7 +6,7 @@ import {
   type BedrockAgentCoreControlClient,
 } from '@aws-sdk/client-bedrock-agentcore-control';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import { isThrottlingError } from '../../../deployment/retryable-errors.js';
+import { isTransientReadFailure } from '../../status-read-again.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { CfnTagEntry } from '../../tag-list.js';
 import { isUserTagKey } from './shared.js';
@@ -19,11 +19,11 @@ export const CREATE_TAG_RETRY_DELAYS_MS: readonly number[] = [500, 1000, 2000, 4
 
 /**
  * Retry in place: the engine's retry would replay the whole create, which collides with the
- * resource just made.
+ * resource just made. A tag call may repeat, so one AWS did not answer is sent again too.
  */
 function isTransientTagFailure(error: unknown): boolean {
   return (
-    isThrottlingError(error) ||
+    isTransientReadFailure(error) ||
     error instanceof ResourceNotFoundException ||
     (error instanceof Error && error.name === 'ResourceNotFoundException')
   );

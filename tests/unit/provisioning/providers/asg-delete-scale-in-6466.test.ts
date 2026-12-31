@@ -177,6 +177,25 @@ const RUNNING: Group = {
 };
 
 describe('ASG delete of a group with running instances (#6466)', () => {
+  it('drains on after a throttled or cut read, and does not take it for a gone group (#9884)', async () => {
+    script({ group: RUNNING, drain: [[{ ...inService(I1), LifecycleState: 'Terminating' }], []] });
+    const answer = asgSend.getMockImplementation()!;
+    const failures = [
+      awsError('Throttling', 'Rate exceeded'),
+      Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+    ];
+    asgSend.mockImplementation((command: Cmd) =>
+      command.constructor.name === 'DescribeAutoScalingGroupsCommand' &&
+      names().includes('UpdateAutoScalingGroup') &&
+      failures.length > 0
+        ? Promise.reject(failures.shift()!)
+        : answer(command)
+    );
+    await new ASGProvider().delete('Asg', ASG, RESOURCE_TYPE);
+    expect(names().filter((name) => name === 'UpdateAutoScalingGroup')).toHaveLength(1);
+    expect(names().filter((name) => name === 'DeleteAutoScalingGroup')).toHaveLength(2);
+  });
+
   it('an already-empty group is deleted with exactly the calls it made before (no extra describe or update)', async () => {
     script({
       group: { ...RUNNING, MinSize: 0, MaxSize: 0, DesiredCapacity: 0, Instances: [] },

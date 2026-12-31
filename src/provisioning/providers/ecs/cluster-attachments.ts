@@ -15,7 +15,7 @@ import { commandHole } from '../../../utils/pasteable-command.js';
 import { resolvedResourceTimeoutMs } from '../../resource-timeout-registry.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
-import { isTransientReadFailure, waitReads } from '../../status-read-again.js';
+import { failedReadNote, isTransientReadFailure, waitReads } from '../../status-read-again.js';
 
 /**
  * ECS refuses the next cluster write while PutClusterCapacityProviders attachments are
@@ -104,8 +104,8 @@ export async function waitForClusterAttachments(
   let delay = 1_000;
   try {
     for (;;) {
-      const described = await reads.next(() => describeAttachments(client, cluster));
-      if (!reads.failed && described?.attachmentsStatus !== IN_PROGRESS) return described;
+      const read = await reads.answer(() => describeAttachments(client, cluster));
+      if (read && read.value?.attachmentsStatus !== IN_PROGRESS) return read.value;
       if (clusterAttachmentsWait.now() >= deadline) {
         throw attachmentsTimeout(reads.note());
       }
@@ -173,12 +173,13 @@ export async function waitForOwnCapacityProviderPut(
       const reads = waitReads(log, `ECS cluster ${logicalId} attachments`);
       const { deadline, attachmentsTimeout } = attachmentsLimit(logicalId, cluster);
       for (let read = 0; ;) {
-        const status = await reads.next(() => attachmentsStatus(client, cluster));
+        const answer = await reads.answer(() => attachmentsStatus(client, cluster));
+        const status = answer?.value;
         if (status === IN_PROGRESS) {
           sawInProgress = true;
           break;
         }
-        if (reads.failed) {
+        if (answer === undefined) {
           if (clusterAttachmentsWait.now() >= deadline) throw attachmentsTimeout(reads.note());
         } else if (status !== 'UPDATE_FAILED') {
           return;
@@ -297,6 +298,7 @@ export async function waitForClusterSettled(
   let seenSettling = gracePolls === 0 || settling(answered);
   const watch = startInterruptWatch(log.mask(what));
   let last: Cluster | undefined;
+  let unanswered: unknown;
   try {
     for (let poll = 1; poll <= maxPolls; poll++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
@@ -306,7 +308,7 @@ export async function waitForClusterSettled(
           new Error(
             log.mask(
               `The resource timeout expired while waiting for ${what} (last status: ` +
-                `${describeLast(last)}); the change is not confirmed`
+                `${describeLast(last)})${failedReadNote(unanswered)}; the change is not confirmed`
             )
           )
         );
@@ -315,8 +317,10 @@ export async function waitForClusterSettled(
       try {
         last = await describeAttachments(client, cluster);
         read = true;
+        unanswered = undefined;
       } catch (error) {
         if (!isTransientReadFailure(error)) throw error;
+        unanswered = error;
         log.debug(
           `A read while waiting for ${what} was throttled or failed server-side; reading again`
         );
@@ -375,7 +379,7 @@ export async function waitForClusterSettled(
     new Error(
       log.mask(
         `Timed out waiting for ${what}: still ${describeLast(last)} after ` +
-          `${(maxPolls * pollMs) / 1000} seconds; the change is not confirmed`
+          `${(maxPolls * pollMs) / 1000} seconds${failedReadNote(unanswered)}; the change is not confirmed`
       )
     )
   );

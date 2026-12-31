@@ -16,6 +16,8 @@ import {
   modifyDbInstanceWhenAvailable,
   type InstanceModifyRetryOptions,
 } from '../../../src/provisioning/providers/db-instance-modify-retry.js';
+import { AgentCoreRuntimeProvider } from '../../../src/provisioning/providers/agentcore-runtime-provider.js';
+import { ConnectInstanceProvider } from '../../../src/provisioning/providers/connect-instance-provider.js';
 import { DocDBProvider } from '../../../src/provisioning/providers/docdb-provider.js';
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
 import { DynamoDBTableProvider } from '../../../src/provisioning/providers/dynamodb-table-provider.js';
@@ -26,8 +28,10 @@ import { ElastiCacheProvider } from '../../../src/provisioning/providers/elastic
 import { EMRClusterProvider } from '../../../src/provisioning/providers/emr-cluster-provider.js';
 import { EMRInstanceFleetConfigProvider } from '../../../src/provisioning/providers/emr-instance-fleet-config-provider.js';
 import { EMRInstanceGroupConfigProvider } from '../../../src/provisioning/providers/emr-instance-group-config-provider.js';
+import { EventBridgeArchiveProvider } from '../../../src/provisioning/providers/eventbridge-archive-provider.js';
 import { FirehoseProvider } from '../../../src/provisioning/providers/firehose-provider.js';
 import { FSxFileSystemProvider } from '../../../src/provisioning/providers/fsx-filesystem-provider.js';
+import { GameLiftGameServerGroupProvider } from '../../../src/provisioning/providers/gamelift-game-server-group-provider.js';
 import { allowUnscopedCreateTokensForTests } from '../../../src/provisioning/providers/idempotency-token.js';
 import { KinesisStreamProvider } from '../../../src/provisioning/providers/kinesis-provider.js';
 import { KinesisStreamConsumerProvider } from '../../../src/provisioning/providers/kinesis-streamconsumer-provider.js';
@@ -37,6 +41,7 @@ import { PipesPipeProvider } from '../../../src/provisioning/providers/pipes-pro
 import { RDSDBProxyEndpointProvider } from '../../../src/provisioning/providers/rds-dbproxy-endpoint-provider.js';
 import { RDSDBProxyProvider } from '../../../src/provisioning/providers/rds-dbproxy-provider.js';
 import { RDSProvider } from '../../../src/provisioning/providers/rds-provider.js';
+import { SSMDocumentProvider } from '../../../src/provisioning/providers/ssm-document-provider.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import { waitReads } from '../../../src/provisioning/status-read-again.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
@@ -48,7 +53,12 @@ const named = (name: string, message: string): Error =>
 const throttle = (): Error => named('ThrottlingException', 'Rate exceeded');
 const socket = (code: string): Error =>
   Object.assign(new Error(`connect ${code}`), { code });
-const denied = (): Error => named('AccessDeniedException', 'not allowed to read');
+/** Its text holds what a throttle or a timeout would say, as a role name can. */
+const denied = (): Error =>
+  named(
+    'AccessDeniedException',
+    'arn:aws:sts::<ACCOUNT_ID>:assumed-role/CodePipelineDeployRole/throttling-timed-out may not read'
+  );
 
 interface Case {
   type: string;
@@ -517,6 +527,80 @@ const CASES: Case[] = [
       },
     },
   },
+  {
+    type: 'AWS::Events::Archive',
+    provider: () => new EventBridgeArchiveProvider(),
+    properties: { ArchiveName: 'one', SourceArn: ARN },
+    write: 'CreateArchiveCommand',
+    read: 'DescribeArchiveCommand',
+    answers: {
+      CreateArchiveCommand: { ArchiveArn: ARN, State: 'CREATING' },
+      DescribeArchiveCommand: { ArchiveArn: ARN, State: 'ENABLED' },
+    },
+  },
+  {
+    type: 'AWS::SSM::Document',
+    provider: () => new SSMDocumentProvider(),
+    properties: { Name: 'one', Content: { schemaVersion: '2.2' } },
+    write: 'CreateDocumentCommand',
+    read: 'DescribeDocumentCommand',
+    answers: {
+      CreateDocumentCommand: { DocumentDescription: { Status: 'Creating' } },
+      DescribeDocumentCommand: { Document: { Status: 'Active' } },
+    },
+  },
+  {
+    type: 'AWS::Connect::Instance',
+    provider: () => new ConnectInstanceProvider(),
+    properties: {
+      InstanceAlias: 'one',
+      IdentityManagementType: 'CONNECT_MANAGED',
+      Attributes: { InboundCalls: true, OutboundCalls: true },
+    },
+    write: 'CreateInstanceCommand',
+    read: 'DescribeInstanceCommand',
+    answers: {
+      CreateInstanceCommand: { Id: 'i-1', Arn: ARN },
+      DescribeInstanceCommand: { Instance: { Id: 'i-1', Arn: ARN, InstanceStatus: 'ACTIVE' } },
+    },
+  },
+  {
+    type: 'AWS::GameLift::GameServerGroup',
+    undoReads: 1,
+    provider: () => new GameLiftGameServerGroupProvider(),
+    properties: {
+      GameServerGroupName: 'one',
+      RoleArn: ROLE,
+      InstanceDefinitions: [{ InstanceType: 'c5.large' }, { InstanceType: 'c5.xlarge' }],
+      LaunchTemplate: { LaunchTemplateId: 'lt-1' },
+      MinSize: 0,
+      MaxSize: 1,
+    },
+    write: 'CreateGameServerGroupCommand',
+    read: 'DescribeGameServerGroupCommand',
+    answers: {
+      CreateGameServerGroupCommand: { GameServerGroup: { GameServerGroupArn: ARN } },
+      DescribeGameServerGroupCommand: {
+        GameServerGroup: { GameServerGroupArn: ARN, Status: 'ACTIVE' },
+      },
+    },
+  },
+  {
+    type: 'AWS::BedrockAgentCore::Runtime',
+    provider: () => new AgentCoreRuntimeProvider(),
+    properties: {
+      AgentRuntimeName: 'one',
+      RoleArn: ROLE,
+      AgentRuntimeArtifact: { ContainerConfiguration: { ContainerUri: 'image:1' } },
+      NetworkConfiguration: { NetworkMode: 'PUBLIC' },
+    },
+    write: 'CreateAgentRuntimeCommand',
+    read: 'GetAgentRuntimeCommand',
+    answers: {
+      CreateAgentRuntimeCommand: { agentRuntimeId: 'r-1', agentRuntimeArn: ARN },
+      GetAgentRuntimeCommand: { agentRuntimeId: 'r-1', agentRuntimeArn: ARN, status: 'READY' },
+    },
+  },
 ];
 
 describe('a status read that fails after the write was accepted (go-to-k/cdkd#9884)', () => {
@@ -524,6 +608,8 @@ describe('a status read that fails after the write was accepted (go-to-k/cdkd#98
   /** The failure of the n-th status read after the write, counted from 1. */
   let failure: (read: number) => Error | undefined;
   let current: Case;
+  /** Times the engine entered the provider: its retry must not hide a read that ended the wait. */
+  let entered: number;
 
   beforeEach(() => {
     vi.stubEnv('AWS_REGION', 'us-east-1');
@@ -534,6 +620,7 @@ describe('a status read that fails after the write was accepted (go-to-k/cdkd#98
     }
     allowUnscopedCreateTokensForTests(true);
     sent = [];
+    entered = 0;
     // Every SDK client inherits this one `send`.
     vi.spyOn(Object.getPrototypeOf(ACMClient.prototype) as ACMClient, 'send').mockImplementation(
       (async (command: object) => {
@@ -561,10 +648,12 @@ describe('a status read that fails after the write was accepted (go-to-k/cdkd#98
     const provider = c.provider();
     // The engine's own retry, with the replay the idempotent creates allow it.
     const outcome = withRetry<unknown>(
-      () =>
-        c.previous === undefined
+      () => {
+        entered++;
+        return c.previous === undefined
           ? provider.create('Thing', c.type, c.properties)
-          : provider.update('Thing', 'one', c.type, c.properties, c.previous),
+          : provider.update('Thing', 'one', c.type, c.properties, c.previous);
+      },
       'Thing',
       { replayCreatedResource: true, replayAmbiguousSocketError: true }
     ).then(
@@ -586,14 +675,14 @@ describe('a status read that fails after the write was accepted (go-to-k/cdkd#98
   it.each(titled)('%s: throttled 8 times, then ready', async (_title, c) => {
     failure = (read) => (read <= 8 ? throttle() : undefined);
     expect(await run(c)).toBe('ok');
-    expect(writes()).toBe(1);
+    expect([entered, writes()]).toEqual([1, 1]);
     expect(reads()).toBeGreaterThanOrEqual(9);
   });
 
   it.each(titled)('%s: the connection of a read is lost, then ready', async (_title, c) => {
     failure = (read) => (read === 1 ? socket('ECONNRESET') : undefined);
     expect(await run(c)).toBe('ok');
-    expect(writes()).toBe(1);
+    expect([entered, writes()]).toEqual([1, 1]);
   });
 
   it.each(titled)('%s: a denied read still fails', async (_title, c) => {
@@ -631,7 +720,6 @@ describe('waitReads', () => {
     async (name, error) => {
       const reads = waitReads({ debug: () => {} }, 'a wait');
       expect(await reads.next(() => Promise.reject(error as Error))).toBeUndefined();
-      expect(reads.failed).toBe(true);
       const timeout = new Error(`Timed out waiting for it${reads.note()}`);
       expect(timeout.message).toBe(`Timed out waiting for it (last status read failed: ${name})`);
       const write = vi.fn(() => Promise.reject(timeout));
@@ -640,11 +728,12 @@ describe('waitReads', () => {
     }
   );
 
-  it('forgets a failure once a read is answered, and throws any other error', async () => {
+  it('tells a read that found nothing from one that AWS did not answer', async () => {
     const reads = waitReads({ debug: () => {} }, 'a wait');
-    await reads.next(() => Promise.reject(throttle()));
-    expect(await reads.next(() => Promise.resolve(undefined))).toBeUndefined();
-    expect([reads.failed, reads.note()]).toEqual([false, '']);
+    expect(await reads.answer(() => Promise.reject(throttle()))).toBeUndefined();
+    expect(reads.note()).not.toBe('');
+    expect(await reads.answer(() => Promise.resolve(undefined))).toEqual({ value: undefined });
+    expect(reads.note()).toBe('');
     const error = denied();
     await expect(reads.next(() => Promise.reject(error))).rejects.toBe(error);
   });

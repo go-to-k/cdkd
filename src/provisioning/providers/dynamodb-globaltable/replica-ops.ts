@@ -557,7 +557,7 @@ export async function waitForGlobalTableSettled(
                 )
               );
         if (
-          (replica === undefined && !reads.failed) ||
+          region === undefined ||
           (replica?.Table?.TableStatus === 'ACTIVE' &&
             (!opts.replicaUpdate || hasReplicaReads(replica.Table, opts.replicaUpdate)))
         ) {

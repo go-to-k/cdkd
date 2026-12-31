@@ -286,7 +286,12 @@ export async function applyServiceUpdate(
           open: () => openTags(region),
         });
 
-  let after = tagged?.sent ? tagged.model : await live.readRequired(`confirm the ${noun} update`);
+  // Once the update is sent, a read AWS did not answer is read again below, never thrown.
+  let after = tagged?.sent
+    ? tagged.model
+    : plan.names.length === 0
+      ? await live.readRequired(`compare the ${noun} tags`)
+      : await live.read();
   const written = [...plan.names, ...(plan.tags ? ['Tags'] : [])];
   const skipped = plan.skipped.length > 0 && { written, leftOut: plan.skipped };
   if (plan.names.length === 0) {
@@ -296,13 +301,13 @@ export async function applyServiceUpdate(
   if (answer !== 'done' && update.progress) {
     let running = answer === 'running';
     for (let polls = 0; polls < MAX_POLLS; polls++) {
-      if (after && update.progress(after) === 'running') running = true;
+      if (after ? update.progress(after) === 'running' : await live.unanswered?.()) running = true;
       if (!running) break;
       if (!(await waitUnlessInterrupted(input.sleep, POLL_MS, `the ${noun} update`))) {
         throw new InterruptedWaitError(`the ${noun} update`);
       }
       live.invalidate();
-      after = await live.readRequired(`confirm the ${noun} update`);
+      after = await live.read();
       running = false;
     }
   }

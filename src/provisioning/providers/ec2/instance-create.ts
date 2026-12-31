@@ -315,7 +315,8 @@ export async function createInstance(
       const describeResponse = await this.whileLaunchedInstanceNotVisible(
         logicalId,
         instanceId,
-        () => this.ec2Client.send(new DescribeInstancesCommand({ InstanceIds: [instanceId] }))
+        () => this.ec2Client.send(new DescribeInstancesCommand({ InstanceIds: [instanceId] })),
+        true
       );
       const runningInstance = describeResponse.Reservations?.[0]?.Instances?.[0];
 

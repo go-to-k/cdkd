@@ -114,8 +114,9 @@ export async function modifyDbInstanceWhenAvailable(
         }
         await deadlineRetrySleep(delay, error, (ms) => opts.sleep(ms));
         delay = Math.min(delay * 2, 10_000);
-        const status = await reads.next(() => opts.readStatus());
-        if (reads.failed) continue;
+        const read = await reads.answer(() => opts.readStatus());
+        if (read === undefined) continue;
+        const status = read.value;
         lastStatus = status;
         if (status === undefined || isProceedDbStatus(status)) break;
         if (isTerminalDbWaitStatus(status)) {

@@ -612,13 +612,14 @@ export async function waitForInstanceState(
           )
         );
       }
-      const state = await reads.next(() => this.readInstanceState(physicalId));
-      if (reads.failed) {
+      const read = await reads.answer(() => this.readInstanceState(physicalId));
+      if (read === undefined) {
+        if (watch.isInterrupted()) throw watch.onInterrupted();
         await pause();
         continue;
       }
       const previous = last;
-      last = state;
+      last = read.value;
       if (last === target) return last;
       stoppedReads = last === 'stopped' ? stoppedReads + 1 : 0;
       // After a start, `pending` back to `stopped` (or a persisting `stopped`) means AWS undid the

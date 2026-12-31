@@ -187,7 +187,7 @@ export async function waitForEncryption(
         this.getClient().send(new DescribeDeliveryStreamCommand({ DeliveryStreamName: physicalId }))
       );
       const enc = resp?.DeliveryStreamDescription?.DeliveryStreamEncryptionConfiguration;
-      if (!reads.failed) {
+      if (resp) {
         if (done(enc)) return enc;
         last = enc?.Status;
       }

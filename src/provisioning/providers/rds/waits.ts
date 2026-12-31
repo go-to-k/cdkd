@@ -31,15 +31,15 @@ export async function waitForMemberAfterClusterChange(
   let delay = 5_000;
   const reads = waitReads(this.logger, `A member of DBCluster ${clusterLogicalId}`);
   while (Date.now() - startTime < maxWaitMs) {
-    let status: string | undefined;
+    let read: { value: DBInstance | undefined } | undefined;
     try {
-      status = (await reads.next(() => this.describeDBInstance(dbInstanceIdentifier)))
-        ?.DBInstanceStatus;
+      read = await reads.answer(() => this.describeDBInstance(dbInstanceIdentifier));
     } catch (error) {
       if (this.isNotFoundError(error, 'DBInstanceNotFoundFault')) return;
       throw error;
     }
-    if (!reads.failed && (status === undefined || !transitional.has(status))) return;
+    const status = read?.value?.DBInstanceStatus;
+    if (read && (status === undefined || !transitional.has(status))) return;
     await this.sleep(delay);
     delay = Math.min(delay * 2, 10_000);
   }
@@ -81,10 +81,8 @@ export async function waitForClusterPortApplied(
   let delay = 5_000;
   const reads = waitReads(this.logger, `DBCluster ${logicalId}`);
   while (Date.now() - startTime < maxWaitMs) {
-    const read = await reads.next(() => this.describeDBCluster(dbClusterIdentifier));
-    const cluster = reads.failed
-      ? undefined
-      : this.requireClusterWhileWaiting(read, logicalId, 'port');
+    const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
+    const cluster = read && this.requireClusterWhileWaiting(read.value, logicalId, 'port');
     if (cluster && cluster.Status !== 'modifying' && cluster.Port === port) return;
     this.logger.debug(
       safeMsg`DBCluster ${logicalId} port not applied yet (status ${cluster?.Status ?? 'unknown'})`
@@ -110,10 +108,9 @@ export async function waitForSecurityGroupsApplied(
   let delay = 5_000;
   const reads = waitReads(this.logger, `DBCluster ${logicalId}`);
   while (Date.now() - startTime < maxWaitMs) {
-    const read = await reads.next(() => this.describeDBCluster(dbClusterIdentifier));
-    const cluster = reads.failed
-      ? undefined
-      : this.requireClusterWhileWaiting(read, logicalId, 'VPC security groups');
+    const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
+    const cluster =
+      read && this.requireClusterWhileWaiting(read.value, logicalId, 'VPC security groups');
     const groups = cluster?.VpcSecurityGroups ?? [];
     const ids = groups
       .map((group) => group.VpcSecurityGroupId ?? '')
@@ -150,10 +147,8 @@ export async function waitForClusterState(
   let delay = 5_000;
   const reads = waitReads(this.logger, `DBCluster ${logicalId}`);
   while (Date.now() - startTime < maxWaitMs) {
-    const read = await reads.next(() => this.describeDBCluster(dbClusterIdentifier));
-    const cluster = reads.failed
-      ? undefined
-      : this.requireClusterWhileWaiting(read, logicalId, change);
+    const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
+    const cluster = read && this.requireClusterWhileWaiting(read.value, logicalId, change);
     if (cluster && done(cluster)) return;
     this.logger.debug(
       safeMsg`DBCluster ${logicalId} waiting for its ${change} (status ${cluster?.Status ?? 'unknown'})`
@@ -178,8 +173,8 @@ export async function waitForClusterAvailable(
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
-    const cluster = await reads.next(() => this.describeDBCluster(dbClusterIdentifier));
-    const status = cluster?.Status;
+    const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
+    const status = read?.value?.Status;
 
     this.logger.debug(`DBCluster ${dbClusterIdentifier} status: ${status}`);
 
@@ -320,8 +315,9 @@ export async function waitForInstanceState(
   const reads = waitReads(this.logger, `DBInstance ${logicalId}`);
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
-    const instance = await reads.next(() => this.describeDBInstance(dbInstanceIdentifier));
-    if (instance === undefined && !reads.failed) {
+    const read = await reads.answer(() => this.describeDBInstance(dbInstanceIdentifier));
+    const instance = read?.value;
+    if (read && instance === undefined) {
       throw new Error(
         safeMsg`DescribeDBInstances returned no instance for DBInstance ${logicalId} while waiting for its ${change}`
       );
@@ -357,8 +353,8 @@ export async function waitForInstanceAvailable(
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
-    const instance = await reads.next(() => this.describeDBInstance(dbInstanceIdentifier));
-    const status = instance?.DBInstanceStatus;
+    const read = await reads.answer(() => this.describeDBInstance(dbInstanceIdentifier));
+    const status = read?.value?.DBInstanceStatus;
 
     this.logger.debug(`DBInstance ${dbInstanceIdentifier} status: ${status}`);
 
