@@ -58,7 +58,7 @@ import {
 } from './render.js';
 import type { RollbackOptions } from './options.js';
 import { PlannedGate, afterCompletedPass, childNotPreviewed } from './preview-left-live.js';
-import { NO_READS, PlanWalk, newVisit, silentLogger } from './preview-walk.js';
+import { NO_READS, PlanWalk, newVisit, rowKeys, silentLogger } from './preview-walk.js';
 import {
   applyFailedPlanToPreview,
   applyPlanToPreview,
@@ -299,8 +299,8 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
           () => false,
           afterCompletedPass(failedToReplay, planStateView, completedOps.replay)
         );
-        walk.noteRows(failedPlan.map((item) => `${s}|f|${item.op.logicalId}`));
-        for (const item of failedPlan) {
+        const failedRows = rowKeys(`${s}|f`, failedPlan);
+        for (const [i, item] of failedPlan.entries()) {
           const reader = repoints.reaches(item.op, startView[item.op.logicalId]);
           if (tail || failedHeld.has(item)) {
             logger.info(undecidedLabel(item.op));
@@ -315,14 +315,14 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
           if (revertedNestedRowIds([item.op]).length === 0) continue;
           const decided = tail || failedHeld.has(item) || reader !== undefined;
           const mainReads = !guessed && (tail || !item.action.startsWith('skip-'));
-          const row = `${s}|f|${item.op.logicalId}`;
+          const row = failedRows[i]!;
           const into = walk.descend(
             row,
             mainReads,
             nestedChildStackName(stackName, item.op.logicalId)
           );
           if (into === undefined) {
-            if (decided || walk.repeated(row))
+            if (decided)
               logger.info(
                 childNotPreviewed('      ', nestedChildStackName(stackName, item.op.logicalId))
               );
@@ -408,8 +408,8 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
     if (reached.size > 0 || failedMoved || movers.size > 0 || gateHeld.size > 0) undecided = true;
     // Within the segment too: what follows a row decided at run time meets what it leaves.
     let itemTail = tail || failedMoved;
-    walk.noteRows(plan.map((item) => `${s}|c|${item.op.logicalId}`));
-    for (const item of plan) {
+    const rowIds = rowKeys(`${s}|c`, plan);
+    for (const [i, item] of plan.entries()) {
       const hold = held.get(item);
       const moved = rowRepoints(startView, item, readersAfter, repoints);
       const after = moved.map((r) => repointLabel(r, r.upstreams));
@@ -444,10 +444,10 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
           (item.action === 'revert' &&
             (hold === undefined || hold === 'runtime' || hold === 'kept-listed')));
       const decided = thisTail || movedRow || gateHeld.has(item) || hold === 'runtime';
-      const row = `${s}|c|${item.op.logicalId}`;
+      const row = rowIds[i]!;
       const into = walk.descend(row, mainReads, nestedChildStackName(stackName, item.op.logicalId));
       if (into === undefined) {
-        if (decided || walk.repeated(row))
+        if (decided)
           logger.info(
             childNotPreviewed('      ', nestedChildStackName(stackName, item.op.logicalId))
           );
@@ -761,8 +761,8 @@ async function previewChildPass(
       );
       const failedHeld = childGate.held(failedPlan);
       if (failedHeld.size > 0) CHILD_UNDECIDED.add(revisionMoves);
-      walk.noteRows(failedPlan.map((item) => `${s}|f|${item.op.logicalId}`));
-      for (const item of failedPlan) {
+      const failedRows = rowKeys(`${s}|f`, failedPlan);
+      for (const [i, item] of failedPlan.entries()) {
         const reader = repoints.reaches(item.op, startView[item.op.logicalId]);
         const rowTail = undecided || failedHeld.has(item);
         if (rowTail || reader === undefined || !repointReplacesLabel(item.action)) {
@@ -775,14 +775,14 @@ async function previewChildPass(
         if (revertedNestedRowIds([item.op]).length === 0) continue;
         const decided = rowTail || reader !== undefined;
         const mainReads = undecided || !item.action.startsWith('skip-');
-        const row = `${s}|f|${item.op.logicalId}`;
+        const row = failedRows[i]!;
         const into = walk.descend(
           row,
           mainReads,
           nestedChildStackName(childStackName, item.op.logicalId)
         );
         if (into === undefined) {
-          if (decided || walk.repeated(row))
+          if (decided)
             lines.push(
               childNotPreviewed('        ', nestedChildStackName(childStackName, item.op.logicalId))
             );
@@ -868,8 +868,8 @@ async function previewChildPass(
         undecided || failedReached.size > 0 || failedHeld.size > 0 || repoints.selfMoved.size > 0;
       // Only a runtime row makes a hold uncertain: a move's tail keeps a held row held.
       let runtimeTail = undecided;
-      walk.noteRows(childPlan.map((item) => `${s}|c|${item.op.logicalId}`));
-      for (const item of childPlan) {
+      const rowIds = rowKeys(`${s}|c`, childPlan);
+      for (const [i, item] of childPlan.entries()) {
         const hold = held.get(item);
         const thisTail = itemTail || gateHeld.has(item);
         const thisRuntimeTail = runtimeTail;
@@ -904,14 +904,14 @@ async function previewChildPass(
         if (revertedNestedRowIds([item.op]).length === 0) continue;
         const decided = thisTail || movedRow || hold === 'runtime';
         const mainReads = !(!thisTail && keeps(hold)) && (thisTail || item.action === 'revert');
-        const row = `${s}|c|${item.op.logicalId}`;
+        const row = rowIds[i]!;
         const into = walk.descend(
           row,
           mainReads,
           nestedChildStackName(childStackName, item.op.logicalId)
         );
         if (into === undefined) {
-          if (walk.repeated(row) || (!(!thisRuntimeTail && keeps(hold)) && decided)) {
+          if (!(!thisRuntimeTail && keeps(hold)) && decided) {
             lines.push(
               childNotPreviewed('        ', nestedChildStackName(childStackName, item.op.logicalId))
             );

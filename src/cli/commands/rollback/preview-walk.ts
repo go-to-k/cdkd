@@ -14,16 +14,26 @@ export interface Visit {
   readonly rechecks: Map<number, FailedOpPlanItem[]>;
   /** By row of this visit, the child preview main's walk made from it. */
   readonly children: Map<string, Visit>;
-  /** Rows main's walk met twice here (one id journaled twice in a segment): no subtree is theirs. */
-  readonly repeated: Set<string>;
 }
 
 export const newVisit = (name?: string): Visit => ({
   ...(name !== undefined && { name }),
   rechecks: new Map(),
   children: new Map(),
-  repeated: new Set(),
 });
+
+/**
+ * A segment phase's row keys: its op's logical id and which occurrence of that id it is, so an id
+ * journaled twice keeps each child preview main's walk made, and under its own row.
+ */
+export function rowKeys(phase: string, plan: readonly { op: { logicalId: string } }[]): string[] {
+  const met = new Map<string, number>();
+  return plan.map(({ op }) => {
+    const n = met.get(op.logicalId) ?? 0;
+    met.set(op.logicalId, n + 1);
+    return `${phase}|${op.logicalId}#${n}`;
+  });
+}
 
 /**
  * Main's walk (`recording`) reads, asks AWS and descends by main's rules, building a tree of
@@ -44,43 +54,18 @@ export class PlanWalk {
 
   /**
    * The walk into a row's child: main's rule in main's walk, the tree's answer in the overlay. A
-   * row is its op's logical id: the overlay's view may order a segment's rows otherwise.
+   * row is its `rowKeys` key: the overlay's view may order a segment's rows otherwise.
    */
   descend(row: string, mainReads: boolean, name: string): PlanWalk | undefined {
     if (!this.recording) {
       const child = this.visit.children.get(row);
       return child?.name === name ? new PlanWalk(false, child, this.logger) : undefined;
     }
-    if (this.seen.has(row)) {
-      this.visit.repeated.add(row);
-      this.visit.children.delete(row);
-    }
-    this.seen.add(row);
     if (!mainReads) return undefined;
     const child = newVisit(name);
-    if (!this.visit.repeated.has(row)) this.visit.children.set(row, child);
+    this.visit.children.set(row, child);
     return new PlanWalk(true, child, this.logger);
   }
-
-  /** Main's walk notes a segment phase's rows first: one met twice is repeated, walked or not. */
-  noteRows(rows: readonly string[]): void {
-    if (!this.recording) return;
-    const once = new Set<string>();
-    for (const row of rows) {
-      if (once.has(row)) {
-        this.visit.repeated.add(row);
-        this.visit.children.delete(row);
-      }
-      once.add(row);
-    }
-  }
-
-  /** A row whose child preview the overlay cannot tell apart from another's: it shows none. */
-  repeated(row: string): boolean {
-    return this.visit.repeated.has(row);
-  }
-
-  private readonly seen = new Set<string>();
 
   /** Main's AWS re-check of a segment's failed plan, which the overlay reuses. */
   async recheck(

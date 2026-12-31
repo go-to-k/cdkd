@@ -5,7 +5,8 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { previewNestedChildRevert } from '../../../src/cli/commands/rollback/preview.js';
-import { PlanWalk, newVisit } from '../../../src/cli/commands/rollback/preview-walk.js';
+import { PlanWalk, newVisit, rowKeys } from '../../../src/cli/commands/rollback/preview-walk.js';
+import { previewNestedChildRevert as mainPreviewNestedChildRevert } from './_main-plan/preview.js';
 import { PlannedGate } from '../../../src/cli/commands/rollback/preview-left-live.js';
 import { restoredFingerprint } from '../../../src/state/newer-ids.js';
 import { rollbackJournalFake } from '../_rollback-journal-fake.js';
@@ -1777,75 +1778,82 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         expect(overlay.descend('0|c|B', true, 'P~B')).toBeUndefined();
       });
 
-      it('a row main walks twice in one visit gives the overlay no child preview, and says so', () => {
+      it('keys each occurrence of a logical id in a segment phase apart', () => {
+        const ops = ['A', 'B', 'A', 'A'].map((logicalId) => ({ op: { logicalId } }));
+        expect(rowKeys('0|c', ops)).toEqual(['0|c|A#0', '0|c|B#0', '0|c|A#1', '0|c|A#2']);
         const tree = newVisit();
         const logger = {} as never;
         const main = new PlanWalk(true, tree, logger);
-        expect(main.descend('0|c|A', true, 'P~A')).toBeDefined();
-        expect(main.descend('0|c|A', false, 'P~A')).toBeUndefined();
+        const [a0, , a1] = rowKeys('0|c', ops);
+        const first = main.descend(a0!, true, 'P~A')!.visit;
+        const second = main.descend(a1!, true, 'P~A')!.visit;
         const overlay = new PlanWalk(false, tree, logger);
-        expect(overlay.descend('0|c|A', true, 'P~A')).toBeUndefined();
-        expect(overlay.repeated('0|c|A')).toBe(true);
-        expect(overlay.repeated('0|c|B')).toBe(false);
+        expect(overlay.descend(a1!, true, 'P~A')?.visit).toBe(second);
+        expect(overlay.descend(a0!, true, 'P~A')?.visit).toBe(first);
       });
 
-      it('a row main notes twice but walks once gives the overlay no child preview', () => {
-        const tree = newVisit();
-        const logger = {} as never;
-        const main = new PlanWalk(true, tree, logger);
-        main.noteRows(['0|c|A', '0|c|A']);
-        expect(main.descend('0|c|A', true, 'P~A')).toBeDefined();
-        const overlay = new PlanWalk(false, tree, logger);
-        expect(overlay.descend('0|c|A', true, 'P~A')).toBeUndefined();
-        expect(overlay.repeated('0|c|A')).toBe(true);
-      });
-
-      it('a nested row journaled twice in one segment shows its child as not previewed', async () => {
-        const n = stackRow('N', 'new', 'old');
-        const held = stackRow('N', 'new', 'new');
-        const getState = vi.fn(async (name: string) =>
-          name === 'P~C'
-            ? {
-                state: {
-                  version: 10,
-                  stackName: 'P~C',
-                  region: 'us-east-1',
-                  outputs: {},
-                  lastModified: 0,
-                  resources: {
-                    N: { ...structuredClone(n.previousState!), properties: { Parameters: { P: 'new' } } },
-                  },
-                },
-              }
-            : null
-        );
-        const backend = {
-          getState,
-          ...rollbackJournalFake({
-            loadRollbackJournal: vi.fn(async (name: string) =>
-              name === 'P~C'
+      for (const order of ['revert,skip', 'skip,revert', 'revert,revert'] as const) {
+        it(`a nested row journaled twice in one segment (${order}) shows each child preview main's plan shows, under its own row`, async () => {
+          const n = stackRow('N', 'new', 'old');
+          const other = order === 'revert,revert' ? stackRow('N', 'new', 'old') : stackRow('N', 'new', 'new');
+          const ops = order === 'skip,revert' ? [other, n] : [n, other];
+          const x = {
+            logicalId: 'X',
+            changeType: 'CREATE',
+            resourceType: 'AWS::SNS::Topic',
+            provisionedBy: 'sdk',
+            physicalId: 'x-1',
+            properties: {},
+          } as unknown as CompletedOperation;
+          const run = async (preview: typeof previewNestedChildRevert) => {
+            const getState = vi.fn(async (name: string) =>
+              name === 'P~C' || name === 'P~C~N'
                 ? {
-                    segments: [
-                      {
-                        timestamp: 1,
-                        runId: 'r1',
-                        reason: 'nested-pending-parent',
-                        initialDeploy: false,
-                        operations: [n, held],
-                      },
-                    ],
+                    state: {
+                      version: 10,
+                      stackName: name,
+                      region: 'us-east-1',
+                      outputs: {},
+                      lastModified: 0,
+                      resources:
+                        name === 'P~C'
+                          ? { N: { ...structuredClone(n.previousState!), properties: { Parameters: { P: 'new' } } } }
+                          : {
+                              X: {
+                                physicalId: 'x-1',
+                                resourceType: 'AWS::SNS::Topic',
+                                provisionedBy: 'sdk',
+                                properties: {},
+                                attributes: {},
+                                dependencies: [],
+                              },
+                            },
+                    },
                   }
                 : null
-            ) as never,
-          }),
-        } as never;
-        const lines = (await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r1', false)).join('\n');
-        // Two rows share one key: neither takes the preview main's walk made from one of them.
-        expect(lines).toContain(
-          '(nested stack P~C~N: its revert is decided at run time, so the plan does not preview it)'
-        );
-        expect(lines).not.toMatch(/nested stack P~C~N(:| replays) (?!its revert is decided)/);
-      });
+            );
+            const segment = (operations: CompletedOperation[]) => ({
+              segments: [
+                { timestamp: 1, runId: 'r1', reason: 'nested-pending-parent', initialDeploy: false, operations },
+              ],
+            });
+            const backend = {
+              getState,
+              ...rollbackJournalFake({
+                loadRollbackJournal: vi.fn(async (name: string) =>
+                  name === 'P~C' ? segment(ops) : name === 'P~C~N' ? segment([x]) : null
+                ) as never,
+              }),
+            } as never;
+            const lines = (await preview(backend, 'P~C', 'us-east-1', 'r1', false)).join('\n');
+            return { lines, reads: getState.mock.calls.map((c) => c[0]) };
+          };
+          const ours = await run(previewNestedChildRevert);
+          const mains = await run(mainPreviewNestedChildRevert as typeof previewNestedChildRevert);
+          expect(mains.lines).toContain('nested stack P~C~N replays its own journal');
+          expect(ours).toEqual(mains);
+        });
+      }
 
       it('a child previewed three times in one run shows and reads its grandchild only under the visit that reverts it', async () => {
         const n = stackRow('N', 'new', 'old');
