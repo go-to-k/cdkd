@@ -57,11 +57,23 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   if [ -f "${LOCAL_DIST}" ]; then
+    local s held out
     for s in "${STACK}" "${SAM_STACK}" "${NESTED_STACK}"; do
-      node "${LOCAL_DIST}" destroy "${s}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
+      held="$(state_prefixes "${s}" 2>/dev/null)"
+      if ! out="$(node "${LOCAL_DIST}" destroy "${s}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force 2>&1)" && [ -n "${held}" ]; then
+        printf 'WARN: cleanup could not destroy %s:\n%s\n' "${s}" "${out}" >&2
+      fi
       node "${LOCAL_DIST}" state destroy "${s}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     done
   fi
+  # What a failed destroy left, found by the names only this fixture uses.
+  local id
+  for id in $(aws apigateway get-rest-apis --region "${REGION}" --query "items[?name=='${NESTED_STACK}-guarded'].id" --output text 2>/dev/null); do
+    aws apigateway delete-rest-api --region "${REGION}" --rest-api-id "${id}" || echo "WARN: cleanup could not delete API ${id}" >&2
+  done
+  for id in $(aws cognito-idp list-user-pools --region "${REGION}" --max-results 60 --query "UserPools[?Name=='${NESTED_STACK}-pool'].Id" --output text 2>/dev/null); do
+    aws cognito-idp delete-user-pool --region "${REGION}" --user-pool-id "${id}" || echo "WARN: cleanup could not delete user pool ${id}" >&2
+  done
   # The name is this run's own, and finds a secret whose create was interrupted.
   aws secretsmanager delete-secret --region "${REGION}" --secret-id "${SOURCE_SECRET_ARN:-${CDKD_INTEG_LANGEXT_SECRET}}" --force-delete-without-recovery >/dev/null 2>&1
   for f in ${FUNCTIONS}; do

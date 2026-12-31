@@ -20,6 +20,13 @@ export function subNames(text: string): string[] {
   return [...text.matchAll(/\$\{([^!}][^}]*)\}/g)].map((m) => m[1]!.trim());
 }
 
+/** In `namesReadBy`: a name `AWS::LanguageExtensions` computes, which can be any parameter's. */
+export const ANY_NAME = '*';
+
+/** Whether `name` is computed: a function, or text that holds a loop variable. */
+export const isComputedName = (name: unknown): boolean =>
+  typeof name !== 'string' || /[$&]\{/.test(name);
+
 /** The parameters and pseudo parameters `node` reads, through the conditions it names. */
 export function namesReadBy(
   node: unknown,
@@ -41,13 +48,14 @@ export function namesReadBy(
   if (Array.isArray(node)) node.forEach((n) => namesReadBy(n, conditions, found, seen));
   else if (isBag(node)) {
     const [name, args] = intrinsicOf(node) ?? [];
-    if (name === 'Ref' && typeof args === 'string') found.add(args);
+    if (name === 'Ref') found.add(isComputedName(args) ? ANY_NAME : String(args));
     if (name === 'Condition') condition(args);
     if (name === 'Fn::If' && Array.isArray(args)) condition(args[0]);
     if (name === 'Fn::Sub') {
       const [text, own] = Array.isArray(args) ? (args as unknown[]) : [args];
       for (const read of subNames(String(text))) {
-        if (!Object.hasOwn(isBag(own) ? own : {}, read)) found.add(read);
+        if (Object.hasOwn(isBag(own) ? own : {}, read)) continue;
+        found.add(isComputedName(read) ? ANY_NAME : read);
       }
     }
     Object.values(node).forEach((n) => namesReadBy(n, conditions, found, seen));

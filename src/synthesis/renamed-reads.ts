@@ -1,4 +1,6 @@
 import type { CloudFormationTemplate } from '../types/resource.js';
+import { displayIdent } from '../utils/display-safe.js';
+import { MacroExpansionError } from '../utils/error-handler.js';
 import { defineOwnKey } from '../utils/own-keys.js';
 import { type Bag, isBag, isLoopKey } from './template-reads.js';
 
@@ -84,14 +86,34 @@ export function restoreNames(text: string, aliases: readonly Alias[]): string {
   return aliases.reduce((out, { name, ref }) => out.replaceAll(name, ref), text);
 }
 
+/** Puts the names back in every text and key of `node`; two keys must not become one. */
+export function restoreNamesIn(node: unknown, aliases: readonly Alias[], path: string): unknown {
+  if (typeof node === 'string') return restoreNames(node, aliases);
+  if (Array.isArray(node)) return node.map((n, i) => restoreNamesIn(n, aliases, `${path}[${i}]`));
+  if (!isBag(node)) return node;
+  const out: Bag = {};
+  for (const [written, value] of Object.entries(node)) {
+    const key = restoreNames(written, aliases);
+    if (key !== written && Object.hasOwn(node, key)) {
+      throw new MacroExpansionError(
+        `Macro expansion wrote two keys under ${displayIdent(path)} that both stand for ` +
+          `${displayIdent(key)}, so cdkd cannot tell which to keep. Keep the parameter's name out of ` +
+          `whatever the transform builds that key from.`
+      );
+    }
+    defineOwnKey(out, key, restoreNamesIn(value, aliases, `${path}.${key}`));
+  }
+  return out;
+}
+
 export function restoreReads(
   expanded: CloudFormationTemplate,
   aliases: readonly Alias[]
 ): CloudFormationTemplate {
   if (aliases.length === 0) return expanded;
-  const { Parameters: kept, ...rest } = expanded as unknown as Bag;
-  return {
-    ...(JSON.parse(restoreNames(JSON.stringify(rest), aliases)) as object),
-    ...(kept !== undefined && { Parameters: kept }),
-  } as CloudFormationTemplate;
+  const out: Bag = {};
+  for (const [section, value] of Object.entries(expanded as unknown as Bag)) {
+    out[section] = section === 'Parameters' ? value : restoreNamesIn(value, aliases, section);
+  }
+  return out as unknown as CloudFormationTemplate;
 }

@@ -290,7 +290,8 @@ Measured comparisons with CloudFormation are in [Benchmarks](benchmarks.md).
 - When `AWS::Serverless` hashes a parameter whose value only the deploy knows
   into the ID of a function version or an API deployment, each deploy publishes
   a new one. Pass a literal from the parent stack to avoid it. cdkd warns when
-  a transform met such a value, and refuses it where `AWS::Serverless` decides
+  such a value reaches a custom macro, or a property `AWS::Serverless` reads to
+  choose what it generates, as `DeploymentPreference.Type`, and refuses it where `AWS::Serverless` decides
   by it who may call an endpoint, as at `DefaultAuthorizer` or
   `FunctionUrlConfig.AuthType`. A user pool or function an authorizer names may
   come from the parent stack.

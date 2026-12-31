@@ -294,7 +294,10 @@ export class LanguageExtensionsNestedStack extends cdk.Stack {
     tick(samFirst, name, cdk.Fn.conditionIf(never.logicalId, true, false));
 
     // Created by this deploy too: SAM writes the authorizer from a stand-in for the pool's ARN.
-    const pool = new cognito.UserPool(this, 'Pool', { removalPolicy: cdk.RemovalPolicy.DESTROY });
+    const pool = new cognito.UserPool(this, 'Pool', {
+      userPoolName: `${name}-pool`,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
     (pool.node.defaultChild as cognito.CfnUserPool).overrideLogicalId('Pool');
     const guarded = new cdk.NestedStack(this, 'Guarded', { parameters: { PoolArn: pool.userPoolArn } });
     guarded.templateOptions.transforms = ['AWS::Serverless-2016-10-31'];

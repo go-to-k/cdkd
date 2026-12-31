@@ -1,4 +1,4 @@
-import { type Bag, intrinsicOf, isBag, isLoopKey } from './template-reads.js';
+import { type Bag, intrinsicOf, isBag, isComputedName, isLoopKey } from './template-reads.js';
 import { mappedAre, WRITES_TEXT } from './yields-text.js';
 
 /** What `AWS::Serverless` reads to decide who may call, and leaves open where it reads a function. */
@@ -40,6 +40,9 @@ const COPIED = segments([
   'Authorizers.*.JwtConfiguration.issuer',
   'Authorizers.*.JwtConfiguration.audience.[]',
   ...[...SCOPES, ...ADDRESS_LISTS].map((path) => `${path}.[]`),
+  // A value that is no role ARN makes API Gateway refuse the API, or leaves the method on IAM.
+  'InvokeRole',
+  'UsagePlan.Tags.[].Value',
   'UsagePlan.UsagePlanName',
   'UsagePlan.Description',
   'UsagePlan.Quota.Limit',
@@ -80,31 +83,43 @@ export interface AuthReads {
   isList: (parameter: string) => boolean;
 }
 
+export interface Found {
+  path: readonly string[];
+  value: unknown;
+}
+
+export const SNIPPET = 'Fn::Transform';
+/** What a snippet beside `node` can bring in reads any parameter. */
+const snippetIn = (node: Bag, path: readonly string[]): Found[] =>
+  Object.hasOwn(node, SNIPPET) ? [{ path: [...path, SNIPPET], value: { Ref: {} } }] : [];
+
 /** The parts of the `Auth` value `node` that decide something beyond the text they write. */
 function decisionsIn(
   node: unknown,
   path: readonly string[],
   reads: AuthReads,
   mappings: Bag
-): { path: string[]; value: unknown }[] {
+): Found[] {
+  if (isBag(node) && Object.hasOwn(node, SNIPPET)) return snippetIn(node, path);
   const at = (value: unknown, ...more: string[]) =>
     decisionsIn(value, [...path, ...more], reads, mappings);
   if (Array.isArray(node)) return node.flatMap((value) => at(value, '[]'));
-  const [name] = intrinsicOf(node) ?? [];
+  const [name, args] = intrinsicOf(node) ?? [];
   if (isBag(node) && name === undefined) {
     return Object.entries(node).flatMap(([key, value]) =>
       isLoopKey(key) && Array.isArray(value)
-        ? [{ path: [...path], value: value[1] as unknown }, ...at(value[2])]
+        ? [{ path, value: value[1] as unknown }, ...at(value[2])]
         : at(value, key)
     );
   }
-  const plain = name !== 'Fn::If' && name !== 'Fn::Transform';
+  if (name === 'Ref' && isComputedName(args)) return [{ path, value: node }];
+  const plain = name !== 'Fn::If';
   const copied =
     matches(path, COPIED_LISTS) || matches(path, COPIED)
       ? isOneValue(node, reads, mappings) ||
         (plain && (reads.first || (name === 'Ref' && matches(path, COPIED_LISTS))))
       : plain && reads.first && matches(path, COPIED_FIRST);
-  return copied ? [] : [{ path: [...path], value: node }];
+  return copied ? [] : [{ path, value: node }];
 }
 
 /** Whether `node` is one value on every branch: neither a list nor nothing. */
@@ -135,41 +150,61 @@ const entriesOf = (bag: Bag): [string, unknown][] =>
     isLoopKey(key) && Array.isArray(value) && isBag(value[2]) ? entriesOf(value[2]) : [[key, value]]
   );
 
-/** What stands at `path`, on every branch, with the conditions that choose the branch. */
-function valuesAt(node: unknown, path: readonly string[]): unknown[] {
+/**
+ * What stands at `path` on every branch, with the conditions that choose the branch, and any other
+ * function above it. A segment `*:Type` is an entry of that `Type`.
+ */
+export function valuesAt(
+  node: unknown,
+  path: readonly string[],
+  under: readonly string[] = []
+): Found[] {
   const [head, ...rest] = path;
-  if (head === undefined) return [node];
+  if (head === undefined) return [{ path: under, value: node }];
+  if (!isBag(node)) return [];
+  if (Object.hasOwn(node, SNIPPET)) {
+    const { [SNIPPET]: _snippet, ...others } = node;
+    return [...snippetIn(node, under), ...valuesAt(others, path, under)];
+  }
   const [name, args] = intrinsicOf(node) ?? [];
   if (name === 'Fn::If' && Array.isArray(args)) {
-    const found = args.slice(1).flatMap((branch) => valuesAt(branch, path));
-    return found.length === 0 ? [] : [{ Condition: args[0] as unknown }, ...found];
+    const found = args.slice(1).flatMap((branch) => valuesAt(branch, path, under));
+    const condition = { path: under, value: { Condition: args[0] as unknown } };
+    return found.length === 0 ? [] : [condition, ...found];
   }
-  if (!isBag(node)) return [];
+  if (name !== undefined) return args === 'AWS::NoValue' ? [] : [{ path: under, value: node }];
+  const [any, type] = head.split(':');
   return entriesOf(node).flatMap(([key, value]) =>
-    head === '*' || head === key ? valuesAt(value, rest) : []
+    head === key ||
+    (any === '*' && (type === undefined || (isBag(value) && value['Type'] === type)))
+      ? valuesAt(value, rest, [...under, key])
+      : []
   );
 }
 
+/** Each `AWS::Serverless` resource and section of `Globals`, by the part of its type that names it. */
+export function serverlessPlaces(template: Bag): { type: string; id: string; resource: Bag }[] {
+  const { Resources } = template;
+  return entriesOf(isBag(Resources) ? Resources : {}).flatMap(([id, resource]) => {
+    const [, type] = isBag(resource)
+      ? (/^AWS::Serverless::(\w+)$/.exec(String(resource['Type'])) ?? [])
+      : [];
+    return type === undefined ? [] : [{ type, id, resource: resource as Bag }];
+  });
+}
+
 /** What sets the authorization `AWS::Serverless` generates, but for the values it only copies. */
-export function serverlessAuth(
-  template: Bag,
-  reads: AuthReads
-): { path: string; value: unknown }[] {
-  const { Resources, Globals } = template;
+export function serverlessAuth(template: Bag, reads: AuthReads): Found[] {
   const mappings = isBag(template['Mappings']) ? template['Mappings'] : {};
-  const places = (node: unknown, under: string, paths: readonly string[][]) =>
-    paths.flatMap((path) =>
-      valuesAt(node, path)
-        .flatMap((value) => decisionsIn(value, [], reads, mappings))
-        .map((found) => ({
-          path: [under, path.at(-1), ...found.path].join('.'),
-          value: found.value,
-        }))
-    );
-  const resources = entriesOf(isBag(Resources) ? Resources : {}).flatMap(([id, resource]) =>
-    isBag(resource) && String(resource['Type']).startsWith('AWS::Serverless::')
-      ? places(resource, `Resources.${id}`, RESOURCE_PATHS)
-      : []
+  return [
+    ...serverlessPlaces(template).flatMap(({ id, resource }) =>
+      RESOURCE_PATHS.flatMap((path) => valuesAt(resource, path, ['Resources', id]))
+    ),
+    ...GLOBALS_PATHS.flatMap((path) => valuesAt(template['Globals'], path, ['Globals'])),
+  ].flatMap(({ path, value }) =>
+    decisionsIn(value, [], reads, mappings).map((found) => ({
+      path: [...path, ...found.path],
+      value: found.value,
+    }))
   );
-  return [...resources, ...places(Globals, 'Globals', GLOBALS_PATHS)];
 }

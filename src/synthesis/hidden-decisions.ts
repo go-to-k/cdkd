@@ -9,6 +9,7 @@ import {
   namesReadBy,
   subNames,
 } from './template-reads.js';
+import { parkedReads } from './parked-reads.js';
 import { jsonTextNode, MAX_JSON_TEXT_DEPTH } from '../utils/json-text-mark.js';
 import { yieldsText } from './yields-text.js';
 import { defineOwnKey } from '../utils/own-keys.js';
@@ -93,7 +94,8 @@ export function hideUnsettledDecisions(
   parameters: ReadonlyMap<string, UnsettledParameter>,
   token: string,
   others: OtherMacros = 'alone',
-  fresh = token
+  fresh = token,
+  known: ReadonlyMap<string, string> = new Map()
 ): HiddenDecisions {
   const unchanged: HiddenDecisions = { template, restore: (expanded) => expanded };
   if (!isBag(template)) return unchanged;
@@ -306,8 +308,9 @@ export function hideUnsettledDecisions(
     touched = true;
     const entry = { [FN]: name, args, ...(json > 0 && { json: String(json) }) };
     // Another macro can derive a logical ID from the text, so it changes when the value can.
-    const text = JSON.stringify([path, entry]);
-    const varies = varying.some((c) => isLoopKey(c) || text.includes(JSON.stringify(c)));
+    const own = JSON.stringify([path, entry]);
+    const text = others === 'alone' ? own : `${own}${parkedReads(own, source, known)}`;
+    const varies = varying.some((c) => isLoopKey(c) || own.includes(JSON.stringify(c)));
     const key = varies ? `${fresh}${text}` : text;
     let id: string;
     let salt = 0;

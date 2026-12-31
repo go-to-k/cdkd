@@ -777,23 +777,28 @@ is settled before `AWS::Serverless` reads the template. A decision on a value
 passed by a parent stack cannot be settled there unless it is a literal: the
 transform gets a stand-in for it, and if it refuses that, the error names the
 value. When the transform accepts the stand-in, it may still have generated
-something else than it would for the real value, so cdkd warns and names the
-value. A stand-in is also refused when transforms run on both sides of
+something else than it would for the real value. So cdkd warns when a custom
+macro met one, or when `AWS::Serverless` met one in a property it reads to choose
+what it generates or to name it, such as `Tracing`, `DeploymentPreference.Type`,
+`Domain.DomainName` or `Domain.Route53.HostedZoneId`. A value that is only copied
+gives no warning. A stand-in is also refused when transforms run on both sides of
 `AWS::LanguageExtensions`.
 
 A stand-in could make `AWS::Serverless` leave an endpoint open. So cdkd refuses
 one, and a `NoEcho` parameter, at `FunctionUrlConfig.AuthType` and under `Auth`
 of an API, of a function's event or of `Globals`. Pass a literal from the parent
-stack to a parameter without `NoEcho`, or write the value in the template.
+stack to a parameter without `NoEcho`, or write the value in the template. A
+function or an `AWS::Include` snippet above these settings, or a computed `Ref`
+in them, is refused the same way when it can bring such a value in.
 
 Members under `Auth` that `AWS::Serverless` only copies take any value, so an
 authorizer can name a user pool or function the parent stack creates in the same
 deploy: `UserPoolArn`, `FunctionArn`, `FunctionInvokeRole`, `IdentitySource`,
-`JwtConfiguration`, `Identity.Header`, `ValidationExpression`,
+`InvokeRole`, `JwtConfiguration`, `Identity.Header`, `ValidationExpression`,
 `ReauthorizeEvery`, scopes, the entries of `ResourcePolicy` lists other than
-`SourceVpcWhitelist` and `SourceVpcBlacklist`, custom policy statements, the name
-and numbers of a usage plan, and the user pool, issuer or function of a GraphQL
-API. A whole list passed through one parameter, and the `Headers` or
+`SourceVpcWhitelist` and `SourceVpcBlacklist`, custom policy statements, the
+name, tags and numbers of a usage plan, and the user pool, issuer or function of
+a GraphQL API. A whole list passed through one parameter, and the `Headers` or
 `QueryStrings` of an `Identity`, work where `AWS::Serverless` is the first
 transform. A condition on an unknown value may choose between two values of such
 a member, not whether the member is there.

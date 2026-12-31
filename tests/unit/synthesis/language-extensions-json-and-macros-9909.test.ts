@@ -431,11 +431,29 @@ describe('expanding with stand-in values', () => {
         const t = queue({ V: VALUES[shape] });
         const known = { Stage: 'prod' };
         expect(await hash(t, order, 'MyApp', known)).toEqual(await hash(t, order, 'MyApp', known));
+        // CloudFormation derives another ID for another value only where a transform settled it.
+        const other = await hash(t, order, 'MyApp', { Stage: 'fixed' });
+        if (order[0] === LE) expect(other).not.toEqual(await hash(t, order, 'MyApp', known));
         const [first, second] = [await hash(t, order, 'MyApp'), await hash(t, order, 'MyApp')];
         // CloudFormation shows a macro that runs first the function, whatever its value is.
         if (order[0] === LE) expect(second).not.toEqual(first);
       }
     );
+
+    it('follows a known value through the conditions and mappings a parked text names', async () => {
+      const V = {
+        'Fn::Base64': {
+          'Fn::Join': ['', [{ Ref: 'AWS::StackId' }, { 'Fn::If': ['IsGold', 'x', 'y'] }, { 'Fn::FindInMap': ['M', 'prod', 'v'] }]],
+        },
+      };
+      const t = queue({ V });
+      const of = (template: Bag, Tier: string): Promise<unknown> => hash(template, [LE, SAM], 'MyApp', { Tier });
+      const gold = await of(t, 'gold');
+      expect(await of(t, 'gold')).toEqual(gold);
+      expect(await of(t, 'free')).not.toEqual(gold);
+      const Mappings = { M: { prod: { v: 'other' } } };
+      expect(await of({ ...t, Mappings }, 'gold')).not.toEqual(gold);
+    });
 
     it.each(ORDERS)('does not change with the name or ID of a stack (%s, %s)', async (...order) => {
       const orders = order.filter((macro) => macro !== undefined);
@@ -607,6 +625,8 @@ describe('expanding with stand-in values', () => {
       `${STATEMENT}.Principal.AWS`,
       `${STATEMENT}.Resource`,
       `${STATEMENT}.Action.[]`,
+      'InvokeRole',
+      'UsagePlan.Tags.[].Value',
       'UsagePlan.UsagePlanName',
       'UsagePlan.Description',
       'UsagePlan.Quota.Limit',
@@ -648,7 +668,9 @@ describe('expanding with stand-in values', () => {
       'Authorizer',
       'ApiKeyRequired',
       'EnableIamAuthorizer',
-      'InvokeRole',
+      'OverrideApiAuth',
+      'Authorizers.A.AuthorizerPayloadFormatVersion',
+      'Authorizers.A.EnableSimpleResponses',
       'AddDefaultAuthorizerToCorsPreflight',
       'Type',
       'Unheard',
@@ -693,6 +715,67 @@ describe('expanding with stand-in values', () => {
           expect((await expand({ ...BASE, ...t }, order))['Resources']).toEqual(t['Resources']);
         }
       }
+    });
+
+    it('is refused where a function above the setting reads an unknown value', async () => {
+      const fns = (v: unknown): unknown[] => [
+        { Ref: v },
+        { 'Fn::FindInMap': ['M', { Ref: v }, 'v'] },
+        { 'Fn::Select': [{ Ref: v }, [{}, {}]] },
+      ];
+      const places = (v: unknown): Bag[] => [
+        auth(FN, v as Bag),
+        auth(FN, { Events: v }),
+        auth(FN, { Events: { E: v } }),
+        auth(FN, { Events: { E: { Type: 'Api', Properties: v } } }),
+        auth(FN, { FunctionUrlConfig: v }),
+        { Globals: v, Resources: {} },
+        { Globals: { Api: v }, Resources: {} },
+      ];
+      for (const order of ORDERS) {
+        for (const t of fns('Stage').flatMap(places)) {
+          await expect(expand({ ...BASE, ...t }, order), JSON.stringify(t)).rejects.toThrow(/reads parameter "?Stage/);
+        }
+      }
+      for (const t of fns('Fixed').flatMap(places)) expect(await expand({ ...BASE, ...t }, [SAM])).toBeDefined();
+    });
+
+    it('is refused where a snippet beside it can bring it in and a value is unknown', async () => {
+      const Include = { 'Fn::Transform': { Name: 'AWS::Include', Parameters: { Location: 's3://b/k' } } };
+      const at: Bag[] = [
+        auth(FN, { ...Include, Handler: 'h' }),
+        auth(FN, { Events: Include }),
+        auth(FN, { Events: { E: { Type: 'Api', Properties: Include } } }),
+        auth(FN, { FunctionUrlConfig: Include }),
+        auth('AWS::Serverless::Api', { Auth: Include }),
+        auth('AWS::Serverless::Api', { Auth: { ...Include, ApiKeyRequired: true } }),
+        { Globals: Include, Resources: {} },
+        { Globals: { Api: Include }, Resources: {} },
+      ];
+      const { Parameters: _parameters, Conditions: _conditions, ...none } = BASE;
+      for (const t of at) {
+        await expect(expand({ ...BASE, ...t }, [SAM]), JSON.stringify(t)).rejects.toThrow(/can read parameter/);
+        const known = await expand({ ...none, ...t }, [SAM], undefined, {}, new Set()).catch(String);
+        expect(String(known)).not.toMatch(/can read parameter/);
+      }
+      const body = auth('AWS::Serverless::Api', { StageName: 's', DefinitionBody: Include });
+      expect(String(await expand({ ...BASE, ...body }, [SAM]).catch(String))).not.toMatch(/can read parameter/);
+    });
+
+    it('is refused over a computed name, which can be any parameter', async () => {
+      const names = [{ 'Fn::Join': ['', ['Sta', 'ge']] }, 'Sta${X}'];
+      for (const Ref of names) {
+        for (const path of ['DefaultAuthorizer', 'Authorizers.A.UserPoolArn']) {
+          await expect(expand({ ...BASE, ...apiAuth(path, { Ref }) }, [LE, SAM])).rejects.toThrow(/can read parameter/);
+        }
+      }
+    });
+
+    it('is refused by its whole path', async () => {
+      const t = auth(FN, { Events: { Get: { Type: 'Api', Properties: { Auth: { Authorizer: P } } } } });
+      await expect(expand({ ...BASE, ...t }, [SAM])).rejects.toThrow(
+        'Resources.R.Properties.Events.Get.Properties.Auth.Authorizer'
+      );
     });
 
     it('is refused where an unknown value decides that a copied member is there', async () => {
