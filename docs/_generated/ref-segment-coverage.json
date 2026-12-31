@@ -3783,8 +3783,6 @@
       "detail": "docs: the page has no Return values section"
     }
   ],
-  "staleDispositions": [
-    "AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint"
-  ],
+  "staleDispositions": [],
   "missingFromSnapshot": []
 }

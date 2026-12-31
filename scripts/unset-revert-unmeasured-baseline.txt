@@ -160,7 +160,6 @@ cc-api AWS::Athena::PreparedStatement Description QueryStatement StatementName W
 cc-api AWS::Athena::SystemTables KmsKeyArn TableName Tags
 cc-api AWS::Athena::WorkGroup Name WorkGroupConfiguration
 cc-api AWS::AuditManager::Assessment AssessmentReportsDestination AwsAccount Delegations FrameworkId Roles Scope Status Tags
-cc-api AWS::AuditManager::AssessmentFramework ComplianceType ControlSets Description Name Tags
 cc-api AWS::AutoScaling::AutoScalingGroup AutoScalingGroupName AvailabilityZoneIds AvailabilityZones CapacityRebalance Context Cooldown DefaultInstanceWarmup DeletionProtection DesiredCapacity DesiredCapacityType HealthCheckGracePeriod HealthCheckType InstanceLifecyclePolicy LaunchConfigurationName LaunchTemplate MaxSize MinSize MixedInstancesPolicy NewInstancesProtectedFromScaleIn ServiceLinkedRoleARN TerminationPolicies VPCZoneIdentifier
 cc-api AWS::AutoScaling::LaunchConfiguration AssociatePublicIpAddress BlockDeviceMappings EbsOptimized IamInstanceProfile ImageId InstanceMonitoring InstanceType KeyName LaunchConfigurationName MetadataOptions PlacementTenancy SecurityGroups SpotPrice UserData
 cc-api AWS::AutoScaling::LifecycleHook AutoScalingGroupName DefaultResult HeartbeatTimeout LifecycleHookName LifecycleTransition NotificationMetadata NotificationTargetARN RoleARN
@@ -677,7 +676,6 @@ cc-api AWS::EC2::RouteServerEndpoint RouteServerId SubnetId
 cc-api AWS::EC2::RouteServerPeer BgpOptions PeerAddress RouteServerEndpointId
 cc-api AWS::EC2::RouteServerPropagation RouteServerId RouteTableId
 cc-api AWS::EC2::RouteTable VpcId
-cc-api AWS::EC2::SecondaryNetwork Ipv4CidrBlock NetworkType
 cc-api AWS::EC2::SecurityGroup GroupDescription GroupName SecurityGroupIngress VpcId
 cc-api AWS::EC2::SecurityGroupEgress CidrIp CidrIpv6 DestinationPrefixListId DestinationSecurityGroupId FromPort GroupId IpProtocol ToPort
 cc-api AWS::EC2::SecurityGroupIngress CidrIp CidrIpv6 FromPort GroupId GroupName IpProtocol SourcePrefixListId SourceSecurityGroupId SourceSecurityGroupName SourceSecurityGroupOwnerId ToPort
@@ -1160,7 +1158,6 @@ cc-api AWS::LicenseManager::LicenseAssetRuleSet Description Name Rules
 cc-api AWS::LicenseManager::LicenseConfiguration Description DisassociateWhenNotFound LicenseCount LicenseCountHardLimit LicenseCountingType LicenseRules Name ProductInformationList
 cc-api AWS::LicenseManager::ReportGenerator ReportContext ReportFrequency ReportGeneratorName ReportType
 cc-api AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider SecretArn SubscriptionProviderSource Tags
-cc-api AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint IdentityProviderArn Tags
 cc-api AWS::Lightsail::Alarm AlarmName ComparisonOperator ContactProtocols DatapointsToAlarm EvaluationPeriods MetricName MonitoredResourceName NotificationEnabled NotificationTriggers Threshold
 cc-api AWS::Lightsail::Bucket BucketName BundleId
 cc-api AWS::Lightsail::Certificate CertificateName DomainName SubjectAlternativeNames
@@ -1260,7 +1257,7 @@ cc-api AWS::MediaPackageV2::OriginEndpointPolicy CdnAuthConfiguration ChannelGro
 cc-api AWS::MediaStore::Container AccessLoggingEnabled ContainerName CorsPolicy LifecyclePolicy MetricPolicy Policy Tags
 cc-api AWS::MediaTailor::Channel ChannelName FillerSlate Outputs PlaybackMode Tier
 cc-api AWS::MediaTailor::ChannelPolicy ChannelName Policy
-cc-api AWS::MediaTailor::Function AwsServiceRequestConfiguration ConcurrentExecutorConfiguration CustomOutputConfiguration FunctionId FunctionType HlsTagProcessorConfiguration HttpRequestConfiguration SequentialExecutorConfiguration VastRequestConfiguration
+cc-api AWS::MediaTailor::Function AwsServiceRequestConfiguration ConcurrentExecutorConfiguration CustomOutputConfiguration DashNodeProcessorConfiguration FunctionId FunctionType HlsTagProcessorConfiguration HttpRequestConfiguration SequentialExecutorConfiguration VastRequestConfiguration
 cc-api AWS::MediaTailor::LiveSource HttpPackageConfigurations LiveSourceName SourceLocationName
 cc-api AWS::MediaTailor::PlaybackConfiguration AdDecisionServerUrl HlsConfiguration LogConfiguration ManifestProcessingRules Name TranscodeProfileName VideoContentSourceUrl
 cc-api AWS::MediaTailor::PrefetchSchedule Consumption Name PlaybackConfigurationName RecurringPrefetchConfiguration Retrieval ScheduleType StreamId

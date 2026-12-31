@@ -3481,11 +3481,6 @@
       "evidence": "Arn minted per RegisterSubscriptionProvider (inferred)"
     },
     {
-      "type": "AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint",
-      "verdict": "refuses",
-      "evidence": "a second RDS_SAL endpoint on the identity provider answers AlreadyExists (measured, #8924)"
-    },
-    {
       "type": "AWS::Lightsail::LoadBalancerTlsCertificate",
       "verdict": "member",
       "evidence": "Id is (certificate, load balancer); a load balancer holds two certs and the delete of a detached one leaves the attached one (inferred)"

@@ -17,6 +17,20 @@ export function refused9153(
 ): CcRemovalMeasurement {
   return { ...BATCH_9153, verdict: 'refuse-cfn-fails', cause, nextStep, ...when };
 }
+export function refused9904(
+  cause: string,
+  nextStep: string,
+  when?: Condition
+): CcRemovalMeasurement {
+  return {
+    measuredOn: '2026-12-31',
+    evidence: '#9904',
+    verdict: 'refuse-cfn-fails',
+    cause,
+    nextStep,
+    ...when,
+  };
+}
 const BATCH_9489 = { measuredOn: '2026-12-27', evidence: '#9489' } as const;
 const RESET_9489: CcRemovalMeasurement = { ...BATCH_9489, verdict: 'reset' };
 function required9489(property: string): CcRemovalMeasurement {

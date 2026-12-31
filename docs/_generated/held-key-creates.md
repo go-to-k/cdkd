@@ -530,7 +530,6 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::Lex::BotAlias` | minted-id | BotAliasId minted per create within BotId; many per parent, no shared slot (inferred) |
 | `AWS::Lex::BotVersion` | minted-id | BotVersion minted per create within BotId; many per parent, no shared slot (inferred) |
 | `AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider` | minted-id | Arn minted per RegisterSubscriptionProvider (inferred) |
-| `AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint` | refuses | a second RDS_SAL endpoint on the identity provider answers AlreadyExists (measured, #8924) |
 | `AWS::Lightsail::LoadBalancerTlsCertificate` | member | Id is (certificate, load balancer); a load balancer holds two certs and the delete of a detached one leaves the attached one (inferred) |
 | `AWS::Location::TrackerConsumer` | member | Id is (tracker, consumer ARN); many consumers per tracker (inferred) |
 | `AWS::Logs::AccountPolicy` | refuses | a second FIELD_INDEX_POLICY account policy under another name answers InvalidRequest (measured, #8105) |

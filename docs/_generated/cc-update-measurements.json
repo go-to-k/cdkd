@@ -2631,7 +2631,7 @@
     }
   ],
   "population": {
-    "types": 1866,
+    "types": 1863,
     "measured": 346,
     "schemaNoMutable": [
       "AWS::ACMPCA::Certificate",
@@ -2975,6 +2975,6 @@
       "AWS::WorkspacesInstances::WorkspaceInstance"
     ],
     "notYetMeasured": [],
-    "unmeasuredBaseline": 1169
+    "unmeasuredBaseline": 1168
   }
 }

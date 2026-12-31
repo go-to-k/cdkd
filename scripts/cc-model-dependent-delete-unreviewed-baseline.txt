@@ -300,7 +300,6 @@ AWS::Lambda::ResourcePolicy
 AWS::LaunchWizard::Deployment
 AWS::Lex::Bot
 AWS::Lex::ResourcePolicy
-AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint
 AWS::Location::TrackerConsumer
 AWS::Logs::AccountPolicy
 AWS::Logs::DeliveryDestination
