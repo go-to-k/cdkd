@@ -29,7 +29,7 @@ import {
 } from '../../../analyzer/run-ssm-writes.js';
 import { CrossStackPreview, orderProducersFirst } from '../../../analyzer/cross-stack-preview.js';
 import { markAppProducerTaint } from './cross-stack-taint.js';
-import { withReadOnceStateReads } from './read-once-backend.js';
+import { withReadOnceStateScan } from './read-once-backend.js';
 import { keptOldCopiesReaders } from './kept-old-copies.js';
 import { inferCrossStackDepsByStack } from '../../../analyzer/cross-stack-deps.js';
 import { registerAllProviders } from '../../../provisioning/register-providers.js';
@@ -112,7 +112,7 @@ export function createStackTreeReader(args: {
     siblings: allStacks.filter((s) => !s.region).map((s) => s.stackName),
   });
   const diffCalculator = new DiffCalculator();
-  const diffTreeBackend = withReadOnceStateReads(stateBackend);
+  const diffTreeBackend = withReadOnceStateScan(stateBackend);
   const refusalRecovery: LockRecoveryContext = {
     profile: options.profile,
     stateBucket,

@@ -58,7 +58,7 @@ describe('cdkd import writes a Number parameter as its given text', () => {
         Resources: { A: { Type: ALARM, Properties: declared } },
       } as unknown as CloudFormationTemplate,
       'us-east-1',
-      undefined as never,
+      {} as never,
       getLogger()
     );
     expect(state.resources['A']!.properties['AlarmDescription']).toBe('v1.50');

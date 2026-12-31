@@ -130,7 +130,7 @@ describe('a PRESERVED legacy record with a public ssm mixed leaf (selective impo
       state,
       template,
       'us-east-1',
-      undefined as never,
+      {} as never,
       getLogger()
     );
     const reads: string[] = [];

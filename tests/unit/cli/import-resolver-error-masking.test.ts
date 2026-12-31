@@ -192,7 +192,7 @@ async function runWalk(
     'us-east-1',
     // No fixture does a cross-stack read; one added here would warn, not throw, so it must assert
     // the resolved value.
-    undefined as never,
+    {} as never,
     getLogger()
   );
   return state;
