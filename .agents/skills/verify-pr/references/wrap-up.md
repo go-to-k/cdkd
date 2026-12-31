@@ -37,7 +37,11 @@ taxonomy):
   test makes it `now` unless external input blocks it. A `now` item is fixed
   before the PR is reported ready, or re-classified with the reason recorded.
 - (c) **Won't-do (decided + recorded)** — the PR body or a comment names the nit
-  and why shipping as-is is right.
+  and why shipping as-is is right: its premise is disproved, CloudFormation does the
+  same (measured), or AGENTS.md's "File only what a user can hit" or
+  `docs/cloudformation-compatibility.md`'s "What cdkd does not address" excludes
+  it. That the PR did not cause it is no reason; an item with no better one is
+  (a) or (b).
 
 Also walk the transcript for memory-rule candidates — each written as a memory
 file (with its MEMORY.md index entry) or explicitly de-prioritized.
