@@ -413,7 +413,7 @@ describe('resolveImportedProperties preamble and per-resource handlers (#3361)',
       TEMPLATE,
       'us-east-1',
       // Consulted only for a cross-stack read, which no fixture here has.
-      undefined as never,
+      {} as never,
       getLogger()
     );
   }

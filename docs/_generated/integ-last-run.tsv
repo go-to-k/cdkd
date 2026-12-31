@@ -220,7 +220,7 @@ destroy-network-gaps	2026-12-22T09:58:26Z	PASS	531	verify.sh	us-east-1, PR #8839
 destroy-targeted-region	2026-11-30T17:32:59Z	PASS	110	verify.sh	rc ok, orph clean
 detective-graph-tags	2026-12-23T17:06:00Z	PASS	96	verify.sh	PR 9012
 diagnose-failed-deploy	2026-12-24T07:32:14Z	PASS	919	verify.sh	us-east-1, PR 9114 c317487d98; rc ok, orph clean
-diff-cross-stack-ssm	2026-12-26T18:27:06Z	PASS	220	verify.sh	us-east-1, PR 9414 ddb9b59c0; rc ok, orph clean
+diff-cross-stack-ssm	2026-12-31T16:34:24Z	PASS	205	verify.sh	issue 9918 at 58772c35f0: rc ok, orph clean
 diff-fail-on-destructive	2026-12-25T18:54:20Z	PASS	275	verify.sh	rc ok, orph clean
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-12-23T21:14:58Z	PASS	60	verify.sh	construct-path anchors: rc ok, orph clean
@@ -421,7 +421,7 @@ import-heal-prefix-record	2026-11-29T11:41:36Z	PASS	152	verify.sh	rc ok, orph cl
 import-lambda-url-attributes	2026-11-29T12:39:25Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-appsync	2026-11-29T12:33:36Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-cfn-drift	2026-12-28T12:25:12Z	PASS	860	verify.sh	PR #9597: rc ok, orph clean
-import-migrate-cross-stack-protect	2026-12-25T10:47:49Z	PASS	1634	verify.sh	rc ok, orph clean; pairs D/E/F
+import-migrate-cross-stack-protect	2026-12-31T17:09:19Z	PASS	1724	verify.sh	PR 9922 at 1c68e861d7: rc ok, orph clean
 import-migrate-custom-resource-stackid	2026-12-01T06:52:22Z	PASS	200	verify.sh	#7478 PR #7485 at 2b7a87916 (adds the plain-import arm); own state bucket; rc ok, orph clean
 import-migrate-pending-change	2026-12-15T22:15:58Z	PASS	160	verify.sh	rc ok, orph clean; role and policy identity preserved
 import-migrate-removed-resource	2026-12-23T16:46:56Z	PASS	251	verify.sh	rc ok, orph clean, #9034 #9045
@@ -433,8 +433,8 @@ import-reimport-masked-attrs	2026-11-29T11:40:02Z	PASS	182	verify.sh	rc ok, orph
 import-retain-destroy	2026-12-31T10:38:57Z	PASS	181	verify.sh	PR 9903: rc ok, orph clean
 import-rule-event-bus	2026-12-25T19:53:01Z	PASS	72	verify.sh	rc ok, orph clean (#9342)
 import-secret-observed	2026-12-29T06:35:28Z	PASS	175	verify.sh	PR #9664 sha fb5b369d1 (#9661); rc=0, orph clean
-import-value-strong-ref	2026-12-30T23:10:06Z	PASS	311	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
-importvalue-chain	2026-12-29T16:08:41Z	PASS	65	verify.sh	PR 9699 at 98f25e814f: us-west-2, rc ok, orph clean
+import-value-strong-ref	2026-12-31T16:34:24Z	PASS	486	verify.sh	issue 9918 at 58772c35f0: rc ok, orph clean
+importvalue-chain	2026-12-31T16:34:24Z	PASS	150	verify.sh	issue 9918 at 58772c35f0: rc ok, orph clean
 infra-security	2026-11-29T11:19:39Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
 inline-parent-move	2026-12-22T20:36:12Z	PASS	453	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 inplace-attr-propagation	2026-12-24T05:01:34Z	PASS	70	verify.sh	PR 9089 at 7eb96dda50: rc ok, orph clean
@@ -710,7 +710,7 @@ s3-analytics-inventory	2026-12-03T15:02:26Z	PASS	145	verify.sh	rc ok, orph clean
 s3-asset-deploy	2026-12-24T02:04:25Z	PASS	110	verify.sh	#9072 us-east-1; rc 0, orph clean
 s3-autodelete-objects-disable	2026-12-26T18:48:50Z	PASS	101	verify.sh	PR 9430; rc ok, orph clean
 s3-bucket-policy-existing	2026-12-15T16:57:23Z	PASS	146	verify.sh	rc ok, orph clean, us-east-1
-s3-cloudfront	2026-12-30T15:07:50Z	PASS	471	verify.sh	PR 9850 at 4647465491: rc ok, orph clean
+s3-cloudfront	2026-12-31T16:23:27Z	PASS	391	verify.sh	PR 9917 at 428c0191a5: rc ok, orph clean, us-east-2
 s3-configuration-order	2026-12-30T04:33:38Z	PASS	115	verify.sh	us-east-2, rc=0, orph clean
 s3-directory-bucket	2026-12-30T04:29:15Z	PASS	281	verify.sh	rc ok, orph clean; PR #9751
 s3-event-notification	2026-12-03T15:02:26Z	PASS	405	verify.sh	rc ok, orph clean (#7649 bucket preflight)

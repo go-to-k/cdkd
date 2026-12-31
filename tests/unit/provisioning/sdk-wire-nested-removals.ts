@@ -39,7 +39,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 722;
+export const MAX_NESTED_UNMEASURED = 720;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -592,7 +592,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'DistributionConfig.HttpVersion': '#7683',
     'DistributionConfig.IPV6Enabled': '#9760',
     'DistributionConfig.Logging': '#9760',
-    'DistributionConfig.Logging.Bucket': UNMEASURED_NESTED,
+    'DistributionConfig.Logging.Bucket': '#9912',
     'DistributionConfig.Logging.IncludeCookies': '#7683',
     'DistributionConfig.Logging.Prefix': '#7683',
     'DistributionConfig.OriginGroups': '#9760',
@@ -629,7 +629,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'DistributionConfig.Restrictions': '#9760',
     'DistributionConfig.Restrictions.GeoRestriction.Locations': '#7683',
     'DistributionConfig.Staging': '#9760',
-    'DistributionConfig.TenantConfig': UNMEASURED_NESTED,
+    'DistributionConfig.TenantConfig': '#9912',
     'DistributionConfig.TenantConfig.ParameterDefinitions': '#7683',
     'DistributionConfig.TenantConfig.ParameterDefinitions.*.Definition.StringSchema': '#7683',
     'DistributionConfig.TenantConfig.ParameterDefinitions.*.Definition.StringSchema.Comment': '#7683',
