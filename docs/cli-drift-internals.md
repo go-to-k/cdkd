@@ -257,7 +257,8 @@ resources beside another stack whose state could not be read. The plan checks dr
 and properties the update would send again, including write-only values
 absent from the live read. The final update repeats the check before sending. If cdkd
 cannot narrow a potential Auto Scaling group writer to specific keys, the
-guard covers the entire group.
+guard covers the entire group. An API Gateway deployment counts as a writer of a
+stage only when it declares `StageName`.
 
 The command also exits `2` for a revert AWS accepted without applying
 (go-to-k/cdkd#7025): after the updates, each stack with a reverted resource is

@@ -59,6 +59,8 @@ import { deepEqualUnordered } from './revert-payload.js';
 import { humanTextSink, printAcceptPlan, confirmPrompt, revertCommandLine } from './plan.js';
 import { settleUnsettled } from './report-json.js';
 import { withoutAcceptedNotes } from './accept-notes.js';
+import { readersThatKeep, withAcceptedAttributes } from './accept-attributes.js';
+import { ReplacementRulesRegistry } from '../../../analyzer/replacement-rules.js';
 import { withheldAcceptRefusal } from './withheld-members.js';
 import { stampAcceptedLateReadPaths } from '../../../provisioning/late-read-paths.js';
 import { settleUnreadKeysAtCapture } from '../../../provisioning/unread-keys.js';
@@ -516,8 +518,22 @@ export async function runAccept(
           settleUnreadKeysAtCapture(acceptedRecord, new Set(outcome.unreadKeys));
         }
         withoutAcceptedNotes(acceptedRecord, outcome.changes, accepted.filter(isSaved));
-        const stored = recordWithoutRedactedSiblingMembers(acceptedRecord, siblings);
-        if (stored !== acceptedRecord) {
+        const withoutSiblings = recordWithoutRedactedSiblingMembers(acceptedRecord, siblings);
+        const { record: stored, kept: keptAttributes } = withAcceptedAttributes(
+          withoutSiblings,
+          existing,
+          recordedChanges.filter(isSaved).map((change) => segmentsOf(changeAddress(change))),
+          readersThatKeep(report.state, outcome.logicalId, new ReplacementRulesRegistry())
+        );
+        if (keptAttributes.length > 0) {
+          logger.warn(
+            safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
+              safeMsg`what reads ${keptAttributes.join(', ')} keeps getting the old value: the ` +
+              `accepted one could replace a resource that holds data or whose name stays taken, or change an output that ` +
+              `another stack reads. To pass it on, write it into your CDK code and deploy.`
+          );
+        }
+        if (withoutSiblings !== acceptedRecord) {
           logger.warn(
             safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
               `a member that may be the value another record redacts was NOT recorded, ` +

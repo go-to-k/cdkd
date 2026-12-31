@@ -152,8 +152,48 @@ type WriterRecordLike = {
   attributes?: Record<string, unknown>;
 };
 
+/** Child types that write their parent only when this property is set. */
+const WRITES_ONLY_WHEN_DECLARED: ReadonlyMap<string, string> = new Map([
+  ['AWS::ApiGateway::Deployment', 'StageName'],
+  ['AWS::ApiGatewayV2::Deployment', 'StageName'],
+]);
+
+/** A record without readable properties counts as a writer. */
+function mayWriteParent(record: WriterRecordLike): boolean {
+  const key = WRITES_ONLY_WHEN_DECLARED.get(record.resourceType);
+  if (key === undefined || typeof record.properties !== 'object' || record.properties === null) {
+    return true;
+  }
+  return ownValue(record.properties, key) !== undefined;
+}
+
+/**
+ * A stage's id is its name alone, or `<api>|<stage>`, which no deployment holds: compare the two by
+ * what they declare. What either side does not show counts as the same.
+ */
+function namesSameStage(
+  writer: WriterRecordLike,
+  parent: { properties?: Record<string, unknown> } | undefined
+): boolean {
+  const [ours, theirs] = [parent?.properties ?? {}, writer.properties ?? {}];
+  const differs = (name: string): boolean => {
+    const [own, other] = [ownValue(ours, name), ownValue(theirs, name)];
+    return (
+      own !== undefined && other !== undefined && own !== other && !holdsRedaction([own, other])
+    );
+  };
+  return (
+    ownValue(theirs, 'StageName') !== undefined &&
+    !['StageName', 'RestApiId', 'ApiId'].some(differs)
+  );
+}
+
 export function stackResourceTypes(report: Pick<StackDriftReport, 'state'>): ReadonlySet<string> {
-  return new Set(Object.values(report.state.resources).map((r) => r.resourceType));
+  return new Set(
+    Object.values(report.state.resources)
+      .filter(mayWriteParent)
+      .map((r) => r.resourceType)
+  );
 }
 
 export function otherStackTypesNaming(
@@ -167,7 +207,13 @@ export function otherStackTypesNaming(
   return new Set(
     Object.values(report.crossStackWriters?.siblings ?? {})
       .filter(
-        (r) => holdsRedaction(r.properties) || namesRecord(r.properties, ids, record?.resourceType)
+        (r) =>
+          mayWriteParent(r) &&
+          (holdsRedaction(r.properties) ||
+            (WRITES_ONLY_WHEN_DECLARED.has(r.resourceType) &&
+            record?.resourceType.endsWith('::Stage') === true
+              ? namesSameStage(r, record)
+              : namesRecord(r.properties, ids, record?.resourceType)))
       )
       .map((r) => r.resourceType)
   );

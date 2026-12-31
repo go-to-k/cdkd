@@ -24,7 +24,7 @@ apigw-parallel-deployments	2026-12-06T06:42:44Z	PASS	70	verify.sh	final sha 6ea6
 apigw-restapi-spec	2026-12-26T05:53:46Z	PASS	942	verify.sh	us-east-1, PR #9376; rc ok, orph clean
 apigw-stage-api-replacement	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 apigw-stage-props	2026-12-25T07:14:00Z	PASS	787	verify.sh	PR 9292 at 8a1543902f; rc ok, orph clean
-apigw-stage-throttling	2026-12-25T08:10:20Z	PASS	321	verify.sh	PR 9292 at bce241319f; rc ok, orph clean
+apigw-stage-throttling	2026-12-30T14:56:10Z	PASS	321	verify.sh	PR 9850 at b45741d697: rc ok, orph clean (API Gateway re-created the access log group by a late write; deleted)
 apigw-usage-plan-key	2026-11-29T12:35:07Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-vpclink-integration-target	2026-11-29T10:45:48Z	PASS	282	verify.sh	rc ok, orph clean; #7208 full sweep
 app-autoscaling-recreate	2026-11-29T12:35:41Z	PASS	106	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -137,7 +137,7 @@ cc-write-only-unread-removals	2026-12-30T18:13:09Z	PASS	621	verify.sh	at 74acab0
 cdk-cross-account-lookup-role	2026-11-29T19:17:25Z	PASS	155	verify.sh	rc ok, dedicated STATE_BUCKET, orph clean (#7308)
 cfn-managed-dependency	2026-12-24T22:08:19Z	PASS	551	verify.sh	PR 9192 at db805a2937: rc ok, orph clean
 ci-cd	2026-12-28T03:39:50Z	PASS	180	verify.sh	rc ok, orph clean
-cloudfront-continuous-deployment	2026-12-25T04:34:59Z	PASS	1083	verify.sh	#9260/#9262; rc ok, orph clean
+cloudfront-continuous-deployment	2026-12-30T15:17:50Z	PASS	1087	verify.sh	PR 9850 at 4647465491: rc ok, orph clean
 cloudfront-function-url	2026-11-29T10:19:27Z	PASS	233	verify.sh	rc ok, orph clean; #7208 full sweep
 cloudtrail-trail	2026-12-29T04:50:29Z	PASS	677	verify.sh	PR #9659 sha 20a3c0213 (#9658 phase 2f); rc=0, orph clean
 cloudwatch	2026-12-30T20:02:14Z	PASS	206	verify.sh	PR 9854 at 2e88d1c802 (us-east-1): rc ok, orph clean
@@ -234,6 +234,7 @@ docker-image-asset	2026-12-25T03:12:30Z	PASS	110	verify.sh	#9248 us-east-1; rc 0
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean
 drift-cc-unset-keys	2026-12-29T15:24:45Z	PASS	391	verify.sh	PR 9678: us-west-2, rc ok, orph clean; literal contact list name at destroy
 drift-cross-stack-writers	2026-12-28T08:35:24Z	PASS	556	verify.sh	PR #9577; rc ok, orph clean
+drift-dependent-readers	2026-12-30T15:11:00Z	PASS	190	verify.sh	PR 9850 at 9511056663: rc ok, orph clean
 drift-ecs-capacity-association	2026-12-22T22:12:06Z	PASS	244	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
@@ -241,17 +242,17 @@ drift-managed-instances-provider	2026-12-30T18:41:30Z	PASS	401	verify.sh	rc ok, 
 drift-mirrored-values	2026-12-30T11:20:05Z	PASS	436	verify.sh	PR 9799 at 0d3b5ce7ad (us-west-2): rc ok, orph clean
 drift-nested-unset-members	2026-12-30T06:05:31Z	PASS	544	verify.sh	PR #9769 (#9756, #9764); rc=0, orph clean
 drift-no-snapshot-spellings	2026-12-28T13:48:45Z	PASS	1622	verify.sh	issue 9600; rc ok, orph clean
-drift-revert	2026-12-30T08:19:11Z	PASS	292	verify.sh	rc ok, orph clean (VM, #9738)
+drift-revert	2026-12-30T15:07:30Z	PASS	1023	verify.sh	PR 9850 at b45741d697: rc ok, orph clean
 drift-revert-arrays	2026-12-30T04:44:58Z	PASS	335	verify.sh	PR #9751 sha ad29c0d87f (#9743); us-east-2; rc=0, orph clean
 drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph clean
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-cc-sg-rule-direction	2026-12-29T23:56:41Z	PASS	212	verify.sh	rc=0, orph clean
-drift-revert-cloudfront-dependents	2026-12-25T04:34:59Z	PASS	782	verify.sh	#9260; rc ok, orph clean
+drift-revert-cloudfront-dependents	2026-12-30T15:02:00Z	PASS	697	verify.sh	PR 9850 at b45741d697: rc ok, orph clean
 drift-revert-create-only	2026-12-26T04:34:11Z	PASS	411	verify.sh	PR for #9364 #9365 sha 19c8543ca0 us-east-1; rc ok, orph clean
 drift-revert-events-connection-basic	2026-12-11T01:01:50Z	PASS	153	verify.sh	rc ok, orph clean; #8019 07f4601d5
 drift-revert-firehose	2026-12-30T17:47:35Z	PASS	1354	verify.sh	at 00230b8b0b: rc ok, orph clean (#9856)
 drift-revert-nested-write-only	2026-12-28T06:39:06Z	PASS	216	verify.sh	PR 9546: rc ok, orph clean
-drift-revert-readback-placeholders	2026-12-30T08:46:25Z	PASS	1598	verify.sh	rc ok, orph clean
+drift-revert-readback-placeholders	2026-12-30T15:13:50Z	PASS	1408	verify.sh	PR 9850 at b45741d697: rc ok, orph clean
 drift-revert-storage-lens	2026-12-18T01:45:04Z	PASS	70	verify.sh	rc ok
 drift-revert-untouched-list-entries	2026-12-30T09:01:05Z	PASS	175	verify.sh	rc ok, orph clean
 drift-revert-vpc	2026-12-30T08:23:21Z	PASS	297	verify.sh	rc ok, orph clean (VM, #9738)
@@ -702,7 +703,7 @@ s3-analytics-inventory	2026-12-03T15:02:26Z	PASS	145	verify.sh	rc ok, orph clean
 s3-asset-deploy	2026-12-24T02:04:25Z	PASS	110	verify.sh	#9072 us-east-1; rc 0, orph clean
 s3-autodelete-objects-disable	2026-12-26T18:48:50Z	PASS	101	verify.sh	PR 9430; rc ok, orph clean
 s3-bucket-policy-existing	2026-12-15T16:57:23Z	PASS	146	verify.sh	rc ok, orph clean, us-east-1
-s3-cloudfront	2026-12-25T04:34:59Z	PASS	491	verify.sh	#9260; rc ok, orph clean
+s3-cloudfront	2026-12-30T15:07:50Z	PASS	471	verify.sh	PR 9850 at 4647465491: rc ok, orph clean
 s3-configuration-order	2026-12-30T04:33:38Z	PASS	115	verify.sh	us-east-2, rc=0, orph clean
 s3-directory-bucket	2026-12-30T04:29:15Z	PASS	281	verify.sh	rc ok, orph clean; PR #9751
 s3-event-notification	2026-12-03T15:02:26Z	PASS	405	verify.sh	rc ok, orph clean (#7649 bucket preflight)

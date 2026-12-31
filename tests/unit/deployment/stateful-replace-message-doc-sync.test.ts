@@ -123,6 +123,8 @@ describe('the stateful-replace refusal and its documented example stay in sync',
     walk(srcDir);
     expect(readers.length).toBeGreaterThanOrEqual(5);
     expect(readers.map((f) => f.slice(repoRoot.length + 1)).sort()).toEqual([
+      // Refuses nothing: makes `drift --accept` keep a recorded attribute.
+      'src/cli/commands/drift/accept-attributes.ts',
       'src/cli/commands/recreate-confirm-prompt.ts',
       'src/deployment/deploy-engine/deploy-flow/plan-checks.ts',
       'src/deployment/deploy-engine/update-in-place/replace-fallback.ts',

@@ -635,6 +635,8 @@ gates:
       - "src/cli/commands/state/destroy-order.ts"
       - "src/cli/commands/destroy/helpers.ts"
       - "src/state/active-import-consumers.ts"
+      # drift-revert-order/CdkdDriftRevertOrder.tla (#9847); revert.ts is listed elsewhere here.
+      - "src/cli/commands/drift/plan.ts"
       # recorded-cycle/CdkdRecordedCycle.tla (#9519); its other cited files are listed elsewhere here.
       - "src/analyzer/recorded-dependency-cycles.ts"
       # migrate-nested-outputs/CdkdMigrateNestedOutputs.tla (#9198).

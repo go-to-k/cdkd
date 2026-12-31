@@ -350,6 +350,9 @@ BUG_CONFIGS="$BUG_CONFIGS lattice-target-drain/D-prefix:AppliedIsTrue lattice-ta
 # state-destroy-order/CdkdStateDestroyOrder.tla (#9137).
 CI_CONFIGS="$CI_CONFIGS state-destroy-order/S state-destroy-order/U"
 BUG_CONFIGS="$BUG_CONFIGS state-destroy-order/S-prefix:AllNamedDestroyed"
+# drift-revert-order/CdkdDriftRevertOrder.tla (#9847).
+CI_CONFIGS="$CI_CONFIGS drift-revert-order/V"
+BUG_CONFIGS="$BUG_CONFIGS drift-revert-order/V-prefix:OneRunReverts"
 # recorded-cycle/CdkdRecordedCycle.tla (#9519).
 CI_CONFIGS="$CI_CONFIGS recorded-cycle/RC"
 BUG_CONFIGS="$BUG_CONFIGS recorded-cycle/RC-prefix:NeverRefused"
@@ -486,6 +489,7 @@ module_for() {
     ledger-entry) echo CdkdLedgerEntry.tla ;;
     state-destroy-order) echo MC.tla ;;
     destroy-consumer-recheck) echo CdkdDestroyConsumerRecheck.tla ;;
+    drift-revert-order) echo CdkdDriftRevertOrder.tla ;;
     recorded-cycle) echo CdkdRecordedCycle.tla ;;
     export-index-removal) echo CdkdExportIndexRemoval.tla ;;
     export-index-region) echo CdkdExportIndexRegion.tla ;;
