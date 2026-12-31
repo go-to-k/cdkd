@@ -69,11 +69,11 @@ export class PipesInputTemplateRemovalStack extends cdk.Stack {
       ...(removal || removeEnrichment
         ? {}
         : { enrichmentParameters: { inputTemplate: '{"enriched": <$.body>}' } }),
-      // The baseline filter matches every SQS message, so the delivery phase still delivers.
+      // No filter in the baseline: AWS keeps one encrypted with a key phase 4 deletes (#9760).
       ...(failAfterPipe
         ? {
             sourceParameters: {
-              filterCriteria: { filters: [{ pattern: '{"eventSource":["cdkd:undone"]}' }] },
+              filterCriteria: { filters: [{ pattern: '{"body":[{"prefix":"undone-"}]}' }] },
               sqsQueueParameters: { batchSize: 5 },
             },
           }
@@ -81,7 +81,6 @@ export class PipesInputTemplateRemovalStack extends cdk.Stack {
           ? {}
           : {
               sourceParameters: {
-                filterCriteria: { filters: [{ pattern: '{"eventSource":["aws:sqs"]}' }] },
                 sqsQueueParameters: { batchSize: 20, maximumBatchingWindowInSeconds: 5 },
               },
             }),

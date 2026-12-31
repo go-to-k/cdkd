@@ -213,7 +213,7 @@ describe('toUpdateSourceParameters (issue #4423)', () => {
 
     it('restore: resets the SQS batch explicitly and clears the filter', () => {
       for (const next of [undefined, {}]) {
-        expect(toUpdateSourceParameters(next, { ...sqs, FilterCriteria: filter }, { observed: undefined })).toEqual({
+        expect(toUpdateSourceParameters(next, { ...sqs, FilterCriteria: filter }, { arm: 'restored', observed: undefined })).toEqual({
           SqsQueueParameters: { BatchSize: 10 },
           FilterCriteria: { Filters: [] },
         });
@@ -223,24 +223,71 @@ describe('toUpdateSourceParameters (issue #4423)', () => {
     it('restore: puts back the values AWS held before the undone change, which no template declared', () => {
       const held = { SqsQueueParameters: { BatchSize: 30, MaximumBatchingWindowInSeconds: 9 }, FilterCriteria: filter };
       const undone = { SqsQueueParameters: { BatchSize: 5 }, FilterCriteria: { Filters: [{ Pattern: '{"b":[2]}' }] } };
-      expect(toUpdateSourceParameters(undefined, undone, { observed: held })).toEqual(held);
+      expect(toUpdateSourceParameters(undefined, undone, { arm: 'restored', observed: held })).toEqual(held);
       expect(
-        toUpdateSourceParameters(undefined, undone, { observed: { SqsQueueParameters: { BatchSize: 10 } } })
+        toUpdateSourceParameters(undefined, undone, { arm: 'restored', observed: { SqsQueueParameters: { BatchSize: 10 } } })
       ).toEqual({ SqsQueueParameters: { BatchSize: 10 }, FilterCriteria: { Filters: [] } });
       expect(
         toUpdateSourceParameters(undefined, undone, {
+          arm: 'restored',
           observed: { FilterCriteria: { Filters: [{ Pattern: '{{resolve:ssm:p}}' }] } },
         })
       ).toEqual({ SqsQueueParameters: { BatchSize: 10 }, FilterCriteria: { Filters: [] } });
-      expect(toUpdateSourceParameters(undefined, {}, { observed: held })).toBeUndefined();
+      expect(toUpdateSourceParameters(undefined, {}, { arm: 'restored', observed: held })).toBeUndefined();
     });
 
-    it('update() restores on a rollback and a drift revert, and keeps on a deploy', async () => {
+    it.each([
+      ['SqsQueueParameters', { MaximumBatchingWindowInSeconds: 5 }, { BatchSize: 50 }, { BatchSize: 10 }],
+      ['KinesisStreamParameters', {}, { BatchSize: 5, ParallelizationFactor: 4 }, { BatchSize: 100, ParallelizationFactor: 1 }],
+    ])('restore: puts back a member the undone change added to a kept %s', (block, kept, added, held) => {
+      const unread = vi.fn();
+      const run = (observed: unknown): unknown =>
+        toUpdateSourceParameters({ [block]: kept }, { [block]: { ...kept, ...added } }, { arm: 'restored', observed, unread });
+      expect(run({ [block]: { ...kept, ...held } })).toEqual({ [block]: { ...kept, ...held } });
+      expect(unread).not.toHaveBeenCalled();
+      expect(run(undefined)).toEqual({ [block]: kept });
+      expect(unread.mock.calls).toEqual([[`${block}.BatchSize`, 'kept']]);
+      expect(toUpdateSourceParameters({ [block]: kept }, { [block]: { ...kept, ...added } })).toEqual({ [block]: kept });
+    });
+
+    it('restore: names a block it resets without a usable reading', () => {
+      const undone = { ...sqs, FilterCriteria: filter };
+      const run = (observed: unknown): unknown[][] => {
+        const unread = vi.fn();
+        toUpdateSourceParameters(undefined, undone, { arm: 'restored', observed, unread });
+        return unread.mock.calls;
+      };
+      expect(run(undefined)).toEqual([['FilterCriteria', 'default'], ['SqsQueueParameters', 'default']]);
+      expect(run({ ...sqs, FilterCriteria: { Filters: [{ Pattern: '***' }] } })).toEqual([['FilterCriteria', 'default']]);
+      expect(run({ SqsQueueParameters: { BatchSize: 10 } })).toEqual([]);
+    });
+
+    it('unsettled: a deploy after an unfinished one puts back what AWS held, or clears as a deploy does', () => {
+      const live = { SqsQueueParameters: { BatchSize: 20, MaximumBatchingWindowInSeconds: 7 }, FilterCriteria: filter };
+      const run = (desired: unknown, observed: unknown, previous: unknown = live): unknown =>
+        toUpdateSourceParameters(desired, previous, { arm: 'unsettled', observed });
+      const held = { SqsQueueParameters: { BatchSize: 10 } };
+      expect(run(undefined, held)).toEqual({ ...held, FilterCriteria: { Filters: [] } });
+      expect(run(undefined, { ...held, FilterCriteria: filter }, undefined)).toEqual({ ...held, FilterCriteria: filter });
+      // Declared: an omitted filter and window clear, an omitted batch size returns to the held one.
+      expect(
+        run({ SqsQueueParameters: {} }, { SqsQueueParameters: { BatchSize: 4, MaximumBatchingWindowInSeconds: 3 }, FilterCriteria: filter })
+      ).toEqual({ SqsQueueParameters: { BatchSize: 4 }, FilterCriteria: { Filters: [] } });
+    });
+
+    it('update() restores on a rollback, a drift revert and after an unfinished deploy, and keeps on a deploy', async () => {
       const cases = [
         [{}, undefined],
         [{ replayingState: true }, { SqsQueueParameters: { BatchSize: 10 } }],
         [
           { replayingState: true, restoredObservedProperties: { SourceParameters: { SqsQueueParameters: { BatchSize: 30 } } } },
+          { SqsQueueParameters: { BatchSize: 30 } },
+        ],
+        [
+          {
+            unsettledProperties: new Set(['SourceParameters']),
+            currentRecordObservedProperties: { SourceParameters: { SqsQueueParameters: { BatchSize: 30 } } },
+          },
           { SqsQueueParameters: { BatchSize: 30 } },
         ],
         [{ desiredFromAwsReadback: true }, { SqsQueueParameters: { BatchSize: 10 } }],
@@ -263,7 +310,7 @@ describe('toUpdateSourceParameters (issue #4423)', () => {
   });
 
   it('is undefined when neither side declares SourceParameters', () => {
-    expect(toUpdateSourceParameters(undefined, undefined, { observed: undefined })).toBeUndefined();
+    expect(toUpdateSourceParameters(undefined, undefined, { arm: 'restored', observed: undefined })).toBeUndefined();
   });
 });
 

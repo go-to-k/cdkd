@@ -265,6 +265,20 @@ export function parameterMembersLeftInPlaceWarning(
     : safeMsg`${logicalId} (${PIPE_TYPE}): ${subject} ${names.join(', ')} ${one ? 'was' : 'were'} removed from the template; cdkd leaves the current AWS value in place, as CloudFormation does. Declare the intended value explicitly to change it.`;
 }
 
+export function sourceParameterUnreadWarning(
+  logicalId: string,
+  name: string,
+  outcome: 'default' | 'kept'
+): string {
+  const result =
+    outcome === 'default'
+      ? name === 'FilterCriteria'
+        ? 'the filter is removed, so the pipe receives every event'
+        : 'it is set to the AWS default'
+      : 'the value the failed deploy applied stays in place';
+  return safeMsg`${logicalId} (${PIPE_TYPE}): SourceParameters.${name} is not declared and cdkd recorded no usable reading of it before the failed deploy; ${result}. Declare it to set it.`;
+}
+
 /** An offset-less Kinesis StartingPositionTimestamp is read as UTC. */
 export function toSdkSourceParameters(value: unknown): PipeSourceParameters | undefined {
   const source = asRecord(value);
@@ -282,26 +296,62 @@ export function toSdkSourceParameters(value: unknown): PipeSourceParameters | un
   } as PipeSourceParameters;
 }
 
+export interface SourceParameterRestore {
+  /** 'unsettled': a deploy after one that stopped mid-update; `previous` is then the live value. */
+  readonly arm: 'restored' | 'unsettled';
+  readonly observed: unknown;
+  readonly unread?: (name: string, outcome: 'default' | 'kept') => void;
+}
+
 /**
  * As CloudFormation, a deploy keeps the live values of a dropped block, and of the filter too when
- * all of SourceParameters is dropped. `restore` (a rollback or a drift revert) puts back what
- * `observed` recorded, or AWS's defaults, or the pipe keeps what the undone change set.
+ * all of SourceParameters is dropped. `restore` (a rollback, a drift revert, or a deploy after an
+ * unfinished update) puts back what `observed` recorded, or the pipe keeps what the undone change
+ * set. Without a usable reading a block goes to AWS's defaults and a batch size stays; `unread`
+ * hears which.
  */
 export function toUpdateSourceParameters(
   desired: unknown,
   previous: unknown,
-  restore?: { readonly observed: unknown }
+  restore?: SourceParameterRestore
 ): UpdatePipeSourceParameters | undefined {
-  if (restore === undefined && asRecord(desired) === undefined) return undefined;
+  const declared = asRecord(desired) !== undefined;
+  if (restore === undefined && !declared) return undefined;
   const prev = asRecord(previous) ?? {};
   const next = { ...asRecord(desired) };
   if (restore !== undefined) {
+    const unsettled = restore.arm === 'unsettled';
     const observed = asRecord(restore.observed) ?? {};
     for (const [block, fallback] of SOURCE_BLOCK_DEFAULTS) {
-      if (next[block] !== undefined || prev[block] === undefined) continue;
+      if (next[block] !== undefined) continue;
+      // A deploy clears a filter dropped from a kept SourceParameters.
+      if (unsettled && declared && block === 'FilterCriteria') continue;
       const recorded = asRecord(observed[block]);
-      next[block] =
-        recorded === undefined || isRedactedRecordedValue(recorded) ? fallback : recorded;
+      const usable = recorded !== undefined && !isRedactedRecordedValue(recorded);
+      if (prev[block] === undefined && !(unsettled && usable)) continue;
+      // An observed bag without the block is a reading: AWS held none.
+      if (!usable && (recorded !== undefined || asRecord(restore.observed) === undefined)) {
+        restore.unread?.(block, 'default');
+      }
+      next[block] = usable ? recorded : fallback;
+    }
+    for (const [block, members] of UPDATABLE_SOURCE_MEMBERS) {
+      const nextBlock = asRecord(next[block]);
+      const prevBlock = asRecord(prev[block]);
+      if (nextBlock === undefined || prevBlock === undefined) continue;
+      const filled = { ...nextBlock };
+      for (const member of members) {
+        if (filled[member] !== undefined || prevBlock[member] === undefined) continue;
+        // UpdatePipe keeps only an omitted BatchSize, and a deploy lets it clear the others.
+        if (unsettled && member !== 'BatchSize') continue;
+        const recorded = asRecord(observed[block])?.[member];
+        if (recorded !== undefined && !isRedactedRecordedValue(recorded)) {
+          filled[member] = recorded;
+        } else if (member === 'BatchSize') {
+          restore.unread?.(`${block}.${member}`, 'kept');
+        }
+      }
+      next[block] = filled;
     }
   }
   const out: Record<string, unknown> = {};

@@ -32,9 +32,11 @@ import {
   desiredTagMap,
   parameterMembersLeftInPlace,
   parameterMembersLeftInPlaceWarning,
+  sourceParameterUnreadWarning,
   toSdkTargetParameters,
   toUpdateParameterBlock,
   toUpdateSourceParameters,
+  type SourceParameterRestore,
 } from './shared.js';
 
 export const PIPE_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
@@ -203,9 +205,7 @@ async function updatePipe(
       const sourceParameters = toUpdateSourceParameters(
         desired['SourceParameters'],
         previousProperties['SourceParameters'],
-        context?.replayingState === true || isDriftRevert(context)
-          ? { observed: context?.restoredObservedProperties?.['SourceParameters'] }
-          : undefined
+        sourceParameterRestore(context, (message) => this.logger.warn(message), logicalId)
       );
       if (sourceParameters !== undefined) input.SourceParameters = sourceParameters;
       // Mark before the call: the settle wait can fail after the change was accepted.
@@ -300,4 +300,23 @@ async function updatePipe(
     );
   }
   return { physicalId, wasReplaced: false, attributes: this.attributesOf(settled) };
+}
+
+function sourceParameterRestore(
+  context: UpdateContext | undefined,
+  warn: (message: string) => void,
+  logicalId: string
+): SourceParameterRestore | undefined {
+  if (isDriftRevert(context)) return { arm: 'restored', observed: undefined };
+  const unread: SourceParameterRestore['unread'] = (name, outcome) =>
+    warn(sourceParameterUnreadWarning(logicalId, name, outcome));
+  if (context?.replayingState === true) {
+    const observed = context.restoredObservedProperties?.['SourceParameters'];
+    return { arm: 'restored', observed, unread };
+  }
+  if (context?.unsettledProperties?.has('SourceParameters') === true) {
+    const observed = context.currentRecordObservedProperties?.['SourceParameters'];
+    return { arm: 'unsettled', observed, unread };
+  }
+  return undefined;
 }

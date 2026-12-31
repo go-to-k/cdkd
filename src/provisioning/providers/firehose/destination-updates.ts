@@ -1,3 +1,4 @@
+import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import type { FirehoseProvider } from '../firehose-provider.js';
 import {
   DescribeDeliveryStreamCommand,
@@ -182,16 +183,24 @@ export function mapSplunkConfigToUpdate(
 
 /**
  * UpdateDestination keeps an omitted DocumentIdOptions; CloudFormation resets a removed one, unlike
- * its siblings.
+ * its siblings. A rollback puts back `observed`, what AWS held before the undone change.
  */
 export function withDocumentIdReset(
   next: Record<string, unknown>,
-  previous: Record<string, unknown>
+  previous: Record<string, unknown>,
+  observed?: unknown
 ): Record<string, unknown> {
   if (next['DocumentIdOptions'] !== undefined || previous['DocumentIdOptions'] === undefined) {
     return next;
   }
-  return { ...next, DocumentIdOptions: { DefaultDocumentIdFormat: 'FIREHOSE_DEFAULT' } };
+  const held = (observed as Record<string, unknown> | undefined)?.['DocumentIdOptions'];
+  return {
+    ...next,
+    DocumentIdOptions:
+      held === undefined || held === null || isRedactedRecordedValue(held)
+        ? { DefaultDocumentIdFormat: 'FIREHOSE_DEFAULT' }
+        : held,
+  };
 }
 
 export async function applyAmazonopensearchserviceDestinationUpdate(

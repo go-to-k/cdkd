@@ -109,7 +109,7 @@ expect_kept_key_and_logging() { # usage: expect_kept_key_and_logging <context>
 expect_source_parameters() { # usage: expect_source_parameters <context>
   expect_field "${PIPE}" SourceParameters.SqsQueueParameters.BatchSize 20 "$1"
   expect_field "${PIPE}" SourceParameters.SqsQueueParameters.MaximumBatchingWindowInSeconds 5 "$1"
-  expect_field "${PIPE}" 'SourceParameters.FilterCriteria.Filters[0].Pattern' '{"eventSource":["aws:sqs"]}' "$1"
+  expect_field "${PIPE}" 'SourceParameters.FilterCriteria.Filters[0].Pattern' None "$1"
 }
 echo "    pipe: ${PIPE}"
 
@@ -232,7 +232,7 @@ print(hit[0] if len(hit) == 1 else "")
 ')
 [[ -n "${KEY_LOGICAL}" ]] || { echo "FAIL: could not resolve the PipeKey logical id from cdkd state"; exit 1; }
 ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" \
-  --recreate-via-cc-api "${KEY_LOGICAL}" --force-stateful-recreation -y
+  --recreate-via-cc-api "${KEY_LOGICAL}" --force-stateful-recreation -y --verbose
 OLD_KEY_ID="${KEY_ID}"
 STATE_BODY=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
 KEY_ID=$(physical_id "${STATE_BODY}" PipeKey)

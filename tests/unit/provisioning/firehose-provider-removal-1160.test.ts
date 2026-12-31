@@ -403,6 +403,19 @@ describe.each([
     });
   });
 
+  it('a rollback puts back what AWS held before the undone change', async () => {
+    const revert = async (held: unknown): Promise<unknown> => {
+      mockSend.mockClear();
+      await new FirehoseProvider().update(
+        'L', PHYSICAL_ID, RESOURCE_TYPE, { [destKey]: base }, { [destKey]: { ...base, DocumentIdOptions: NO_ID } },
+        { replayingState: true, restoredObservedProperties: { [destKey]: { DocumentIdOptions: held } } }
+      );
+      return (sentUpdates()[0]![updateKey] as Record<string, unknown>)['DocumentIdOptions'];
+    };
+    expect(await revert(NO_ID)).toEqual(NO_ID);
+    expect(await revert('***')).toEqual({ DefaultDocumentIdFormat: 'FIREHOSE_DEFAULT' });
+  });
+
   it('is not sent when the template never declared it', async () => {
     expect(await update({ ...base, IndexName: 'j' }, base)).toBeUndefined();
   });

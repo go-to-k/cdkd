@@ -105,7 +105,7 @@ export async function applyUpdate(
   this.logger.debug(`Updating Firehose delivery stream ${logicalId}: ${physicalId}`);
 
   // UpdateDestination keeps omitted members; only a drift revert clears them (deploy/rollback
-  // keep, like CloudFormation).
+  // keep, like CloudFormation, but for withDocumentIdReset).
   const reverting = context?.desiredFromAwsReadback === true;
   const previousProperties = reverting ? underReportedKeys(resourceType, previous) : previous;
   const properties = reverting
@@ -200,6 +200,8 @@ export async function applyUpdate(
   }
 
   const activeDest = destKey ?? prevDestKey;
+  const heldBefore =
+    context?.replayingState === true ? context.restoredObservedProperties : undefined;
 
   const nextTagsOk = isReadableTagList(properties['Tags']);
   const prevTagsOk = isReadableTagList(previousProperties['Tags']);
@@ -274,7 +276,7 @@ export async function applyUpdate(
       await this.applyAmazonopensearchserviceDestinationUpdate(
         logicalId,
         physicalId,
-        withDocumentIdReset(nextDest, prevDest)
+        withDocumentIdReset(nextDest, prevDest, heldBefore?.[activeDest])
       );
     }
   }
@@ -302,7 +304,7 @@ export async function applyUpdate(
       await this.applyElasticsearchDestinationUpdate(
         logicalId,
         physicalId,
-        withDocumentIdReset(nextDest, prevDest)
+        withDocumentIdReset(nextDest, prevDest, heldBefore?.[activeDest])
       );
     }
   }
