@@ -562,7 +562,7 @@ nested-stack-3level	2026-12-29T16:39:32Z	PASS	343	verify.sh	PR 9699 at 8cd64020e
 nested-stack-deep	2026-12-28T18:03:08Z	PASS	144	verify.sh	PR 9644: rc ok, orph clean
 nested-stack-move-holder	2026-12-30T05:51:38Z	PASS	977	verify.sh	rc ok, orph clean
 nested-stack-replace-guard	2026-12-23T18:18:05Z	PASS	75	verify.sh	#9050 shared diff walk, orph clean
-nested-stack-rollback	2026-12-31T12:32:58Z	PASS	703	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
+nested-stack-rollback	2026-12-31T13:48:40Z	PASS	661	verify.sh	PR 9841 at 318135f482: rc ok, orph clean
 nested-stack-secret	2026-12-31T03:28:37Z	PASS	300	verify.sh	PR 9824 at cabe691b37: rc ok, orph clean
 nested-stack-transform	2026-12-31T10:32:15Z	PASS	180	verify.sh	PR 9903: rc ok, orph clean
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
@@ -649,7 +649,7 @@ remove-protection-journaled-orphan	2026-12-24T21:33:15Z	PASS	672	verify.sh	rc ok
 rename-refactor	2026-12-13T17:48:50Z	PASS	120	verify.sh	rc ok, orph clean, #8228 @8385ea4f4 with main 49a3472dc, verified merge 950be19a2
 renamed-named-table-create-advice	2026-11-30T10:30:07Z	PASS	70	verify.sh	rc ok, orph clean, own bucket
 rendered-definition-secrets	2026-12-30T09:42:14Z	PASS	1292	verify.sh	us-east-1: #9787; rc=0, orph clean
-replace-delete-first-failed-rollback	2026-12-31T12:17:47Z	PASS	631	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
+replace-delete-first-failed-rollback	2026-12-31T13:59:38Z	PASS	641	verify.sh	PR 9841 at 318135f482: rc ok, orph clean
 replace-predelete-snapshot-failed-rollback	2026-12-31T12:38:05Z	PASS	147	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
 replace-resource-flag	2026-12-24T16:24:22Z	PASS	110	verify.sh	PR #9168; rc ok, orph clean
 replace-snapshot-failed-rollback	2026-12-31T12:35:23Z	PASS	1717	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
@@ -668,22 +668,22 @@ retain-orphan-secret	2026-12-26T19:38:30Z	PASS	105	verify.sh	PR 9428 at d78aa1d4
 role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean, ap-northeast-1
 rollback-attribute-only-revert	2026-12-31T12:33:24Z	PASS	65	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
 rollback-autodelete-bucket-rename	2026-12-31T12:31:38Z	PASS	223	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
-rollback-command	2026-12-31T12:21:06Z	PASS	855	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
+rollback-command	2026-12-31T13:37:35Z	PASS	846	verify.sh	PR 9841 at 318135f482: rc ok, orph clean
 rollback-cross-region-secret	2026-12-31T12:23:05Z	PASS	273	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
-rollback-deferred-old-gone	2026-12-31T12:23:58Z	PASS	1016	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
+rollback-deferred-old-gone	2026-12-31T14:05:53Z	PASS	1022	verify.sh	PR 9841 at 318135f482: rc ok, orph clean
 rollback-delete-first-failed-reader	2026-12-31T12:27:41Z	PASS	137	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
 rollback-deletion-policy-snapshot	2026-12-31T12:23:09Z	PASS	419	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
 rollback-explicit-name-rewrite	2026-12-31T12:35:30Z	PASS	204	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
 rollback-failure-injection	2026-12-31T13:11:31Z	PASS	388	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean; first run hit the watchdog in step 6 destroy (slow Lambda VPC delete), rerun alone PASS
-rollback-inplace-revert-order	2026-12-31T12:27:11Z	PASS	237	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
+rollback-inplace-revert-order	2026-12-31T13:52:59Z	PASS	245	verify.sh	PR 9841 at 318135f482: rc ok, orph clean
 rollback-invalid-refusal	2026-12-31T12:18:29Z	PASS	676	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
 rollback-launch-template-version	2026-12-31T12:24:20Z	PASS	342	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
-rollback-leftover-settings	2026-12-31T12:18:48Z	PASS	703	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
+rollback-leftover-settings	2026-12-31T14:00:44Z	PASS	721	verify.sh	PR 9841 at 318135f482: rc ok, orph clean
 rollback-lost-copy-settle	2026-12-31T12:32:41Z	PASS	156	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
-rollback-masked-user-data	2026-12-31T12:33:47Z	PASS	72	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
+rollback-masked-user-data	2026-12-31T13:50:14Z	PASS	86	verify.sh	PR 9841 at 318135f482: rc ok, orph clean
 rollback-minted-id-survivor	2026-12-31T12:33:39Z	PASS	56	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
 rollback-nested-cross-region-secret	2026-12-31T12:18:23Z	PASS	443	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
-rollback-observed-baseline-refresh	2026-12-31T12:16:02Z	PASS	531	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
+rollback-observed-baseline-refresh	2026-12-31T13:58:01Z	PASS	556	verify.sh	PR 9841 at 318135f482: rc ok, orph clean
 rollback-orphan-reader-keep	2026-12-31T12:33:19Z	PASS	93	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
 rollback-recreate-marker-types	2026-12-31T12:31:55Z	PASS	245	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
 rollback-recreated-connection-readers	2026-12-31T12:31:15Z	PASS	187	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
@@ -692,8 +692,8 @@ rollback-replacement-retain	2026-12-31T12:28:05Z	PASS	203	verify.sh	PR 9841 at 1
 rollback-replay-cc-generated-name	2026-12-31T12:32:27Z	PASS	142	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
 rollback-replay-effective-props	2026-12-31T12:28:52Z	PASS	285	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
 rollback-respelled-values	2026-12-31T12:21:27Z	PASS	428	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
-rollback-same-id-recreate	2026-12-31T12:38:23Z	PASS	170	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
-rollback-skip-delete-first	2026-12-31T12:26:40Z	PASS	305	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
+rollback-same-id-recreate	2026-12-31T13:23:27Z	PASS	171	verify.sh	PR 9841 at 318135f482: rc ok, orph clean
+rollback-skip-delete-first	2026-12-31T13:54:56Z	PASS	356	verify.sh	PR 9841 at 318135f482: rc ok, orph clean
 rollback-split-inline-policy-failed-reader	2026-12-31T12:25:15Z	PASS	377	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
 rollback-sqs-cooldown	2026-12-31T12:39:07Z	PASS	152	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
 rollback-stacked-renames	2026-12-31T12:30:27Z	FAIL	87	verify.sh	PR 9841 at 1d4310c418: phase 3 rollback exit 2 (#9767, known on main); orph clean
