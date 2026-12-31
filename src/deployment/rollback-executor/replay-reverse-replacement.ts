@@ -358,7 +358,8 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     s.readersOnNewCopy?.(true),
     deleteFirstBlocked
   );
-  if (!rollbackRetainsNewResource(current)) {
+  const retainsNew = rollbackRetainsNewResource(current);
+  if (!retainsNew) {
     refuseRemovingFailedReadersCopy(s, current, reverseDeleteFirst);
     refuseRemovingOrphanReadersCopy(s, current, reverseDeleteFirst);
   } else {
@@ -369,7 +370,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     logicalId: op.logicalId,
     physicalId: current.physicalId,
     resourceType: current.resourceType,
-    kind: rollbackRetainsNewResource(current) ? 'move' : 'delete',
+    kind: retainsNew ? 'move' : 'delete',
     properties: [current.properties, op.previousState?.properties],
   });
   logger.info(

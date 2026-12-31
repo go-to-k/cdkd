@@ -74,21 +74,24 @@ const PRINCIPALS: Readonly<Record<string, readonly (readonly [key: string, type:
   'AWS::EC2::SecurityGroupEgress': [['GroupId', 'AWS::EC2::SecurityGroup']],
 };
 
+/** A principal's copy: a type holds no `|`, so the pair is injective. */
+const principalKey = (type: string, name: string): string => [type, name].join('|');
+
 /** The principals' copies a write to an IAM policy changes: `type|name`, `type|*` for a name it cannot see. */
 function principalCopies(target: AdmitTarget): Set<string> {
   const out = new Set<string>();
   // Its delete detaches it from every principal, recorded or attached since.
   const everyone = target.kind === 'delete' && target.resourceType === 'AWS::IAM::ManagedPolicy';
   for (const [key, type] of PRINCIPALS[target.resourceType] ?? []) {
-    if (everyone) out.add(`${type}|*`);
+    if (everyone) out.add(principalKey(type, '*'));
     for (const bag of target.properties ?? []) {
       const named = bag?.[key];
       for (const name of Array.isArray(named) ? named : [named]) {
         if (name === undefined || name === '') continue;
         out.add(
           typeof name === 'string' && !mentionsMask(name)
-            ? `${type}|${name.toLowerCase()}`
-            : `${type}|*`
+            ? principalKey(type, name.toLowerCase())
+            : principalKey(type, '*')
         );
       }
     }
@@ -109,8 +112,8 @@ function matches(
   }
   const principals = principalCopies(target);
   if (
-    principals.has(`${entry.resourceType}|${entry.physicalId.toLowerCase()}`) ||
-    principals.has(`${entry.resourceType}|*`)
+    principals.has(principalKey(entry.resourceType, entry.physicalId.toLowerCase())) ||
+    principals.has(principalKey(entry.resourceType, '*'))
   ) {
     return true;
   }

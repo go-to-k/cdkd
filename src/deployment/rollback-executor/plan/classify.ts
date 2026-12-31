@@ -16,6 +16,7 @@ import {
   type RollbackExecutorContext,
   type RollbackActionKind,
 } from '../types.js';
+import { isTypeChangeOp, journaledOldTypes } from './op-shape.js';
 import {
   refusalResourceType,
   orphanRemedy,
@@ -27,18 +28,6 @@ import { hasAddressablePhysicalId } from '../../../state/malformed-resources-bag
 import { unsettledPropertiesOf } from '../../../state/unsettled-properties.js';
 import { withoutChildRecordMark } from '../../../state/nested-child-record.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
-
-function journaledOldTypes(op: OldTypeSources): {
-  stamped: string | undefined;
-  recorded: string | undefined;
-} {
-  return {
-    stamped: nonEmptyString(op.previousResourceType) ? op.previousResourceType : undefined,
-    recorded: nonEmptyString(op.previousState?.resourceType)
-      ? op.previousState.resourceType
-      : undefined,
-  };
-}
 
 export function resolveReplacementOldType(
   op: OldTypeSources
@@ -133,14 +122,6 @@ export function staleUpdateError(
         'ROLLBACK_UPDATE_RECORD_ELSEWHERE'
       )
     )
-  );
-}
-
-export function isTypeChangeOp(op: OldTypeSources): boolean {
-  const { stamped, recorded } = journaledOldTypes(op);
-  return (
-    (stamped !== undefined && stamped !== op.resourceType) ||
-    (recorded !== undefined && recorded !== op.resourceType)
   );
 }
 
@@ -518,3 +499,5 @@ export function withPreviousPolicies(
     }),
   };
 }
+
+export { isTypeChangeOp };

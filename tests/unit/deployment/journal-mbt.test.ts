@@ -67,7 +67,10 @@ vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
 }));
 
 vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
-  CloudControlProvider: { isSupportedResourceType: vi.fn(() => true) },
+  // A class: the rollback's guard read asks `instanceof` of it.
+  CloudControlProvider: class {
+    static isSupportedResourceType = vi.fn(() => true);
+  },
 }));
 
 // The running command's fake AWS provider (`cdkd rollback` builds its own

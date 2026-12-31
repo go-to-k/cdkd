@@ -14,6 +14,12 @@ import {
   type FailedOpActionKind,
   type FailedOpPlanItem,
 } from '../types.js';
+import {
+  appliedNothing,
+  isReplacementOrphan,
+  recreatesDeletedOld,
+  replacementNeverSwapped,
+} from './op-shape.js';
 import { effectiveProvisionedBy, shownLogicalId } from '../messages.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
@@ -32,22 +38,6 @@ import { recreatedUnderOwnId } from '../recreate-stamp.js';
 
 export function failedCreateRecordedNoPhysicalId(op: FailedOperation): boolean {
   return op.changeType === 'CREATE' && !op.physicalId;
-}
-
-/**
- * An UPDATE that deleted and created nothing has nothing to revert. Older journals lack the
- * attempted bag even on partial applies and misread as this.
- */
-export function appliedNothing(op: FailedOperation): boolean {
-  return (
-    op.changeType === 'UPDATE' &&
-    op.attemptedProperties === undefined &&
-    op.replacementOrphaned === undefined &&
-    op.oldDeletedBeforeCreate !== true &&
-    op.physicalIdRecoveredFromError !== true &&
-    op.pendingCloudControlRequest === undefined &&
-    op.nameGeneration === undefined
-  );
 }
 
 export function classifyFailedOp(
@@ -177,14 +167,6 @@ export function recreatedOwnRemoval(
   );
 }
 
-export function recreatesDeletedOld(op: FailedOperation): boolean {
-  return (
-    op.changeType === 'UPDATE' &&
-    op.oldDeletedBeforeCreate === true &&
-    op.previousState !== undefined
-  );
-}
-
 export function recreateAwaitsCompletedReversal(
   op: FailedOperation,
   completedOps: readonly CompletedOperation[]
@@ -225,10 +207,6 @@ export function heldFromSweep(
       )
       .map((op) => op.logicalId),
   ]);
-}
-
-export function isReplacementOrphan(op: FailedOperation): boolean {
-  return op.changeType === 'CREATE' && op.replacedPhysicalId !== undefined;
 }
 
 export function isReplacedRecord(op: FailedOperation, record: ResourceState | undefined): boolean {
@@ -291,19 +269,6 @@ export function recordUnderIdIsNotOwn(
       op,
       Object.hasOwn(stateResources, op.logicalId) ? stateResources[op.logicalId] : undefined
     )
-  );
-}
-
-export function replacementNeverSwapped(
-  op: FailedOperation,
-  siblings: readonly FailedOperation[]
-): boolean {
-  return siblings.some(
-    (s) =>
-      s !== op &&
-      isReplacementOrphan(s) &&
-      s.logicalId === op.logicalId &&
-      s.replacedPhysicalId === op.physicalId
   );
 }
 
@@ -545,3 +510,5 @@ export async function recheckFailedPlan(
   }
   return out;
 }
+
+export { appliedNothing, isReplacementOrphan, recreatesDeletedOld, replacementNeverSwapped };

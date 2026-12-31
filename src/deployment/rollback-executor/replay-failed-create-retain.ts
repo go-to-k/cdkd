@@ -61,8 +61,11 @@ export async function replayFailedCreateRetain(s: {
     noteRolledBackCreate(rolledBack, op, failedCreateRecord);
   }
   ctx.logger.info(
-    `  Rollback: leaving partially-created ${safe(op.logicalId)} (${safe(op.resourceType)}) in AWS ` +
-      `(DeletionPolicy: Retain)${op.physicalId ? safeMsg` as ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}` : ''}` +
+    safeMsg`  Rollback: leaving partially-created ${safe(op.logicalId)} (${safe(op.resourceType)}) in AWS ` +
+      '(DeletionPolicy: Retain)' +
+      (op.physicalId
+        ? safeMsg` as ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}`
+        : '') +
       (failedCreateRecord
         ? ' — removed from state'
         : keptKey

@@ -6,8 +6,12 @@ import {
   type LeftAttempt,
 } from '../../types/rollback-journal-left-attempts.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
-import { appliedNothing, recreatesDeletedOld, replacementNeverSwapped } from './plan/failed-ops.js';
-import { isTypeChangeOp } from './plan/classify.js';
+import {
+  appliedNothing,
+  isTypeChangeOp,
+  recreatesDeletedOld,
+  replacementNeverSwapped,
+} from './plan/op-shape.js';
 
 /**
  * Whether AWS may hold what a failed op attempted under its record's own copy until a revert lands:

@@ -162,7 +162,16 @@ const REACHED: Readonly<Record<string, readonly [number | Partial<Record<Source,
       'custom resource answer': /Rollback failed for Web .*Invalid request provided/,
     },
   ],
-  rollback: [2, /Rollback completed with 1 failed operation\(s\)/],
+  rollback: [
+    2,
+    {
+      'NoEcho parameter': /Rollback completed with 1 failed operation\(s\)/,
+      'secret reference': /Rollback completed with 1 failed operation\(s\)/,
+      // Last's refused update keeps a custom resource answer no read can compare, so the restore
+      // of the Child it reads is held as well.
+      'custom resource answer': /Rollback failed for Child .*may still hold part of a newer deploy's failed update/,
+    },
+  ],
   'a handler that fails': [1, /returned FAILED: bad login/],
   'a handler that answers the secret alone': [1, /returned FAILED/],
   'a handler that throws': [1, /Lambda function error/],
