@@ -58,8 +58,8 @@ import {
   restoreNamesIn,
   restoreReads,
 } from './renamed-reads.js';
-import { serverlessAuth } from './serverless-auth.js';
-import { renameDomainReads } from './serverless-domain.js';
+import { serverlessAuth, SNIPPET } from './serverless-auth.js';
+import { renameDomainReads, singleBasePaths } from './serverless-domain.js';
 import { serverlessReads } from './serverless-generated.js';
 import { ANY_NAME, type Bag, isBag, namesReadBy } from './template-reads.js';
 import { displayAssemblyPath } from '../utils/assembly-path.js';
@@ -197,6 +197,10 @@ async function expandMacrosAttempt(
         : fixedSentinelToken([template, ...(opts.nestedValues?.values() ?? [])]);
     const sent = buildParameterValues(template, opts.nested, opts.nestedValues, macros, token);
     if (macros.includes(SAM)) refuseUnknownAuth(template as Bag, sent.unsettled, macros[0] === SAM);
+    const extended = macros.indexOf(LANGUAGE_EXTENSIONS);
+    if (extended >= 0 && macros.indexOf(SAM) > extended) {
+      refuseUnknownBasePath(template as Bag, sent.unsettled);
+    }
     const generated = generatedWithout(template as Bag, macros, sent.unsettled);
     const source = renameUnknownReads(template, opts.stackName, macros, others, sent, token, fixed);
     const { parameters, sentinels, unsettled, declared } = sent;
@@ -571,7 +575,14 @@ function refuseUnknownAuth(
     return isBag(own) && holdsList(String(own['Type']));
   };
   for (const { path, value } of serverlessAuth(template, { first, isList })) {
-    const name = unknownRead(value, conditions, unsettled);
+    // CloudFormation hides a `NoEcho` value from a snippet too, so only a direct read is refused.
+    const snippet = path.at(-1) === SNIPPET;
+    const name = unknownRead(
+      value,
+      conditions,
+      unsettled,
+      ({ noEcho }) => !snippet || noEcho !== true
+    );
     if (name === undefined) continue;
     const verb = namesReadBy(value, conditions).has(name) ? 'reads' : 'can read';
     throw new MacroExpansionError(
@@ -579,6 +590,24 @@ function refuseUnknownAuth(
         `value cdkd does not know or must not reveal before the deploy, and AWS::Serverless could ` +
         `leave the endpoint without the authorization that value sets. Pass a literal value from ` +
         `the parent stack to a parameter without NoEcho, or write the value in this template.`
+    );
+  }
+}
+
+/** Behind `AWS::LanguageExtensions`, `AWS::Serverless` takes a base path it cannot read for none. */
+function refuseUnknownBasePath(
+  template: Bag,
+  unsettled: ReadonlyMap<string, UnsettledParameter>
+): void {
+  const conditions = isBag(template['Conditions']) ? template['Conditions'] : {};
+  for (const { path, value } of singleBasePaths(template)) {
+    const name = unknownRead(value, conditions, unsettled, ({ noEcho }) => noEcho !== true);
+    if (name === undefined) continue;
+    throw new MacroExpansionError(
+      `cdkd cannot expand ${displayIdent(path.join('.'))}: it reads parameter ${displayIdent(name)}, whose ` +
+        `value cdkd does not know before the deploy, and AWS::Serverless would map the API to the ` +
+        `root of the domain instead. Pass a literal value from the parent stack, or write the ` +
+        `value in this template.`
     );
   }
 }

@@ -64,7 +64,7 @@ function serverless(template: Bag, values: Bag): Bag {
       throw new Error("Type of property 'Enabled' is invalid.");
     }
     const hash = createHash('sha256').update(JSON.stringify(properties)).digest('hex');
-    return [id, { ...r, Type: 'T', Properties: { ...properties, State: Enabled ? 'ON' : 'OFF' }, Metadata: { hash } }];
+    return [id, { ...r, Type: 'T', Properties: { ...properties, State: Enabled ? 'ON' : 'OFF' }, Metadata: { ...(r['Metadata'] as Bag | undefined), hash }, ...(r['Metadata'] !== undefined && { Hash: hash }) }];
   });
   return { ...template, Resources: { ...Object.fromEntries(resources), ...Object.fromEntries(generated) } as Bag };
 }
@@ -479,6 +479,28 @@ describe('expanding with stand-in values', () => {
       expect(await of({ ...t, Mappings }, 'gold')).not.toEqual(gold);
     });
 
+    it('follows a mapping that a loop variable names beside one the text names', async () => {
+      const lookup = (map: unknown) => ({ 'Fn::FindInMap': [map, 'prod', 'v'] });
+      const Mappings = { M: { prod: { v: 'm' } }, Blue: { prod: { v: 'b1' } } };
+      const looped = (part: unknown): Bag => ({
+        ...withResources({
+          'Fn::ForEach::L': [
+            'N',
+            ['Blue'],
+            { 'Q${N}': { Type: 'Serverless', Properties: { Enabled: true, V: { 'Fn::Base64': { 'Fn::Join': ['', [{ Ref: 'AWS::StackId' }, part]] } } } } },
+          ],
+        }),
+        Mappings,
+      });
+      const of = async (t: Bag): Promise<unknown> =>
+        ((await expand(t, [LE, SAM], 'MyApp')) as { Resources: { QBlue: Bag } }).Resources.QBlue['Hash'];
+      const both = looped({ 'Fn::Join': ['', [lookup('M'), lookup({ 'Fn::Sub': '${N}' })]] });
+      const moved = { ...both, Mappings: { ...Mappings, Blue: { prod: { v: 'b2' } } } };
+      expect(await of(both)).toMatch(/^[0-9a-f]{64}$/);
+      expect(await of(both)).toEqual(await of(both));
+      expect(await of(moved)).not.toEqual(await of(both));
+    });
+
     it.each(ORDERS)('does not change with the name or ID of a stack (%s, %s)', async (...order) => {
       const orders = order.filter((macro) => macro !== undefined);
       for (const V of [
@@ -578,9 +600,9 @@ describe('expanding with stand-in values', () => {
       );
 
       it('leaves a base path and the domain of another resource to each run', async () => {
-        const deployment = async (t: Bag) => (await generatedOf(t, [LE, SAM])).find(([id]) => /Deployment/.test(id))![0];
+        const deployment = async (t: Bag, order = [LE, SAM]) => (await generatedOf(t, order)).find(([id]) => /Deployment/.test(id))![0];
         const base = api('Api', { BasePath: { Ref: 'Stage' } });
-        expect(await deployment(base)).not.toBe(await deployment(base));
+        expect(await deployment(base, [SAM])).not.toBe(await deployment(base, [SAM]));
         const other = withResources({ A: { Type: 'AWS::Serverless::Other', Properties: { Domain: { DomainName: { Ref: 'Stage' } } } } });
         expect(await deployment(other)).not.toBe(await deployment(other));
       });
@@ -864,6 +886,47 @@ describe('expanding with stand-in values', () => {
       }
       const body = auth('AWS::Serverless::Api', { StageName: 's', DefinitionBody: Include });
       expect(String(await expand({ ...BASE, ...body }, [SAM]).catch(String))).not.toMatch(/can read parameter/);
+    });
+
+    it('takes a snippet beside a NoEcho parameter, which CloudFormation hides from it too', async () => {
+      const Include = { 'Fn::Transform': { Name: 'AWS::Include', Parameters: { Location: 's3://b/k' } } };
+      const Parameters = { Secret: { Type: 'String', NoEcho: true } };
+      const body = auth(FN, { ...Include, Events: Include });
+      for (const t of [body, { ...body, Globals: Include }]) {
+        expect(String(await expand({ ...t, Parameters }, [SAM]).catch(String))).not.toMatch(/can read parameter/);
+      }
+      const direct = { ...auth(FN, event({ ...Include, Authorizer: { Ref: 'Secret' } })), Parameters };
+      await expect(expand(direct, [SAM])).rejects.toThrow(/reads parameter "?Secret/);
+      const table = auth('AWS::Serverless::SimpleTable', Include);
+      for (const t of [table, { ...table, Globals: { SimpleTable: Include } }]) {
+        expect(String(await expand({ ...BASE, ...t }, [SAM]).catch(String))).not.toMatch(/can read parameter/);
+      }
+    });
+
+    it('is refused under a key a loop writes, unless the loop shows another name', async () => {
+      const loop = (items: unknown, key: string, value: unknown): Bag => ({ 'Fn::ForEach::S': ['K', items, { [key]: value }] });
+      const Auth = { DefaultAuthorizer: P };
+      const Api = 'AWS::Serverless::Api';
+      const refused = [
+        auth(Api, loop(['Auth'], '${K}', Auth)),
+        auth(Api, loop(['Au'], '${K}th', Auth)),
+        auth(Api, loop(['A-uth'], '&{K}', Auth)),
+        auth(Api, loop([{ Ref: 'Fixed' }], '${K}', Auth)),
+        auth(FN, loop(['Events'], '${K}', event(Auth)['Events'])),
+        auth(FN, { FunctionUrlConfig: loop(['AuthType'], '${K}', P) }),
+        auth(Api, { 'Fn::ForEach::O': ['J', ['Auth'], loop(['x'], '${J}', Auth)] }),
+        { Globals: loop(['Api'], '${K}', { Auth }), Resources: {} },
+        { Resources: loop(['Api'], 'R${K}', { Type: 'AWS::Serverless::${K}', Properties: { Auth } }) },
+      ];
+      for (const t of refused) {
+        await expect(expand({ ...BASE, ...t }, [LE, SAM]), JSON.stringify(t)).rejects.toThrow(/reads parameter "?Stage/);
+      }
+      for (const other of [loop(['Name', 'Description'], '${K}', P), loop(['Na-me'], '&{K}', P)]) {
+        expect(await expand({ ...BASE, ...auth(Api, other) }, [LE, SAM])).toBeDefined();
+      }
+      const Domain = { BasePath: P };
+      const base = { Resources: loop(['Api'], 'R${K}', { Type: 'AWS::Serverless::${K}', Properties: { Domain } }) };
+      await expect(expand({ ...BASE, ...base }, [LE, SAM])).rejects.toThrow(/root of the domain/);
     });
 
     it('is refused over a computed name, which can be any parameter', async () => {

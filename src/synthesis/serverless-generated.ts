@@ -20,9 +20,9 @@ const READS: Members = {
 /** Those it reads this way only where another transform ran before it. */
 const READS_LATER: Members = {
   Function: ['Events.*:Schedule.Properties.Enabled'],
-  Api: ['Domain.BasePath', 'Domain.Route53.IpV6'],
-  HttpApi: ['CorsConfiguration.AllowCredentials', 'Domain.BasePath', 'Domain.Route53.IpV6'],
-  WebSocketApi: ['Domain.BasePath', 'Domain.Route53.IpV6'],
+  Api: ['Domain.NormalizeBasePath', 'Domain.Route53.IpV6'],
+  HttpApi: ['CorsConfiguration.AllowCredentials', 'Domain.Route53.IpV6'],
+  WebSocketApi: ['Domain.Route53.IpV6'],
   LayerVersion: [
     'ContentUri',
     'CompatibleArchitectures',
@@ -31,25 +31,58 @@ const READS_LATER: Members = {
   ],
   StateMachine: ['Tracing.Enabled', 'Events.*:Schedule.Properties.Enabled'],
 };
-/** A published version follows the code. */
-const CODE: readonly string[] = ['CodeUri', 'InlineCode'];
+/** Those it takes for present there where a condition on the value leaves them out. */
+const OPTIONAL: Members = {
+  Function: ['VpcConfig', 'DurableConfig', 'EventInvokeConfig'],
+  Api: ['Cors', 'EndpointConfiguration'],
+};
+/** What a published version follows. */
+const CODE: readonly string[] = ['CodeUri', 'InlineCode', 'ImageUri'];
+const CODE_LATER: readonly string[] = ['Environment', 'MemorySize', 'SnapStart'];
+
+/** The condition of an `Fn::If` that can leave out what stands there. */
+const leavesOut = ({ path, value }: Found): Found[] => {
+  const [name, args] = intrinsicOf(value) ?? [];
+  return name === 'Fn::If' && Array.isArray(args) && JSON.stringify(args).includes('"AWS::NoValue"')
+    ? [{ path, value: { Condition: args[0] as unknown } }]
+    : [];
+};
 
 /** What `AWS::Serverless` reads to choose what it generates, authorization aside. */
 export function serverlessReads(template: Bag, first: boolean): Found[] {
   const Globals = template['Globals'];
   const globals = (type: string, path: readonly string[]): Found[] =>
     valuesAt(Globals, [type, ...path], ['Globals']);
-  const publishes = (resource: Bag): boolean =>
-    valuesAt(resource, ['Properties', 'AutoPublishAlias']).length > 0 ||
-    globals('Function', ['AutoPublishAlias']).length > 0;
+  const has = (resource: Bag, member: string): boolean =>
+    valuesAt(resource, ['Properties', member]).length > 0 ||
+    globals('Function', [member]).length > 0;
+  /** What the version of a function follows; an empty path is all of it. */
+  const versioned = (resource: Bag): string[][] => {
+    if (!has(resource, 'AutoPublishAlias')) return [];
+    if (!first && has(resource, 'AutoPublishAliasAllProperties')) return [[]];
+    return [...CODE, ...(first ? [] : CODE_LATER)].map((member) => [member]);
+  };
   const members = (type: string): string[][] =>
     [...(READS[type] ?? []), ...(first ? [] : (READS_LATER[type] ?? []))].map((m) => m.split('.'));
+  const optional = (type: string): string[][] =>
+    first ? [] : (OPTIONAL[type] ?? []).map((member) => [member]);
+  const places = serverlessPlaces(template);
+  const functions = places.filter(({ type }) => type === 'Function');
+  const shared = new Set(functions.flatMap(({ resource }) => versioned(resource)).map(String));
   const found = [
-    ...serverlessPlaces(template).flatMap(({ type, id, resource }) =>
-      [
-        ...members(type),
-        ...(type === 'Function' && publishes(resource) ? CODE.map((m) => [m]) : []),
-      ].flatMap((path) => valuesAt(resource, ['Properties', ...path], ['Resources', id]))
+    ...places.flatMap(({ type, id, resource }) => {
+      const at = (path: string[]): Found[] =>
+        valuesAt(resource, ['Properties', ...path], ['Resources', id]);
+      return [
+        ...[...members(type), ...(type === 'Function' ? versioned(resource) : [])].flatMap(at),
+        ...optional(type).flatMap(at).flatMap(leavesOut),
+      ];
+    }),
+    ...[...shared].flatMap((member) => globals('Function', member === '' ? [] : [member])),
+    ...Object.keys(OPTIONAL).flatMap((type) =>
+      optional(type)
+        .flatMap((path) => globals(type, path))
+        .flatMap(leavesOut)
     ),
     ...Object.keys({ ...READS, ...READS_LATER }).flatMap((type) =>
       members(type).flatMap((path) => globals(type, path))

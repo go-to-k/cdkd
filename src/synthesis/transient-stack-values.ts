@@ -203,7 +203,7 @@ function walk(node: unknown, matchers: readonly Matcher[], path: string): unknow
         `Macro expansion wrote the value of ${displayIdent(inKey)} into a key under ` +
           `${displayIdent(path)}, which cdkd cannot turn back into a reference. Keep ` +
           `${displayIdent(inKey)} out of whatever the transform builds that key from (a logical ID ` +
-          `or a map key).`
+          `or a map key), or pass a literal value from the parent stack to a parameter without NoEcho.`
       );
     }
     defineOwnKey(out, key, walk(record[key], matchers, `${path}.${key}`));

@@ -788,8 +788,10 @@ A stand-in could make `AWS::Serverless` leave an endpoint open. So cdkd refuses
 one, and a `NoEcho` parameter, at `FunctionUrlConfig.AuthType` and under `Auth`
 of an API, of a function's event or of `Globals`. Pass a literal from the parent
 stack to a parameter without `NoEcho`, or write the value in the template. A
-function or an `AWS::Include` snippet above these settings, or a computed `Ref`
-in them, is refused the same way when it can bring such a value in.
+function or an `AWS::Include` snippet above these settings, a computed `Ref` in them, or a
+key `Fn::ForEach` writes that can be one of them, is refused the same way when it
+can bring such a value in. A `NoEcho` parameter does not count for a snippet:
+CloudFormation hides it from the snippet too.
 
 Members under `Auth` that `AWS::Serverless` only copies take any value, so an
 authorizer can name a user pool or function the parent stack creates in the same
@@ -806,7 +808,9 @@ a member, not whether the member is there.
 `AWS::Serverless` derives the logical ID of an API deployment or a published
 version from what it reads. The stand-in for a parameter differs on each run, so
 such an ID differs too: a nested stack that puts a value only the deploy knows
-into a function's code location publishes a version on each deploy, and never
+into a function's code location publishes a version on each deploy (as does one
+in its `Environment`, `MemorySize` or `SnapStart` where another transform runs
+before `AWS::Serverless`; cdkd warns of both), and never
 keeps an old one live. Pass a literal from the parent stack to publish only on a
 change. The stack's own name and ID never change, and neither does an ID derived
 from them.
@@ -815,7 +819,9 @@ A custom domain and its Route 53 records must outlive a deploy, so what
 `AWS::Serverless` reads under `Domain` of an API gets a stand-in that is the same
 on every run. The logical IDs stay, and a new `HostedZoneId` or certificate
 reaches the resource as an ordinary property change. `BasePath` is the exception:
-an unknown value there is refused or gives a warning.
+`AWS::Serverless` would map the API to the root of the domain, or name a resource
+after the stand-in, so cdkd refuses an unknown value there. Pass a literal value
+from the parent stack.
 
 ### Nested stacks
 

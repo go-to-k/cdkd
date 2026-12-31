@@ -1,5 +1,9 @@
 import { type Bag, isBag, isLoopKey, subNames } from './template-reads.js';
 
+/** A lookup in a mapping, or a condition, that a loop variable or a function names. */
+const ANY_MAPPING = /"Fn::FindInMap"(?::|,"args":)(?!\["[^"$&]*")/;
+const ANY_CONDITION = /"(?:Fn::If"(?::|,"args":)\[|Condition"(?::|,"args":))"[^"]*[$&]\{/;
+
 /**
  * What the value of a parked entry depends on beyond its own text: the conditions and mappings it
  * names, and the known values these and the entry read. A name counts wherever it stands, so the
@@ -16,13 +20,13 @@ export function parkedReads(
   for (let grew = true; grew;) {
     grew = false;
     const mappings = Object.entries(isBag(Mappings) ? Mappings : {});
-    const computed =
-      text.includes('Fn::FindInMap') && !mappings.some(([name]) => text.includes(quoted(name)));
+    const anyMapping = ANY_MAPPING.test(text);
+    const anyCondition = ANY_CONDITION.test(text);
     const parts = [
       ...Object.entries(isBag(Conditions) ? Conditions : {}).filter(
-        ([name]) => isLoopKey(name) || text.includes(quoted(name))
+        ([name]) => anyCondition || isLoopKey(name) || text.includes(quoted(name))
       ),
-      ...mappings.filter(([name]) => computed || text.includes(quoted(name))),
+      ...mappings.filter(([name]) => anyMapping || text.includes(quoted(name))),
     ];
     for (const [name, value] of parts) {
       const part = JSON.stringify([name, value]);

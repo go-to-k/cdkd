@@ -487,9 +487,9 @@ describe('expandMacros — happy path', () => {
       ];
       const LATER: [string, string][] = [
         ...['Api', 'HttpApi', 'WebSocketApi'].flatMap((type): [string, string][] => [
-          [type, 'Domain.BasePath'],
           [type, 'Domain.Route53.IpV6'],
         ]),
+        ['Api', 'Domain.NormalizeBasePath'],
         ['HttpApi', 'CorsConfiguration'],
         ['HttpApi', 'CorsConfiguration.AllowCredentials'],
         ['LayerVersion', 'ContentUri.Key'],
@@ -551,6 +551,64 @@ describe('expandMacros — happy path', () => {
         expect(await warnedOf(serverless('Function', { ...Code, AutoPublishAlias: 'live' }, SAM))).toHaveLength(1);
         const Globals = { Function: { AutoPublishAlias: 'live' } };
         expect(await warnedOf({ ...serverless('Function', Code, SAM), Globals })).toHaveLength(1);
+        const alias = { AutoPublishAlias: 'live' };
+        const shared = { ...serverless('Function', alias, SAM), Globals: { Function: Code } };
+        expect((await warnedOf(shared))[0]).toContain('Globals.Function.CodeUri');
+        expect(await warnedOf({ ...serverless('Function', {}, SAM), Globals: { Function: Code } })).toEqual([]);
+        const Image = { PackageType: 'Image', ImageUri: { Ref: 'P' } };
+        expect(await warnedOf(serverless('Function', Image, SAM))).toEqual([]);
+        expect((await warnedOf(serverless('Function', { ...Image, ...alias }, SAM)))[0]).toContain('.ImageUri');
+      });
+
+      it('warns of what else a version follows only behind another transform', async () => {
+        const alias = { AutoPublishAlias: 'live' };
+        const Environment = { Variables: { A: { Ref: 'P' } } };
+        for (const member of [{ Environment }, { MemorySize: { Ref: 'P' } }, { SnapStart: { ApplyOn: { Ref: 'P' } } }]) {
+          const at = (order: unknown, more: object) => warnedOf(serverless('Function', { ...member, ...more }, order));
+          expect(await at([LE_NAME, SAM], alias)).toHaveLength(1);
+          expect(await at([LE_NAME, SAM], {})).toEqual([]);
+          expect(await at(SAM, alias)).toEqual([]);
+        }
+        const every = { ...alias, Role: { Ref: 'P' }, AutoPublishAliasAllProperties: true };
+        expect(await warnedOf(serverless('Function', every, [LE_NAME, SAM]))).toHaveLength(1);
+        expect(await warnedOf(serverless('Function', every, SAM))).toEqual([]);
+        const { Role, ...rest } = every;
+        const shared = { ...serverless('Function', rest, [LE_NAME, SAM]), Globals: { Function: { Description: Role } } };
+        expect(await warnedOf(shared)).toHaveLength(1);
+      });
+
+      it.each([
+        ['Function', 'VpcConfig'],
+        ['Function', 'DurableConfig'],
+        ['Function', 'EventInvokeConfig'],
+        ['Api', 'Cors'],
+        ['Api', 'EndpointConfiguration'],
+      ])('warns of a condition that can leave out %s %s', async (type, member) => {
+        const Conditions = { C: { 'Fn::Equals': [{ Ref: 'P' }, 'a'] } };
+        const value = { A: [{ Ref: 'P' }] };
+        const either = (other: unknown) => ({ [member]: { 'Fn::If': ['C', value, other] } });
+        const none = { Ref: 'AWS::NoValue' };
+        const later = [LE_NAME, SAM];
+        expect(await warnedOf({ ...serverless(type, either(none), later), Conditions })).toHaveLength(1);
+        const Globals = { [type]: either(none) };
+        expect(await warnedOf({ ...serverless(type, {}, later), Conditions, Globals })).toHaveLength(1);
+        expect(await warnedOf({ ...serverless(type, either(value), later), Conditions })).toEqual([]);
+        expect(await warnedOf(serverless(type, { [member]: value }, later))).toEqual([]);
+        expect(await warnedOf({ ...serverless(type, either(none), SAM), Conditions })).toEqual([]);
+      });
+
+      it.each(['Api', 'HttpApi', 'WebSocketApi'])('refuses an unknown base path of %s that is one value', async (type) => {
+        const run = async (BasePath: unknown, order: unknown, more: object = {}) =>
+          warnedOf({ ...serverless(type, { Domain: { BasePath } }, order), ...more });
+        const refusal = /Domain\.BasePath: it reads parameter "?P.*root of the domain.*literal value from the parent stack/s;
+        const Conditions = { C: { 'Fn::Equals': [{ Ref: 'P' }, 'a'] } };
+        for (const value of [{ Ref: 'P' }, { 'Fn::Sub': '${P}/x' }, { 'Fn::If': ['C', 'a', 'b'] }]) {
+          await expect(run(value, [LE_NAME, SAM], { Conditions })).rejects.toThrow(refusal);
+        }
+        const Globals = { [type]: { Domain: { BasePath: { Ref: 'P' } } } };
+        await expect(warnedOf({ ...serverless(type, {}, [LE_NAME, SAM]), Globals })).rejects.toThrow(/Globals\..*root of the domain/s);
+        for (const value of ['v1', ['v1'], [{ Ref: 'P' }], { Ref: 'S' }]) await run(value, [LE_NAME, SAM]);
+        for (const order of [SAM, [SAM, LE_NAME]]) await run({ 'Fn::Sub': '${P}/x' }, order);
       });
 
       it('warns of a condition only behind another transform', async () => {
@@ -564,8 +622,10 @@ describe('expandMacros — happy path', () => {
 
       it.each([SAM, [LE_NAME, SAM], [SAM, LE_NAME]])('is silent for what it only copies (%s)', async (order) => {
         const properties = {
-          AutoPublishAlias: 'live',
+          ...(order === SAM || order[0] === SAM ? { AutoPublishAlias: 'live' } : {}),
           Environment: { Variables: { A: { Ref: 'P' } } },
+          VpcConfig: { SubnetIds: [{ Ref: 'P' }] },
+          Policies: [{ Ref: 'P' }],
           Role: { Ref: 'P' },
           DeploymentPreference: { Type: 'AllAtOnce', Role: { Ref: 'P' } },
         };

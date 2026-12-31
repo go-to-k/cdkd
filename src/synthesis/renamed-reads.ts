@@ -94,7 +94,7 @@ export function restoreNamesIn(node: unknown, aliases: readonly Alias[], path: s
   const out: Bag = {};
   for (const [written, value] of Object.entries(node)) {
     const key = restoreNames(written, aliases);
-    if (key !== written && Object.hasOwn(node, key)) {
+    if (Object.hasOwn(out, key)) {
       throw new MacroExpansionError(
         `Macro expansion wrote two keys under ${displayIdent(path)} that both stand for ` +
           `${displayIdent(key)}, so cdkd cannot tell which to keep. Keep the parameter's name out of ` +
