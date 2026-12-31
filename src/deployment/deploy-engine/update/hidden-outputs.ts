@@ -3,6 +3,8 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { PropertyChange, ResourceState } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DeployEngine } from '../../deploy-engine.js';
+import { nestedChildStackName } from '../../nested-child-journal.js';
+import { attributeReads, comparesOutput, outputDigestOf } from '../../nested-output-digests.js';
 import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 
 const isBag = (value: unknown): value is Record<string, unknown> =>
@@ -30,14 +32,34 @@ function hidesA(reads: (node: unknown) => boolean, node: unknown, recorded: unkn
  * a nested stack stood for: nothing else tells that AWS can hold the value of the one before.
  */
 export function warnOfHiddenOutputs(
-  engine: Pick<DeployEngine, 'logger' | 'replacementRun'>,
+  engine: Pick<DeployEngine, 'logger' | 'replacementRun' | 'secretsRun' | 'stackRegion'>,
   logicalId: string,
   rows: readonly PropertyChange[],
   record: ResourceState,
   desired: Readonly<Record<string, unknown>>,
-  template: CloudFormationTemplate | undefined
+  {
+    template,
+    stackName,
+    resources,
+  }: {
+    template: CloudFormationTemplate | undefined;
+    stackName: string;
+    resources: Readonly<Record<string, ResourceState>>;
+  }
 ): void {
   const parser = new TemplateParser();
+  /** Whether the record of the reader already tells that output from another. */
+  const told = (id: string, attribute: string | undefined): boolean =>
+    attribute !== undefined &&
+    comparesOutput(
+      engine.secretsRun.outputDigestsBefore.get(id)?.[attribute],
+      outputDigestOf(
+        resources[id],
+        nestedChildStackName(stackName, id),
+        engine.stackRegion,
+        attribute
+      )
+    );
   // An output stands for something else only where this deploy gave its stack other inputs.
   const givenOthers = (id: string): boolean => {
     const { plan, updateWasReplaced } = engine.replacementRun;
@@ -51,7 +73,10 @@ export function warnOfHiddenOutputs(
   };
   const readsNested = (node: unknown): boolean =>
     [...parser.extractReferences(node)].some(
-      (id) => template?.Resources?.[id]?.Type === 'AWS::CloudFormation::Stack' && givenOthers(id)
+      (id) =>
+        template?.Resources?.[id]?.Type === 'AWS::CloudFormation::Stack' &&
+        givenOthers(id) &&
+        !attributeReads(node).every(([read, attribute]) => read !== id || told(id, attribute))
     );
   for (const { path, noEchoPromoted } of rows) {
     if (noEchoPromoted === true || !hidesA(readsNested, desired[path], record.properties[path])) {

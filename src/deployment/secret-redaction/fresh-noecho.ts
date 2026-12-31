@@ -303,4 +303,36 @@ export function heldMaskedOutput(
 export function clearRecoverableMaskedOutputs(): void {
   recoverableMaskedOutputs.clear();
   heldMaskedOutputs.clear();
+  nestedOutputDigests.clear();
+}
+
+/** Per nested stack this run deployed: the digest of each output it stores as `***`. */
+const nestedOutputDigests = new Map<
+  string,
+  { digests: Readonly<Record<string, string>>; sentNothing: boolean }
+>();
+
+export function recordNestedOutputDigests(
+  identity: string,
+  stackName: string,
+  region: string,
+  digests: Readonly<Record<string, string>>,
+  sentNothing = false
+): void {
+  nestedOutputDigests.set(JSON.stringify([identity, stackName, region]), { digests, sentNothing });
+}
+
+/** Whether this run deployed the nested stack and changed none of its resources. */
+export function nestedRunSentNothing(identity: string, stackName: string, region: string): boolean {
+  return (
+    nestedOutputDigests.get(JSON.stringify([identity, stackName, region]))?.sentNothing === true
+  );
+}
+
+export function nestedOutputDigestsOfRun(
+  identity: string,
+  stackName: string,
+  region: string
+): Readonly<Record<string, string>> | undefined {
+  return nestedOutputDigests.get(JSON.stringify([identity, stackName, region]))?.digests;
 }

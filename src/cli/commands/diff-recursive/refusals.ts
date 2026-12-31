@@ -16,6 +16,10 @@ import {
   findHandledUnwrittenCreateOnly,
   unwrittenCreateOnlyReplacement,
 } from '../../../provisioning/property-coverage.js';
+import {
+  numberSpellingRefusals,
+  type NumberSpellings,
+} from '../../../deployment/number-spelling-refusal.js';
 import { convertScalars, type DiffScalarConversion } from '../../../deployment/scalar-coerce.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
 import {
@@ -659,3 +663,15 @@ export async function deployRefusalWarnings(
   }
   return reasons;
 }
+
+export const respellings = (
+  stackName: string,
+  { changes }: { changes: ReadonlyMap<string, ResourceChange> },
+  template: CloudFormationTemplate,
+  spellings: NumberSpellings,
+  scope: ConditionScope
+): ReturnType<typeof partitionByCondition> =>
+  partitionByCondition(
+    numberSpellingRefusals(stackName, changes, template.Resources ?? {}, spellings),
+    scope
+  );

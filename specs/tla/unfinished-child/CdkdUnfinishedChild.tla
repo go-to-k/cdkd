@@ -56,7 +56,8 @@
    cannot be written or read, more than one nested level (each level's engine
    makes the same decision), a revert AWS refuses (it keeps every journal), a
    nested stack that cannot run because cdkd holds no value of a masked
-   parameter (the deploy says so and goes on), and a failed update that reached
+   parameter or would refuse a deploy that runs it (the deploy says so and goes
+   on), and a failed update that reached
    AWS without the provider marking it, which a stack without nesting does not
    see either.  Nor a run that succeeds while AWS did not take a value: it marks
    the row the same way. *)

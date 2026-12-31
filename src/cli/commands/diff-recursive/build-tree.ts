@@ -795,9 +795,9 @@ export async function buildDiffTree(args: {
         onMovedOutputs: (names) => movedNestedOutputs.set(logicalId, names),
         parentRow: {
           changedParameters: changedChildParameters(changes.get(logicalId)),
-          recordedAttributes: Object.hasOwn(stateAfterAdoption.resources, logicalId)
-            ? stateAfterAdoption.resources[logicalId]?.attributes
-            : undefined,
+          runsForRead: changes.get(logicalId)?.nestedChildMaskedRead === true,
+          record: stateAfterAdoption.resources[logicalId],
+          recordedAttributes: stateAfterAdoption.resources[logicalId]?.attributes,
         },
         mayWriteSsm: (path) => mayWriteSsm?.(path) === true || rowsBesideMayWriteSsm(path),
         ...(canonicalizeProperties && { canonicalizeProperties }),

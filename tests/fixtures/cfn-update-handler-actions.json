@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-29",
+  "generatedAt": "2026-12-30",
   "updateActions": {
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:TagCertificateAuthority","acm-pca:UntagCertificateAuthority","acm-pca:UpdateCertificateAuthority"],
     "AWS::ACMPCA::CertificateAuthorityActivation": ["acm-pca:ImportCertificateAuthorityCertificate","acm-pca:UpdateCertificateAuthority"],
@@ -393,6 +393,7 @@
     "AWS::Connect::AnalyticsWidget": ["connect:DescribeAnalyticsWidget","connect:TagResource","connect:UntagResource","connect:UpdateAnalyticsWidgetContent","connect:UpdateAnalyticsWidgetMetadata"],
     "AWS::Connect::ApprovedOrigin": [],
     "AWS::Connect::ContactFlow": ["connect:TagResource","connect:UntagResource","connect:UpdateContactFlowContent","connect:UpdateContactFlowMetadata"],
+    "AWS::Connect::ContactFlowAlias": ["connect:DescribeContactFlowAlias","connect:UpdateContactFlowAlias"],
     "AWS::Connect::ContactFlowModule": ["connect:TagResource","connect:UntagResource","connect:UpdateContactFlowModuleContent","connect:UpdateContactFlowModuleMetadata"],
     "AWS::Connect::ContactFlowModuleAlias": ["connect:DescribeContactFlowModuleAlias","connect:UpdateContactFlowModuleAlias"],
     "AWS::Connect::ContactFlowModuleVersion": ["connect:DescribeContactFlowModule"],
@@ -669,7 +670,7 @@
     "AWS::EFS::MountTarget": ["elasticfilesystem:DescribeMountTargetSecurityGroups","elasticfilesystem:DescribeMountTargets","elasticfilesystem:ModifyMountTargetSecurityGroups"],
     "AWS::EKS::AccessEntry": ["eks:AssociateAccessPolicy","eks:DescribeAccessEntry","eks:DisassociateAccessPolicy","eks:ListAssociatedAccessPolicies","eks:TagResource","eks:UntagResource","eks:UpdateAccessEntry"],
     "AWS::EKS::Addon": ["eks:CreatePodIdentityAssociation","eks:DeletePodIdentityAssociation","eks:DescribeAddon","eks:DescribeUpdate","eks:TagResource","eks:UntagResource","eks:UpdateAddon","eks:UpdatePodIdentityAssociation","iam:GetRole","iam:PassRole"],
-    "AWS::EKS::Capability": ["eks:AssociateAccessPolicy","eks:CreateAccessEntry","eks:DeleteAccessEntry","eks:DescribeAccessEntry","eks:DescribeCapability","eks:DescribeUpdate","eks:DisassociateAccessPolicy","eks:ListAssociatedAccessPolicies","eks:TagResource","eks:UntagResource","eks:UpdateAccessEntry","eks:UpdateCapability","iam:GetRole","iam:PassRole","identitystore:DescribeGroup","identitystore:ListGroups","identitystore:ListUsers","sso:CreateApplication","sso:CreateApplicationAssignment","sso:DeleteApplication","sso:DeleteApplicationAccessScope","sso:DeleteApplicationAssignment","sso:DeleteApplicationAuthenticationMethod","sso:DeleteApplicationGrant","sso:DescribeInstance","sso:DescribeRegisteredRegions","sso:ListApplicationAssignments","sso:PutApplicationAccessScope","sso:PutApplicationAssignmentConfiguration","sso:PutApplicationAuthenticationMethod","sso:PutApplicationGrant"],
+    "AWS::EKS::Capability": ["eks:AssociateAccessPolicy","eks:CreateAccessEntry","eks:DeleteAccessEntry","eks:DescribeAccessEntry","eks:DescribeCapability","eks:DescribeUpdate","eks:DisassociateAccessPolicy","eks:ListAssociatedAccessPolicies","eks:TagResource","eks:UntagResource","eks:UpdateAccessEntry","eks:UpdateCapability","iam:GetRole","iam:PassRole","identitystore:DescribeGroup","identitystore:ListGroups","identitystore:ListUsers","sso:CreateApplication","sso:CreateApplicationAssignment","sso:DeleteApplication","sso:DeleteApplicationAccessScope","sso:DeleteApplicationAssignment","sso:DeleteApplicationAuthenticationMethod","sso:DeleteApplicationGrant","sso:DescribeInstance","sso:DescribeRegisteredRegions","sso:ListApplicationAssignments","sso:PutApplicationAccessScope","sso:PutApplicationAssignmentConfiguration","sso:PutApplicationAuthenticationMethod","sso:PutApplicationGrant","vpc-lattice:GetResourceConfiguration"],
     "AWS::EKS::Cluster": ["eks:ActivateCertificateAuthority","eks:DescribeCluster","eks:DescribeUpdate","eks:TagResource","eks:UntagResource","eks:UpdateClusterConfig","eks:UpdateClusterVersion","iam:PassRole"],
     "AWS::EKS::FargateProfile": ["eks:DescribeFargateProfile","eks:TagResource","eks:UntagResource"],
     "AWS::EKS::IdentityProviderConfig": ["eks:DescribeIdentityProviderConfig","eks:TagResource","eks:UntagResource"],
