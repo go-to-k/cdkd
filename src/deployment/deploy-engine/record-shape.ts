@@ -8,7 +8,7 @@ import {
   withoutSdkUnwiredProperties,
 } from '../../provisioning/property-coverage.js';
 import { withoutSdkUnmodelledNestedMembers } from '../../provisioning/sdk-unmodelled-nested-paths.js';
-import { acceptedCreateOnlyDropsOf, type ResourceState } from '../../types/state.js';
+import { acceptedCreateOnlyDropsOf, isReadableBag, type ResourceState } from '../../types/state.js';
 import type { CloudFormationTemplate, EffectivePropertiesResult } from '../../types/resource.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -252,8 +252,9 @@ export function propertiesToRecord(
 export function withoutUnsentNestedMembers(
   resources: Record<string, ResourceState>
 ): Record<string, ResourceState> {
+  if (!isReadableBag(resources)) return resources;
   let next = resources;
-  for (const [logicalId, record] of Object.entries(resources ?? {})) {
+  for (const [logicalId, record] of Object.entries(resources)) {
     const bag = record?.properties as unknown;
     if (record?.provisionedBy === 'cc-api' || bag === null || typeof bag !== 'object') continue;
     const properties = withoutSdkUnmodelledNestedMembers(

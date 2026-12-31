@@ -263,9 +263,14 @@ describe('a hosted zone over successive deploys', () => {
   });
 });
 
+const LEGACY_ZONE = {
+  resourceType: 'AWS::Route53::HostedZone',
+  properties: { HostedZoneFeatures: { EnablePublicDNSFallback: true } },
+};
+
 describe('withoutUnsentNestedMembers', () => {
   it.each([
-    ['a malformed list', []],
+    ['a malformed list', [LEGACY_ZONE]],
     ['null', null],
     ['a null record', { Res: null }],
     ['a record without properties', { Res: { resourceType: 'AWS::Route53::HostedZone' } }],
