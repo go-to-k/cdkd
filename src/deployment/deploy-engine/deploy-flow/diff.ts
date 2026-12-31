@@ -296,8 +296,10 @@ export async function calculateDeployDiff(
   const journaled = engine.replacementRun.ccCreateSegments;
   const failedBefore = (logicalId: string): boolean =>
     journaled === null ||
-    (journaled ?? []).some(({ failedOperations = [] }) =>
-      failedOperations.some((op) => op.logicalId === logicalId)
+    (journaled ?? []).some(
+      ({ failedOperations = [], supersededLogicalIds = [] }) =>
+        !supersededLogicalIds.includes(logicalId) &&
+        failedOperations.some((op) => op.logicalId === logicalId)
     );
   const heldBack = heldBackByNow ?? (await heldBackMarks(readScope(), conditions, failedBefore));
   const compare = (calculator: DiffCalculator) => {

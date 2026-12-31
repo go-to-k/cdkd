@@ -2,6 +2,7 @@
 import { siblingMovedValueReader } from '../analyzer/diff-calculator/sibling-moved-attrs.js';
 import { readsAcrossStacks } from '../analyzer/read-provenance-promotion.js';
 import { TemplateParser } from '../analyzer/template-parser.js';
+import { withoutUnmeasuredMoves } from '../analyzer/diff-calculator/unmeasured-moves.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState, StackState } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
@@ -117,10 +118,13 @@ export async function runStacksForMaskedReads(
       notes.push([change, note]);
   }
   const noteHeldBack = (): void => {
-    for (const [change, note] of notes) {
+    if (notes.length === 0) return;
+    // The plan checks leave a row out whose only moves no audit settled.
+    const settled = withoutUnmeasuredMoves(changes);
+    for (const [{ logicalId, onlyIfReadMoves }, note] of notes) {
       // Any other planned update of it is refused, naming the value that the run lacks.
-      if (change.changeType === 'NO_CHANGE' || change.onlyIfReadMoves === true) {
-        given.onHeldBack?.(change.logicalId, note);
+      if (settled.get(logicalId)!.changeType === 'NO_CHANGE' || onlyIfReadMoves === true) {
+        given.onHeldBack?.(logicalId, note);
       }
     }
   };

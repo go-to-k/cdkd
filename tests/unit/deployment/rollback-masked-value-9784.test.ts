@@ -424,7 +424,10 @@ describe('a reverted failed update (go-to-k/cdkd#9784)', () => {
   });
 });
 
-it('a failed read of the other stack drops no mark', async () => {
+it.each([
+  ['nothing planned', { changeType: 'NO_CHANGE' }],
+  ['a move no audit settled', { changeType: 'UPDATE', propertyChanges: [{ path: 'ServiceName', unmeasuredMove: 'row' }] }],
+])('a failed read of the other stack drops no mark, and is named: %s', async (_, planned) => {
   const digest = 'spelled-sha256:reverted';
   const input = `inputs-sha256:${'a'.repeat(64)}+sha256:${'b'.repeat(64)}`;
   const record = {
@@ -435,7 +438,7 @@ it('a failed read of the other stack drops no mark', async () => {
     maskedPropertyInputFingerprints: { Password: input },
     maskedPropertySpelledFingerprints: { Password: `${digest}+${input}` },
   };
-  const change = { logicalId: 'Web', changeType: 'NO_CHANGE', resourceType: SERVICE };
+  const change = { logicalId: 'Web', resourceType: SERVICE, ...planned };
   const onUnsendable = vi.fn();
   const onHeldBack = vi.fn();
   expect(revertedPropertiesOf(record)).toEqual(['Password']);
