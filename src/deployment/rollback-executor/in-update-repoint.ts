@@ -116,6 +116,7 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
       resourceType: current.resourceType,
       properties: current.properties,
       provisionedBy: current.provisionedBy,
+      dependencies: current.dependencies,
       record: current,
       ...(copy?.attributes !== undefined && { restored: { attributes: copy.attributes } }),
     };

@@ -22,8 +22,9 @@ const GATED_SENDS = new Set(['sendGatedDelete', 'gatedDeleteSend']);
 const UNMARKED_KINDS: Record<string, string> = {
   'moved-off': 'the id moved off; an id a record names is refused before the send',
   'recreate-leftover': 'what a failed re-create made, which no record names',
+  'kept-copy': 'sent only after a save that lists it and names the old copy in its record',
 };
-const KINDS = ['new-copy', 'readopt', 'created', 'moved-off', 'recreate-leftover', 'failed-create'];
+const KINDS = ['new-copy', 'readopt', 'kept-copy', 'created', 'moved-off', 'recreate-leftover', 'failed-create'];
 const UPDATE_EXEMPT: Record<string, { count: number; reason: string }> = {
   'src/deployment/rollback-executor/recreate-marker.ts': {
     count: 1,

@@ -700,66 +700,43 @@ echo "==> Phase 1: deploy bucket with a V1 prefix rule + a scope-less abort rule
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-RULE_COUNT_P1="$(aws s3api get-bucket-lifecycle-configuration --bucket "${BUCKET_NAME}" --region "${REGION}" \
-  --query 'length(Rules)' --output text)"
-if [ "${RULE_COUNT_P1}" != "3" ]; then
-  echo "FAIL: expected 3 lifecycle rules after Phase 1, got ${RULE_COUNT_P1}" >&2
+# Needs 3 matching reads in a row: lifecycle reads flap for seconds after a write.
+await_lifecycle() { # $1 = bucket, $2 = JMESPath query, $3 = expected tab-separated values
+  local seen=0 i got
+  for i in {1..30}; do
+    if got="$(aws s3api get-bucket-lifecycle-configuration --bucket "$1" --region "${REGION}" \
+      --query "$2" --output text)" && [ "${got}" = "$3" ]; then
+      seen=$((seen + 1))
+      [ "${seen}" -ge 3 ] && return 0
+    else
+      seen=0
+    fi
+    sleep 2
+  done
+  echo "FAIL: $1 lifecycle $2 expected [$3], last read [${got}]" >&2
   exit 1
-fi
-
-TOPLEVEL_PREFIXES="$(aws s3api get-bucket-lifecycle-configuration --bucket "${BUCKET_NAME}" --region "${REGION}" \
-  --query 'Rules[?Prefix!=null] | length(@)' --output text)"
-if [ "${TOPLEVEL_PREFIXES}" != "0" ]; then
-  echo "FAIL: ${TOPLEVEL_PREFIXES} rule(s) carry a top-level Prefix (V1/V2 mix)" >&2
-  exit 1
-fi
-
-ARCHIVE_PREFIX_P1="$(aws s3api get-bucket-lifecycle-configuration --bucket "${BUCKET_NAME}" --region "${REGION}" \
-  --query "Rules[?ID=='archive'].Filter.Prefix | [0]" --output text)"
-EXP_P1="$(aws s3api get-bucket-lifecycle-configuration --bucket "${BUCKET_NAME}" --region "${REGION}" \
-  --query "Rules[?ID=='archive'].Expiration.Days | [0]" --output text)"
-if [ "${ARCHIVE_PREFIX_P1}" != "logs/" ] || [ "${EXP_P1}" != "730" ]; then
-  echo "FAIL: expected archive Filter.Prefix=logs/ + Expiration.Days=730, got ${ARCHIVE_PREFIX_P1}/${EXP_P1}" >&2
-  exit 1
-fi
-echo "    3 rules applied, all V2 Filter form (no top-level Prefix), archive expiration=730"
-
-LC() { # $1 = bucket, $2 = jmespath
-  aws s3api get-bucket-lifecycle-configuration --bucket "$1" --region "${REGION}" \
-    --query "$2" --output text
 }
 
 # Sorted: AWS does not preserve list order on readback.
-TAGS="$(LC "${BUCKET_NAME}" "join(' ', sort(Rules[?ID=='tag-scoped'].Filter.And.Tags[].join('=', [Key, Value])))")"
-if [ "${TAGS}" != "env=prod team=core" ]; then
-  echo "FAIL: tag-scoped rule tags = '${TAGS}', expected 'env=prod team=core'" >&2
-  exit 1
-fi
-TAG_PREFIX="$(LC "${BUCKET_NAME}" "Rules[?ID=='tag-scoped'].Filter.Prefix | [0]")"
-if [ "${TAG_PREFIX}" != "None" ]; then
-  echo "FAIL: tag-scoped rule carries Filter.Prefix='${TAG_PREFIX}' (whole-bucket scope leak)" >&2
-  exit 1
-fi
-echo "    tag-scoped rule: both tags applied via Filter.And.Tags, no whole-bucket fallback"
+await_lifecycle "${BUCKET_NAME}" \
+  "[length(Rules),
+    Rules[?Prefix!=null] | length(@),
+    Rules[?ID=='archive'].Filter.Prefix | [0],
+    Rules[?ID=='archive'].Expiration.Days | [0],
+    join(' ', sort(Rules[?ID=='tag-scoped'].Filter.And.Tags[].join('=', [Key, Value]))),
+    Rules[?ID=='tag-scoped'].Filter.Prefix | [0],
+    Rules[?ID=='archive'].NoncurrentVersionTransitions[0].NoncurrentDays | [0]]" \
+  $'3\t0\tlogs/\t730\tenv=prod team=core\tNone\t15'
+echo "    3 V2 rules applied, both tags scoped, archive expiration=730 and noncurrent transition=15"
 
-NVT_DAYS="$(LC "${BUCKET_NAME}" "Rules[?ID=='archive'].NoncurrentVersionTransitions[0].NoncurrentDays | [0]")"
-if [ "${NVT_DAYS}" != "15" ]; then
-  echo "FAIL: archive NoncurrentVersionTransitions[0].NoncurrentDays = ${NVT_DAYS}, expected 15" >&2
-  exit 1
-fi
-echo "    noncurrent-version transition schedule reached AWS (NoncurrentDays=15)"
-
-LEG_RULES="$(LC "${LEGACY_BUCKET}" 'length(Rules)')"
-LEG_T="$(LC "${LEGACY_BUCKET}" "Rules[?ID=='legacy-singular'].Transitions[0].Days | [0]")"
-LEG_NVT="$(LC "${LEGACY_BUCKET}" "Rules[?ID=='legacy-singular'].NoncurrentVersionTransitions[0].NoncurrentDays | [0]")"
-LEG_NVE="$(LC "${LEGACY_BUCKET}" "Rules[?ID=='legacy-singular'].NoncurrentVersionExpiration.NoncurrentDays | [0]")"
-LEG_MARKER="$(LC "${LEGACY_BUCKET}" "Rules[?ID=='legacy-delete-marker'].Expiration.ExpiredObjectDeleteMarker | [0]")"
-if [ "${LEG_RULES}" != "2" ] || [ "${LEG_T}" != "90" ] || [ "${LEG_NVT}" != "30" ] \
-   || [ "${LEG_NVE}" != "365" ] || [ "${LEG_MARKER}" != "True" ]; then
-  echo "FAIL: legacy bucket rules=${LEG_RULES} transition=${LEG_T} nvt=${LEG_NVT} nve=${LEG_NVE} marker=${LEG_MARKER}" >&2
-  echo "      expected 2 / 90 / 30 / 365 / True" >&2
-  exit 1
-fi
+await_lifecycle "${LEGACY_BUCKET}" \
+  "[length(Rules),
+    Rules[?ID=='legacy-singular'].Transitions[0].Days | [0],
+    Rules[?ID=='legacy-singular'].NoncurrentVersionTransitions[0].NoncurrentDays | [0],
+    Rules[?ID=='legacy-singular'].NoncurrentVersionExpiration.NoncurrentDays | [0],
+    Rules[?ID=='legacy-delete-marker'].Expiration.ExpiredObjectDeleteMarker | [0],
+    Rules[?ID=='legacy-singular'].Prefix | [0]]" \
+  $'2\t90\t30\t365\tTrue\tarchive/'
 echo "    legacy singular Transition + NoncurrentVersionTransition + NoncurrentVersionExpirationInDays + rule-level ExpiredObjectDeleteMarker all applied"
 
 assert_eventbridge_pair() { # $1 = phase label, $2 = expected-true bucket, $3 = expected-false bucket
@@ -873,12 +850,8 @@ alias_state() { # $1 = jq filter applied to the resource entry
 assert_alias_spellings() { # $1 = phase label, $2 = expected transition Days
   local phase="$1" expect_days="$2"
 
-  local wire_days wire_topic wire_events
-  wire_days="$(LC "${ALIAS_BUCKET}" "Rules[?ID=='alias-transitions'].Transitions[0].Days | [0]")"
-  if [ "${wire_days}" != "${expect_days}" ]; then
-    echo "FAIL [${phase}]: alias bucket wire Days=${wire_days} (want ${expect_days})" >&2
-    exit 1
-  fi
+  local wire_topic wire_events
+  await_lifecycle "${ALIAS_BUCKET}" "Rules[?ID=='alias-transitions'].Transitions[0].Days | [0]" "${expect_days}"
   wire_topic="$(aws s3api get-bucket-notification-configuration --bucket "${ALIAS_BUCKET}" --region "${REGION}" \
     --query 'TopicConfigurations[0].TopicArn' --output text)" || return 1
   wire_events="$(aws s3api get-bucket-notification-configuration --bucket "${ALIAS_BUCKET}" --region "${REGION}" \
@@ -1164,17 +1137,18 @@ echo "==> Phase 2: re-deploy (expiration 730 -> 365, GLACIER 90 -> 60, + big-obj
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-RULE_COUNT_P2="$(aws s3api get-bucket-lifecycle-configuration --bucket "${BUCKET_NAME}" --region "${REGION}" \
-  --query 'length(Rules)' --output text)"
-EXP_P2="$(aws s3api get-bucket-lifecycle-configuration --bucket "${BUCKET_NAME}" --region "${REGION}" \
-  --query "Rules[?ID=='archive'].Expiration.Days | [0]" --output text)"
-BIG_SIZE_P2="$(aws s3api get-bucket-lifecycle-configuration --bucket "${BUCKET_NAME}" --region "${REGION}" \
-  --query "Rules[?ID=='big-objects'].Filter.ObjectSizeGreaterThan | [0]" --output text)"
-if [ "${RULE_COUNT_P2}" != "4" ] || [ "${EXP_P2}" != "365" ] || [ "${BIG_SIZE_P2}" != "1048576" ]; then
-  echo "FAIL: expected 4 rules / archive exp=365 / big-objects size=1048576, got ${RULE_COUNT_P2}/${EXP_P2}/${BIG_SIZE_P2}" >&2
-  exit 1
-fi
+await_lifecycle "${BUCKET_NAME}" \
+  "[length(Rules),
+    Rules[?ID=='archive'].Expiration.Days | [0],
+    Rules[?ID=='big-objects'].Filter.ObjectSizeGreaterThan | [0]]" \
+  $'4\t365\t1048576'
 echo "    4 rules, archive expiration=365, big-objects ObjectSizeGreaterThan=1048576"
+
+await_lifecycle "${LEGACY_BUCKET}" \
+  "[Rules[?ID=='legacy-singular'].NoncurrentVersionTransitions[0].NewerNoncurrentVersions | [0],
+    Rules[?ID=='legacy-singular'].Filter.Prefix | [0],
+    Rules[?ID=='legacy-delete-marker'].Filter.Prefix | [0]]" \
+  $'3\tarchive/\tmarkers/'
 
 if [ "${REGION}" = "us-east-1" ]; then
 CREATION_P2="$(aws s3api list-buckets \
@@ -1215,23 +1189,6 @@ p2r_fail() { # $@ = message lines
   for line in "$@"; do echo "${line}" >&2; done
   exit 1
 }
-# Needs 3 matching reads in a row: lifecycle reads flap for seconds after a write.
-p2r_await_live() { # $1 = rules|oob, $2 = label
-  local want="$1" label="$2" seen=0 i got
-  for i in $(seq 1 30); do
-    if ! got="$(aws s3api get-bucket-lifecycle-configuration --bucket "${BUCKET_NAME}" --region "${REGION}" \
-      --query "join(',', sort(Rules[].ID))" --output text 2>/dev/null)"; then
-      got="read-failed"
-    fi
-    case "${want}:${got}" in
-      'rules:abort-mpu,archive,big-objects,tag-scoped' | 'oob:oob-6609') seen=$((seen + 1)) ;;
-      *) seen=0 ;;
-    esac
-    [ "${seen}" -ge 3 ] && return 0
-    sleep 2
-  done
-  p2r_fail "FAIL phase 2r: ${label}: the live rules never settled on ${want} (last: ${got})"
-}
 p2r_record_of() {
   state_json | jq -r --arg n "${BUCKET_NAME}" \
     '[.resources | to_entries[] | select(.value.physicalId == $n and .value.resourceType == "AWS::S3::Bucket") | .key] | join(",")'
@@ -1252,7 +1209,7 @@ fi
 aws s3api put-bucket-lifecycle-configuration --bucket "${BUCKET_NAME}" --region "${REGION}" \
   --lifecycle-configuration '{"Rules":[{"ID":"oob-6609","Status":"Enabled","Filter":{"Prefix":"oob/"},"Expiration":{"Days":1}}]}' \
   >/dev/null || p2r_fail "FAIL phase 2r: the out-of-band put-bucket-lifecycle-configuration failed"
-p2r_await_live oob "after the out-of-band put"
+await_lifecycle "${BUCKET_NAME}" "join(',', sort(Rules[].ID))" "oob-6609"
 
 set +e
 P2R_DRIFT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)"
@@ -1275,10 +1232,9 @@ cat "${REVERT_DIR}/revert-2r.log"
 # ignore=: DepArmReplaceBucket is a logical id of this stack that carries the needle.
 revert_identity_verify "${REVERT_DIR}/revert-ids-2r-before" "${REVERT_DIR}/revert-ids-2r-after" 1 "${REVERT_DIR}/revert-2r.log" ignore=DepArmReplaceBucket || exit 1
 [ "${P2R_REVERT_RC}" -eq 0 ] || p2r_fail "FAIL phase 2r: cdkd drift --revert failed (rc=${P2R_REVERT_RC})"
-p2r_await_live rules "after drift --revert"
-P2R_EXP="$(aws s3api get-bucket-lifecycle-configuration --bucket "${BUCKET_NAME}" --region "${REGION}" \
-  --query "Rules[?ID=='archive'].Expiration.Days | [0]" --output text)"
-[ "${P2R_EXP}" = 365 ] || p2r_fail "FAIL phase 2r: after --revert the archive expiration is ${P2R_EXP}, want 365"
+await_lifecycle "${BUCKET_NAME}" \
+  "[join(',', sort(Rules[].ID)), Rules[?ID=='archive'].Expiration.Days | [0]]" \
+  $'abort-mpu,archive,big-objects,tag-scoped\t365'
 
 P2R_LOGICAL_AFTER="$(p2r_record_of)" || p2r_fail "FAIL phase 2r: could not read state"
 [ "${P2R_LOGICAL_AFTER}" = "${P2R_LOGICAL}" ] \

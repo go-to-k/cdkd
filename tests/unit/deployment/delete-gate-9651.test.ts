@@ -60,6 +60,7 @@ function expected(kind: GatedDeleteKind, shape: string, read: Read): boolean {
   switch (kind) {
     case 'new-copy':
     case 'readopt':
+    case 'kept-copy':
     case 'created':
     case 'recreate-leftover':
     case 'failed-create':
@@ -78,7 +79,7 @@ function expected(kind: GatedDeleteKind, shape: string, read: Read): boolean {
   }
 }
 
-const KINDS: GatedDeleteKind[] = ['new-copy', 'readopt', 'created', 'moved-off', 'in-update-old', 'recreate-leftover', 'failed-create'];
+const KINDS: GatedDeleteKind[] = ['new-copy', 'readopt', 'kept-copy', 'created', 'moved-off', 'in-update-old', 'recreate-leftover', 'failed-create'];
 const READS: Read[] = ['depends', 'names-id', 'both', 'neither'];
 const target = (kind: GatedDeleteKind): GatedDeleteTarget => ({
   kind,

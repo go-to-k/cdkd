@@ -518,6 +518,7 @@ export async function destroyStackUnderLock({
           outcome = await withStackRecords(
             {
               destroying: true,
+              letGoScope: state.resources,
               ...(getStackRecords()?.replaying === true && { replaying: true }),
               live: () => Object.entries(remainingResources),
               survivors: () => Object.entries(remainingResources),

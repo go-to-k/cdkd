@@ -1,6 +1,7 @@
 import type { FirehoseProvider } from '../firehose-provider.js';
 import {
   CreateDeliveryStreamCommand,
+  InvalidKMSResourceException,
   type CreateDeliveryStreamCommandInput,
   type S3DestinationConfiguration,
   type Tag,
@@ -14,11 +15,14 @@ import {
   type MSKSourceConfiguration,
 } from '@aws-sdk/client-firehose';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
+import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
-import { reportCreatedResource } from '../../created-resource-sink.js';
+import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { isReadableTagList } from './shared.js';
 import { mapMskSourceConfiguration } from './describe-to-cfn.js';
@@ -52,6 +56,49 @@ export function createPreflight(
           logicalId
         );
   return { mskSource };
+}
+
+/**
+ * A create refused over its KMS key still leaves the stream, in CREATING_FAILED. AWS checks the
+ * name first (ResourceInUseException), so after a KMS refusal a failed stream of that name is this
+ * call's own. Answers whether it is known to be still there.
+ */
+async function removeRefusedStream(
+  this: FirehoseProvider,
+  error: unknown,
+  logicalId: string,
+  streamName: string,
+  resourceType: string,
+  context: CreateContext | undefined
+): Promise<boolean> {
+  if (!(error instanceof InvalidKMSResourceException)) return false;
+  let found = false;
+  try {
+    const status = await this.readDeliveryStreamStatusForDelete(streamName);
+    if (status === undefined) return false;
+    if (status !== 'CREATING_FAILED') throw new Error(`its status is ${status}`);
+    found = true;
+    // Before the delete: a deadline can end this create while it runs.
+    reportCreatedResource(logicalId, resourceType, streamName);
+    await this.delete(logicalId, streamName, resourceType, undefined, {
+      ...(context?.maskSecrets !== undefined && { maskSecrets: context.maskSecrets }),
+    });
+    // The delete's own wait ends quietly at its cap.
+    const left = await this.readDeliveryStreamStatusForDelete(streamName);
+    if (left !== undefined) throw new Error(`its status is still ${left}`);
+    retractCreatedResource(logicalId, resourceType, streamName);
+    return false;
+  } catch (cleanupError) {
+    // A create sent again would be refused over the name, which hides the KMS error.
+    markNonRetryable(error);
+    const mask = maskerOrIdentity(context?.maskSecrets);
+    this.logger.warn(
+      mask(
+        safeMsg`Firehose delivery stream ${logicalId}: AWS refused its KMS key and may have kept the stream ${streamName}, which cdkd could not remove (${describeAwsFailure(cleanupError).summary}). Delete it before the next deploy if it is still there`
+      )
+    );
+    return found;
+  }
 }
 
 export async function create(
@@ -361,7 +408,16 @@ export async function create(
       input.Tags = tags.map((t) => ({ Key: t.Key, Value: t.Value })) as Tag[];
     }
 
-    const response = await this.getCreateClient().send(new CreateDeliveryStreamCommand(input));
+    const response = await this.getCreateClient()
+      .send(new CreateDeliveryStreamCommand(input))
+      .catch(async (error: unknown) => {
+        const name = input.DeliveryStreamName!;
+        const left = await continueAfterDeadline(() =>
+          removeRefusedStream.call(this, error, logicalId, name, resourceType, context)
+        );
+        if (left) createdStreamName = name;
+        throw error;
+      });
 
     const physicalId =
       deliveryStreamName ||

@@ -21,16 +21,17 @@ export function recordKeep(
   logicalId: string,
   current: ResourceState,
   recorded: Partial<SupersededResourceRecord>
-): HeldCredentialReaders | undefined {
+): SupersededResourceRecord {
   const held = readers.credentialHold?.();
-  readers.recordSuperseded!({
+  const entry: SupersededResourceRecord = {
     logicalId,
     supersededAt: Date.now(),
     state: current,
     ...recorded,
     ...(held !== undefined && { heldForCredentialReaders: held }),
-  });
-  return held;
+  };
+  readers.recordSuperseded!(entry);
+  return entry;
 }
 
 export function keepRemedy(
@@ -82,7 +83,7 @@ export async function holdRetainedNewKey(
     current.physicalId
   );
   if (!verifiable) return undefined;
-  const held = recordKeep(readers, logicalId, current, recorded);
+  const held = recordKeep(readers, logicalId, current, recorded).heldForCredentialReaders;
   return (
     safeMsg`  Rollback: keeping the new ${shownLogicalId(logicalId)} tracked though UpdateReplacePolicy is Retain: ` +
     safeMsg`${readers.settledStarted!.map(shownLogicalId).join(', ')} may still read it. ` +

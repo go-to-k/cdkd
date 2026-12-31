@@ -19,6 +19,7 @@
      src/deployment/rollback-executor/delete-first-readers.ts
      src/deployment/rollback-executor/replay-moved-id-cleanup.ts
      src/deployment/rollback-executor/ready-moved-id-cleanups.ts
+     src/deployment/rollback-executor/kept-until-cleanup.ts
      src/deployment/deploy-engine/dependencies.ts
      src/deployment/deploy-engine/create.ts
      src/deployment/deploy-engine/execute.ts
@@ -288,6 +289,15 @@ Fix9641Off == FALSE
 \* ... and (Fix9641Order) a copy's delete waits for the readers of a reader that may move off its id.
 Fix9641Order == TRUE
 Fix9641OrderOff == FALSE
+\* #9886: TRUE gives a moved copy the id of each new copy it reads (a handler that answers the id
+\* of what it works on: `autoDeleteObjects`, the bucket's name). A record of that id holds the
+\* moved-off copy until its own step, whose reversal keeps the new copy.
+SharedIds == FALSE
+SharedIdsOn == TRUE
+\* #9886 fix: a copy kept only for moved-off copies the cleanup still deletes, or for another such
+\* copy, goes after the cleanup once nothing reads it (kept-until-cleanup.ts#keptUntilCleanup).
+Fix9886 == TRUE
+Fix9886Off == FALSE
 \* #9531 fix: the split re-create of a reversal whose new copy no entry can list runs after each
 \* dependent's step moving off that copy.
 Fix9531 == TRUE
@@ -765,13 +775,33 @@ Queued(r, lv) == kind[r] = "moved" /\ RevertRan(r) /\ "new" \in lv[r]
 \* A live copy whose configuration names r's id: a current one, or an old one sent back.
 LiveReaders(r, lv) ==
   {x \in Res \ {r} : ("new" \in lv[x] /\ r \in RefNew(x)) \/ ("old" \in lv[x] /\ r \in RefOld(x))}
+\* The new copies r's new configuration names, whose id a moved r answers.
+SharesNew(r) == {x \in RefNew(r) : kind[x] \in NewId}
 Drainable(r) ==
   /\ Queued(r, live) /\ LiveReaders(r, live) = {}
+  /\ SharedIds => ~\E j \in pc..Len(acts) : acts[j].r \in SharesNew(r)
   /\ ~\E j \in pc..Len(acts) : acts[j].r # r /\ r \in RefOld(acts[j].r) \cup RefNew(acts[j].r)
 RECURSIVE EndCleanup(_)
 EndCleanup(lv) ==
   LET ready == {r \in Res : Queued(r, lv) /\ LiveReaders(r, lv) = {}} IN
   IF ready = {} THEN lv ELSE EndCleanup([x \in Res |-> IF x \in ready THEN lv[x] \ {"new"} ELSE lv[x]])
+\* A new copy whose delete step ran and kept it.
+KeepSteps == {"delNew", "readopt", "survivor", "survivorDel"}
+KeptCopy(x, lv) ==
+  /\ SharedIds /\ kind[x] \in NewId /\ "new" \in lv[x]
+  /\ \E i \in 1..(pc - 1) : i <= Len(acts) /\ acts[i].r = x /\ acts[i].a \in KeepSteps
+\* The step keeps r's new copy: only queued moved-off copies and other kept copies read it.
+KeepsFor(r) ==
+  /\ SharedIds /\ InUse(r, live)
+  /\ \A x \in Readers(r, live) : Queued(x, live) \/ KeptCopy(x, live)
+\* The cleanup and the kept copies' deletes alternate until neither can go on.
+RECURSIVE Settle(_)
+Settle(lv) ==
+  LET c == EndCleanup(lv)
+      ready == {x \in Res : KeptCopy(x, c) /\ Readers(x, c) = {}} IN
+  IF ~Fix9886 \/ ready = {} THEN c
+  ELSE Settle([x \in Res |-> IF x \in ready THEN c[x] \ {"new"} ELSE c[x]])
+EndLive == Settle(live)
 Drain ==
   /\ Fix9641 /\ phase = "replay"
   /\ \E r \in Res : Drainable(r) /\ live' = [live EXCEPT ![r] = @ \ {"new"}]
@@ -782,13 +812,16 @@ Step ==
   /\ pc <= Len(acts) => ~Around(acts[pc])
   /\ ~(Fix9641 /\ \E r \in Res : Drainable(r))
   /\ IF pc > Len(acts)
-     THEN /\ phase' = "end" /\ live' = EndCleanup(live)
-          /\ kept' = kept \cup {r \in Res : Queued(r, EndCleanup(live))}
+     THEN /\ phase' = "end" /\ live' = EndLive
+          /\ kept' = kept \cup {r \in Res : Queued(r, EndLive) \/ KeptCopy(r, EndLive)}
           /\ UNCHANGED <<pc, refused, unrun, dangling>>
      ELSE
        LET a == acts[pc]  r == a.r
            \* the outcome: <<ok, live after>>
            res ==
+             IF a.a \in KeepSteps /\ KeepsFor(r)
+             THEN <<"old" \in live[r] \/ WOk(r, live), [live EXCEPT ![r] = @ \cup {"old"}]>>
+             ELSE
              CASE a.a = "revert" ->
                     <<WOk(r, live),
                       [live EXCEPT ![r] = IF kind[r] = "moved" THEN {"old", "new"} ELSE {"old"}]>>
@@ -888,6 +921,10 @@ Lasting(x) ==
   (LiveReaders(x, live) \ Future) \cup {y \in Future \ {x} : x \in RefOld(y)}
 CopyRefusalJustified ==
   refused # NoAct => \E x \in Res : Queued(x, live) /\ refused.r \in RefNew(x) /\ Lasting(x) # {}
+\* #9886: a copy the rollback keeps to the end still has a reader there.
+KeptOnlyForReaders ==
+  (phase = "end" /\ refused = NoAct /\ unrun = {}) =>
+    \A r \in kept : LiveReaders(r, live) # {} \/ Readers(r, live) # {}
 NoDeleteUnderReader ==
   \A r \in Res : (kind[r] = "moved" /\ RevertRan(r) /\ "new" \notin live[r]) => LiveReaders(r, live) = {}
 =============================================================================
