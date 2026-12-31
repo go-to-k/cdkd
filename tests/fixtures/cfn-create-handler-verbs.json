@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-30",
+  "generatedAt": "2026-12-31",
   "createVerbs": {
     "AWS::ACMPCA::Certificate": ["acm-pca:Issue"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:Create"],
@@ -154,7 +154,6 @@
     "AWS::Athena::SystemTables": ["athena:Create","s3tables:Create","s3tables:Put"],
     "AWS::Athena::WorkGroup": ["athena:Create","iam:Create","iam:Pass","kms:Decrypt","kms:Generate","s3:Abort","s3:Put"],
     "AWS::AuditManager::Assessment": ["auditmanager:Batch","auditmanager:Create","iam:Pass"],
-    "AWS::AuditManager::AssessmentFramework": ["auditmanager:Create"],
     "AWS::AutoScaling::AutoScalingGroup": ["autoscaling:Create","autoscaling:Enable","autoscaling:Put","autoscaling:Suspend","autoscaling:Update","cloudwatch:Put","ec2:Run","iam:Create","iam:Pass","managed-fleets:Create","managed-fleets:Update","vpc-lattice:Deregister","vpc-lattice:Register"],
     "AWS::AutoScaling::LaunchConfiguration": ["autoscaling:Create","iam:Pass"],
     "AWS::AutoScaling::LifecycleHook": ["autoscaling:Put","iam:Pass"],
@@ -659,7 +658,6 @@
     "AWS::EC2::RouteServerPeer": ["ec2:Authorize","ec2:Create"],
     "AWS::EC2::RouteServerPropagation": ["ec2:Enable"],
     "AWS::EC2::RouteTable": ["ec2:Create"],
-    "AWS::EC2::SecondaryNetwork": ["ec2:Create"],
     "AWS::EC2::SecurityGroup": ["ec2:Authorize","ec2:Create","ec2:Revoke"],
     "AWS::EC2::SecurityGroupEgress": ["ec2:Authorize","ec2:Revoke"],
     "AWS::EC2::SecurityGroupIngress": ["ec2:Authorize"],
@@ -1104,7 +1102,6 @@
     "AWS::LicenseManager::LicenseConfiguration": ["license-manager:Create"],
     "AWS::LicenseManager::ReportGenerator": ["license-manager:Create","license-manager:Update","s3:Create"],
     "AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider": ["license-manager-linux-subscriptions:Register"],
-    "AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint": ["ds:Authorize","ds:Unauthorize","ec2:Authorize","ec2:Create","ec2:Delete","kms:Decrypt","license-manager-user-subscriptions:Create","route53:Associate","route53:Change","route53:Create"],
     "AWS::Lightsail::Alarm": ["lightsail:Put"],
     "AWS::Lightsail::Bucket": ["lightsail:Create","lightsail:Set","lightsail:Update"],
     "AWS::Lightsail::Certificate": ["lightsail:Create"],

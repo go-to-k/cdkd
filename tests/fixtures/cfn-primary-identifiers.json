@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-30",
+  "generatedAt": "2026-12-31",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],
@@ -154,7 +154,6 @@
     "AWS::Athena::SystemTables": ["TableName"],
     "AWS::Athena::WorkGroup": ["Name"],
     "AWS::AuditManager::Assessment": ["AssessmentId"],
-    "AWS::AuditManager::AssessmentFramework": ["Arn"],
     "AWS::AutoScaling::AutoScalingGroup": ["AutoScalingGroupName"],
     "AWS::AutoScaling::LaunchConfiguration": ["LaunchConfigurationName"],
     "AWS::AutoScaling::LifecycleHook": ["AutoScalingGroupName","LifecycleHookName"],
@@ -661,7 +660,6 @@
     "AWS::EC2::RouteServerPeer": ["Id"],
     "AWS::EC2::RouteServerPropagation": ["RouteServerId","RouteTableId"],
     "AWS::EC2::RouteTable": ["RouteTableId"],
-    "AWS::EC2::SecondaryNetwork": ["SecondaryNetworkArn"],
     "AWS::EC2::SecurityGroup": ["Id"],
     "AWS::EC2::SecurityGroupEgress": ["Id"],
     "AWS::EC2::SecurityGroupIngress": ["Id"],
@@ -1110,7 +1108,6 @@
     "AWS::LicenseManager::LicenseConfiguration": ["LicenseConfigurationArn"],
     "AWS::LicenseManager::ReportGenerator": ["Arn"],
     "AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider": ["SubscriptionProviderArn"],
-    "AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint": ["IdentityProviderArn","LicenseServerEndpointArn"],
     "AWS::Lightsail::Alarm": ["AlarmName"],
     "AWS::Lightsail::Bucket": ["BucketName"],
     "AWS::Lightsail::Certificate": ["CertificateName"],
