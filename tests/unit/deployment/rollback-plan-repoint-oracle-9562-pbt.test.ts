@@ -545,7 +545,8 @@ async function findings(s: Scenario): Promise<string[]> {
       return m ? [m[1]!] : [];
     });
     // Only the stack's older segments: the rest of a parent's segment still replays after a child stops.
-    const stopAt = printed.plan.findIndex(
+    // The last such line: an earlier one naming the same id may be a stop the run did not take.
+    const stopAt = printed.plan.findLastIndex(
       (l) =>
         linkSkipped.some((id) => new RegExp(`^ *(STOPS here|May stop here at run time): (if )?the run skips (\\S+, )*${id}\\b`).test(l))
     );

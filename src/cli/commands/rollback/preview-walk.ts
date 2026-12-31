@@ -86,10 +86,6 @@ export class PlanWalk {
     return out;
   }
 
-  /**
-   * What a segment's replay puts back, as main's walk proves it: the overlay's markers say what the
-   * run decides, never what an older segment's check reads.
-   */
   /** Main's walk stops this visit at `segment`; the overlay asks whether it did. */
   stopsAt(segment: number): boolean {
     if (this.recording) this.visit.broke = segment;
@@ -100,6 +96,10 @@ export class PlanWalk {
     return this.visit.broke === segment;
   }
 
+  /**
+   * What a segment's replay puts back, as main's walk proves it: the overlay's markers say what the
+   * run decides, never what an older segment's check reads.
+   */
   proof<T>(segment: number, make: () => T | undefined): T | undefined {
     if (!this.recording) return this.visit.proofs.get(segment) as T | undefined;
     const proved = make();
