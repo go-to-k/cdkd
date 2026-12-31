@@ -1207,7 +1207,8 @@
       "guard": "",
       "outside": "",
       "sends": [
-        "CreateDeliveryStreamCommand"
+        "CreateDeliveryStreamCommand",
+        "DeleteDeliveryStreamCommand"
       ]
     },
     {

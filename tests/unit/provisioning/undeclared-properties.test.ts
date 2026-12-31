@@ -366,6 +366,7 @@ describe('deploy-flow threading', () => {
       providerRegistry: registry,
       logger: { debug: vi.fn() },
       dagBuilder: { buildGraph: vi.fn(), getExecutionLevels: vi.fn(() => []) },
+      options: {},
       noEchoRun: { noEchoConditions: { WithTags: true } as Record<string, boolean> },
     };
     const run = () =>
@@ -411,6 +412,7 @@ describe('deploy-flow threading', () => {
       providerRegistry: registry,
       logger: { debug: vi.fn() },
       dagBuilder: { buildGraph: vi.fn(), getExecutionLevels: vi.fn(() => []) },
+      options: {},
       noEchoRun: { noEchoConditions: {} as Record<string, boolean> },
     };
     const run = () =>

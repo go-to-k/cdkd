@@ -18,6 +18,7 @@ vi.mock('../../../src/provisioning/create-only-properties.js', async (importOrig
 }));
 
 import { SAME_ID_ON_BOTH_ROUTES } from '../../../src/provisioning/cloud-control/delete.js';
+import { noteDeleted } from '../../../src/deployment/dependent-release-wait.js';
 import { leavingSharedIds } from '../../../src/deployment/same-id-holder.js';
 import {
   ID_NOT_WHOLE_TYPES,
@@ -252,6 +253,50 @@ describe('an update, being written, of a record that names the object', () => {
     expect(await deleting).toMatchObject({ handedOver: true, stillRecorded: true });
     expect(remove).not.toHaveBeenCalled();
   });
+});
+
+it.each([1, 2])('decides at once after its last look (send %i)', async (send) => {
+  const type = 'AWS::Glue::Job';
+  const now = record(type, { Name: 'j', Description: 'new' });
+  const survivors: Record<string, ResourceState> = {};
+  let looks = 0;
+  const records = {
+    ...view(survivors, []),
+    // B is a survivor at this look, and starts its update right after it.
+    inFlight: () => {
+      if (++looks === send) {
+        survivors['B'] = now;
+        queueMicrotask(() => delete survivors['B']);
+      }
+      return [];
+    },
+    runKey: {},
+  } as unknown as StackRecordsView;
+  let sends = 0;
+  const provider = {
+    delete: async () => {
+      sends++;
+      throw Object.assign(new Error('object Q7'), { $metadata: { httpStatusCode: 400 } });
+    },
+  } as unknown as ResourceProvider;
+  vi.useFakeTimers();
+  try {
+    const deleting = withStackRecords(records, async () => {
+      noteDeleted('AWS::Glue::Trigger', [], ['A']);
+      return await leavingSharedIds(provider, { provisionedBy: 'sdk', properties: { Name: 'j' } }).delete(
+        'A',
+        'id-1',
+        type,
+        { Name: 'j' }
+      );
+    });
+    void deleting.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await deleting).toMatchObject({ handedOver: true });
+    expect(sends).toBe(send - 1);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('looks again after a wait: a record that names the object may have started its update', async () => {

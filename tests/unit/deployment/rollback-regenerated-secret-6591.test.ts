@@ -599,8 +599,12 @@ describe('revertRegeneratesSecret (#6591)', () => {
     expect(revertRegeneratesSecret(replaced, state())).toBe(false);
   });
 
-  it('names the secret by its ARN and recorded Name', () => {
-    expect([...regeneratedSecretAddresses(secretOp())]).toEqual([ARN, 'hunt-sec']);
+  it('names the secret by its ARN, its partial ARN and recorded Name', () => {
+    expect([...regeneratedSecretAddresses(secretOp())]).toEqual([
+      ARN,
+      'arn:aws:secretsmanager:us-east-1:123456789012:secret:hunt-sec',
+      'hunt-sec',
+    ]);
   });
 });
 

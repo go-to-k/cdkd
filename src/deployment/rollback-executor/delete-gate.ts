@@ -28,11 +28,13 @@ import {
 /**
  * What a rollback delete removes. `new-copy` and `readopt`: a replacement's new copy; `created`: a
  * rolled-back CREATE; `moved-off`: the id a custom resource's revert moved off; `recreate-leftover`
- * and `failed-create`: what a failed create made, which no record names.
+ * and `failed-create`: what a failed create made, which no record names. `kept-copy`: a new copy a
+ * re-adopt listed in the saved state and deletes after the cleanup, which no record names.
  */
 export type GatedDeleteKind =
   | 'new-copy'
   | 'readopt'
+  | 'kept-copy'
   | 'created'
   | 'moved-off'
   | 'in-update-old'
@@ -48,6 +50,11 @@ export interface GatedDeleteTarget {
   readonly properties?: Record<string, unknown> | undefined;
   /** The copy's route, which tells apart a Glue connection id the two routes spell alike. */
   readonly provisionedBy?: 'sdk' | 'cc-api' | undefined;
+  /**
+   * The logical ids the copy's record names, which the state may no longer hold; `undefined` where
+   * no record names them.
+   */
+  readonly dependencies?: readonly string[] | undefined;
   /** `moved-off`: the record that held the id, whose attributes the revert changed. */
   readonly record?: Pick<ResourceState, 'physicalId' | 'attributes'> | undefined;
   /** `moved-off`: the record the revert restored; an attribute it shares is no needle. */
@@ -85,6 +92,7 @@ export function registryHolders(
   switch (target.kind) {
     case 'new-copy':
     case 'readopt':
+    case 'kept-copy':
     case 'created':
     case 'recreate-leftover':
     case 'failed-create':

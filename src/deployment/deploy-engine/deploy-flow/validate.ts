@@ -1,4 +1,5 @@
 import { safeMsg } from '../../../utils/display-safe.js';
+import { recreateDirectionFor } from '../routing.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -54,7 +55,10 @@ export async function validateAndBuildGraph(
       logicalId,
       resourceType: r.Type,
       properties: r.Properties,
-      provisionedBy: currentState.resources[logicalId]?.provisionedBy,
+      provisionedBy:
+        recreateDirectionFor(engine.options, currentState.stackName, logicalId) === 'sdk'
+          ? undefined
+          : currentState.resources[logicalId]?.provisionedBy,
       previousProperties: currentState.resources[logicalId]?.properties,
     }));
   const preflightInput = {

@@ -191,7 +191,12 @@ exception: its old id was never deleted, so the rollback takes that id back from
 its record without calling the handler, as CloudFormation does. The new id is
 sent its `Delete` as soon as nothing left to replay and no live resource reads
 it and the rollback's last save of the state landed, before the steps that delete what that id reads; anything else waits for
-the end of the rollback. An id that the journal
+the end of the rollback. A handler may answer the id of what it works on, as
+`autoDeleteObjects` answers its bucket's name. The new bucket then holds the id
+back until its own step, and that step keeps the new bucket, which the id still
+reads. A new copy kept only for such an id is deleted at the end of the
+rollback, once the id's `Delete` succeeded and nothing the rollback tracks
+reads the copy. An id that the journal
 of an earlier failed deploy still goes back to is kept until that deploy is
 rolled back too.
 

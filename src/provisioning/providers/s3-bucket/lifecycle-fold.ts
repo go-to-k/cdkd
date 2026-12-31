@@ -40,9 +40,21 @@ export function lifecycleRuleScope(rule: Record<string, unknown>): LifecycleScop
   };
 }
 
+function hasVersionCount(action: unknown): boolean {
+  return isPlainObject(action) && action['NewerNoncurrentVersions'] != null;
+}
+
 export function lifecycleRuleIsPlainPrefixOnly(rule: Record<string, unknown>): boolean {
-  // `!= null`: an explicit `Filter: null` counts as absent, as in the container guard.
   if (rule['Filter'] != null) return false;
+  // S3 requires Filter for a version count even when Prefix is the only selector.
+  if (hasVersionCount(rule['NoncurrentVersionExpiration'])) return false;
+  const transitions = rule['NoncurrentVersionTransitions'];
+  const singular = rule['NoncurrentVersionTransition'];
+  if (
+    (transitions != null || singular != null) &&
+    mergeLegacySingular(transitions, singular, IGNORE_REFUSAL_MESSAGE).some(hasVersionCount)
+  )
+    return false;
   const s = lifecycleRuleScope(rule);
   return (
     s.prefix !== undefined &&

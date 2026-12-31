@@ -1,11 +1,30 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHmac, randomBytes } from 'node:crypto';
+import { handlerVerdict } from '../provisioning/cloud-control/handler-settle.js';
+import { isWordedAsAlreadyDeleted } from '../provisioning/already-deleted-message.js';
+import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
+import {
+  deleteChangedNothing,
+  isDeleteAccepted,
+  isDeleteStarted,
+  isRefusedByName,
+  markDeleteStarted,
+} from '../provisioning/delete-started.js';
 import { markNotGone } from '../provisioning/not-gone.js';
+import { removeProtectionTypes } from '../provisioning/remove-protection-types.js';
 import {
   CLEARED_BY_TLS_DOWNGRADE,
   LISTENER_LEFT_IN_PLACE_ON_REMOVAL,
   LISTENER_TLS_DOWNGRADE,
 } from '../provisioning/providers/elbv2/shared.js';
-import { startInterruptWatch, type InterruptWatch } from '../provisioning/interrupt-watch.js';
+import { isFinalSnapshotError } from '../provisioning/final-snapshot.js';
+import {
+  isInterruptedWaitError,
+  startInterruptWatch,
+  type InterruptWatch,
+} from '../provisioning/interrupt-watch.js';
+import { isWaitAbandonedError } from '../provisioning/wait-abandoned.js';
+import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { getLogger } from '../utils/logger.js';
 import { safeMsg } from '../utils/display-safe.js';
 import {
@@ -13,7 +32,11 @@ import {
   deadlineRetrySleep,
   throwIfDeadlineExpired,
 } from './resource-deadline.js';
-import { isRetryableDeleteFailure, retryClassificationText } from './retryable-errors.js';
+import {
+  isMarkedNonRetryable,
+  isRetryableDeleteFailure,
+  retryClassificationText,
+} from './retryable-errors.js';
 import { SLOW_RELEASE_ERROR_MESSAGE_PATTERNS } from './retryable-errors/dependent-release.js';
 import { getStackRecords } from './stack-records-scope.js';
 
@@ -21,11 +44,18 @@ import { getStackRecords } from './stack-records-scope.js';
 export const DEPENDENT_RELEASE_BUDGET_MS = 600_000;
 const DELAYS_MS = [5_000, 10_000, 20_000] as const;
 const STOP_POLL_MS = 500;
+/** For a refusal in no known wording: a service sees a dropped reference within seconds. */
+const UNWORDED_DELAYS_MS = [5_000, 8_000, 15_000] as const;
+/** A dependent that let go longer ago does not explain a refusal. */
+const UNWORDED_WINDOW_MS = 300_000;
 
 export interface HeldResource {
   readonly logicalId: string;
   readonly physicalId: string;
   readonly resourceType: string;
+  readonly attributes?: Readonly<Record<string, unknown>> | undefined;
+  /** Each refused send turns the guard back on, and the next can read it as still off. */
+  readonly removeProtection?: boolean | undefined;
 }
 
 const LISTENER_TYPE = 'AWS::ElasticLoadBalancingV2::Listener';
@@ -57,6 +87,24 @@ function isArnOf(arn: string, physicalId: string): boolean {
 
 /** The ARNs a resource this run deleted or updated named and no longer names, and since when. */
 const letGoAt = new Map<string, number>();
+/** The same for every type. Digests: a property that reads as an ARN can be a secret. */
+const droppedArns = new Map<string, number>();
+const digestKey = randomBytes(32);
+const digest = (text: string): string =>
+  createHmac('sha256', digestKey).update(text).digest('base64');
+
+/** By recorded dependency, per stack: two stacks can use one logical id. */
+let droppedIds = new WeakMap<object, Map<string, number>>();
+
+function droppedIdsOfStack(): Map<string, number> | undefined {
+  const view = getStackRecords();
+  const own = view?.own ?? view;
+  const stack = own?.letGoScope ?? own?.runKey;
+  if (stack === undefined) return undefined;
+  let ids = droppedIds.get(stack);
+  if (ids === undefined) droppedIds.set(stack, (ids = new Map()));
+  return ids;
+}
 
 function arnsIn(value: unknown, into = new Set<string>()): Set<string> {
   if (typeof value === 'string') {
@@ -81,13 +129,38 @@ function leftInPlace(previous: Bag, desired: Bag): unknown[] {
   ).map((key) => previous[key]);
 }
 
+/** `dependencies` are the logical ids the record named before this delete or update. */
+function noteDropped(
+  previous: unknown,
+  desired: unknown,
+  dependencies: readonly string[] | undefined
+): void {
+  const now = Date.now();
+  const still = arnsIn(desired);
+  for (const arn of arnsIn(previous)) if (!still.has(arn)) droppedArns.set(digest(arn), now);
+  if (dependencies === undefined || dependencies.length === 0) return;
+  const ids = droppedIdsOfStack();
+  for (const id of dependencies) ids?.set(id, now);
+}
+
 /** Call once AWS took the delete. */
-export function noteDeleted(resourceType: string, properties: unknown): void {
+export function noteDeleted(
+  resourceType: string,
+  properties: unknown,
+  dependencies?: readonly string[]
+): void {
+  noteDropped(properties, undefined, dependencies);
   if (HOLDER_TYPES.has(resourceType)) noteLetGo(properties, undefined);
 }
 
 /** Call once AWS took the update. */
-export function noteUpdated(resourceType: string, previous: Bag, desired: Bag): void {
+export function noteUpdated(
+  resourceType: string,
+  previous: Bag,
+  desired: Bag,
+  dependencies?: readonly string[]
+): void {
+  noteDropped(previous, desired, dependencies);
   if (!HOLDER_TYPES.has(resourceType)) return;
   const kept = resourceType === LISTENER_TYPE ? leftInPlace(previous, desired) : [];
   noteLetGo(previous, [desired, kept]);
@@ -101,24 +174,29 @@ function noteLetGo(previous: unknown, kept: unknown): void {
 
 export function resetLetGoForTests(): void {
   letGoAt.clear();
+  droppedArns.clear();
+  droppedIds = new WeakMap();
 }
 
 interface Caller {
   readonly stopped: () => boolean;
   readonly stillOurs?: (() => Promise<boolean>) | undefined;
+  readonly resends?: ((error: unknown) => boolean) | undefined;
 }
 const callers = new AsyncLocalStorage<Caller>();
 
 /**
  * `stopped` also ends the wait of a delete inside `fn`, e.g. once a sibling has failed.
  * `stillOurs` is asked before each re-send: a name can have been taken again meanwhile.
+ * `resends` names the refusals the caller's own loop sends again.
  */
 export function endingReleaseWaits<T>(
   stopped: () => boolean,
   fn: () => T,
-  stillOurs?: () => Promise<boolean>
+  stillOurs?: () => Promise<boolean>,
+  resends?: (error: unknown) => boolean
 ): T {
-  return callers.run({ stopped, stillOurs }, fn);
+  return callers.run({ stopped, stillOurs, resends }, fn);
 }
 
 /** When this run made the last dependent it knows of let go; `undefined` while a record holds on. */
@@ -142,36 +220,125 @@ function isSlowRelease(error: unknown): boolean {
   );
 }
 
+/** Refusals no wait ends. A wording missing here only delays the failure. */
+const STANDING_REFUSAL =
+  /access ?denied|not authorized|unauthorized|protect|not ?empty|must be empty|legal ?hold/i;
+
+/** Codes of a handler AWS answered with a refusal; after any other the delete can still be running. */
+const REFUSAL_HANDLER_CODES: ReadonlySet<string> = new Set([
+  'InvalidRequest',
+  'ResourceConflict',
+  'GeneralServiceException',
+]);
+
+function isHandlerRefusal(error: unknown): boolean {
+  const verdict = handlerVerdict(error, 'DELETE');
+  return (
+    verdict !== undefined &&
+    (verdict.ccErrorCode === undefined || REFUSAL_HANDLER_CODES.has(verdict.ccErrorCode))
+  );
+}
+
+function isServiceRefusal(error: unknown): boolean {
+  let link: unknown = error;
+  for (let depth = 0; depth < 10 && typeof link === 'object' && link !== null; depth++) {
+    const { $metadata, cause } = link as {
+      $metadata?: { httpStatusCode?: unknown };
+      cause?: unknown;
+    };
+    const status = $metadata?.httpStatusCode;
+    if (status !== undefined) return status === 400 || status === 409;
+    link = cause;
+  }
+  return false;
+}
+
+function withoutNames(text: string, held: HeldResource): string {
+  return [held.physicalId, held.resourceType, held.logicalId]
+    .filter((name) => name !== '')
+    .reduce((left, name) => left.replaceAll(name, ' '), text);
+}
+
+/** A refusal no caller's loop sends again, whatever its wording. */
+function isUnwordedRefusal(held: HeldResource, error: unknown): boolean {
+  const { logicalId, physicalId, resourceType } = held;
+  return (
+    !(held.removeProtection === true && removeProtectionTypes().includes(resourceType)) &&
+    !isCustomResourceType(resourceType) &&
+    resourceType !== 'AWS::CloudFormation::Stack' &&
+    !isInterruptedWaitError(error) &&
+    !isFinalSnapshotError(error) &&
+    !isMarkedNonRetryable(error) &&
+    !isWaitAbandonedError(error) &&
+    !isDeleteAccepted(error) &&
+    !isRetryableDeleteFailure(error) &&
+    callers.getStore()?.resends?.(error) !== true &&
+    (isHandlerRefusal(error) || isServiceRefusal(error)) &&
+    !isWordedAsAlreadyDeleted(describeAwsFailure(error).detail, [logicalId, physicalId]) &&
+    !STANDING_REFUSAL.test(withoutNames(retryClassificationText(error), held))
+  );
+}
+
+/** When a dependent of this resource last let go of it in this run. */
+function droppedSince(held: HeldResource): number | undefined {
+  const arns = [held.physicalId, ...Object.values(held.attributes ?? {})].filter(
+    (value): value is string => typeof value === 'string' && value.startsWith('arn:')
+  );
+  const times = [
+    ...arns.map((arn) => droppedArns.get(digest(arn))),
+    droppedIdsOfStack()?.get(held.logicalId),
+  ].filter((time) => time !== undefined);
+  return times.length === 0 ? undefined : Math.max(...times);
+}
+
 /**
  * Sends a delete again while AWS still counts a dependent this run has removed. A refusal the run
  * cannot explain that way is left to the caller's own retry loop.
  */
 export async function deleteOnceReleased<T>(
   held: HeldResource,
-  send: () => Promise<T>
+  send: (resend: boolean) => Promise<T>
 ): Promise<T> {
   let watch: InterruptWatch | undefined;
+  let unworded = 0;
+  let started = false;
+  let unproven = false;
   try {
     for (let waits = 0; ; waits++) {
       try {
-        return await send();
+        return await send(waits > 0);
       } catch (error) {
-        if (!isSlowRelease(error)) throw error;
-        const since = letGoSince(held);
-        const delayMs = DELAYS_MS[Math.min(waits, DELAYS_MS.length - 1)]!;
+        // An earlier send may have stripped the resource: a clean refusal now does not undo that.
+        if (started || (unproven && (deleteChangedNothing(error) || isRefusedByName(error))))
+          markDeleteStarted(error);
+        started ||= isDeleteStarted(error);
+        unproven ||= !deleteChangedNothing(error);
+        const slow = isSlowRelease(error);
+        if (!slow && !isUnwordedRefusal(held, error)) throw error;
+        if (!slow && unworded >= UNWORDED_DELAYS_MS.length) throw error;
+        const since = slow ? letGoSince(held) : droppedSince(held);
+        const delayMs = slow
+          ? DELAYS_MS[Math.min(waits, DELAYS_MS.length - 1)]!
+          : UNWORDED_DELAYS_MS[unworded++]!;
+        const windowMs = slow ? DEPENDENT_RELEASE_BUDGET_MS : UNWORDED_WINDOW_MS;
         const { stopped, stillOurs } = callers.getStore() ?? {};
         if (
           since === undefined ||
-          Date.now() + delayMs > since + DEPENDENT_RELEASE_BUDGET_MS ||
+          Date.now() + delayMs > since + windowMs ||
           stopped?.() === true ||
           !deadlineAllowsRetryAfter(delayMs)
         ) {
           throw error;
         }
         watch ??= startInterruptWatch(safeMsg`Delete of ${held.logicalId}`);
-        if (waits === DELAYS_MS.length - 1) {
+        if (slow && waits === DELAYS_MS.length - 1) {
           getLogger().info(
             safeMsg`  ${held.logicalId} (${held.resourceType}): AWS still counts it as in use by a resource this run removed or changed. A Network Load Balancer takes about 5 minutes to let go; cdkd keeps trying for up to ${DEPENDENT_RELEASE_BUDGET_MS / 60_000} minutes (Ctrl-C stops the wait)`
+          );
+        }
+        if (!slow) {
+          getLogger().debug(
+            safeMsg`  ${held.logicalId} (${held.resourceType}): AWS refused the delete just after this run removed or changed a resource that used it; sending it again in ${delayMs / 1000}s`
           );
         }
         for (let left = delayMs; left > 0; left -= STOP_POLL_MS) {

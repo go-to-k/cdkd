@@ -275,6 +275,26 @@ export function owedMarks(): {
   };
 }
 
+/**
+ * What this run's attempts added under a name its last one left unsettled: a retry finds it on AWS
+ * and does not report it.
+ */
+export function ownMarksLeft(
+  marks: Items | undefined,
+  result: { wasReplaced?: boolean; leftUnsettled?: readonly string[] }
+): Items {
+  const left = new Set(withLeftUnsettled([], result));
+  return new Map(
+    [...(marks ?? [])].filter(
+      ([path]) =>
+        left.has(unsettledItemsTopKey(path)) &&
+        !OWED_PATH.test(path) &&
+        !path.endsWith(HELD_BEFORE_SUFFIX) &&
+        path !== STICKINESS_SENT_PATH
+    )
+  );
+}
+
 /** `items` without the paths `result` reports; see {@link withoutReportedItems}. */
 export function itemsNotReported(
   items: ReadonlyMap<string, ReadonlySet<string>>,

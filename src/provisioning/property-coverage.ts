@@ -4,7 +4,10 @@ import { hasNoCloudControlHandlers } from './unsupported-types.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from './create-only-snapshot.generated.js';
 import { sameRegion } from '../utils/aws-partition.js';
 import { ambientRegion } from '../utils/stack-aws-scope.js';
-import { findSdkUnmodelledNestedProperties } from './sdk-unmodelled-nested-paths.js';
+import {
+  findSdkUnmodelledNestedProperties,
+  withoutSdkUnmodelledNestedMembers,
+} from './sdk-unmodelled-nested-paths.js';
 import {
   BOOLEAN_KEYS,
   DATA_LAKE_SETTINGS_TYPE,
@@ -245,9 +248,10 @@ export function withoutSdkUnwiredProperties(
   resourceType: string,
   properties: Record<string, unknown>
 ): Record<string, unknown> {
-  const removable = removableSdkUnwired(resourceType, properties);
-  if (removable.length === 0) return properties;
-  const written = { ...properties };
+  const sent = withoutSdkUnmodelledNestedMembers(resourceType, properties);
+  const removable = removableSdkUnwired(resourceType, sent);
+  if (removable.length === 0) return sent;
+  const written = { ...sent };
   for (const property of removable) delete written[property];
   return written;
 }
@@ -266,8 +270,13 @@ export function withoutAcceptedSdkUnwiredProperties(
     resourceType,
     findAcceptedSdkUnwired(resourceType, properties, allowedKeys, recordedProperties)
   );
-  if (removable.length === 0) return properties;
-  const written = { ...properties };
+  // A member the flag does not cover routes the resource to Cloud Control, which sends them all.
+  const sent =
+    findActionableSdkUnwired(resourceType, properties, allowedKeys, recordedProperties).length === 0
+      ? withoutSdkUnmodelledNestedMembers(resourceType, properties)
+      : properties;
+  if (removable.length === 0) return sent;
+  const written = { ...sent };
   for (const property of removable) delete written[property];
   return written;
 }
@@ -322,8 +331,10 @@ export function withoutUnwrittenSdkUnwiredProperties(
           askedUnchanged(recordedProperties, desiredProperties, property)
       )
     );
-  if (removable.length === 0) return recordedProperties;
-  const narrowed = { ...recordedProperties };
+  // Also heals a record an older cdkd wrote with the members kept.
+  const sent = withoutSdkUnmodelledNestedMembers(resourceType, recordedProperties);
+  if (removable.length === 0) return sent;
+  const narrowed = { ...sent };
   for (const property of removable) delete narrowed[property];
   return narrowed;
 }

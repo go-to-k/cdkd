@@ -236,6 +236,7 @@
         "api-gateway-retained-references",
         "apigateway",
         "apigw-cloudwatch-role-redeploy",
+        "apigw-deployment-stage-update",
         "apigw-gateway-response",
         "apigw-parallel-deployments",
         "apigw-restapi-spec",
@@ -262,6 +263,10 @@
           "literal"
         ],
         "apigw-cloudwatch-role-redeploy": [
+          "literal"
+        ],
+        "apigw-deployment-stage-update": [
+          "l1",
           "literal"
         ],
         "apigw-gateway-response": [
@@ -313,6 +318,7 @@
         "api-cognito",
         "apigateway",
         "apigw-cloudwatch-role-redeploy",
+        "apigw-deployment-stage-update",
         "apigw-gateway-response",
         "apigw-parallel-deployments",
         "apigw-restapi-spec",
@@ -338,6 +344,10 @@
           "literal"
         ],
         "apigw-cloudwatch-role-redeploy": [
+          "literal"
+        ],
+        "apigw-deployment-stage-update": [
+          "l1",
           "literal"
         ],
         "apigw-gateway-response": [
@@ -399,6 +409,7 @@
       "integs": [
         "api-cognito",
         "apigateway",
+        "apigw-deployment-stage-update",
         "apigw-restapi-spec",
         "apigw-stage-throttling",
         "cc-to-sdk-reroute-rest-api"
@@ -408,6 +419,10 @@
           "literal"
         ],
         "apigateway": [
+          "l1",
+          "literal"
+        ],
+        "apigw-deployment-stage-update": [
           "l1",
           "literal"
         ],
@@ -428,6 +443,7 @@
       "integs": [
         "api-gateway-retained-references",
         "apigw-cloudwatch-role-redeploy",
+        "apigw-deployment-stage-update",
         "apigw-endpoint-type-rollback",
         "apigw-gateway-response",
         "apigw-parallel-deployments",
@@ -460,6 +476,10 @@
           "literal"
         ],
         "apigw-cloudwatch-role-redeploy": [
+          "literal"
+        ],
+        "apigw-deployment-stage-update": [
+          "l1",
           "literal"
         ],
         "apigw-endpoint-type-rollback": [
@@ -5163,6 +5183,7 @@
         "rollback-failure-injection",
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
+        "rtbfabric-link-update",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
@@ -5466,6 +5487,9 @@
         "rollback-replay-effective-props": [
           "l1"
         ],
+        "rtbfabric-link-update": [
+          "literal"
+        ],
         "sg-circular-dependency": [
           "l1",
           "l2"
@@ -5757,6 +5781,7 @@
         "rollback-leftover-settings",
         "rollback-minted-id-survivor",
         "rollback-skip-delete-first",
+        "rtbfabric-link-update",
         "sagemaker-domain-vpc",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
@@ -6280,6 +6305,9 @@
         ],
         "rollback-skip-delete-first": [
           "l2"
+        ],
+        "rtbfabric-link-update": [
+          "literal"
         ],
         "sagemaker-domain-vpc": [
           "l1",
@@ -7124,6 +7152,7 @@
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
+        "rtbfabric-link-update",
         "sagemaker-domain-vpc",
         "servicediscovery",
         "sg-circular-dependency",
@@ -7737,6 +7766,9 @@
         ],
         "rollback-skip-delete-first": [
           "l2"
+        ],
+        "rtbfabric-link-update": [
+          "literal"
         ],
         "sagemaker-domain-vpc": [
           "l1",
@@ -10568,6 +10600,7 @@
         "failed-update-accepted-write",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
+        "firehose-kms-refused-create",
         "firehose-msk-source",
         "force-delete-options",
         "gamelift-game-server-group",
@@ -11002,6 +11035,9 @@
           "l1"
         ],
         "firehose-kinesis-source-replace": [
+          "l2"
+        ],
+        "firehose-kms-refused-create": [
           "l2"
         ],
         "firehose-msk-source": [
@@ -11679,6 +11715,7 @@
         "ec2-instance",
         "ecr-scanning",
         "eventbridge",
+        "firehose-kms-refused-create",
         "force-delete-options",
         "infra-security",
         "kms-encryption",
@@ -11770,6 +11807,9 @@
           "l2"
         ],
         "eventbridge": [
+          "l2"
+        ],
+        "firehose-kms-refused-create": [
           "l2"
         ],
         "force-delete-options": [
@@ -11985,6 +12025,7 @@
         "drift-revert-firehose",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
+        "firehose-kms-refused-create",
         "firehose-msk-source",
         "log-pipeline",
         "stream-delete-redeploy"
@@ -12016,6 +12057,10 @@
         ],
         "firehose-kinesis-source-replace": [
           "l1"
+        ],
+        "firehose-kms-refused-create": [
+          "l1",
+          "literal"
         ],
         "firehose-msk-source": [
           "l1",
@@ -14292,6 +14337,7 @@
         "failed-update-accepted-write",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
+        "firehose-kms-refused-create",
         "firehose-msk-source",
         "full-stack-demo",
         "generated-name-lifecycle",
@@ -14322,6 +14368,7 @@
         "recreate-via-cc-api",
         "redshift-cluster-getatt",
         "removal-delete-failure-kept",
+        "rollback-autodelete-bucket-rename",
         "rollback-command",
         "rollback-deferred-old-gone",
         "rollback-leftover-settings",
@@ -14517,6 +14564,9 @@
         "firehose-kinesis-source-replace": [
           "l2"
         ],
+        "firehose-kms-refused-create": [
+          "l2"
+        ],
         "firehose-msk-source": [
           "l1"
         ],
@@ -14612,6 +14662,10 @@
         ],
         "removal-delete-failure-kept": [
           "l2"
+        ],
+        "rollback-autodelete-bucket-rename": [
+          "l2",
+          "literal"
         ],
         "rollback-command": [
           "l2"
@@ -14720,6 +14774,7 @@
         "lost-child-after-failed-deploy",
         "migrate-from-cfn",
         "propagation-races-2",
+        "rollback-autodelete-bucket-rename",
         "s3-analytics-inventory",
         "s3-bucket-policy-existing",
         "s3-replication-and-filter"
@@ -14744,6 +14799,9 @@
         ],
         "propagation-races-2": [
           "l1"
+        ],
+        "rollback-autodelete-bucket-rename": [
+          "literal"
         ],
         "s3-analytics-inventory": [
           "l1"
@@ -15663,6 +15721,7 @@
         "retain-orphan-redeploy",
         "retain-orphan-secret",
         "rollback-attribute-only-revert",
+        "rollback-autodelete-bucket-rename",
         "rollback-command",
         "rollback-cross-region-secret",
         "rollback-deferred-old-gone",
@@ -16216,6 +16275,9 @@
         "rollback-attribute-only-revert": [
           "l1"
         ],
+        "rollback-autodelete-bucket-rename": [
+          "l1"
+        ],
         "rollback-command": [
           "l1"
         ],
@@ -16549,6 +16611,7 @@
     {
       "resourceType": "AWS::SSM::Parameter",
       "integs": [
+        "apigw-deployment-stage-update",
         "appconfig",
         "batch-jobdefinition-ref",
         "bench-sdk",
@@ -16660,6 +16723,7 @@
         "nested-stack-replace-guard",
         "nested-stack-rollback",
         "nested-stack-secret",
+        "network-firewall-rule-group-drop",
         "noecho-named-producer",
         "noecho-parameter-masking",
         "opensearch-domain-getatt",
@@ -16669,6 +16733,7 @@
         "parameter-held-reference",
         "pcs-cluster-serial-create",
         "perf-cross-backend-check",
+        "pipes-input-template-removal",
         "profile-region-default",
         "rds-dbinstance-getatt-attributes",
         "rds-full-stack",
@@ -16690,6 +16755,7 @@
         "retain-orphan-redeploy",
         "retain-orphan-secret",
         "rollback-attribute-only-revert",
+        "rollback-autodelete-bucket-rename",
         "rollback-command",
         "rollback-cross-region-secret",
         "rollback-deferred-old-gone",
@@ -16702,6 +16768,7 @@
         "rollback-regenerated-secret",
         "rollback-replacement-retain",
         "rollback-type-change-same-id",
+        "rtbfabric-link-update",
         "s3-directory-bucket",
         "s3-tables",
         "schema-v10-to-v11-migration",
@@ -16744,6 +16811,9 @@
         "wide-independent"
       ],
       "signals": {
+        "apigw-deployment-stage-update": [
+          "literal"
+        ],
         "appconfig": [
           "l1",
           "literal"
@@ -17122,6 +17192,9 @@
           "l2",
           "literal"
         ],
+        "network-firewall-rule-group-drop": [
+          "literal"
+        ],
         "noecho-named-producer": [
           "l1",
           "literal"
@@ -17153,6 +17226,9 @@
         "perf-cross-backend-check": [
           "l2",
           "literal"
+        ],
+        "pipes-input-template-removal": [
+          "l1"
         ],
         "profile-region-default": [
           "l2",
@@ -17229,6 +17305,10 @@
           "l2",
           "literal"
         ],
+        "rollback-autodelete-bucket-rename": [
+          "l1",
+          "l2"
+        ],
         "rollback-command": [
           "l2"
         ],
@@ -17269,6 +17349,9 @@
         ],
         "rollback-type-change-same-id": [
           "l1",
+          "literal"
+        ],
+        "rtbfabric-link-update": [
           "literal"
         ],
         "s3-directory-bucket": [
@@ -18169,6 +18252,7 @@
     "AWS::NeptuneGraph::Graph",
     "AWS::NetworkFirewall::Firewall",
     "AWS::NetworkFirewall::FirewallPolicy",
+    "AWS::NetworkFirewall::RuleGroup",
     "AWS::NetworkManager::CoreNetwork",
     "AWS::NetworkManager::Device",
     "AWS::NetworkManager::GlobalNetwork",
@@ -18187,6 +18271,10 @@
     "AWS::RDS::DBParameterGroup",
     "AWS::RDS::GlobalCluster",
     "AWS::RDS::OptionGroup",
+    "AWS::RTBFabric::InboundExternalLink",
+    "AWS::RTBFabric::Link",
+    "AWS::RTBFabric::RequesterGateway",
+    "AWS::RTBFabric::ResponderGateway",
     "AWS::RedshiftServerless::Namespace",
     "AWS::RedshiftServerless::Workgroup",
     "AWS::ResilienceHub::App",

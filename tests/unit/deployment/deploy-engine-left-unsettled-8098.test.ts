@@ -53,6 +53,7 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import type { CloudFormationTemplate, UpdateContext } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
+import { ownMarksLeft } from '../../../src/state/unsettled-properties.js';
 
 const TYPE = 'AWS::SSM::MaintenanceWindow';
 const BEFORE = { Name: 'mw', Schedule: 'cron(0 2 ? * SAT *)', Duration: 2 };
@@ -67,7 +68,7 @@ interface Call {
 
 async function deploy(
   options: Record<string, unknown> = {},
-  only?: { record: ResourceState; result: Record<string, unknown> }
+  only?: { record: ResourceState; result: Record<string, unknown>; marks?: Readonly<Record<string, readonly string[]>> }
 ): Promise<{
   thrown: unknown;
   calls: Call[];
@@ -87,6 +88,11 @@ async function deploy(
         context?: UpdateContext
       ) => {
         calls.push({ id, props, prev, context });
+        if (only?.marks && calls.length === 1) {
+          context?.markUnsettled?.('Duration');
+          for (const [path, names] of Object.entries(only.marks)) context?.markAttempted?.(path, names);
+          throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException', $metadata: { httpStatusCode: 429 } });
+        }
         if (only) return { physicalId: pid, wasReplaced: false, ...only.result };
         if (id === 'F') throw markNonRetryable(new Error('F refused'));
         // The forward update of Mw: sent, read back unapplied (#7099).
@@ -236,6 +242,40 @@ describe('a retry that finished part of a path (go-to-k/cdkd#8894)', () => {
       { record, result: { leftUnsettled: ['Gone'], leftUnsettledItems: { [path]: ['b'] } } }
     );
     expect(run.saved?.resources['Mw']?.unsettledItems).toEqual({ [path]: ['b'] });
+  });
+});
+
+describe('names an attempt added before its retry succeeded (go-to-k/cdkd#9816)', () => {
+  const marks = { Duration: ['a'], 'Schedule.x': ['s'] };
+
+  it('keeps the plain names of a property the provider left unsettled, and no others', () => {
+    const paths = ['Duration', 'Duration.x', 'Schedule', 'Duration.heldBefore', 'Duration.ScalableTargets.r', 'Policies.stickinessSent'];
+    const names = new Map(paths.map((path) => [path, new Set(['a'])]));
+    const kept = (result: Parameters<typeof ownMarksLeft>[1]) => [...ownMarksLeft(names, result).keys()];
+    expect(kept({ leftUnsettled: ['Duration', 'Policies'] })).toEqual(['Duration', 'Duration.x']);
+    expect(kept({ leftUnsettled: ['Duration'], wasReplaced: true })).toEqual([]);
+    expect(kept({})).toEqual([]);
+  });
+
+  it.each<[string, Record<string, unknown>, Record<string, string[]> | undefined]>([
+    ['left unsettled', { leftUnsettled: ['Duration'] }, { Duration: ['a', 'old'] }],
+    ['left unsettled, with its own report', { leftUnsettled: ['Duration'], leftUnsettledItems: { Duration: ['b'] } }, { Duration: ['b'] }],
+    ['left unsettled, with nothing left', { leftUnsettled: ['Duration'], leftUnsettledItems: { Duration: [] } }, undefined],
+    ['confirmed', {}, undefined],
+  ])('%s', async (_, result, items) => {
+    const record = {
+      physicalId: 'w',
+      resourceType: TYPE,
+      properties: BEFORE,
+      attributes: {},
+      dependencies: [],
+      unsettledProperties: ['Duration'],
+      unsettledItems: { Duration: ['old'] },
+    } as unknown as ResourceState;
+    const run = await deploy({}, { record, result, marks });
+    expect(run.thrown).toBeUndefined();
+    expect(run.calls).toHaveLength(2);
+    expect(run.saved?.resources['Mw']?.unsettledItems).toEqual(items);
   });
 });
 

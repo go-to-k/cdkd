@@ -636,7 +636,9 @@ export async function deleteSupersededEntry(
     // end the delete with the protection left off.
     const attempt = input.removeProtection === true ? () => runDeleteAttempt(true, send) : send;
     result = await input.withDeadline(deletionContext, () =>
-      input.once === true ? attempt() : retryWhileInUse(attempt, input.stop, judge)
+      input.once === true
+        ? endingReleaseWaits(input.stop, attempt, stillOursBy(judge))
+        : retryWhileInUse(attempt, input.stop, judge)
     );
   } catch (error) {
     const cause = oldCopyGoneCause(error, record.resourceType);
@@ -705,6 +707,16 @@ function isThrottledDelete(error: unknown): boolean {
   );
 }
 
+function stillOursBy(
+  judgeHolder: (() => Promise<HolderJudgement>) | undefined
+): (() => Promise<boolean>) | undefined {
+  if (judgeHolder === undefined) return undefined;
+  return async () => {
+    const judged = await judgeHolder();
+    return judged === 'ours' || (typeof judged === 'object' && 'incomparable' in judged);
+  };
+}
+
 /**
  * Re-sends a delete refused as in use or throttled: no later step of the run sends it again.
  * `judgeHolder` runs before each re-send: the name can have been taken again during the wait.
@@ -716,19 +728,15 @@ export async function retryWhileInUse<T>(
 ): Promise<T> {
   let lastRefusal: unknown;
   let started = false;
-  const stillOurs =
-    judgeHolder &&
-    (async (): Promise<boolean> => {
-      const judged = await judgeHolder();
-      return judged === 'ours' || (typeof judged === 'object' && 'incomparable' in judged);
-    });
+  const resends = (error: unknown): boolean => isInUseRefusal(error) || isThrottledDelete(error);
+  const stillOurs = stillOursBy(judgeHolder);
   for (let attempt = 1; ; attempt++) {
     throwIfDeadlineExpired(lastRefusal);
     try {
-      return await endingReleaseWaits(stop, send, stillOurs);
+      return await endingReleaseWaits(stop, send, stillOurs, resends);
     } catch (error) {
       // Read before the mark of an earlier attempt is carried onto this error.
-      const retried = isInUseRefusal(error) || isThrottledDelete(error);
+      const retried = resends(error);
       // An earlier attempt may have stripped the resource: a clean refusal now does not undo that.
       if (started) markDeleteStarted(error);
       started ||= isDeleteStarted(error) || !isRefusedByName(error);

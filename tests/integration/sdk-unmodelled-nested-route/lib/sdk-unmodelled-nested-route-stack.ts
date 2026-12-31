@@ -5,12 +5,12 @@ import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 
 /**
- * Consecutive phases must change each resource to provision, as NO_CHANGE never re-routes; only
- * the `--recreate-via-cc-api` redeploy of `route` needs no change.
+ * Consecutive phases must change each resource to provision, as NO_CHANGE never re-routes. `route`
+ * redeploys unchanged: without `--prefer-sdk-route`, and under `--recreate-via-cc-api`.
  */
 const PHASES: Record<string, { nested: boolean; comment: string }> = {
   base: { nested: false, comment: 'a' },
-  route: { nested: true, comment: 'a' },
+  route: { nested: true, comment: 'd' },
   return: { nested: true, comment: 'c' },
   removal: { nested: false, comment: 'c' },
   back: { nested: false, comment: 'b' },
@@ -53,7 +53,18 @@ export class SdkUnmodelledNestedRouteStack extends cdk.Stack {
     });
     distribution.overrideLogicalId('NestedRouteDistribution');
 
+    // Its template is the same with and without the flag, so only the dropped flag can run it.
+    const child = new cdk.NestedStack(this, 'NestedRouteChild');
+    (child.node.defaultChild as cdk.CfnStack).overrideLogicalId('NestedRouteChild');
+    const childZone = new route53.CfnHostedZone(child, 'ChildZone', {
+      name: `cdkd-nested-route-child-${this.account}.internal`,
+    });
+    childZone.overrideLogicalId('ChildZone');
+
     if (phase.nested) {
+      childZone.addPropertyOverride('HostedZoneFeatures.ChangeGuardrails', [
+        { Name: 'NS_OCCLUSION_CHECK', Status: 'ENABLED' },
+      ]);
       zone.addPropertyOverride('HostedZoneFeatures.ChangeGuardrails', [
         { Name: 'NS_OCCLUSION_CHECK', Status: 'ENABLED' },
       ]);

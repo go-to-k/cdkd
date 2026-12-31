@@ -19,6 +19,17 @@ import {
 } from './_queued-reader-hold-harness.js';
 
 const early = vi.hoisted(() => ({ off: false }));
+// Main then had no pass for the copies kept for the cleanup either (#9886).
+vi.mock('../../../src/deployment/rollback-executor/kept-until-cleanup.js', async (original) => {
+  const actual = await original<typeof import('../../../src/deployment/rollback-executor/kept-until-cleanup.js')>();
+  return {
+    ...actual,
+    keptUntilCleanup: (...args: Parameters<typeof actual.keptUntilCleanup>) => {
+      const real = actual.keptUntilCleanup(...args);
+      return { ...real, take: (...kept: Parameters<typeof real.take>) => !early.off && real.take(...kept) };
+    },
+  };
+});
 vi.mock('../../../src/deployment/rollback-executor/ready-moved-id-cleanups.js', async (original) => {
   const actual = await original<typeof import('../../../src/deployment/rollback-executor/ready-moved-id-cleanups.js')>();
   return {

@@ -9,6 +9,10 @@ import {
   setAwsEndpointOverrideSource,
 } from '../../../src/utils/aws-client-defaults.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
+import {
+  noteWrittenSecretVersion,
+  writtenSecretVersion,
+} from '../../../src/provisioning/secret-written-versions.js';
 import { ConsoleLogger } from '../../../src/utils/logger.js';
 import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
 import {
@@ -265,6 +269,23 @@ describe('AWS Emulator RotationSchedule (#8351)', () => {
       RotationRules: { AutomaticallyAfterDays: 30 },
       RotateImmediately: true,
     });
+  });
+
+  it('forgets the version cdkd last wrote: the rotation writes a newer one (#9805)', async () => {
+    for (const secretId of ['db', ARN]) {
+      noteWrittenSecretVersion([ARN], 'v-written');
+      await rotationProvider().create('Rotation', ROTATION_TYPE, { ...bag, SecretId: secretId });
+      expect(writtenSecretVersion(ARN)).toBeUndefined();
+    }
+  });
+
+  it('forgets the written version before rotating: a rotation that throws may have started (#9805)', async () => {
+    noteWrittenSecretVersion([ARN], 'v-written');
+    responses['RotateSecretCommand'] = awsError('InternalServiceError', 'mid-rotation');
+    await rotationProvider()
+      .create('Rotation', ROTATION_TYPE, { ...bag, SecretId: ARN })
+      .catch(() => {});
+    expect(writtenSecretVersion(ARN)).toBeUndefined();
   });
 
   it('honours RotateImmediatelyOnUpdate: false on create and update', async () => {

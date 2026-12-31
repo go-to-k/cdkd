@@ -53,3 +53,11 @@ export function markIfMisreadAsGone<E extends Error>(thrown: E, error: unknown):
     ? markNotGone(thrown)
     : thrown;
 }
+
+/** The wording alone: no proof that the resource is gone, only a reason not to send its delete again. */
+export function isWordedAsAlreadyDeleted(
+  message: string,
+  names: readonly (string | undefined)[]
+): boolean {
+  return messageReadsAsAlreadyDeleted(withoutNeedleNames(message, names));
+}

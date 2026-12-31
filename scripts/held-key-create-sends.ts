@@ -129,7 +129,7 @@ export const CREATE_SENDS: Readonly<Record<string, readonly string[]>> = {
   'AWS::IAM::UserToGroupAddition': ['AddUserToGroupCommand'],
   'AWS::Kinesis::Stream': ['CreateStreamCommand', 'DecreaseStreamRetentionPeriodCommand', 'EnableEnhancedMonitoringCommand', 'IncreaseStreamRetentionPeriodCommand', 'StartStreamEncryptionCommand'],
   'AWS::Kinesis::StreamConsumer': ['RegisterStreamConsumerCommand'],
-  'AWS::KinesisFirehose::DeliveryStream': ['CreateDeliveryStreamCommand'],
+  'AWS::KinesisFirehose::DeliveryStream': ['CreateDeliveryStreamCommand', 'DeleteDeliveryStreamCommand'],
   'AWS::KMS::Alias': ['CreateAliasCommand'],
   'AWS::KMS::Key': ['CreateKeyCommand', 'DisableKeyCommand', 'EnableKeyRotationCommand'],
   'AWS::Lambda::EventInvokeConfig': ['PutFunctionEventInvokeConfigCommand'],

@@ -17,6 +17,7 @@ import {
 import {
   DescribeSecretCommand,
   GetSecretValueCommand,
+  type GetSecretValueCommandOutput,
   PutSecretValueCommand,
   type SecretsManagerClient,
 } from '@aws-sdk/client-secrets-manager';
@@ -54,6 +55,13 @@ import { markNotGone } from '../not-gone.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
 import { arnInRegion } from './orphan-absence-ids.js';
+import {
+  forgetWrittenSecretVersion,
+  noteWrittenSecretVersion,
+  readWrittenVersion,
+  readPlaceMatters,
+  writtenSecretEntry,
+} from '../secret-written-versions.js';
 
 const TYPE = 'AWS::SecretsManager::SecretTargetAttachment';
 type Bag = Record<string, unknown>;
@@ -317,7 +325,7 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     onUnparsable?: () => void
   ): Promise<string> {
     const sm = this.getClients().sm;
-    const current = await sm.send(new GetSecretValueCommand({ SecretId: secretId }));
+    const current = await this.readCurrentValue(secretId, false);
     mark.read = true;
     const arn = current.ARN ?? secretId;
     const parsed = onUnparsable ? readSecretObject(current.SecretString) : undefined;
@@ -328,11 +336,48 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     const before = parsed ?? parseSecretObject(current.SecretString, logicalId);
     const after = change({ ...before });
     if (JSON.stringify(after) !== JSON.stringify(before)) {
-      await sm.send(
+      forgetWrittenSecretVersion([arn, secretId]);
+      const put = await sm.send(
         new PutSecretValueCommand({ SecretId: arn, SecretString: JSON.stringify(after) })
       );
+      noteWrittenSecretVersion([arn], put?.VersionId);
     }
     return arn;
+  }
+
+  /** `orCurrent`: a written version still unreadable falls back to the secret's current one. */
+  private async readCurrentValue(
+    secretId: string,
+    orCurrent = true
+  ): Promise<GetSecretValueCommandOutput> {
+    const sm = this.getClients().sm;
+    const place = readPlaceMatters(secretId) ? { region: await sm.config.region() } : undefined;
+    const written = writtenSecretEntry(secretId, place);
+    const version = written?.versionId;
+    const current = () => sm.send(new GetSecretValueCommand({ SecretId: secretId }));
+    if (version === undefined) return current();
+    try {
+      return await readWrittenVersion(
+        () => sm.send(new GetSecretValueCommand({ SecretId: secretId, VersionId: version })),
+        true
+      );
+    } catch (error) {
+      // An unreadable version is not a deleted secret: ask the secret itself.
+      if (!errorNamed(error, 'ResourceNotFoundException')) throw error;
+      if (orCurrent) return current();
+      if (written!.arn !== secretId) {
+        // A name in another account is another secret, which never held this version.
+        const other = await current();
+        if (typeof other.ARN === 'string' && other.ARN !== written!.arn) return other;
+      }
+      // A merge into the current version would write an older value back; and a delete must not
+      // read this as a deleted secret.
+      throw new Error(
+        'The secret version cdkd just wrote is still not readable, so cdkd did not merge the ' +
+          'connection information into an older value. Run the command again.',
+        { cause: error }
+      );
+    }
   }
 
   async create(
@@ -520,9 +565,7 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     if (!idKey) return undefined;
     let value: Bag;
     try {
-      const current = await this.getClients().sm.send(
-        new GetSecretValueCommand({ SecretId: physicalId })
-      );
+      const current = await this.readCurrentValue(physicalId);
       value = parseSecretObject(current.SecretString, logicalId);
     } catch (error) {
       if (errorNamed(error, 'ResourceNotFoundException')) return RESOURCE_NOT_FOUND;

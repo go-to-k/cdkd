@@ -9,6 +9,7 @@ import {
   getPropertyCoverage,
   unsupportedPropertyIssueUrl,
 } from '../property-coverage.js';
+import { findSdkUnmodelledNestedProperties } from '../sdk-unmodelled-nested-paths.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { isCfnIgnoredProperty } from '../cfn-ignored-registry.js';
 import { CFN_IGNORED_UNDECLARED_TYPES } from '../undeclared-properties-measured.js';
@@ -69,6 +70,9 @@ export function reportSdkUnwiredDecisions(
       ...new Set([...autoRoutedDrops, ...unrecognizedRoute, ...valueRouted.map((v) => v.property)]),
     ].sort((a, b) => a.localeCompare(b));
 
+    const heldOnCc =
+      provisionedBy === 'cc-api' &&
+      findSdkUnmodelledNestedProperties(resourceType, previousProperties).length > 0;
     if (autoRouted.length > 0) {
       const unroutable = this.ccRouteUnavailableReason(resourceType);
       if (unroutable !== undefined) {
@@ -100,8 +104,8 @@ export function reportSdkUnwiredDecisions(
       const message =
         `${logicalId} (${resourceType}): routing via Cloud Control API ` +
         `(${reasons} — CC API will ` +
-        `forward the full property map.${unrecognizedNote} Override via ` +
-        `--prefer-sdk-route ${overrideHint}.)`;
+        `forward the full property map.${unrecognizedNote}` +
+        (heldOnCc ? ')' : ` Override via --prefer-sdk-route ${overrideHint}.)`);
       if (provisionedBy === 'cc-api') {
         this.logger.debug(message);
       } else {
@@ -110,7 +114,16 @@ export function reportSdkUnwiredDecisions(
     }
 
     const keptOnSdk = stickyCc || autoRouted.length > 0 ? [] : valueRoutes.filter((v) => v.allowed);
-    if (keptOnSdk.length > 0) {
+    if (keptOnSdk.length > 0 && heldOnCc) {
+      const list = keptOnSdk.map((v) => v.property).join(', ');
+      this.logger.warn(
+        safeMsg`${logicalId} (${resourceType}): --prefer-sdk-route had no effect for ${list} on an in-place update — ` +
+          `Cloud Control already sent a part of this resource that cdkd's SDK provider cannot send, ` +
+          `so Cloud Control keeps updating it. A replacement in this deploy goes to the SDK ` +
+          `provider, without that part. To return the resource in place, first deploy a template ` +
+          `that no longer declares that part.`
+      );
+    } else if (keptOnSdk.length > 0) {
       const reasonList = keptOnSdk.map((v) => safeMsg`${v.property}: ${v.rationale}`).join('; ');
       const keys = keptOnSdk.map((v) => safeMsg`${resourceType}:${v.property}`).join(',');
       this.logger.warn(

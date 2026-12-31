@@ -154,10 +154,15 @@ export async function detachPipesFromLeavingKey(
       throw wrapDetachError(keyLogicalId, keyId, logicalId, error);
     }
     view.recordObservedDropped?.(logicalId, 'KmsKeyIdentifier');
+    const hasFilter = (live.SourceParameters?.FilterCriteria?.Filters?.length ?? 0) > 0;
     log.warn(
       safeMsg`${logicalId} (AWS::Pipes::Pipe): switched to the AWS owned key so KMS key ${keyId} ` +
         `removed from the stack can be deleted (its template had already removed KmsKeyIdentifier, ` +
-        `and the pipe would stop delivering on a deleted key).`
+        `and the pipe would stop delivering on a deleted key).` +
+        (hasFilter
+          ? ` AWS keeps its event filter encrypted with the deleted key, so a later change of the ` +
+            `pipe can fail with "Unable to decrypt your filter criteria"; recreate the pipe then.`
+          : '')
     );
   }
 

@@ -722,6 +722,8 @@ describe('shapes deliberately NOT treated as seeding, and the premises behind th
       '../region-check.js',
       '../resource-absence.js',
       '../resource-name.js',
+      // Takes ARNs and VersionIds only (no value parameter); stores ids and write counts, logs nothing.
+      '../secret-written-versions.js',
       '../settle-after-own-write.js',
       '../tag-list.js',
       '../tags-own-write-baseline.js',

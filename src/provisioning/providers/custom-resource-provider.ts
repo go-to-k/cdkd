@@ -70,6 +70,7 @@ import {
   publishToSns,
   invokeLambda,
 } from './custom-resource/dispatch.js';
+import { beginUnknownSecretWriter } from '../secret-written-versions.js';
 import {
   getCustomResourceResponse,
   prepareInvocation,
@@ -214,13 +215,18 @@ export class CustomResourceProvider implements ResourceProvider {
     return wrapCaughtError.call(this, mask, error, build);
   }
 
-  create(
+  async create(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
-    return create.call(this, logicalId, resourceType, properties, context);
+    const end = beginUnknownSecretWriter();
+    try {
+      return await create.call(this, logicalId, resourceType, properties, context);
+    } finally {
+      end();
+    }
   }
 
   refuseCreate(
@@ -251,14 +257,19 @@ export class CustomResourceProvider implements ResourceProvider {
     );
   }
 
-  delete(
+  async delete(
     logicalId: string,
     physicalId: string,
     resourceType: string,
     properties?: Record<string, unknown>,
     context?: DeleteContext
   ): Promise<void | ResourceDeleteResult> {
-    return deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
+    const end = beginUnknownSecretWriter();
+    try {
+      return await deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
+    } finally {
+      end();
+    }
   }
 
   refuseResolvedSecret(

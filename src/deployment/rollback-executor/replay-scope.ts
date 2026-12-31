@@ -26,6 +26,7 @@ import { stillNamingNewCopy } from './delete-first-readers.js';
 import { reversalVerdict } from './plan/new-copy-readers.js';
 import type { OpMasker } from './names.js';
 import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
+import type { KeptNewCopy } from './kept-until-cleanup.js';
 import type { ReplayResolvers } from './replay-secrets.js';
 import type {
   CompletedOperation,
@@ -82,6 +83,8 @@ export interface NewCopyReaders {
   /** Failed ops whose copy depending on this one stays, in state or listed. */
   readonly failedCopies?: readonly string[] | undefined;
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
+  /** Hands over a recorded copy the replay's own cleanup may free; false when it will not. */
+  readonly keptUntilCleanup?: ((kept: KeptNewCopy) => boolean) | undefined;
   /** What a kept credential copy's entry must carry. */
   readonly credentialHold?: (() => HeldCredentialReaders | undefined) | undefined;
 }

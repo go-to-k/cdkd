@@ -6,6 +6,7 @@ import { generatedNameFor } from '../../resource-name.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
 import { generateMemberRefusal, requireSecretStringShape } from './shared.js';
+import { noteWrittenSecretVersion } from '../../secret-written-versions.js';
 
 /** Validate only; never generate the secret value here. */
 export function createPreflight(
@@ -118,6 +119,7 @@ export async function create(
     if (!secretArn) {
       throw new Error('CreateSecret did not return ARN');
     }
+    noteWrittenSecretVersion([secretArn], response.VersionId);
 
     log.debug(`Successfully created secret ${logicalId}: ${v(secretArn)}`);
 

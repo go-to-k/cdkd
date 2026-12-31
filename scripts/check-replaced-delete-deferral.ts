@@ -342,6 +342,14 @@ export const EXCEPTIONS: readonly Exception[] = [
     kind: 'not-a-replacement',
     reason: 'deletes the revision a failed create just made (#4945), not a replaced one',
   },
+  {
+    shape: 'provider-own-delete',
+    key: 'src/provisioning/providers/firehose/create.ts:removeRefusedStream',
+    count: 1,
+    kind: 'not-a-replacement',
+    reason:
+      'deletes the CREATING_FAILED stream a create refused over its KMS key just made (#9888); a taken name is refused before the key is checked',
+  },
 ];
 
 const printer = ts.createPrinter({ removeComments: true });
