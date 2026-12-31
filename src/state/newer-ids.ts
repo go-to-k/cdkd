@@ -171,3 +171,26 @@ export function carriedRestoredRecords(
   const merged = { ...older.restoredRecords, ...removed.restoredRecords, ...restored };
   return Object.fromEntries(Object.entries(merged).filter(([id]) => !refused.has(id)));
 }
+
+/**
+ * Every id a deploy newer than `segment` wrote, whether or not its segment is still journaled, bar
+ * those a rollback proved put back. `restoredBy`: the ones this run's replay of a newer segment did.
+ */
+export function newerJournalIds(
+  all: readonly RollbackJournalSegment[],
+  segment: RollbackJournalSegment,
+  records: Readonly<Record<string, ResourceState>>,
+  restoredBy: (newer: RollbackJournalSegment) => RestoredRecords | undefined = () => undefined
+): Set<string> {
+  const at = all.indexOf(segment);
+  let left = NOTHING_NEWER;
+  for (const newer of at < 0 ? [] : all.slice(at + 1).reverse()) {
+    left = newerIdsLeftBy(
+      newer,
+      newerIdsOf(newer, left, records),
+      left,
+      restoredBy(newer) ?? stillRestored(newer.ownRestoredRecords, records)
+    );
+  }
+  return newerIdsOf(segment, left, records);
+}

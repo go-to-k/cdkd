@@ -123,7 +123,7 @@ describe('which failed ops leave an attempt', () => {
         journalVersion: ROLLBACK_JOURNAL_VERSION,
         stackName: 'S',
         region: 'us-east-1',
-        segments: [segment(1, { leftAttempts: [{ ...ENTRY, sent }] })],
+        segments: [segment(1, { leftAttempts: [{ ...ENTRY, sent: sent as never }] })],
       });
     expect(() => parseRollbackJournal(body([{ V: 'new' }]), 'S')).not.toThrow();
     expect(() => parseRollbackJournal(body({ V: 'new' }), 'S')).toThrow();
