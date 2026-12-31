@@ -724,6 +724,7 @@ async function previewChildPass(
         new Set([...newerIds, ...wroteNewer, ...(segments[s]!.supersededLogicalIds ?? [])]),
         [...segments[s]!.operations, ...(segments[s]!.failedOperations ?? [])]
       );
+      if (!walk.recording && walk.mainStoppedAt(s)) mainView ??= { ...view };
       if (newerHit !== undefined) {
         const refusal = newerReaderRefusal(newerHit, childStackName, true).message;
         if (
@@ -732,6 +733,7 @@ async function previewChildPass(
           sureHit !== undefined &&
           !(newerHit.copy === undefined && mayYetSettle(view, newerHit.reader, revertedNow))
         ) {
+          walk.stopsAt(s);
           lines.push(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
           break;
         }
@@ -743,7 +745,6 @@ async function previewChildPass(
           !(sureHit.copy === undefined && mayYetSettle(view, sureHit.reader, revertedNow))
         ) {
           CHILD_UNDECIDED.add(revisionMoves);
-          mainView ??= { ...view };
         }
         lines.push(safeMsg`    May be REFUSED at run time: ${asIsMessage(refusal)}`);
       } else if (moveDecides) lines.push(MOVED_REFUSAL);

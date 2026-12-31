@@ -16,6 +16,8 @@ export interface Visit {
   readonly children: Map<string, Visit>;
   /** By segment, what main's walk proved that segment's replay puts back. */
   readonly proofs: Map<number, unknown>;
+  /** The segment main's walk stopped this visit at, on a refusal it was sure of. */
+  broke?: number;
 }
 
 export const newVisit = (name?: string): Visit => ({
@@ -88,6 +90,16 @@ export class PlanWalk {
    * What a segment's replay puts back, as main's walk proves it: the overlay's markers say what the
    * run decides, never what an older segment's check reads.
    */
+  /** Main's walk stops this visit at `segment`; the overlay asks whether it did. */
+  stopsAt(segment: number): boolean {
+    if (this.recording) this.visit.broke = segment;
+    return this.visit.broke === segment;
+  }
+
+  mainStoppedAt(segment: number): boolean {
+    return this.visit.broke === segment;
+  }
+
   proof<T>(segment: number, make: () => T | undefined): T | undefined {
     if (!this.recording) return this.visit.proofs.get(segment) as T | undefined;
     const proved = make();

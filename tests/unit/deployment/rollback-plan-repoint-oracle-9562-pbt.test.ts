@@ -547,7 +547,6 @@ async function findings(s: Scenario): Promise<string[]> {
     // Only the stack's older segments: the rest of a parent's segment still replays after a child stops.
     const stopAt = printed.plan.findIndex(
       (l) =>
-        /^ *(STOPS here|May stop here at run time): .*nested stack's revert above stops/.test(l) ||
         linkSkipped.some((id) => new RegExp(`^ *(STOPS here|May stop here at run time): (if )?the run skips (\\S+, )*${id}\\b`).test(l))
     );
     const topSegment = (i: number) => printed.plan.slice(0, i + 1).filter((l) => /^ {2}Segment \d/.test(l)).length;
