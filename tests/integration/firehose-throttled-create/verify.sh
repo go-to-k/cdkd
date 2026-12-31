@@ -59,7 +59,7 @@ cleanup() {
   # After the streams: they hold the role and the bucket.
   if [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ] &&
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then
-    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG}" 2>&1 ||
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >"${LOG}" 2>&1 ||
       { tail -20 "${LOG}" >&2; echo "WARNING: the clean-up destroy of ${STACK} failed" >&2; }
   fi
   rm -f "${LOG}"
