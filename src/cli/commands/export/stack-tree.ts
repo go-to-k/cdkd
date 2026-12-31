@@ -1,3 +1,4 @@
+import { refuseCdkdOnlyJsonText } from './template-overlay.js';
 import { isNestedRecordName, resolvedStackNameFrom } from '../../../state/nested-stack-name.js';
 import { refuseDetachingSource } from '../../../deployment/retained-nested-child.js';
 import { readFileSync } from 'node:fs';
@@ -300,6 +301,7 @@ export function buildPerStackImportNodes(
     nodeNestedTemplatePaths: Record<string, string>,
     nodeFormat: TemplateFormat
   ): void {
+    refuseCdkdOnlyJsonText(nodeTemplate, node.stackName);
     out.set(node.stackName, {
       cdkdStackName: node.stackName,
       region: node.region,

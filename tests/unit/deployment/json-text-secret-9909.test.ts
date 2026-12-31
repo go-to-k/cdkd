@@ -45,6 +45,7 @@ const template = (value: unknown): CloudFormationTemplate => ({
   Resources: {
     R: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: value } },
   },
+  Outputs: { O: { Value: value } },
 });
 
 function child() {
@@ -155,6 +156,32 @@ describe('a secret inside a JSON string', () => {
     expect(h.state().resources['R']!.properties['Value']).toBe('***');
   });
 
+  it.each(
+    ['Z"', '"', '\\', 'x\\y'].flatMap((secret) =>
+      [1, 2].flatMap((depth) => [
+        { secret, depth, where: 'alone', value: jsonTextNode({ Ref: 'Pw' }, depth) },
+        { secret, depth, where: 'embedded', value: document(depth) },
+        {
+          secret,
+          depth,
+          where: 'under another function',
+          value: { 'Fn::Sub': ['${V}-${Stage}', { V: { 'Fn::Select': [0, [document(depth)]] } }] },
+        },
+      ])
+    )
+  )('stores a short secret nowhere ($secret, $depth deep, $where)', async ({ secret, depth, value }) => {
+    const h = child();
+    await h.deploy(value, secret);
+    const sent = (h.provider.create.mock.calls as unknown[][])[0]![2] as { Value: string };
+    const text = depth === 1 ? escaped(secret) : escaped(escaped(secret));
+    expect(sent.Value).toContain(text);
+    expect(h.state().resources['R']!.properties['Value']).toBe('***');
+    expect(h.state().outputs).toEqual({ O: '***' });
+    expect(JSON.stringify([h.state(), h.journal])).not.toContain(JSON.stringify(sent.Value));
+    await h.deploy(value, secret);
+    expect(h.provider.update).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['with characters JSON escapes', QUOTED],
     ['without them', PLAIN],
@@ -192,7 +219,7 @@ describe('Fn::Sub over a value inside a JSON string', () => {
       parameters,
     } as never);
 
-  it.each(['a"b', 'a\\b', 'line\nbreak\ttab', '\u0001', 'plain', '$& $1 ${P}', '雪'])(
+  it.each(['a"b', 'a\\b', 'line\nbreak\ttab', '\u0001', 'plain', '$& $1 ${P}', '\u96ea'])(
     'writes %j as JSON does',
     async (value) => {
       expect(await resolve(jsonTextNode({ Ref: 'P' }, 1), { P: value })).toBe(escaped(value));

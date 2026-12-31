@@ -1,3 +1,4 @@
+import { subVariableText } from '../../utils/json-text-mark.js';
 import { dynamicReferenceOpeners } from '../secret-redaction/recorded-secrecy.js';
 /**
  * A public `ssm` value change must move a masked key, so it is hashed here;
@@ -111,7 +112,7 @@ function evaluatedString(node: unknown): string | undefined {
           : undefined;
       const value = evaluatedString(input);
       if (value === undefined) failed = true;
-      return value ?? whole;
+      return value === undefined ? whole : subVariableText(body, value);
     });
     return failed ? undefined : out;
   }

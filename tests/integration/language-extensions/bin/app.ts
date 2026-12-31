@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
-import { LanguageExtensionsSamStack, LanguageExtensionsStack } from '../lib/language-extensions-stack.ts';
+import {
+  LanguageExtensionsNestedStack,
+  LanguageExtensionsSamStack,
+  LanguageExtensionsStack,
+} from '../lib/language-extensions-stack.ts';
 
 const app = new cdk.App();
 // verify.sh pins the region, so a deploy run under another --region still targets it.
@@ -14,5 +18,9 @@ new LanguageExtensionsStack(app, 'CdkdIntegLangExt', {
 });
 new LanguageExtensionsSamStack(app, 'CdkdIntegLangExtSam', {
   description: 'cdkd AWS::LanguageExtensions + AWS::Serverless integ',
+  env,
+});
+new LanguageExtensionsNestedStack(app, 'CdkdIntegLangExtNested', {
+  description: 'cdkd nested transforms reading passed parameters integ',
   env,
 });

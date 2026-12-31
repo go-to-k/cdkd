@@ -1,6 +1,15 @@
+import { createHash } from 'node:crypto';
 import { displayIdent } from '../utils/display-safe.js';
 import { MacroExpansionError } from '../utils/error-handler.js';
-import { jsonTextNode } from '../utils/json-text-mark.js';
+import {
+  type Bag,
+  intrinsicOf,
+  isBag,
+  isLoopKey,
+  namesReadBy,
+  subNames,
+} from './template-reads.js';
+import { jsonTextNode, MAX_JSON_TEXT_DEPTH } from '../utils/json-text-mark.js';
 import { defineOwnKey } from '../utils/own-keys.js';
 
 export const LANGUAGE_EXTENSIONS = 'AWS::LanguageExtensions';
@@ -22,14 +31,8 @@ const RESOLVED_BY_CDKD = new Set([
 const TEXT_FUNCTIONS = new Set(['Fn::FindInMap', 'Fn::Select', 'Fn::Base64', 'Fn::Join']);
 const MAX_JSON_CONDITIONS = 6;
 
-type Bag = Record<string, unknown>;
-
 /** A parameter whose real value the expansion stack does not hold. */
 export interface UnsettledParameter {
-  /** Set: the template names the stand-in directly, since the parameter's constraints exclude it. */
-  text?: string;
-  /** The value sent is the one the deploy uses, so what only the transform can evaluate may read it. */
-  known?: boolean;
   list?: boolean;
   /** The template declares it `NoEcho`, so CloudFormation's transform leaves what reads it too. */
   noEcho?: boolean;
@@ -38,35 +41,14 @@ export interface UnsettledParameter {
 /**
  * `alone`: no other macro reads the template. Otherwise every unsettled parameter is sent as
  * `NoEcho`, which makes the transform leave each function that reads one. `last`: every other
- * macro runs before `AWS::LanguageExtensions` and must see those functions as written.
+ * macro runs before `AWS::LanguageExtensions` and must see those functions as written. `between`:
+ * others run on both sides, so no stand-in suits both.
  */
-export type OtherMacros = 'alone' | 'last' | 'before-others';
+export type OtherMacros = 'alone' | 'last' | 'before-others' | 'between';
 
 export interface HiddenDecisions {
   template: unknown;
-  /** The values a macro that runs afterwards met a stand-in for. */
-  held: ReadonlySet<string>;
   restore<T>(expanded: T): T;
-}
-
-function isBag(value: unknown): value is Bag {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-const isLoopKey = (key: string): boolean => key.startsWith('Fn::ForEach::');
-
-function intrinsicOf(node: unknown): [string, unknown] | undefined {
-  if (!isBag(node)) return undefined;
-  const keys = Object.keys(node);
-  const name = keys[0];
-  if (keys.length !== 1 || name === undefined || isLoopKey(name)) return undefined;
-  return name === 'Ref' || name === 'Condition' || name.startsWith('Fn::')
-    ? [name, node[name]]
-    : undefined;
-}
-
-function subNames(text: string): string[] {
-  return [...text.matchAll(/\$\{([^!}][^}]*)\}/g)].map((m) => m[1]!.trim());
 }
 
 function conditionPattern(key: string): RegExp {
@@ -111,8 +93,7 @@ export function hideUnsettledDecisions(
   token: string,
   others: OtherMacros = 'alone'
 ): HiddenDecisions {
-  const held = new Set<string>();
-  const unchanged: HiddenDecisions = { template, held, restore: (expanded) => expanded };
+  const unchanged: HiddenDecisions = { template, restore: (expanded) => expanded };
   if (!isBag(template)) return unchanged;
   const source = template;
   const sourceConditions = isBag(source['Conditions']) ? source['Conditions'] : {};
@@ -142,11 +123,11 @@ export function hideUnsettledDecisions(
 
   /** The parked entry is a value rather than a function's operands. */
   const WHOLE = '';
-  let nextId = 0;
+  const parkedAs = new Map<string, string>();
   let touched = false;
 
   const unsettledName = (name: string, scope: Pick<Scope, 'unsettledLoops'>): boolean =>
-    parameters.has(name) ||
+    (parameters.has(name) && parameters.get(name)?.noEcho !== true) ||
     name === 'AWS::StackName' ||
     name === 'AWS::StackId' ||
     scope.unsettledLoops.has(name);
@@ -217,39 +198,43 @@ export function hideUnsettledDecisions(
     return Object.values(node).some((n) => readsDeployed(n, scope));
   };
 
-  /** Collects the unsettled names `node` reads, through its conditions. */
-  const namesRead = (node: unknown, found: Set<string>, seen = new Set<string>()): void => {
-    const text = JSON.stringify(node) ?? '';
-    for (const name of [...parameters.keys(), 'AWS::StackName', 'AWS::StackId']) {
-      if (text.includes(`"Ref":${JSON.stringify(name)}`) || text.includes(`\${${name}}`)) {
-        found.add(name);
-      }
-    }
-    for (const [name, definition] of Object.entries(sourceConditions)) {
-      if (seen.has(name) || !text.includes(JSON.stringify(name))) continue;
-      seen.add(name);
-      namesRead(definition, found, seen);
-    }
-  };
-
-  /** CloudFormation's own transform leaves `node` for the deploy, so the other macros see it. */
-  const staysInPlace = (node: unknown, scope: Scope): boolean => {
-    if (others === 'alone' || scope.parked !== undefined) return false;
-    if (others === 'last') return true;
-    const read = new Set<string>();
-    namesRead(node, read);
-    return read.size > 0 && [...read].every((name) => parameters.get(name)?.noEcho === true);
-  };
+  /** The macros that run before see the functions as they are written. */
+  const staysInPlace = (scope: Scope): boolean => others === 'last' && scope.parked === undefined;
 
   /** Inside JSON: the transform cannot settle `node`, so its result is not escaped. */
   const leftUnescaped = (node: unknown, scope: Scope): boolean => {
     return readsDeployed(node, scope) || readsNoEcho(node);
   };
 
-  const readsNoEcho = (condition: unknown): boolean => {
-    const read = new Set<string>();
-    namesRead(condition, read);
-    return [...read].some((name) => parameters.get(name)?.noEcho === true);
+  /** `AWS::LanguageExtensions` leaves each function that reads a `NoEcho` value to the deploy. */
+  const readsNoEcho = (node: unknown): boolean =>
+    [...namesReadBy(node, sourceConditions)].some((name) => parameters.get(name)?.noEcho === true);
+
+  /** The transform settles an `Fn::Or` or `Fn::And` early, by the members it knows. */
+  const combines = (condition: unknown, seen = new Set<string>()): boolean => {
+    if (Array.isArray(condition)) return condition.some((c) => combines(c, seen));
+    if (!isBag(condition)) return false;
+    const [name, args] = intrinsicOf(condition) ?? [];
+    if (name === 'Fn::Or' || name === 'Fn::And') return true;
+    if (name === 'Condition' && typeof args === 'string') {
+      if (seen.has(args)) return false;
+      seen.add(args);
+      // The name a loop writes is not looked up.
+      return !Object.hasOwn(sourceConditions, args) || combines(sourceConditions[args], seen);
+    }
+    return Object.values(condition).some((c) => combines(c, seen));
+  };
+
+  /** An `Fn::If` in `node` whose verdict decides, only at the deploy, whether text is escaped. */
+  const undecidedEscape = (node: unknown): string | undefined => {
+    if (Array.isArray(node)) return node.map(undecidedEscape).find((c) => c !== undefined);
+    if (!isBag(node)) return undefined;
+    const fn = intrinsicOf(node);
+    if (fn?.[0] === 'Fn::If' && Array.isArray(fn[1])) {
+      const condition = { Condition: fn[1][0] as unknown };
+      if (readsNoEcho(condition) && combines(condition)) return String(fn[1][0]);
+    }
+    return undecidedEscape(Object.values(node));
   };
 
   const top = { unsettledLoops: new Set<string>() };
@@ -286,7 +271,7 @@ export function hideUnsettledDecisions(
     const fn = intrinsicOf(node);
     if (fn?.[0] === 'Ref' && typeof fn[1] === 'string') {
       const parameter = parameters.get(fn[1]);
-      return parameter?.list === true && parameter.known !== true ? fn[1] : undefined;
+      return parameter?.list === true ? fn[1] : undefined;
     }
     return isBag(node) ? unknownListRead(Object.values(node), scope) : undefined;
   };
@@ -304,21 +289,22 @@ export function hideUnsettledDecisions(
     if (loop !== undefined) {
       refuse(`${name} there reads the Fn::ForEach variable ${displayIdent(loop)}`, path);
     }
+    if (others === 'between') {
+      refuse(`${name} there is read by a transform before and one after it`, path);
+    }
     touched = true;
-    const id = nextId++;
-    scope.stash[`i${id}`] = { [FN]: name, args, ...(json > 0 && { json: String(json) }) };
+    const entry = { [FN]: name, args, ...(json > 0 && { json: String(json) }) };
+    // Another macro can derive a logical ID from the text, so it depends on nothing elsewhere.
+    const key = JSON.stringify([path, entry]);
+    let id: string;
+    let salt = 0;
+    do {
+      const digest = createHash('sha256').update(`${salt++}${key}`).digest('hex').slice(0, 15);
+      id = String(parseInt(digest.slice(0, 13), 16));
+    } while ((parkedAs.get(id) ?? key) !== key);
+    parkedAs.set(id, key);
+    scope.stash[`i${id}`] = entry;
     return `${mark}${id}x`;
-  };
-
-  const hide = (
-    name: string,
-    args: unknown,
-    scope: Scope,
-    path: string,
-    source: unknown
-  ): string => {
-    if (others === 'before-others') namesRead(source, held);
-    return park(name, args, scope, path);
   };
 
   const hideText = (name: string, args: unknown, scope: Scope, path: string, json = 0): string => {
@@ -371,8 +357,20 @@ export function hideUnsettledDecisions(
   const transformOnly = (name: string, args: unknown, scope: Scope, path: string): unknown => {
     // CloudFormation leaves an `Fn::If` over a NoEcho value in the document.
     const conditions = [...conditionsRead(args, scope)].filter(
-      (c) => name !== 'Fn::ToJsonString' || !readsNoEcho(c)
+      (c) => name !== 'Fn::ToJsonString' || !readsNoEcho({ Condition: c })
     );
+    const undecided =
+      name === 'Fn::ToJsonString' && mentions(args, scope) ? undecidedEscape(args) : undefined;
+    if (undecided !== undefined) {
+      refuse(
+        `whether CloudFormation escapes a value in Fn::ToJsonString there depends on condition ` +
+          `${displayIdent(undecided)}, which combines a NoEcho parameter with others`,
+        path
+      );
+    }
+    if (scope.json >= MAX_JSON_TEXT_DEPTH) {
+      refuse(`its JSON documents nest deeper than ${MAX_JSON_TEXT_DEPTH}`, path);
+    }
     if (conditions.length > MAX_JSON_CONDITIONS) {
       refuse(`${name} there reads ${conditions.length} conditions that depend on it`, path);
     }
@@ -457,20 +455,28 @@ export function hideUnsettledDecisions(
                 ? standIn('Ref', target, scope, path)
                 : standIn('Fn::GetAtt', [target.slice(0, dot), target.slice(dot + 1)], scope, path);
             }
-            const parameter = parameters.get(target);
-            if (escapes(target, scope)) return hideText('Ref', target, scope, path, scope.json);
-            if (parameter?.text === undefined || others !== 'alone') {
-              return whole;
-            }
-            touched = true;
-            return parameter.text;
+            return escapes(target, scope)
+              ? hideText('Ref', target, scope, path, scope.json)
+              : whole;
           });
     return pair ? [rewritten, ...args.slice(1).map((a) => walk(a, scope, path))] : rewritten;
   };
 
-  /** Not a list, and not a mapping's number or boolean, which JSON writes without quotes. */
+  /** JSON writes a number or a boolean without quotes. */
+  const yieldsScalar = (node: unknown): boolean => {
+    if (!isBag(node)) return typeof node === 'string';
+    const [name, args] = intrinsicOf(node) ?? [];
+    if (name === undefined) return false;
+    if (name === 'Fn::If' && Array.isArray(args)) return args.slice(1).every(yieldsScalar);
+    return !RESOLVED_BY_CDKD.has(name) || yieldsText(name, args);
+  };
+
+  /** Not a list, and not a number or boolean the template writes. */
   const yieldsText = (name: string, args: unknown): boolean => {
     if (!TEXT_FUNCTIONS.has(name)) return false;
+    if (name === 'Fn::Select' && Array.isArray(args) && Array.isArray(args[1])) {
+      return args[1].every(yieldsScalar);
+    }
     if (name !== 'Fn::FindInMap') return true;
     const map: unknown = Array.isArray(args) ? args[0] : undefined;
     const rows = isBag(source['Mappings']) ? source['Mappings'][String(map)] : undefined;
@@ -521,15 +527,8 @@ export function hideUnsettledDecisions(
       }
       if (name === 'Ref' && typeof args === 'string') {
         if (escapes(args, scope)) return hideText(name, args, scope, path, scope.json);
-        const parameter = parameters.get(args);
-        if (scope.json > 0 && parameter?.list === true && parameter.known !== true) {
+        if (scope.json > 0 && parameters.get(args)?.list === true) {
           refuse(`Fn::ToJsonString there reads parameter ${displayIdent(args)}`, path);
-        }
-        if (parameter?.text !== undefined && others === 'alone') {
-          // A list has no text form inside a JSON document; a known one is sent as it is.
-          if (scope.json > 0 && parameter.list === true) return node;
-          touched = true;
-          return parameter.text;
         }
         // The transform would drop the operand itself.
         if (args === NO_VALUE) return scope.parked === 'data' ? { [FN]: 'Ref', args } : node;
@@ -561,16 +560,19 @@ export function hideUnsettledDecisions(
           : node;
       }
       if (name === 'Fn::If' && Array.isArray(args) && conditionUnsettled(args[0])) {
-        if (scope.json === 0 && staysInPlace(node, scope)) {
+        if (scope.json === 0 && staysInPlace(scope)) {
           return { [name]: [args[0], ...args.slice(1).map((a) => walk(a, scope, path))] };
         }
         const branches = args.slice(1).map((a, i) => walk(a, data, `${path}.Fn::If[${i + 1}]`));
-        if (scope.json > 0 && readsNoEcho(args[0])) {
+        if (scope.json > 0 && readsNoEcho({ Condition: args[0] as unknown })) {
           return { 'Fn::Sub': rawText(name, [args[0], ...branches], scope, path) };
         }
-        return hide(name, [args[0], ...branches], scope, path, node);
+        return park(name, [args[0], ...branches], scope, path);
       }
-      if (name === 'Fn::If') return { [name]: walk(args, scope, path) };
+      if (name === 'Fn::If' && Array.isArray(args)) {
+        const raw = scope.json > 0 && readsNoEcho({ Condition: args[0] as unknown });
+        return { [name]: walk(args, raw ? { ...scope, raw } : scope, path) };
+      }
       if (scope.json > 0 && !mentions(node, scope) && !readsDeployed(node, scope)) {
         const text = JSON.stringify(node);
         if (!text.includes('{{resolve:')) return node;
@@ -599,10 +601,10 @@ export function hideUnsettledDecisions(
             ? { 'Fn::Sub': rawText(name, inner, scope, path) }
             : hideText(name, inner, scope, path, scope.json);
         }
-        if (scope.json === 0 && staysInPlace(node, scope)) {
+        if (scope.json === 0 && staysInPlace(scope)) {
           return { [name]: walk(args, scope, path) };
         }
-        return hide(name, walk(args, data, path), scope, path, node);
+        return park(name, walk(args, data, path), scope, path);
       }
       const inner = { ...inFunction(scope), unsettledText: decides };
       return { [name]: walk(args, inner, path) };
@@ -925,5 +927,5 @@ export function hideUnsettledDecisions(
     return out as T;
   };
 
-  return { template: sent, held, restore };
+  return { template: sent, restore };
 }

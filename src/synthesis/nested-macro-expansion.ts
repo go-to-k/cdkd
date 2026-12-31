@@ -17,6 +17,7 @@ import {
   isSsmParameterType,
 } from '../utils/parameter-types.js';
 import { containsMacro } from './macro-detector.js';
+import { subNames } from './template-reads.js';
 import type { StackInfo } from './assembly-reader.js';
 
 /**
@@ -161,8 +162,18 @@ function settledText(node: unknown, values: KnownValues): string | undefined {
     return members.some((m) => m === undefined) ? undefined : members.join(',');
   }
   if (node === null || typeof node !== 'object' || Object.keys(node).length !== 1) return undefined;
-  const { Ref: ref, 'Fn::Join': join } = node as { Ref?: unknown; 'Fn::Join'?: unknown };
+  const {
+    Ref: ref,
+    'Fn::Join': join,
+    'Fn::Sub': sub,
+  } = node as { Ref?: unknown; 'Fn::Join'?: unknown; 'Fn::Sub'?: unknown };
   if (typeof ref === 'string') return values.get(ref);
+  if (typeof sub === 'string' && !sub.includes('{{resolve:') && !sub.includes('${!')) {
+    const names = subNames(sub);
+    return names.every((name) => values.has(name))
+      ? sub.replace(/\$\{([^}]*)\}/g, (_whole, name: string) => values.get(name.trim())!)
+      : undefined;
+  }
   if (!Array.isArray(join) || typeof join[0] !== 'string' || !Array.isArray(join[1])) {
     return undefined;
   }
@@ -240,7 +251,7 @@ export function macroCarryingNestedTemplates(stack: Pick<StackInfo, 'nestedTempl
  * nested-stack rows.
  */
 export async function expandNestedTemplateMacros(
-  stack: Pick<StackInfo, 'nestedTemplates'> & { template?: unknown },
+  stack: Pick<StackInfo, 'nestedTemplates'> & { template?: unknown; stackName?: string },
   expand: (
     template: CloudFormationTemplate,
     templatePath: string,
@@ -354,6 +365,7 @@ export async function expandNestedTemplateMacros(
   const top = stack.nestedTemplates;
   if (top === undefined) return 0;
   const rootValues = parameterValuesOf(stack.template, new Set(), new Map());
+  if (stack.stackName !== undefined) rootValues.set('AWS::StackName', stack.stackName);
   for (const [logicalId, templatePath] of Object.entries(top)) {
     notePassed(stack.template, rootValues, logicalId, templatePath);
   }

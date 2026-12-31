@@ -3,6 +3,7 @@ import { displayIdent, displaySafe, truncateCodePoints } from '../../../utils/di
 import { type Tag as CfnTag } from '@aws-sdk/client-cloudformation';
 import { getLogger } from '../../../utils/logger.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
+import { holdsJsonTextNode } from '../../../utils/json-text-mark.js';
 import { type ImportPlanEntry } from './plan-types.js';
 import {
   plainOrNotShown,
@@ -470,4 +471,20 @@ export function injectRetainAndRewriteTemplateUrl(
   }
   cloned['Properties'] = properties;
   return cloned;
+}
+
+/** CloudFormation does not escape the values cdkd's own expansion of `Fn::ToJsonString` left. */
+export function refuseCdkdOnlyJsonText(template: unknown, stackName: string): void {
+  const resources = (template as { Resources?: unknown } | undefined)?.Resources;
+  const at = Object.entries({
+    ...(resources as object | undefined),
+    Outputs: (template as { Outputs?: unknown } | undefined)?.Outputs,
+  }).find(([, value]) => holdsJsonTextNode(value))?.[0];
+  if (at === undefined) return;
+  throw new Error(
+    `cdkd export: ${quotedOrNotShown(at)} of stack ${quotedOrNotShown(stackName)} uses ` +
+      `Fn::ToJsonString over a value only the deploy knows. cdkd escapes that value itself, which ` +
+      `CloudFormation would not do in the exported template. Pass a literal value from the parent ` +
+      `stack, or build the document without Fn::ToJsonString, deploy, and export again.`
+  );
 }

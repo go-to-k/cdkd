@@ -24,8 +24,6 @@ beforeEach(() => {
   sent = [];
 });
 
-const LISTS = new Set(['Names', 'Zones']);
-
 /** Expands through a fake CloudFormation that runs the transform with what cdkd sent it. */
 async function expand(
   template: Bag,
@@ -46,7 +44,7 @@ async function expand(
           'AWS::Region': 'us-east-1',
         };
         for (const p of (input['Parameters'] ?? []) as Array<Record<string, string>>) {
-          values[p['ParameterKey']!] = LISTS.has(p['ParameterKey']!)
+          values[p['ParameterKey']!] = (body['Parameters'] as Record<string, Bag>)[p['ParameterKey']!]!['Type'] === 'CommaDelimitedList'
             ? p['ParameterValue']!.split(',')
             : p['ParameterValue']!;
         }
@@ -319,7 +317,8 @@ describe('AWS::LanguageExtensions decisions on values the expansion does not hol
       Resources: { Q: { Type: 'T', Properties: { V: { Ref: 'Tier' } } } },
     };
     await expand(t, { nested: ['Tier'], known: { Tier: 'gold' } });
-    expect(sentParameters).toEqual([{ ParameterKey: 'Tier', ParameterValue: 'free' }]);
+    expect(sentParameters).toEqual([{ ParameterKey: 'Tier', ParameterValue: expect.stringMatching(/^cdkdmx/) as string }]);
+    expect(sent[0]!['Parameters']).toEqual({ Tier: { Type: 'String', NoEcho: true } });
   });
 
   it.each([
@@ -329,7 +328,7 @@ describe('AWS::LanguageExtensions decisions on values the expansion does not hol
   ])('looks up no SSM parameter name while it expands (%s, %j)', async (type, def, plain) => {
     const t: Bag = {
       Parameters: { P: { Type: type, ...def } },
-      Conditions: { C: { 'Fn::Equals': [{ Ref: 'P' }, 'x'] } },
+      Conditions: { C: { 'Fn::Equals': [plain === 'String' ? { Ref: 'P' } : { 'Fn::Join': [',', { Ref: 'P' }] }, 'x'] } },
       Resources: { Q: { Type: 'T', Properties: { V: { Ref: 'P' }, W: { 'Fn::If': ['C', 1, 2] } } } },
     };
     const expanded = await expand(t, { nested: ['P'], known: { P: '/given' } });

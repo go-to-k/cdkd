@@ -95,21 +95,23 @@ export class LanguageExtensionsStack extends cdk.Stack {
       value: cdk.Fn.sub('token=${T}', { T: token.valueAsString }),
     });
 
+    // CloudFormation escapes no NoEcho value.
+    const raw = new cdk.CfnParameter(this, 'Raw', { type: 'String', noEcho: true, default: 'integ "raw" value' });
+    const rawDocument = new ssm.CfnParameter(this, 'RawDocument', {
+      type: 'String',
+      name: `/${this.stackName}/raw`,
+      value: 'overridden',
+    });
+    rawDocument.addPropertyOverride('Value', { 'Fn::ToJsonString': { raw: raw.valueAsString } });
+
     const anchor = new sqs.CfnQueue(this, 'Anchor', {
       queueName: cdk.Fn.sub('${AWS::StackName}-anchor'),
-    });
-    // Created by this deploy, so its name cannot be looked up while the child's macros expand.
-    const source = new ssm.CfnParameter(this, 'Source', {
-      type: 'String',
-      name: `/${this.stackName}/source`,
-      value: 'from-source',
     });
     const child = new ChildStack(this, 'Child', {
       parameters: {
         Stage: 'prod',
         Extra: anchor.attrQueueName,
         Zones: 'a,b',
-        Looked: source.ref,
         Password: `{{resolve:secretsmanager:${process.env.CDKD_INTEG_LANGEXT_SECRET ?? 'unset'}:SecretString:password::}}`,
         Quoted: 'say "hi" \\o/',
       },
@@ -124,15 +126,6 @@ export class LanguageExtensionsStack extends cdk.Stack {
     const stage = new cdk.CfnParameter(child, 'Stage', { type: 'String', default: 'dev' });
     new cdk.CfnParameter(child, 'Zones', { type: 'CommaDelimitedList', default: 'q' });
     const extra = new cdk.CfnParameter(child, 'Extra', { type: 'String', default: '' });
-    const looked = new cdk.CfnParameter(child, 'Looked', {
-      type: 'AWS::SSM::Parameter::Value<String>',
-      default: `/${this.stackName}/no-such-default`,
-    });
-    new ssm.CfnParameter(child, 'FromSource', {
-      type: 'String',
-      name: `/${this.stackName}/from-source`,
-      value: cdk.Fn.join('', ['got ', looked.valueAsString]),
-    });
     const password = new cdk.CfnParameter(child, 'Password', { type: 'String' });
     const quoted = new cdk.CfnParameter(child, 'Quoted', { type: 'String' });
     const login = new secretsmanager.CfnSecret(child, 'Login', { description: 'cdkd integ' });
@@ -140,7 +133,7 @@ export class LanguageExtensionsStack extends cdk.Stack {
       'Fn::ToJsonString': {
         user: 'admin',
         password: password.valueAsString,
-        inner: { 'Fn::ToJsonString': { quoted: quoted.valueAsString } },
+        inner: { 'Fn::ToJsonString': { quoted: quoted.valueAsString, password: password.valueAsString } },
       },
     });
     const isProd = new cdk.CfnCondition(child, 'IsProd', {
@@ -208,6 +201,24 @@ export class LanguageExtensionsStack extends cdk.Stack {
   }
 }
 
+function tick(scope: Construct, name: string, enabled: unknown): void {
+  new cdk.CfnResource(scope, 'Tick', {
+    type: 'AWS::Serverless::Function',
+    properties: {
+      FunctionName: `${name}-tick`,
+      Runtime: 'nodejs22.x',
+      Handler: 'index.handler',
+      InlineCode: 'exports.handler = async () => {};',
+      Events: {
+        Hourly: {
+          Type: 'Schedule',
+          Properties: { Name: `${name}-hourly`, Schedule: 'rate(1 hour)', Enabled: enabled },
+        },
+      },
+    },
+  });
+}
+
 /** The transform settles the condition before `AWS::Serverless` reads the schedule's state. */
 export class LanguageExtensionsSamStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -217,24 +228,59 @@ export class LanguageExtensionsSamStack extends cdk.Stack {
     const isMe = new cdk.CfnCondition(this, 'IsMe', {
       expression: cdk.Fn.conditionEquals(cdk.Aws.STACK_NAME, this.stackName),
     });
-    new cdk.CfnResource(this, 'Tick', {
+    tick(this, this.stackName, cdk.Fn.conditionIf(isMe.logicalId, false, true));
+  }
+}
+
+/** What each transform reads of a parameter the parent stack passes. */
+export class LanguageExtensionsNestedStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+    const name = this.stackName;
+    // Created by this deploy, so its name cannot be looked up while the child's macros expand.
+    const source = new ssm.CfnParameter(this, 'Source', {
+      type: 'String',
+      name: `/${name}/source`,
+      value: 'from-source',
+    });
+    const typed = new cdk.NestedStack(this, 'Typed', { parameters: { SourceName: source.ref } });
+    typed.templateOptions.transforms = ['AWS::LanguageExtensions'];
+    const sourceName = new cdk.CfnParameter(typed, 'SourceName', {
+      type: 'AWS::SSM::Parameter::Value<String>',
+      default: `/${name}/no-such-default`,
+    });
+    new ssm.CfnParameter(typed, 'FromSource', {
+      type: 'String',
+      name: `/${name}/from-source`,
+      value: cdk.Fn.join('', ['got ', sourceName.valueAsString]),
+    });
+
+    // SAM writes the alias name into the template, so the constrained Default must not reach it.
+    const aliased = new cdk.NestedStack(this, 'Aliased', { parameters: { AliasName: 'prod' } });
+    aliased.templateOptions.transforms = ['AWS::Serverless-2016-10-31'];
+    const aliasName = new cdk.CfnParameter(aliased, 'AliasName', {
+      type: 'String',
+      default: 'dev',
+      allowedValues: ['dev', 'prod'],
+    });
+    new cdk.CfnResource(aliased, 'Aliasing', {
       type: 'AWS::Serverless::Function',
       properties: {
-        FunctionName: `${this.stackName}-tick`,
+        FunctionName: `${name}-aliased`,
         Runtime: 'nodejs22.x',
         Handler: 'index.handler',
         InlineCode: 'exports.handler = async () => {};',
-        Events: {
-          Hourly: {
-            Type: 'Schedule',
-            Properties: {
-              Name: `${this.stackName}-hourly`,
-              Schedule: 'rate(1 hour)',
-              Enabled: cdk.Fn.conditionIf(isMe.logicalId, false, true),
-            },
-          },
-        },
+        AutoPublishAlias: aliasName.valueAsString,
       },
     });
+
+    // SAM runs first here and takes the unsettled condition for true, whatever it settles to.
+    const samFirst = new cdk.NestedStack(this, 'SamFirst', { parameters: { Stage: source.ref } });
+    samFirst.templateOptions.transforms = ['AWS::Serverless-2016-10-31', 'AWS::LanguageExtensions'];
+    const stage = new cdk.CfnParameter(samFirst, 'Stage', { type: 'String', default: 'dev' });
+    const never = new cdk.CfnCondition(samFirst, 'Never', {
+      expression: cdk.Fn.conditionEquals(stage.valueAsString, 'never'),
+    });
+    tick(samFirst, name, cdk.Fn.conditionIf(never.logicalId, true, false));
   }
 }

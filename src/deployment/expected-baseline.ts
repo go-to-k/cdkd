@@ -2,6 +2,7 @@
  * A baseline taken from a fresh read must keep every difference drift would report, else drift
  * compares AWS with itself.
  */
+import { subVariableText } from '../utils/json-text-mark.js';
 import { withoutEfsAddedResource } from '../provisioning/settle-after-own-write.js';
 import { computeDriftChanges } from '../cli/commands/drift/compare-changes.js';
 import { settledWriteOnlyDriftPaths } from '../cli/commands/drift/baseline-keys.js';
@@ -442,7 +443,19 @@ function textPiecesOf(value: unknown): readonly string[] | undefined {
     const parts = text.split(/\$\{([^!}][^}]*)\}/).map((part, i) => {
       if (i % 2 === 0) return part.replaceAll('${!', '${');
       const known = isPlainRecord(variables) && hasOwnKey(variables, part);
-      return known ? variables[part] : { Ref: part };
+      if (!known) return { Ref: part };
+      const pieces = textPiecesOf(variables[part]);
+      return pieces === undefined
+        ? variables[part]
+        : {
+            'Fn::Join': [
+              '',
+              pieces.flatMap((piece, at) => [
+                ...(at === 0 ? [] : [{ Ref: part }]),
+                subVariableText(part, piece),
+              ]),
+            ],
+          };
     });
     return joinedPieces('', parts);
   }

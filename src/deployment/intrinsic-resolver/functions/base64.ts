@@ -40,25 +40,28 @@ const encodesInheritedShortSecret = (
   attributionRefusedReadsOf(value, inheritedSecrets) !== undefined &&
   literalTextHoldsSubFloorSecret(resolvedValue, inheritedSecrets);
 
-/** Registers `result`, an encoding of `resolvedValue`, wherever that text is known to be secret. */
+/**
+ * Registers `result`, an encoding of `resolvedValue`, wherever that text is known to be secret.
+ * Answers whether state must not hold it.
+ */
 export function recordEncodedText(
   resolver: IntrinsicFunctionResolver,
   value: unknown,
   resolvedValue: string,
   result: string,
   context: ResolverContext
-): void {
+): boolean {
   // Needles match literally, so register the encoding. Template-only input ignores the position
   // twin: a literal may equal a masked piece.
   const inputLogText = logTextOfLeaf(resolver, resolvedValue, context);
   const positioned =
     !composedOfTemplateText(value, context.template) && inputLogText !== resolvedValue;
-  if (
-    context.recordedSecretValues &&
+  const persistsMasked =
+    context.recordedSecretValues !== undefined &&
     (positioned ||
       encodesInheritedShortSecret(value, resolvedValue, context) ||
-      maskNeedlesForLog(resolver, resolvedValue, context) !== resolvedValue)
-  ) {
+      maskNeedlesForLog(resolver, resolvedValue, context) !== resolvedValue);
+  if (context.recordedSecretValues && persistsMasked) {
     recordDerivedMaskOnlyValue(context.recordedSecretValues, result);
     // Mark only a FRESH NoEcho encoding as fresh; marking ordinary secrets would update the
     // resource on every deploy.
@@ -99,6 +102,7 @@ export function recordEncodedText(
   ) {
     recordLogOnlyValue(sink, result);
   }
+  return persistsMasked;
 }
 
 export async function resolveBase64(

@@ -44,12 +44,13 @@ import { declaresNoEcho } from '../deployment/noecho-declared.js';
 import {
   newSentinelToken,
   numberSentinel,
-  refuseLiteralNoEcho,
+  numberSentinelPrefix,
   restoreTransientValues,
   stringSentinel,
   type TransientValue,
 } from './transient-stack-values.js';
 import { nameStack } from './stack-identity.js';
+import { type Bag, isBag, namesReadBy } from './template-reads.js';
 import { displayAssemblyPath } from '../utils/assembly-path.js';
 import { ambientClientDefaults } from '../utils/ambient-client-defaults.js';
 import { displayAwsMessage, displayIdent, displaySafe, safeMsg } from '../utils/display-safe.js';
@@ -81,8 +82,8 @@ const EMPIRICAL_FINDINGS_VERIFIED_2026_05_23 = true;
 void EMPIRICAL_FINDINGS_VERIFIED_2026_05_23;
 
 const WAITER_MAX_WAIT_SECONDS = 600;
+const SAM = 'AWS::Serverless-2016-10-31';
 const TRANSIENT_STACK_PREFIX = 'cdkd-macro-expand-';
-const PARAMETER_PLACEHOLDER = 'cdkd-macro-expand-placeholder';
 
 const EARLY_VALIDATION_MAX_ATTEMPTS = 3;
 const EARLY_VALIDATION_RETRY_BASE_DELAY_MS = 2_000;
@@ -120,35 +121,6 @@ const CAPABILITIES: Capability[] = [
   'CAPABILITY_NAMED_IAM',
   'CAPABILITY_IAM',
 ];
-
-/** CFn validates Parameter Type before macros run, so each placeholder must be valid for its type. */
-const PARAMETER_TYPE_PLACEHOLDERS: Record<string, string> = {
-  String: PARAMETER_PLACEHOLDER,
-  Number: '0',
-  'List<Number>': '0',
-  CommaDelimitedList: '',
-  'List<String>': '',
-  'AWS::EC2::AvailabilityZone::Name': 'us-east-1a',
-  'AWS::EC2::Image::Id': 'ami-00000000',
-  'AWS::EC2::Instance::Id': 'i-00000000',
-  'AWS::EC2::KeyPair::KeyName': 'placeholder-key',
-  'AWS::EC2::SecurityGroup::GroupName': 'placeholder-sg',
-  'AWS::EC2::SecurityGroup::Id': 'sg-00000000',
-  'AWS::EC2::Subnet::Id': 'subnet-00000000',
-  'AWS::EC2::Volume::Id': 'vol-00000000',
-  'AWS::EC2::VPC::Id': 'vpc-00000000',
-  'AWS::Route53::HostedZone::Id': 'Z00000000000000000000',
-  'AWS::SSM::Parameter::Name': 'placeholder',
-  'List<AWS::EC2::AvailabilityZone::Name>': 'us-east-1a',
-  'List<AWS::EC2::Image::Id>': 'ami-00000000',
-  'List<AWS::EC2::Instance::Id>': 'i-00000000',
-  'List<AWS::EC2::SecurityGroup::GroupName>': 'placeholder-sg',
-  'List<AWS::EC2::SecurityGroup::Id>': 'sg-00000000',
-  'List<AWS::EC2::Subnet::Id>': 'subnet-00000000',
-  'List<AWS::EC2::Volume::Id>': 'vol-00000000',
-  'List<AWS::EC2::VPC::Id>': 'vpc-00000000',
-  'List<AWS::Route53::HostedZone::Id>': 'Z00000000000000000000',
-};
 
 export async function expandMacros(
   template: unknown,
@@ -204,7 +176,8 @@ async function expandMacrosAttempt(
   try {
     const { includeAsset } = opts;
     const others = otherMacros(template, macros);
-    const token = newSentinelToken(others === 'alone' ? undefined : JSON.stringify(template));
+    const settles = others !== undefined;
+    const token = newSentinelToken(others === 'alone' ? undefined : template);
     const identity = others === 'alone' ? undefined : nameStack(template, opts.stackName, token);
     const source = identity?.template ?? template;
     const staged =
@@ -236,14 +209,12 @@ async function expandMacrosAttempt(
               return undefined;
             }
           });
-    const { parameters, sentinels, literalNoEcho, unsettled, declared } = buildParameterValues(
+    const { parameters, sentinels, unsettled, declared } = buildParameterValues(
       source,
       opts.nested,
       opts.nestedValues,
-      macros.includes(LANGUAGE_EXTENSIONS),
-      others !== 'alone',
-      token,
-      logger
+      others,
+      token
     );
     for (const { name, ref } of identity?.parameters ?? []) {
       const sentinel = sentinels.find((s) => s.ref === name);
@@ -252,9 +223,8 @@ async function expandMacrosAttempt(
       unsettled.set(name, {});
       declared.set(name, { Type: 'String', NoEcho: true });
     }
-    const hidden = macros.includes(LANGUAGE_EXTENSIONS)
-      ? hideUnsettledDecisions(staged, unsettled, token, others)
-      : undefined;
+    if (others !== 'alone') refuseDerivedIds(source, macros, unsettled, others);
+    const hidden = settles ? hideUnsettledDecisions(staged, unsettled, token, others) : undefined;
     const body = (hidden?.template ?? staged) as Record<string, unknown>;
     const serialized = JSON.stringify(
       declared.size === 0
@@ -264,17 +234,20 @@ async function expandMacrosAttempt(
             Parameters: { ...(body['Parameters'] as object), ...Object.fromEntries(declared) },
           }
     );
-    const standIns = [...(hidden?.held ?? [])].map(
-      (name) => identity?.parameters.find((p) => p.name === name)?.ref ?? name
-    );
+    const standIns =
+      others === 'alone'
+        ? []
+        : [...unknownNamesRead(source, (source as Bag)['Resources'], unsettled)].map(
+            (name) => identity?.parameters.find((p) => p.name === name)?.ref ?? name
+          );
     const heldBack =
       standIns.length === 0
         ? []
         : [
             `cdkd does not know the value of ${standIns.map((n) => displayIdent(n)).join(', ')} ` +
-              `before the deploy, so the transforms after ${LANGUAGE_EXTENSIONS} received a ` +
-              `stand-in text for each function that reads it. Pass a literal value from the parent ` +
-              `stack, or write the property that transform checks without that function.`,
+              `before the deploy, so the transforms received a stand-in for what reads it. Pass a ` +
+              `literal value from the parent stack, or write the property a transform checks ` +
+              `without it.`,
           ];
 
     ownsClient = opts.cfnClient === undefined;
@@ -446,15 +419,15 @@ async function expandMacrosAttempt(
     const guid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.exec(
       transientStackId ?? ''
     )?.[0];
-    const named = identity?.restore(expanded) ?? expanded;
-    const visible = hidden?.restore(named) ?? named;
+    // First: what it puts back still names the stack's identity by parameter.
+    const shown = hidden?.restore(expanded) ?? expanded;
+    const visible = identity?.restore(shown) ?? shown;
     const restored = restoreTransientValues(visible, transientStackName, sentinels, [
       transientStackName.slice(TRANSIENT_STACK_PREFIX.length),
       ...(guid !== undefined ? [guid] : []),
       token,
-      numberSentinel(token, 0).slice(1, 11),
+      numberSentinelPrefix(token).slice(1),
     ]);
-    refuseLiteralNoEcho(template, restored, literalNoEcho, macros);
     return restoreDeclarations(template, restored, declared);
   } finally {
     // DeleteStack on a REVIEW_IN_PROGRESS stack cascades to its changesets; an explicit
@@ -505,10 +478,70 @@ async function expandMacrosAttempt(
 }
 
 /** When the other macros of the template run, seen from `AWS::LanguageExtensions`. */
-function otherMacros(template: unknown, macros: readonly string[]): OtherMacros {
-  if (macros.length === 1 || !macros.includes(LANGUAGE_EXTENSIONS)) return 'alone';
+function otherMacros(template: unknown, macros: readonly string[]): OtherMacros | undefined {
+  if (!macros.includes(LANGUAGE_EXTENSIONS)) return undefined;
+  if (macros.length === 1) return 'alone';
   const top = enumerateMacros({ Transform: (template as { Transform?: unknown }).Transform });
-  return top.at(-1) === LANGUAGE_EXTENSIONS ? 'last' : 'before-others';
+  if (top.at(-1) === LANGUAGE_EXTENSIONS) return 'last';
+  return top[0] === LANGUAGE_EXTENSIONS ? 'before-others' : 'between';
+}
+
+/** What `node` reads whose value cdkd does not know; CloudFormation hides a `NoEcho` one too. */
+function unknownNamesRead(
+  template: unknown,
+  node: unknown,
+  unsettled: ReadonlyMap<string, UnsettledParameter>
+): string[] {
+  const conditions = (template as Bag)['Conditions'];
+  return [...namesReadBy(node, isBag(conditions) ? conditions : {})].filter(
+    (name) => unsettled.has(name) && unsettled.get(name)?.noEcho !== true
+  );
+}
+
+/** What the SAM transform hashes into the logical ID of a deployment or a version. */
+const HASHED_BY_SAM: Record<string, readonly string[]> = {
+  'AWS::Serverless::Api': [
+    'DefinitionBody',
+    'Auth',
+    'Cors',
+    'GatewayResponses',
+    'Models',
+    'BinaryMediaTypes',
+  ],
+  'AWS::Serverless::Function': ['CodeUri', 'InlineCode', 'ImageUri'],
+};
+
+/**
+ * CloudFormation gives SAM the value, so a new one makes a new deployment or version. A stand-in
+ * would keep the ID, and the change would never be published.
+ */
+function refuseDerivedIds(
+  template: unknown,
+  macros: readonly string[],
+  unsettled: ReadonlyMap<string, UnsettledParameter>,
+  others: OtherMacros | undefined
+): void {
+  // SAM reads what the template says when it runs first, for CloudFormation too.
+  if (others === undefined || macros.indexOf(SAM) < macros.indexOf(LANGUAGE_EXTENSIONS)) return;
+  const resources = (template as Bag)['Resources'];
+  for (const [id, resource] of Object.entries(isBag(resources) ? resources : {})) {
+    const { Type: type, Properties: properties } = isBag(resource) ? resource : {};
+    if (typeof type !== 'string' || !Object.hasOwn(HASHED_BY_SAM, type) || !isBag(properties))
+      continue;
+    const versions = type === 'AWS::Serverless::Function';
+    if (versions && properties['AutoPublishAlias'] === undefined) continue;
+    const all = versions && properties['AutoPublishAliasAllProperties'] !== undefined;
+    for (const property of all ? Object.keys(properties) : HASHED_BY_SAM[type]!) {
+      const [name] = unknownNamesRead(template, properties[property], unsettled);
+      if (name === undefined) continue;
+      throw new MacroExpansionError(
+        `cdkd cannot expand ${displayIdent(`Resources.${id}.Properties.${property}`)}: it reads ` +
+          `${displayIdent(name)}, whose value cdkd does not know before the deploy. ${SAM} derives a ` +
+          `logical ID from that property, so a later change of the value would not be published. ` +
+          `Pass a literal value from the parent stack, or list ${SAM} before ${LANGUAGE_EXTENSIONS}.`
+      );
+    }
+  }
 }
 
 /** Puts back the declaration of each parameter the expansion was sent another one of. */
@@ -534,99 +567,82 @@ function restoreDeclarations(
   } as CloudFormationTemplate;
 }
 
-/**
- * A name of an SSM parameter the deploy does not use, or creates itself, must not be looked up
- * now: the parameter goes as the plain type its value has.
- */
-function withoutLookup(def: Record<string, unknown>, type: string): Record<string, unknown> {
-  return {
-    Type: holdsList(type) ? 'CommaDelimitedList' : 'String',
-    ...(def['NoEcho'] !== undefined && { NoEcho: def['NoEcho'] }),
-  };
+interface SentParameters {
+  parameters: { ParameterKey: string; ParameterValue: string }[];
+  sentinels: TransientValue[];
+  unsettled: Map<string, UnsettledParameter>;
+  /** What is sent in place of the template's own declaration. */
+  declared: Map<string, unknown>;
 }
 
+/**
+ * Sends each parameter with the value the deploy uses. One cdkd does not know here, or must not
+ * reveal (`NoEcho`), goes as a stand-in, restored to a `Ref` after the expansion. A value of the
+ * parent's or a stand-in goes under a plain declaration: the template's own can refuse the
+ * stand-in, look the value up in SSM, or name a resource this deploy creates.
+ */
 function buildParameterValues(
   template: unknown,
   nested: ReadonlySet<string> | 'unknown' | undefined,
   nestedValues: ReadonlyMap<string, string> | undefined,
-  standInTemplate: boolean,
-  mixed: boolean,
-  token: string,
-  logger: Logger
-): {
-  parameters: { ParameterKey: string; ParameterValue: string }[];
-  sentinels: TransientValue[];
-  literalNoEcho: { key: string; value: string }[];
-  unsettled: Map<string, UnsettledParameter>;
-  /** What is sent in place of the template's own declaration. */
-  declared: Map<string, unknown>;
-} {
-  const parameters: { ParameterKey: string; ParameterValue: string }[] = [];
-  const sentinels: TransientValue[] = [];
-  const literalNoEcho: { key: string; value: string }[] = [];
-  const unsettled = new Map<string, UnsettledParameter>();
-  const declared = new Map<string, unknown>();
-  if (!template || typeof template !== 'object' || Array.isArray(template)) {
-    return { parameters, sentinels, literalNoEcho, unsettled, declared };
-  }
-  const params = (template as Record<string, unknown>)['Parameters'];
-  if (!params || typeof params !== 'object' || Array.isArray(params)) {
-    return { parameters, sentinels, literalNoEcho, unsettled, declared };
-  }
+  others: OtherMacros | undefined,
+  token: string
+): SentParameters {
+  const sent: SentParameters = {
+    parameters: [],
+    sentinels: [],
+    unsettled: new Map(),
+    declared: new Map(),
+  };
+  const params = (template as { Parameters?: unknown } | null | undefined)?.Parameters;
+  if (!params || typeof params !== 'object' || Array.isArray(params)) return sent;
   for (const [key, def] of Object.entries(params as Record<string, unknown>)) {
     if (!def || typeof def !== 'object' || Array.isArray(def)) continue;
     const own = def as Record<string, unknown>;
-    const ownType = typeof own['Type'] === 'string' ? own['Type'] : undefined;
+    const type = typeof own['Type'] === 'string' ? own['Type'] : 'String';
     const passed = nested === 'unknown' || nested?.has(key) === true;
     const noEcho = declaresNoEcho(own);
-    const hasDefault = own['Default'] !== undefined && own['Default'] !== null;
-    const ssm = ownType !== undefined && isSsmParameterType(ownType);
-    const plain = ssm && (passed || noEcho || !hasDefault);
-    const defObj = plain ? withoutLookup(own, ownType) : own;
-    if (plain) declared.set(key, defObj);
-    const defDefault = defObj['Default'];
-    const defType = plain ? (defObj['Type'] as string) : ownType;
-    const known = standInTemplate && passed && !noEcho && !ssm ? nestedValues?.get(key) : undefined;
-    const sentinel =
-      known === undefined
-        ? sentinelFor(defObj, defType, passed, token, sentinels.length)
-        : undefined;
-    if (sentinel !== undefined) {
-      // `AWS::LanguageExtensions` leaves a NoEcho value to the deploy, and the rest is marked.
-      const jsonUnsafe = (!standInTemplate || noEcho) && isJsonUnsafe(defDefault);
-      sentinels.push({ sentinel, ref: key, ...(jsonUnsafe && { jsonUnsafe: true }) });
+    const fallback = own['Default'];
+    const hasDefault = fallback !== undefined && fallback !== null;
+    if (!passed && !noEcho && hasDefault) {
+      sent.parameters.push({ ParameterKey: key, ParameterValue: defaultText(fallback) });
+      continue;
     }
-    const value =
-      sentinel ??
-      known ??
-      (plain ? 'placeholder,placeholder' : stringifyParamDefault(defDefault, defType, key, logger));
-    if (sentinel !== undefined) {
-      unsettled.set(key, { ...(noEcho && { noEcho }) });
-    } else if (
-      standInTemplate &&
-      known === undefined &&
-      (passed || noEcho || defDefault === undefined)
-    ) {
-      const text = stringSentinel(token, sentinels.length);
-      const jsonUnsafe = noEcho && [defDefault, defObj['AllowedValues']].flat().some(isJsonUnsafe);
-      sentinels.push({ sentinel: text, ref: key, ...(jsonUnsafe && { jsonUnsafe: true }) });
-      unsettled.set(key, {
-        text,
-        ...(noEcho && { noEcho }),
-        ...(!passed && !plain && { known: true }),
-        ...(defType !== undefined && holdsList(defType) && { list: true }),
+    const list = holdsList(type);
+    const known = noEcho || isSsmParameterType(type) ? undefined : nestedValues?.get(key);
+    if (known === undefined) {
+      const sentinel =
+        type === 'Number'
+          ? numberSentinel(token, sent.sentinels.length)
+          : stringSentinel(token, key);
+      // Only another macro writes one into a JSON string: `AWS::LanguageExtensions` meets a marker.
+      const escape = others !== 'alone' && (passed || !hasDefault || needsEscape(fallback));
+      sent.sentinels.push({
+        sentinel,
+        ref: key,
+        ...(list && { list: true }),
+        ...(escape && { escape: true }),
       });
+      sent.unsettled.set(key, { ...(noEcho && { noEcho: true }), ...(list && { list: true }) });
+      sent.parameters.push({ ParameterKey: key, ParameterValue: sentinel });
+    } else {
+      sent.parameters.push({ ParameterKey: key, ParameterValue: known });
     }
-    if (sentinel === undefined && noEcho && defDefault !== undefined && defDefault !== null) {
-      literalNoEcho.push({ key, value });
-    }
-    if (mixed && !noEcho && unsettled.has(key)) declared.set(key, { ...defObj, NoEcho: true });
-    parameters.push({ ParameterKey: key, ParameterValue: value });
+    const hides = noEcho || (known === undefined && others !== undefined && others !== 'alone');
+    sent.declared.set(key, {
+      Type:
+        type === 'Number' || (type === 'List<Number>' && known !== undefined)
+          ? type
+          : list
+            ? 'CommaDelimitedList'
+            : 'String',
+      ...(hides && { NoEcho: true }),
+    });
   }
-  return { parameters, sentinels, literalNoEcho, unsettled, declared };
+  return sent;
 }
 
-function isJsonUnsafe(value: unknown): boolean {
+function needsEscape(value: unknown): boolean {
   return typeof value === 'string' && JSON.stringify(value).slice(1, -1) !== value;
 }
 
@@ -635,85 +651,8 @@ function holdsList(type: string): boolean {
   return inner !== undefined && isListParameterType(inner);
 }
 
-/**
- * A parameter whose value cdkd does not know here (no Default, or one a nested template's parent
- * passes) or must not reveal (NoEcho) is sent as a sentinel, restored to
- * a `Ref` after expansion. A constrained one keeps its Default, since CFn validates the value
- * before macros run.
- */
-function sentinelFor(
-  def: Record<string, unknown>,
-  type: string | undefined,
-  passed: boolean,
-  token: string,
-  index: number
-): string | undefined {
-  const hasDefault = def['Default'] !== undefined && def['Default'] !== null;
-  const noEcho = declaresNoEcho(def);
-  if (hasDefault && !noEcho && !passed) return undefined;
-  if (def['AllowedValues'] !== undefined) return undefined;
-  if (type === 'String') {
-    const value = stringSentinel(token, index);
-    const min = Number(def['MinLength'] ?? 0);
-    const max = Number(def['MaxLength'] ?? Infinity);
-    if (value.length < min || value.length > max) return undefined;
-    return matchesAllowedPattern(def['AllowedPattern'], value) ? value : undefined;
-  }
-  if (def['AllowedPattern'] !== undefined) return undefined;
-  if (type === 'Number' && def['MinValue'] === undefined && def['MaxValue'] === undefined) {
-    return numberSentinel(token, index);
-  }
-  return undefined;
-}
-
-function matchesAllowedPattern(pattern: unknown, value: string): boolean {
-  if (pattern === undefined) return true;
-  if (typeof pattern !== 'string') return false;
-  try {
-    return new RegExp(`^(?:${pattern})$`).test(value);
-  } catch {
-    return false;
-  }
-}
-
-function stringifyParamDefault(
-  value: unknown,
-  type: string | undefined,
-  paramKey: string,
-  logger: Logger
-): string {
-  if (value !== undefined && value !== null) {
-    if (typeof value === 'string') return value;
-    if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-    try {
-      return JSON.stringify(value);
-    } catch {
-      // Fall through to the placeholder below.
-    }
-  }
-  if (type !== undefined) {
-    const known = PARAMETER_TYPE_PLACEHOLDERS[type];
-    if (known !== undefined) return known;
-    // CFn validates SSM `Value<List<*>>` / `Value<CommaDelimitedList>` values as lists before
-    // macros run.
-    if (type.startsWith(SSM_PARAMETER_VALUE_PREFIX)) {
-      const inner = ssmResolvedValueType(type);
-      if (inner !== undefined && isListParameterType(inner)) {
-        return 'placeholder,placeholder';
-      }
-      return 'placeholder';
-    }
-    // Template-derived values: render with `displayIdent` outside cdkd's quotes, since a `'` in
-    // them would close the quotes.
-    logger.warn(
-      `Parameter ${displayIdent(paramKey)} has unrecognized CFn Type ` +
-        `${displayIdent(type)}; using a generic ` +
-        `string placeholder for the transient macro-expansion changeset. If CFn rejects ` +
-        `the changeset with a type error, file an issue with the offending Type.`
-    );
-    return PARAMETER_PLACEHOLDER;
-  }
-  return PARAMETER_PLACEHOLDER;
+function defaultText(value: unknown): string {
+  return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
 /** GetTemplate's TemplateBody can arrive as a parsed object despite the SDK's string type. */

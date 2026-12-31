@@ -64,6 +64,27 @@ export function noteReferenceConsumed(
   if (secret) stamp(secretTableOf(secrets), nodes, token);
 }
 
+/** The outermost intrinsics that wrote a secret in another spelling, which no needle need find. */
+const escapedIn = new WeakMap<RecordedSecretValues, Set<object>>();
+
+function escapedSetOf(secrets: RecordedSecretValues): Set<object> {
+  let set = escapedIn.get(secrets);
+  if (set === undefined) {
+    set = new Set();
+    escapedIn.set(secrets, set);
+  }
+  return set;
+}
+
+export function noteSecretEscaped(secrets: RecordedSecretValues): void {
+  const outermost = path.getStore()?.[0];
+  if (outermost !== undefined) escapedSetOf(secrets).add(outermost);
+}
+
+export function escapesSecret(secrets: RecordedSecretValues, node: object): boolean {
+  return escapedIn.get(secrets)?.has(node) === true;
+}
+
 function secretTableOf(secrets: RecordedSecretValues): Map<object, Set<string>> {
   let table = secretStamps.get(secrets);
   if (table === undefined) {
@@ -98,6 +119,7 @@ export function addDerivedSecretText(secrets: RecordedSecretValues, text: string
 
 export function carrySecretConsumption(from: RecordedSecretValues, to: RecordedSecretValues): void {
   for (const text of derivedText.get(from) ?? []) addDerivedSecretText(to, text);
+  for (const node of escapedIn.get(from) ?? []) escapedSetOf(to).add(node);
   const source = secretStamps.get(from);
   if (source === undefined || source.size === 0) return;
   const target = secretTableOf(to);
@@ -114,6 +136,7 @@ export function shareSecretConsumption(
 ): void {
   secretStamps.set(scope, secretTableOf(pass));
   derivedText.set(scope, derivedTextSetOf(pass));
+  escapedIn.set(scope, escapedSetOf(pass));
 }
 
 /** A bag that others were folded into holds only their secret stamps. */

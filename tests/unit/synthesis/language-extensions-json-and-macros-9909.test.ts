@@ -56,6 +56,8 @@ const REAL: Bag = {
   Names: ['x"1', 'y'],
   Secret: TRICKY,
   Fixed: 'fixed',
+  Tier: 'gold',
+  Path: '/pa"th',
   'AWS::StackName': 'MyApp-prod',
   'AWS::StackId': 'arn:aws:cloudformation:us-east-1:123456789012:stack/MyApp-prod/1f2e',
 };
@@ -67,6 +69,8 @@ const BASE: Bag = {
     Names: { Type: 'CommaDelimitedList', Default: 'q' },
     Secret: { Type: 'String', NoEcho: true },
     Fixed: { Type: 'String', Default: 'fixed' },
+    Tier: { Type: 'String', Default: 'free', AllowedValues: ['free', 'gold'], MaxLength: 4 },
+    Path: { Type: 'AWS::SSM::Parameter::Value<String>', Default: '/absent' },
   },
   Mappings: { M: { prod: { v: 'm"p' }, fixed: { v: 'mf' } } },
   Conditions: {
@@ -75,10 +79,23 @@ const BASE: Bag = {
     IsSecret: { 'Fn::Equals': [{ Ref: 'Secret' }, 'x'] },
     IsFixed: { 'Fn::Equals': [{ Ref: 'Fixed' }, 'fixed'] },
     NotMe: { 'Fn::Not': [{ Condition: 'IsMe' }] },
+    IsPart: {
+      'Fn::Equals': [{ 'Fn::Select': [1, { 'Fn::Split': ['-', { Ref: 'AWS::StackName' }] }] }, 'prod'],
+    },
+    IsGold: { 'Fn::Equals': [{ Ref: 'Tier' }, 'gold'] },
+    FixedOrSecret: { 'Fn::Or': [{ Condition: 'IsFixed' }, { Condition: 'IsSecret' }] },
+    SecretOrFixed: { 'Fn::Or': [{ Condition: 'IsSecret' }, { Condition: 'IsFixed' }] },
+    GoldAndSecret: { 'Fn::And': [{ Condition: 'IsGold' }, { Condition: 'IsSecret' }] },
+    NeitherProd: { 'Fn::Not': [{ 'Fn::Or': [{ Condition: 'IsProd' }, { Condition: 'IsGold' }] }] },
   },
 };
 
-async function expand(template: Bag, order: readonly string[], stackName?: string): Promise<Bag> {
+async function expand(
+  template: Bag,
+  order: readonly string[],
+  stackName?: string,
+  known: Record<string, string> = {}
+): Promise<Bag> {
   let processed: Bag | undefined;
   failure = undefined;
   const cfnClient = {
@@ -109,7 +126,8 @@ async function expand(template: Bag, order: readonly string[], stackName?: strin
     {
       region: 'us-east-1',
       cfnClient: cfnClient as never,
-      nested: new Set(['Stage', 'Text', 'Size', 'Names', 'Secret']),
+      nested: new Set(['Stage', 'Text', 'Size', 'Names', 'Secret', 'Tier', 'Path']),
+      nestedValues: new Map(Object.entries(known)),
       ...(stackName !== undefined && { stackName }),
     }
   )) as unknown as Bag;
@@ -122,12 +140,17 @@ const deployed = (expanded: Bag): unknown => {
   );
 };
 
-const condition = fc.constantFrom('IsProd', 'IsMe', 'IsSecret', 'IsFixed', 'NotMe');
+const condition = fc.constantFrom(...Object.keys(BASE['Conditions'] as Bag));
 const { text } = fc.letrec<{ text: unknown }>((tie) => ({
   text: fc.oneof(
     { maxDepth: 3, withCrossShrink: true },
     fc.constantFrom<unknown>(
       'l"it',
+      'IsProd',
+      { 'Fn::Join': ['-', ['IsSecret', { Ref: 'Text' }]] },
+      { Ref: 'Tier' },
+      { Ref: 'Path' },
+      { 'Fn::Select': [0, { 'Fn::Split': ['-', { Ref: 'AWS::StackName' }] }] },
       { Ref: 'Text' },
       { Ref: 'Stage' },
       { Ref: 'Size' },
@@ -163,12 +186,17 @@ const withResources = (resources: Bag): Bag => ({
 });
 
 /** `undefined` where cdkd stops with an error instead. */
-async function outcome(template: Bag, order: readonly string[], name?: string): Promise<unknown> {
+async function outcome(
+  template: Bag,
+  order: readonly string[],
+  name?: string,
+  known?: Record<string, string>
+): Promise<unknown> {
   let expanded: Bag;
   try {
-    expanded = await expand(template, order, name);
+    expanded = await expand(template, order, name, known);
   } catch (error) {
-    expect((error as Error).message).toMatch(/cdkd cannot expand|received a stand-in text/);
+    expect((error as Error).message).toMatch(/cdkd cannot expand|received a stand-in for|cdkd cannot escape the value/);
     return undefined;
   }
   expect(JSON.stringify(expanded)).not.toMatch(/Cdkd(?:Stash|Out|Fn|Stack)|cdkd(?:hf|mx)/);
@@ -177,18 +205,25 @@ async function outcome(template: Bag, order: readonly string[], name?: string): 
 }
 
 describe('expanding with stand-in values', () => {
-  it('writes the JSON text CloudFormation writes, for generated documents', async () => {
-    let refused = 0;
+  it.each<{ known: Record<string, string> }>([
+    { known: {} },
+    { known: { Stage: 'prod', Tier: 'gold', Text: TRICKY, Size: '5', Names: 'x"1,y' } },
+  ])('writes the JSON text CloudFormation writes, for generated documents ($known)', async ({ known }) => {
+    let compared = 0;
     await fc.assert(
       fc.asyncProperty(document, async (value) => {
         const t = withResources({ Q: { Type: 'T', Properties: { V: value } } });
-        const got = await outcome(t, [LE]);
-        if (got === undefined) refused++;
-        else expect(got).toEqual(deployed(runMacros(t, [LE], REAL)));
+        const got = await outcome(t, [LE], undefined, known);
+        if (got === undefined) {
+          expect(JSON.stringify(value)).toMatch(/OrSecret|SecretOr|AndSecret/);
+          return;
+        }
+        compared++;
+        expect(got).toEqual(deployed(runMacros(t, [LE], REAL)));
       }),
       { numRuns: 1500 }
     );
-    expect(refused).toBeLessThan(150);
+    expect(compared).toBeGreaterThan(1000);
   }, 60_000);
 
   it.each([
@@ -234,14 +269,73 @@ describe('expanding with stand-in values', () => {
     await expect(expand(t('NotMe'), [LE, SAM])).rejects.toThrow(/the value of AWS::StackName before/);
   });
 
-  it('hands the other macro the same text on every run', async () => {
+  it('settles a condition over a part of the known stack name', async () => {
+    const t = withResources({
+      Q: { Type: 'Serverless', Properties: { Enabled: { 'Fn::If': ['IsPart', false, true] }, V: 1 } },
+    });
+    expect(await outcome(t, [LE, SAM], 'MyApp-prod')).toMatchObject({ Q: { State: 'OFF' } });
+    expect(await outcome(t, [LE, SAM], 'MyApp-dev')).toMatchObject({ Q: { State: 'ON' } });
+  });
+
+  it('refuses a stand-in between two macros, and one SAM hashes into a logical ID', async () => {
+    const json = withResources({
+      Q: { Type: 'T', Properties: { V: { 'Fn::ToJsonString': { a: { Ref: 'Text' } } } } },
+    });
+    await expect(expand(json, [SAM, LE, 'Custom'])).rejects.toThrow(
+      /read by a transform before and one after it/
+    );
+    const resource = (Type: string, Properties: Bag): Bag => withResources({ Q: { Type, Properties } });
+    const api = resource('AWS::Serverless::Api', { DefinitionBody: { x: { Ref: 'Stage' } } });
+    const code = { CodeUri: { Bucket: 'b', Key: { Ref: 'Stage' } } };
+    const versioned = resource('AWS::Serverless::Function', { ...code, AutoPublishAlias: 'live' });
+    const plain = resource('AWS::Serverless::Function', code);
+    for (const t of [api, versioned]) {
+      await expect(expand(t, [LE, SAM])).rejects.toThrow(/later change of the value would not be published/);
+      await expand(t, [LE, SAM], undefined, { Stage: 'prod' });
+      await expand(t, [SAM, LE]);
+    }
+    await expand(plain, [LE, SAM]);
+  });
+
+  it.each<[string, unknown]>([
+    ['numbers', { 'Fn::Select': [{ Ref: 'Size' }, [80, 443]] }],
+    ['booleans', { 'Fn::Select': [{ Ref: 'Size' }, [true, false]] }],
+    ['a branch of numbers', { 'Fn::Select': [{ Ref: 'Size' }, [{ 'Fn::If': ['IsFixed', 1, 2] }, 'a']] }],
+  ])('refuses a member of a list of %s the expansion cannot pick in a JSON document', async (_n, value) => {
+    const t = withResources({ Q: { Type: 'T', Properties: { V: { 'Fn::ToJsonString': { value } } } } });
+    await expect(expand(t, [LE])).rejects.toThrow(/Fn::ToJsonString there holds a function/);
+    expect(await outcome(t, [LE], undefined, { Size: '1' })).toBeDefined();
+  });
+
+  it('leaves a variable the template names itself unescaped', async () => {
+    const V = { 'Fn::Sub': ['${CdkdJsonText1}', { CdkdJsonText1: { Ref: 'Text' } }] };
+    const t = withResources({ Q: { Type: 'T', Properties: { V } } });
+    expect(await outcome(t, [LE])).toMatchObject({ Q: { V: TRICKY } });
+  });
+
+  it('refuses JSON documents nested deeper than the marker counts', async () => {
+    let value: unknown = { Ref: 'Text' };
+    for (let i = 0; i < 10; i++) value = { 'Fn::ToJsonString': { value } };
+    const t = withResources({ Q: { Type: 'T', Properties: { V: value } } });
+    await expect(expand(t, [LE])).rejects.toThrow(/nest deeper than 9/);
+  });
+
+  it('hands the other macro the same text on every run, whatever else the template holds', async () => {
     const t = withResources({
       Q: { Type: 'Serverless', Properties: { Enabled: true, V: { 'Fn::If': ['IsProd', { Ref: 'AWS::StackId' }, 'b'] } } },
     });
     for (const order of [[LE, SAM], [SAM, LE]]) {
-      const hash = async (): Promise<unknown> =>
-        ((await expand(t, order)) as { Resources: { Q: Bag } }).Resources.Q['Metadata'];
-      expect(await hash()).toEqual(await hash());
+      const hash = async (template: Bag): Promise<unknown> =>
+        ((await expand(template, order)) as { Resources: { Q: Bag } }).Resources.Q['Metadata'];
+      const resources = t['Resources'] as Bag;
+      const added = {
+        ...t,
+        Parameters: { New: { Type: 'String' }, ...(t['Parameters'] as Bag) },
+        Resources: { New: { Type: 'T', Properties: { V: { Ref: 'Stage' } } }, ...resources },
+      };
+      const first = await hash(t);
+      expect(await hash(t)).toEqual(first);
+      expect(await hash(added)).toEqual(first);
     }
   });
 });

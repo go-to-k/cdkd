@@ -1,3 +1,5 @@
+import { literalTextHoldsSubFloorSecret } from '../secret-redaction/positions.js';
+import { noteSecretEscaped } from '../secret-redaction/consumed-references.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { displayMasked, logOperand } from './masking-display.js';
@@ -20,7 +22,7 @@ import {
 } from './support.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { escapeJsonText, jsonTextDepth } from '../../utils/json-text-mark.js';
-import { type IntrinsicLeafResolution } from '../secret-redaction.js';
+import type { IntrinsicLeafResolution, RecordedSecretValues } from '../secret-redaction.js';
 import {
   type ParameterSpans,
   appendShiftedSpans,
@@ -139,6 +141,12 @@ export function subListRefusal(
     )
   );
 }
+
+/** No needle finds a secret this short once it is escaped. */
+const holdsShortSecret = (
+  text: string,
+  ...bags: ReadonlyArray<RecordedSecretValues | undefined>
+): boolean => bags.some((bag) => bag !== undefined && literalTextHoldsSubFloorSecret(text, bag));
 
 export async function resolveSub(
   resolver: IntrinsicFunctionResolver,
@@ -273,7 +281,16 @@ export async function resolveSub(
       const escaped = escapeJsonText(replacement, depth);
       if (escaped !== replacement) {
         const source = variableSources[varNameStr];
-        recordEncodedText(resolver, source, replacement, escaped, context);
+        const secret = recordEncodedText(resolver, source, replacement, escaped, context);
+        const secrets = context.recordedSecretValues;
+        if (
+          secrets !== undefined &&
+          (secret ||
+            record?.substitutions.some((substitution) => substitution.secret) === true ||
+            holdsShortSecret(replacement, secrets, context.inheritedSecrets))
+        ) {
+          noteSecretEscaped(secrets);
+        }
         replacement = escaped;
         twinReplacement &&= escapeJsonText(twinReplacement, depth);
         record = { input: escaped, substitutions: [], complete: false };

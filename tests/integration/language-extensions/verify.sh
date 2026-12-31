@@ -30,7 +30,9 @@ cd "$(dirname "$0")"
 
 STACK="CdkdIntegLangExt"
 SAM_STACK="CdkdIntegLangExtSam"
-export CDKD_INTEG_LANGEXT_SECRET="cdkd-integ-langext-source"
+NESTED_STACK="CdkdIntegLangExtNested"
+export CDKD_INTEG_LANGEXT_SECRET="cdkd-integ-langext-source-$(date +%s)-$$"
+SOURCE_SECRET_ARN=""
 # A quote and a backslash: Fn::ToJsonString must escape both.
 PASSWORD='cdkd-integ-"quoted"\back'
 REGION="${AWS_REGION:-us-east-1}"
@@ -54,16 +56,29 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   if [ -f "${LOCAL_DIST}" ]; then
-    for s in "${STACK}" "${SAM_STACK}"; do
+    for s in "${STACK}" "${SAM_STACK}" "${NESTED_STACK}"; do
       node "${LOCAL_DIST}" destroy "${s}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
       node "${LOCAL_DIST}" state destroy "${s}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     done
   fi
-  aws secretsmanager delete-secret --region "${REGION}" --secret-id "${CDKD_INTEG_LANGEXT_SECRET}" --force-delete-without-recovery >/dev/null 2>&1
+  if [ -n "${SOURCE_SECRET_ARN}" ]; then
+    aws secretsmanager delete-secret --region "${REGION}" --secret-id "${SOURCE_SECRET_ARN}" --force-delete-without-recovery >/dev/null 2>&1
+  fi
   # Both carry DeletionPolicy Retain, so no destroy deletes them.
   aws ssm delete-parameter --region "${REGION}" --name "/${STACK}/kept" >/dev/null 2>&1
   aws ssm delete-parameter --region "${REGION}" --name "/${STACK}/child-kept" >/dev/null 2>&1
+  # Old versions of a record can hold what a failing run stored in the clear.
+  if [ -n "${STATE_BUCKET:-}" ]; then
+    for record in ${ALL_RECORDS}; do
+      s3_purge_prefix_versions "${STATE_BUCKET}" "cdkd/${record}/${REGION}/" noncurrent
+    done
+  fi
   set -eu
+}
+
+ALL_RECORDS="${STACK} ${SAM_STACK} ${NESTED_STACK}"
+note_records() { # adds the nested children of a deployed stack to what cleanup sweeps
+  ALL_RECORDS="${ALL_RECORDS} $(state_prefixes "$1" | tr -d '/' | tr '\n' ' ')"
 }
 
 trap cleanup EXIT
@@ -88,6 +103,15 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
+role_of() { # usage: role_of <record name> <logical id> -> the role's name
+  local json
+  json="$(state_json "$1")" || return 1
+  node -e '
+    const r = JSON.parse(process.argv[1]).resources?.[process.argv[2]];
+    if (r === undefined) { console.error(`FAIL: the record has no ${process.argv[2]}`); process.exit(1); }
+    console.log(r.physicalId);' "${json}" "$2"
+}
+
 deploy_logged() { # usage: deploy_logged <stack> [region] -> prints the plain log, keeps the rc
   local out rc=0
   out="$(node "${LOCAL_DIST}" deploy "$1" --state-bucket "${STATE_BUCKET}" --region "${2:-${REGION}}" --yes 2>&1)" || rc=$?
@@ -107,27 +131,17 @@ state_json() { # usage: state_json <record name>
   aws s3 cp "s3://${STATE_BUCKET}/cdkd/$1/${REGION}/state.json" - --region "${REGION}"
 }
 
-secret_gone=""
-for _ in $(seq 1 12); do # a deleted secret holds its name for a few seconds
-  if gone_probe aws secretsmanager describe-secret --region "${REGION}" --secret-id "${CDKD_INTEG_LANGEXT_SECRET}"; then
-    secret_gone=yes
-    break
-  fi
-  sleep 5
-done
-if [ -z "${secret_gone}" ]; then
-  echo "FAIL: secret ${CDKD_INTEG_LANGEXT_SECRET} of an earlier run is still there" >&2
-  exit 1
-fi
-aws secretsmanager create-secret --region "${REGION}" --name "${CDKD_INTEG_LANGEXT_SECRET}" \
-  --secret-string "$(node -e 'console.log(JSON.stringify({ password: process.argv[1] }))' "${PASSWORD}")" >/dev/null
+SOURCE_SECRET_ARN="$(aws secretsmanager create-secret --region "${REGION}" --name "${CDKD_INTEG_LANGEXT_SECRET}" \
+  --secret-string "$(node -e 'console.log(JSON.stringify({ password: process.argv[1] }))' "${PASSWORD}")" --query ARN --output text)"
 
 echo "==> Phase 1: deploy ${STACK} (AWS::LanguageExtensions root + nested child) under --region ${OTHER_REGION}"
 P1="$(CDKD_TEST_UPDATE= deploy_logged "${STACK}" "${OTHER_REGION}")" || {
   printf '%s\n' "${P1}" >&2
+  note_records "${STACK}"
   echo "FAIL: deploy failed" >&2
   exit 1
 }
+note_records "${STACK}"
 printf '%s\n' "${P1}"
 if ! grep -qE '^\[macros\] Expanding CloudFormation macros for stack '"${STACK}"' .*transforms: AWS::LanguageExtensions' <<<"${P1}"; then
   echo "FAIL: no [macros] line for the root template (wording changed, or it was not expanded)" >&2
@@ -162,6 +176,11 @@ if [ "$(ssm_value "/${STACK}/token")" != "token=${TOKEN}" ]; then
   exit 1
 fi
 
+RAW="$(ssm_value "/${STACK}/raw")"
+if [ "${RAW}" != '{"raw":"integ "raw" value"}' ]; then
+  echo "FAIL: #9909: the NoEcho value is '${RAW}'; CloudFormation inserts it as it is" >&2
+  exit 1
+fi
 KEPT="$(ssm_value "/${STACK}/kept")"
 CHILD_KEPT="$(ssm_value "/${STACK}/child-kept")"
 if [ "${KEPT}" != "mine" ] || [ "${CHILD_KEPT}" != "prod|extra" ]; then
@@ -188,7 +207,7 @@ if [ "${DOCUMENT}" != "{\"zones\":2,\"level\":\"high\",\"other\":\"/${STACK}/pro
 fi
 
 ROOT_STATE="$(state_json "${STACK}")"
-if grep -q "${TOKEN}" <<<"${ROOT_STATE}"; then
+if grep -qE "${TOKEN}"'|integ \\*"raw\\*" value' <<<"${ROOT_STATE}"; then
   echo "FAIL: #9319: the NoEcho parameter's value is stored in ${STACK}'s state in the clear" >&2
   exit 1
 fi
@@ -209,10 +228,6 @@ state_json "${CHILD_RECORD}" | node -e '
       process.exit(1);
     }
   }' "${STACK}"
-if [ "$(ssm_value "/${STACK}/from-source")" != "got from-source" ]; then
-  echo "FAIL: #9908: the child did not read the SSM parameter its parent named" >&2
-  exit 1
-fi
 CHILD_STATE="$(state_json "${CHILD_RECORD}")"
 LOGIN_ARN="$(node -e '
   const r = JSON.parse(process.argv[1]).resources?.Login;
@@ -221,7 +236,7 @@ LOGIN_ARN="$(node -e '
 LOGIN="$(aws secretsmanager get-secret-value --region "${REGION}" --secret-id "${LOGIN_ARN}" --query SecretString --output text)"
 node -e '
   const [got, password] = process.argv.slice(1);
-  const inner = JSON.stringify({ quoted: `say "hi" \\o/` });
+  const inner = JSON.stringify({ quoted: `say "hi" \\o/`, password });
   if (got !== JSON.stringify({ user: "admin", password, inner })) {
     console.error("FAIL: #9909: the SecretString is not the JSON CloudFormation writes");
     process.exit(1);
@@ -335,6 +350,7 @@ if [ "${RULE_STATE}" != "DISABLED" ]; then
   echo "FAIL: #9910: the schedule is ${RULE_STATE}; its Enabled condition settles to false" >&2
   exit 1
 fi
+SAM_ROLE="$(role_of "${SAM_STACK}" TickRole)"
 SAM_OUT="$(CDKD_TEST_UPDATE=true deploy_logged "${SAM_STACK}")"
 if ! grep -q 'No changes detected' <<<"${SAM_OUT}"; then
   printf '%s\n' "${SAM_OUT}" >&2
@@ -344,10 +360,61 @@ fi
 node "${LOCAL_DIST}" destroy "${SAM_STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "rule ${SAM_STACK}-hourly still exists after destroy" aws events describe-rule --region "${REGION}" --name "${SAM_STACK}-hourly"
 assert_gone "function ${SAM_STACK}-tick still exists after destroy" aws lambda get-function --region "${REGION}" --function-name "${SAM_STACK}-tick"
+assert_gone "role ${SAM_ROLE} still exists after destroy" aws iam get-role --role-name "${SAM_ROLE}"
 assert_gone "state of ${SAM_STACK} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${SAM_STACK}/${REGION}/state.json"
 echo "    schedule DISABLED; unchanged redeploy quiet; stack gone"
 
-echo "==> Phase 5: destroy ${STACK}"
+echo "==> Phase 5: ${NESTED_STACK} (nested transforms reading passed parameters)"
+NESTED_OUT="$(CDKD_TEST_UPDATE=true deploy_logged "${NESTED_STACK}")" || {
+  note_records "${NESTED_STACK}"
+  printf '%s\n' "${NESTED_OUT}" >&2
+  echo "FAIL: #9908/#9910: the deploy of ${NESTED_STACK} failed" >&2
+  exit 1
+}
+note_records "${NESTED_STACK}"
+NESTED_RECORDS="$(state_prefixes "${NESTED_STACK}" | tr -d '/')"
+if [ "$(ssm_value "/${NESTED_STACK}/from-source")" != "got from-source" ]; then
+  echo "FAIL: #9908: the child did not read the SSM parameter its parent named" >&2
+  exit 1
+fi
+ALIASES="$(aws lambda list-aliases --region "${REGION}" --function-name "${NESTED_STACK}-aliased" --query 'Aliases[].Name' --output text)"
+if [ "${ALIASES}" != "prod" ]; then
+  echo "FAIL: #9910: SAM made alias '${ALIASES}', expected 'prod', which the parent passes" >&2
+  exit 1
+fi
+RULE_STATE="$(aws events describe-rule --region "${REGION}" --name "${NESTED_STACK}-hourly" --query State --output text)"
+if [ "${RULE_STATE}" != "ENABLED" ]; then
+  echo "FAIL: #9910: the schedule is ${RULE_STATE}; SAM runs before the condition is settled, so CloudFormation enables it" >&2
+  exit 1
+fi
+NESTED_ROLES=""
+for record in ${NESTED_RECORDS}; do
+  case "${record}" in
+    *Aliased*) NESTED_ROLES="${NESTED_ROLES} $(role_of "${record}" AliasingRole)" ;;
+    *SamFirst*) NESTED_ROLES="${NESTED_ROLES} $(role_of "${record}" TickRole)" ;;
+  esac
+done
+if [ "$(wc -w <<<"${NESTED_ROLES}")" -ne 2 ]; then
+  echo "FAIL: expected the roles of two nested SAM functions, got:${NESTED_ROLES}" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" destroy "${NESTED_STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+for role in ${NESTED_ROLES}; do
+  assert_gone "role ${role} still exists after destroy" aws iam get-role --role-name "${role}"
+done
+for f in aliased tick; do
+  assert_gone "function ${NESTED_STACK}-${f} still exists after destroy" aws lambda get-function --region "${REGION}" --function-name "${NESTED_STACK}-${f}"
+done
+assert_gone "rule ${NESTED_STACK}-hourly still exists after destroy" aws events describe-rule --region "${REGION}" --name "${NESTED_STACK}-hourly"
+for p in source from-source; do
+  assert_gone "parameter /${NESTED_STACK}/${p} still exists after destroy" aws ssm get-parameter --region "${REGION}" --name "/${NESTED_STACK}/${p}"
+done
+for record in ${NESTED_RECORDS}; do
+  assert_gone "state ${record} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${record}/${REGION}/state.json"
+done
+echo "    the child read its parent's SSM parameter; alias prod; schedule ENABLED; stack gone"
+
+echo "==> Phase 6: destroy ${STACK}"
 RECORDS="$(state_prefixes "${STACK}" | tr -d '/')"
 case "${RECORDS}" in
   *"${STACK}~"*) ;;
@@ -362,7 +429,7 @@ for q in Alpha Gamma anchor; do
 done
 for p in "/${STACK}/summary" "/${STACK}/token" "${FROM_PARENT_NAME}" "${OWN_NAME}" \
   "/${STACK}/zone-a" "/${STACK}/zone-b" "/${STACK}/document" "/${STACK}/looked" "/${STACK}/prod-only" \
-  "/${STACK}/source" "/${STACK}/from-source"; do
+  "/${STACK}/raw"; do
   assert_gone "parameter ${p} still exists after destroy" aws ssm get-parameter --region "${REGION}" --name "${p}"
 done
 login_gone=""
@@ -377,7 +444,8 @@ if [ -z "${login_gone}" ]; then
   echo "FAIL: secret ${LOGIN_ARN} still exists after destroy" >&2
   exit 1
 fi
-aws secretsmanager delete-secret --region "${REGION}" --secret-id "${CDKD_INTEG_LANGEXT_SECRET}" --force-delete-without-recovery >/dev/null
+aws secretsmanager delete-secret --region "${REGION}" --secret-id "${SOURCE_SECRET_ARN}" --force-delete-without-recovery >/dev/null
+SOURCE_SECRET_ARN=""
 for p in "/${STACK}/kept" "/${STACK}/child-kept"; do
   ssm_value "${p}" >/dev/null || {
     echo "FAIL: #9902: ${p} has DeletionPolicy Retain in the deployed stack, but the destroy deleted it" >&2
@@ -393,7 +461,7 @@ echo "    queues, parameters and state gone"
 
 trap - EXIT INT TERM
 # The state bucket is versioned, so old records stay readable after the destroy.
-for record in ${RECORDS} "${SAM_STACK}"; do
+for record in ${RECORDS} "${SAM_STACK}" ${NESTED_RECORDS}; do
   s3_purge_prefix_versions "${STATE_BUCKET}" "cdkd/${record}/${REGION}/" all || true
   s3_assert_versions_swept "${STATE_BUCKET}" "cdkd/${record}/${REGION}/" "language-extensions state teardown of ${record}"
 done

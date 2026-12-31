@@ -1,3 +1,4 @@
+import { jsonTextNode } from '../../../src/utils/json-text-mark.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -217,6 +218,35 @@ beforeEach(() => {
   loggerErrorMock.mockReset();
 });
 
+async function expandWith(
+  tpl: Record<string, unknown>,
+  build: (name: string, v: (k: string) => string, id: string) => unknown,
+  opts: Record<string, unknown> = {}
+) {
+  waitUntilChangeSetCreateCompleteMock.mockResolvedValue({});
+  let processed: unknown;
+  const { client, calls } = buildCfnClient({ GetTemplate: () => ({ TemplateBody: processed }) });
+  client.send.mockImplementationOnce(async (cmd: FakeCommand) => {
+    calls.push({ name: cmd._name, input: cmd.input });
+    const name = cmd.input['StackName'] as string;
+    const params = (cmd.input['Parameters'] ?? []) as Array<{
+      ParameterKey: string;
+      ParameterValue: string;
+    }>;
+    const v = (k: string) => params.find((p) => p.ParameterKey === k)!.ParameterValue;
+    const id = `arn:aws:cloudformation:us-east-1:123456789012:stack/${name}/34182080-0065-11f2-a9f7-0ee6188a468b`;
+    processed = build(name, v, id);
+    return { Id: 'cs', StackId: id };
+  });
+  return {
+    run: () => expandMacros(tpl, { ...OPTS, ...opts, cfnClient: client as never }),
+    calls,
+  };
+}
+
+const LE = { Transform: 'AWS::LanguageExtensions', Resources: {} };
+const one = (value: unknown) => ({ Resources: { Q: { Type: 'T', Properties: { V: value } } } });
+
 describe('expandMacros — happy path', () => {
   it('CreateChangeSet → wait → GetTemplate Processed → DeleteChangeSet → DeleteStack', async () => {
     waitUntilChangeSetCreateCompleteMock.mockResolvedValue({});
@@ -276,7 +306,7 @@ describe('expandMacros — happy path', () => {
       ParameterValue: string;
     }>;
     expect(params).toEqual([
-      { ParameterKey: 'EnvName', ParameterValue: expect.stringMatching(/^cdkdmx[0-9a-f]{16}p0x$/) },
+      { ParameterKey: 'EnvName', ParameterValue: expect.stringMatching(/^cdkdmx[0-9a-f]{16}p[0-9a-f]{16}x$/) },
       { ParameterKey: 'StageName', ParameterValue: 'prod' },
     ]);
   });
@@ -342,47 +372,11 @@ describe('expandMacros — happy path', () => {
     expect(result.Parameters).toEqual({ Ref1: { Type: 'String' } });
   });
 
-  async function expandWith(
-    tpl: Record<string, unknown>,
-    build: (name: string, v: (k: string) => string, id: string) => unknown,
-    opts: Record<string, unknown> = {}
-  ) {
-    waitUntilChangeSetCreateCompleteMock.mockResolvedValue({});
-    let processed: unknown;
-    const { client, calls } = buildCfnClient({ GetTemplate: () => ({ TemplateBody: processed }) });
-    client.send.mockImplementationOnce(async (cmd: FakeCommand) => {
-      calls.push({ name: cmd._name, input: cmd.input });
-      const name = cmd.input['StackName'] as string;
-      const params = (cmd.input['Parameters'] ?? []) as Array<{
-        ParameterKey: string;
-        ParameterValue: string;
-      }>;
-      const v = (k: string) => params.find((p) => p.ParameterKey === k)!.ParameterValue;
-      const id = `arn:aws:cloudformation:us-east-1:123456789012:stack/${name}/34182080-0065-11f2-a9f7-0ee6188a468b`;
-      processed = build(name, v, id);
-      return { Id: 'cs', StackId: id };
-    });
-    return {
-      run: () => expandMacros(tpl, { ...OPTS, ...opts, cfnClient: client as never }),
-      calls,
-    };
-  }
-
-  const LE = { Transform: 'AWS::LanguageExtensions', Resources: {} };
-  const one = (value: unknown) => ({ Resources: { Q: { Type: 'T', Properties: { V: value } } } });
-
-  it.each([
-    { name: 'a quote', secret: 'pa"ss' },
-    { name: 'a backslash', secret: 'pa\\ss' },
-    { name: 'a newline', secret: 'pa\nss' },
-  ])('refuses a NoEcho value with $name inside a JSON document', async ({ secret }) => {
-    const tpl = { ...LE, Parameters: { Pw: { Type: 'String', NoEcho: true, Default: secret } } };
-    for (const shape of [
-      (s: string) => `{"password":"${s}"}`,
-      (s: string) => ({ 'Fn::Sub': [`[{"p":"${s}","a":"\${A}"}]`, { A: 'x' }] }),
-    ]) {
-      const { run } = await expandWith(tpl, (_n, v) => one(shape(v('Pw'))));
-      await expect(run()).rejects.toThrow(/parameter Pw into the JSON document at Resources\.Q\.Properties\.V/);
+  it.each(['pa"ss', 'pa\\ss', 'pa\nss'])('inserts a NoEcho value as it is inside a JSON document (%j)', async (secret) => {
+    for (const extra of [{}, { AllowedValues: [secret] }]) {
+      const tpl = { ...LE, Parameters: { Pw: { Type: 'String', NoEcho: true, Default: secret, ...extra } } };
+      const { run } = await expandWith(tpl, (_n, v) => one({ 'Fn::Sub': `{"p":"${v('Pw')}"}` }));
+      expect((await run()).Resources!['Q']!.Properties).toEqual({ V: { 'Fn::Sub': '{"p":"${Pw}"}' } });
     }
   });
 
@@ -415,29 +409,20 @@ describe('expandMacros — happy path', () => {
 
   it.each([
     { name: 'AllowedValues', extra: { AllowedValues: ['hunter22'] } },
-    { name: 'an AllowedPattern no stand-in matches', extra: { AllowedPattern: '[a-z0-9]{8}' } },
-    { name: 'a MaxLength', extra: { MaxLength: 8 } },
-  ])('refuses a NoEcho Default the transform wrote in, constrained by $name', async ({ extra }) => {
-    const tpl = {
-      ...LE,
-      Parameters: { Pw: { Type: 'String', NoEcho: true, Default: 'hunter22', ...extra } },
-    };
-    const { run, calls } = await expandWith(tpl, (_n, v) => one(`token=${v('Pw')}`));
-    const err = (await run().catch((e: unknown) => e)) as Error;
-    expect(err).toBeInstanceOf(MacroExpansionError);
-    expect(err.message).toMatch(/value of NoEcho parameter Pw into the template/);
-    expect(err.message).not.toContain('hunter22');
-    const sent = calls[0]!.input['Parameters'] as Array<{ ParameterValue: string }>;
-    expect(sent[0]!.ParameterValue).toBe('hunter22');
-  });
-
-  it('accepts a constrained NoEcho Default the transform did not write in', async () => {
-    const tpl = {
-      ...LE,
-      Parameters: { Pw: { Type: 'String', NoEcho: true, Default: 'hunter22', MaxLength: 8 } },
-    };
-    const { run } = await expandWith(tpl, () => one({ Ref: 'Pw' }));
-    expect((await run()).Resources!['Q']!.Properties).toEqual({ V: { Ref: 'Pw' } });
+    { name: 'AllowedPattern', extra: { AllowedPattern: '[a-z0-9]{8}' } },
+    { name: 'MaxLength', extra: { MaxLength: 8 } },
+  ])('never sends a NoEcho Default constrained by $name', async ({ extra }) => {
+    const Pw = { Type: 'String', NoEcho: true, Default: 'hunter22', ...extra };
+    const { run, calls } = await expandWith({ ...LE, Parameters: { Pw } }, (_n, v) => ({
+      Parameters: { Pw: { Type: 'String', NoEcho: true } },
+      ...one(`token=${v('Pw')}`),
+    }));
+    const expanded = await run();
+    expect(expanded.Resources!['Q']!.Properties).toEqual({
+      V: { 'Fn::Join': ['', ['token=', { Ref: 'Pw' }]] },
+    });
+    expect(expanded.Parameters).toEqual({ Pw });
+    expect(JSON.stringify(calls)).not.toContain('hunter22');
   });
 
   it('sends a sentinel for a NoEcho parameter whose AllowedPattern accepts one', async () => {
@@ -451,7 +436,7 @@ describe('expandMacros — happy path', () => {
     });
   });
 
-  it('sends every unconstrained parameter of a nested template as a sentinel', async () => {
+  it('sends every parameter of a nested template as a sentinel', async () => {
     const tpl = {
       ...LE,
       Parameters: {
@@ -466,10 +451,9 @@ describe('expandMacros — happy path', () => {
       { nested: new Set(['Env', 'Size', 'Picked']) }
     );
     expect((await run()).Resources!['Q']!.Properties).toEqual({
-      V: { 'Fn::Join': ['', [{ Ref: 'Env' }, '-', { Ref: 'Size' }, '-a']] },
+      V: { 'Fn::Join': ['', [{ Ref: 'Env' }, '-', { Ref: 'Size' }, '-', { Ref: 'Picked' }]] },
     });
-    const sent = calls[0]!.input['Parameters'] as Array<{ ParameterKey: string; ParameterValue: string }>;
-    expect(sent.find((p) => p.ParameterKey === 'Picked')!.ParameterValue).toBe('a');
+    expect(calls[0]!.input['TemplateBody']).not.toContain('AllowedValues');
     const root = await expandWith(tpl, (_n, v) => one(v('Env')));
     expect((await root.run()).Resources!['Q']!.Properties).toEqual({ V: 'dev' });
     const notPassed = await expandWith(tpl, (_n, v) => one(v('Env')), { nested: new Set(['Size']) });
@@ -478,36 +462,36 @@ describe('expandMacros — happy path', () => {
     expect((await unknown.run()).Resources!['Q']!.Properties).toEqual({ V: { Ref: 'Env' } });
   });
 
-  it('refuses a JSON-unsafe NoEcho value between quotes in a piece that is not a whole document', async () => {
-    const tpl = { ...LE, Parameters: { Pw: { Type: 'String', NoEcho: true, Default: 'pa"ss' } } };
-    const { run } = await expandWith(tpl, (_n, v) =>
-      one({ 'Fn::Join': ['', [`{"password":"${v('Pw')}","arn":"`, { 'Fn::GetAtt': ['X', 'Arn'] }, '"}']] })
-    );
-    await expect(run()).rejects.toThrow(/parameter Pw into the JSON document/);
+  it('sends SAM the constrained value the parent passes', async () => {
+    const Alias = { Type: 'String', Default: 'dev', AllowedValues: ['dev', 'prod'] };
+    const tpl = { Transform: 'AWS::Serverless-2016-10-31', Resources: {}, Parameters: { Alias } };
+    const given = { nested: new Set(['Alias']), nestedValues: new Map([['Alias', 'prod']]) };
+    const { run } = await expandWith(tpl, (_n, v) => ({ Resources: { [`Fn${v('Alias')}`]: { Type: 'T' } } }), given);
+    expect(Object.keys((await run()).Resources!)).toEqual(['Fnprod']);
+    const unknown = await expandWith(tpl, (_n, v) => ({ Resources: { [`Fn${v('Alias')}`]: { Type: 'T' } } }), { nested: new Set(['Alias']) });
+    await expect(unknown.run()).rejects.toThrow(/wrote the value of Alias into a key/);
+  });
+
+  it('refuses a stand-in another macro wrote where the deploy cannot place its value', async () => {
+    const sam = { Transform: 'AWS::Serverless-2016-10-31', Resources: {} };
+    const text = { ...sam, Parameters: { P: { Type: 'String' } } };
+    const json = await expandWith(text, (_n, v) => one(`{"a":"${v('P')}"}`));
+    expect((await json.run()).Resources!['Q']!.Properties).toEqual({
+      V: { 'Fn::Join': ['', ['{"a":"', jsonTextNode({ Ref: 'P' }, 1), '"}']] },
+    });
+    const deep = await expandWith(text, (_n, v) => one(JSON.stringify({ a: JSON.stringify({ b: v('P') }) })));
+    await expect(deep.run()).rejects.toThrow(/cannot escape the value/);
+    const sub = await expandWith(text, (_n, v) => one({ 'Fn::Sub': `{"a":"${v('P')}","b":"x"}` }));
+    await expect(sub.run()).rejects.toThrow(/cannot escape the value/);
+    const list = { ...sam, Parameters: { P: { Type: 'CommaDelimitedList' } } };
+    const joined = await expandWith(list, (_n, v) => one(`a,${v('P')}`));
+    await expect(joined.run()).rejects.toThrow(/wrote list parameter P into the text/);
   });
 
   it('refuses a value derived from a Number parameter sentinel', async () => {
     const tpl = { ...LE, Parameters: { N: { Type: 'Number' } } };
     const { run } = await expandWith(tpl, (_n, v) => one(`x${v('N').slice(1, 12)}`));
     await expect(run()).rejects.toThrow(/derived from cdkd's transient expansion stack/);
-  });
-
-  it('refuses a constrained NoEcho Default only where the expansion wrote it in, under any transform', async () => {
-    const params = { Pw: { Type: 'String', NoEcho: true, Default: 'admin', AllowedValues: ['admin'] } };
-    const already = {
-      Transform: 'AWS::Serverless-2016-10-31',
-      Parameters: params,
-      Resources: { Q: { Type: 'T', Properties: { V: '/admin' } } },
-    };
-    const kept = await expandWith(already, () => one('/admin'));
-    expect((await kept.run()).Resources!['Q']!.Properties).toEqual({ V: '/admin' });
-    const sam = await expandWith(
-      { Transform: ['AWS::Serverless-2016-10-31', 'Custom'], Resources: {}, Parameters: params },
-      () => one('/admin')
-    );
-    await expect(sam.run()).rejects.toThrow(
-      /NoEcho parameter Pw .* out of what AWS::Serverless-2016-10-31, Custom resolves/
-    );
   });
 
   it('refuses a processed template that wrote the transient stack name into a key', async () => {
@@ -1045,171 +1029,21 @@ describe('expandMacros — TemplateURL fallback (over 51,200 bytes)', () => {
  * validator accepts.
  */
 describe('expandMacros — Type-aware Parameter placeholders', () => {
-  type ParamCase = {
-    name: string;
-    type: string;
-    expected: string;
-  };
 
-  // TR-MN8 (per feedback_codify_with_calibration_set.md): exhaustive
-  // table covering every entry in PARAMETER_TYPE_PLACEHOLDERS plus the
-  // SSM Parameter::Value<*> shape detection. A missing row in this
-  // table on the next provider-extension PR fires a regression here
-  // instead of surfacing at deploy time against AWS's pre-macro
-  // validator.
-  // Sent as the plain inner type, so that no name is looked up while the template expands.
-  const STAND_IN = expect.stringMatching(/^cdkdmx[0-9a-f]{16}p0x$/) as string;
-  const CASES: ParamCase[] = [
-    // Scalar / list scalar.
-    { name: 'List<Number>', type: 'List<Number>', expected: '0' },
-    { name: 'CommaDelimitedList', type: 'CommaDelimitedList', expected: '' },
-    { name: 'List<String>', type: 'List<String>', expected: '' },
-    // AWS-specific scalars.
-    {
-      name: 'AWS::EC2::AvailabilityZone::Name',
-      type: 'AWS::EC2::AvailabilityZone::Name',
-      expected: 'us-east-1a',
-    },
-    { name: 'AWS::EC2::Image::Id', type: 'AWS::EC2::Image::Id', expected: 'ami-00000000' },
-    { name: 'AWS::EC2::Instance::Id', type: 'AWS::EC2::Instance::Id', expected: 'i-00000000' },
-    {
-      name: 'AWS::EC2::KeyPair::KeyName',
-      type: 'AWS::EC2::KeyPair::KeyName',
-      expected: 'placeholder-key',
-    },
-    {
-      name: 'AWS::EC2::SecurityGroup::GroupName',
-      type: 'AWS::EC2::SecurityGroup::GroupName',
-      expected: 'placeholder-sg',
-    },
-    {
-      name: 'AWS::EC2::SecurityGroup::Id',
-      type: 'AWS::EC2::SecurityGroup::Id',
-      expected: 'sg-00000000',
-    },
-    { name: 'AWS::EC2::Subnet::Id', type: 'AWS::EC2::Subnet::Id', expected: 'subnet-00000000' },
-    { name: 'AWS::EC2::Volume::Id', type: 'AWS::EC2::Volume::Id', expected: 'vol-00000000' },
-    { name: 'AWS::EC2::VPC::Id', type: 'AWS::EC2::VPC::Id', expected: 'vpc-00000000' },
-    {
-      name: 'AWS::Route53::HostedZone::Id',
-      type: 'AWS::Route53::HostedZone::Id',
-      expected: 'Z00000000000000000000',
-    },
-    { name: 'AWS::SSM::Parameter::Name', type: 'AWS::SSM::Parameter::Name', expected: 'placeholder' },
-    // AWS-specific lists.
-    {
-      name: 'List<AWS::EC2::AvailabilityZone::Name>',
-      type: 'List<AWS::EC2::AvailabilityZone::Name>',
-      expected: 'us-east-1a',
-    },
-    {
-      name: 'List<AWS::EC2::Image::Id>',
-      type: 'List<AWS::EC2::Image::Id>',
-      expected: 'ami-00000000',
-    },
-    {
-      name: 'List<AWS::EC2::Instance::Id>',
-      type: 'List<AWS::EC2::Instance::Id>',
-      expected: 'i-00000000',
-    },
-    {
-      name: 'List<AWS::EC2::SecurityGroup::GroupName>',
-      type: 'List<AWS::EC2::SecurityGroup::GroupName>',
-      expected: 'placeholder-sg',
-    },
-    {
-      name: 'List<AWS::EC2::SecurityGroup::Id>',
-      type: 'List<AWS::EC2::SecurityGroup::Id>',
-      expected: 'sg-00000000',
-    },
-    {
-      name: 'List<AWS::EC2::Subnet::Id>',
-      type: 'List<AWS::EC2::Subnet::Id>',
-      expected: 'subnet-00000000',
-    },
-    {
-      name: 'List<AWS::EC2::Volume::Id>',
-      type: 'List<AWS::EC2::Volume::Id>',
-      expected: 'vol-00000000',
-    },
-    {
-      name: 'List<AWS::EC2::VPC::Id>',
-      type: 'List<AWS::EC2::VPC::Id>',
-      expected: 'vpc-00000000',
-    },
-    {
-      name: 'List<AWS::Route53::HostedZone::Id>',
-      type: 'List<AWS::Route53::HostedZone::Id>',
-      expected: 'Z00000000000000000000',
-    },
-    // SSM Parameter::Value<...> fallbacks (CR-MJ3): scalar inner → single
-    // placeholder, list inner → comma-delimited placeholder so CFn's
-    // pre-macro Type validator accepts both forms.
-    {
-      name: 'AWS::SSM::Parameter::Value<String>',
-      type: 'AWS::SSM::Parameter::Value<String>',
-      expected: STAND_IN,
-    },
-    {
-      name: 'AWS::SSM::Parameter::Value<AWS::EC2::VPC::Id>',
-      type: 'AWS::SSM::Parameter::Value<AWS::EC2::VPC::Id>',
-      expected: STAND_IN,
-    },
-    {
-      name: 'AWS::SSM::Parameter::Value<List<String>>',
-      type: 'AWS::SSM::Parameter::Value<List<String>>',
-      expected: 'placeholder,placeholder',
-    },
-    {
-      name: 'AWS::SSM::Parameter::Value<List<AWS::EC2::Subnet::Id>>',
-      type: 'AWS::SSM::Parameter::Value<List<AWS::EC2::Subnet::Id>>',
-      expected: 'placeholder,placeholder',
-    },
-    {
-      name: 'AWS::SSM::Parameter::Value<CommaDelimitedList>',
-      type: 'AWS::SSM::Parameter::Value<CommaDelimitedList>',
-      expected: 'placeholder,placeholder',
-    },
-    // Issue #2347, the THREE intended divergences from the predicate this site
-    // used to spell inline -- enumerated, because "the one divergence" was
-    // wrong: the shared `isListParameterType` requires a closing `>` AND a
-    // non-empty inner type, so every malformed `inner` beginning `List<`
-    // flips list -> scalar here, and there are three such spellings.
-    //
-    // Requiring the bracket is what keeps the DEPLOY-side coercion
-    // byte-identical to its pre-#2347 answer for malformed input, which is the
-    // side that writes state; this placeholder path is the side that pays for
-    // it. Bounded to templates CFn rejects either way.
-    {
-      name: 'AWS::SSM::Parameter::Value<List<String> (malformed: unclosed)',
-      type: 'AWS::SSM::Parameter::Value<List<String>',
-      expected: STAND_IN,
-    },
-    {
-      name: 'AWS::SSM::Parameter::Value<List<>> (malformed: empty inner)',
-      type: 'AWS::SSM::Parameter::Value<List<>>',
-      expected: STAND_IN,
-    },
-    {
-      name: 'AWS::SSM::Parameter::Value<List<> (malformed: bare List<)',
-      type: 'AWS::SSM::Parameter::Value<List<>',
-      expected: STAND_IN,
-    },
-  ];
 
   it.each([
-    { def: { Type: 'String' }, sent: /^cdkdmx[0-9a-f]{16}p0x$/ },
+    { def: { Type: 'String' }, sent: /^cdkdmx[0-9a-f]{16}p[0-9a-f]{16}x$/ },
     { def: { Type: 'Number' }, sent: /^9\d{14}$/ },
-    { def: { Type: 'String', NoEcho: 'true', Default: 's3cret' }, sent: /^cdkdmx[0-9a-f]{16}p0x$/ },
+    { def: { Type: 'String', NoEcho: 'true', Default: 's3cret' }, sent: /^cdkdmx[0-9a-f]{16}p[0-9a-f]{16}x$/ },
     { def: { Type: 'Number', NoEcho: true, Default: 7 }, sent: /^9\d{14}$/ },
-    { def: { Type: 'String', AllowedValues: ['a'] }, sent: /^cdkd-macro-expand-placeholder$/ },
-    { def: { Type: 'String', AllowedPattern: '.*' }, sent: /^cdkdmx[0-9a-f]{16}p0x$/ },
-    { def: { Type: 'String', AllowedPattern: '[a-z]{3}' }, sent: /^cdkd-macro-expand-placeholder$/ },
-    { def: { Type: 'String', AllowedPattern: '(' }, sent: /^cdkd-macro-expand-placeholder$/ },
-    { def: { Type: 'Number', AllowedPattern: '.*' }, sent: /^0$/ },
-    { def: { Type: 'String', MaxLength: 5 }, sent: /^cdkd-macro-expand-placeholder$/ },
-    { def: { Type: 'Number', MinValue: 1 }, sent: /^0$/ },
-    { def: { Type: 'String', NoEcho: true, Default: 'x', MaxLength: 5 }, sent: /^x$/ },
+    { def: { Type: 'String', AllowedValues: ['a'] }, sent: /^cdkdmx[0-9a-f]{16}p[0-9a-f]{16}x$/ },
+    { def: { Type: 'String', AllowedPattern: '.*' }, sent: /^cdkdmx[0-9a-f]{16}p[0-9a-f]{16}x$/ },
+    { def: { Type: 'String', AllowedPattern: '[a-z]{3}' }, sent: /^cdkdmx[0-9a-f]{16}p[0-9a-f]{16}x$/ },
+    { def: { Type: 'String', AllowedPattern: '(' }, sent: /^cdkdmx[0-9a-f]{16}p[0-9a-f]{16}x$/ },
+    { def: { Type: 'Number', AllowedPattern: '.*' }, sent: /^9\d{14}$/ },
+    { def: { Type: 'String', MaxLength: 5 }, sent: /^cdkdmx[0-9a-f]{16}p[0-9a-f]{16}x$/ },
+    { def: { Type: 'Number', MinValue: 1 }, sent: /^9\d{14}$/ },
+    { def: { Type: 'String', NoEcho: true, Default: 'x', MaxLength: 5 }, sent: /^cdkdmx[0-9a-f]{16}p[0-9a-f]{16}x$/ },
     { def: { Type: 'String', Default: 'dev' }, sent: /^dev$/ },
   ])('sends $def as a value matching $sent', async ({ def, sent }) => {
     waitUntilChangeSetCreateCompleteMock.mockResolvedValue({});
@@ -1227,27 +1061,31 @@ describe('expandMacros — Type-aware Parameter placeholders', () => {
     expect(params[0]!.ParameterValue).toMatch(sent);
   });
 
-  it.each(CASES)(
-    'emits the right placeholder for $name when no Default is set',
-    async ({ type, expected }) => {
-      waitUntilChangeSetCreateCompleteMock.mockResolvedValue({});
-      const { client, calls } = buildCfnClient({
-        CreateChangeSet: { Id: 'cs', StackId: 's' },
-        GetTemplate: { TemplateBody: EXPANDED_TEMPLATE },
-      });
-      const tpl = {
-        Transform: ['AWS::Serverless-2016-10-31'],
-        Parameters: { P: { Type: type } },
-        Resources: { Fn: { Type: 'AWS::Serverless::Function', Properties: {} } },
-      };
-      await expandMacros(tpl, { ...OPTS, cfnClient: client as never });
-      const params = calls[0]!.input['Parameters'] as Array<{
-        ParameterKey: string;
-        ParameterValue: string;
-      }>;
-      expect(params).toEqual([{ ParameterKey: 'P', ParameterValue: expected }]);
-    }
-  );
+  it.each([
+    ['List<Number>', 'CommaDelimitedList'],
+    ['CommaDelimitedList', 'CommaDelimitedList'],
+    ['List<String>', 'CommaDelimitedList'],
+    ['AWS::EC2::VPC::Id', 'String'],
+    ['List<AWS::EC2::Subnet::Id>', 'CommaDelimitedList'],
+    ['AWS::SSM::Parameter::Name', 'String'],
+    ['AWS::SSM::Parameter::Value<String>', 'String'],
+    ['AWS::SSM::Parameter::Value<List<AWS::EC2::Subnet::Id>>', 'CommaDelimitedList'],
+    ['AWS::SSM::Parameter::Value<List<>', 'String'],
+    ['AWS::Made::Up::Type', 'String'],
+  ])('sends a stand-in no declaration refuses for %s', async (type, plain) => {
+    const tpl = {
+      Transform: ['AWS::Serverless-2016-10-31'],
+      Parameters: { P: { Type: type, AllowedPattern: 'x' } },
+      Resources: {},
+    };
+    const list = plain === 'CommaDelimitedList';
+    const { run, calls } = await expandWith(tpl, (_n, v) => one(list ? [v('P')] : v('P')));
+    expect((await run()).Resources!['Q']!.Properties).toEqual({ V: { Ref: 'P' } });
+    expect(JSON.parse(calls[0]!.input['TemplateBody'] as string)).toMatchObject({
+      Parameters: { P: { Type: plain } },
+    });
+    expect(calls[0]!.input['TemplateBody']).not.toContain('AllowedPattern');
+  });
 
   const SSM = 'AWS::SSM::Parameter::Value<String>';
   const SSM_LIST = 'AWS::SSM::Parameter::Value<List<String>>';
@@ -1296,28 +1134,6 @@ describe('expandMacros — Type-aware Parameter placeholders', () => {
       expect(expanded.Parameters).toEqual(Parameters);
     }
   );
-
-  it('emits a generic placeholder + warn for an unknown Type', async () => {
-    waitUntilChangeSetCreateCompleteMock.mockResolvedValue({});
-    const { client, calls } = buildCfnClient({
-      CreateChangeSet: { Id: 'cs', StackId: 's' },
-      GetTemplate: { TemplateBody: EXPANDED_TEMPLATE },
-    });
-    const tpl = {
-      Transform: ['AWS::Serverless-2016-10-31'],
-      Parameters: { Bogus: { Type: 'AWS::Made::Up::Type' } },
-      Resources: { Fn: { Type: 'AWS::Serverless::Function', Properties: {} } },
-    };
-    await expandMacros(tpl, { ...OPTS, cfnClient: client as never });
-    const params = calls[0]!.input['Parameters'] as Array<{
-      ParameterKey: string;
-      ParameterValue: string;
-    }>;
-    // Falls back to the generic string placeholder rather than crashing.
-    expect(params).toEqual([
-      { ParameterKey: 'Bogus', ParameterValue: 'cdkd-macro-expand-placeholder' },
-    ]);
-  });
 
   it('a Parameter with Default takes precedence over the Type-aware placeholder', async () => {
     waitUntilChangeSetCreateCompleteMock.mockResolvedValue({});
