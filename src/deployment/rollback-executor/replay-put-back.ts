@@ -36,6 +36,8 @@ export function putBackAfter(
     secrets: RecordedSecretValues;
     mask: (text: string) => string;
     inScope: ObservedBaselineRefresh['inScope'];
+    /** Awaited before every attempt's send, as the revert's own (#9445). */
+    beforeSend?: (() => Promise<void>) | undefined;
   }
 ): Pick<
   ObservedBaselineRefresh,
@@ -86,7 +88,9 @@ export function putBackAfter(
           update.isInterrupted,
           secrets,
           mask,
-          ctx.logOnlyNeedlesFor?.(op.logicalId)
+          ctx.logOnlyNeedlesFor?.(op.logicalId),
+          false,
+          update.beforeSend
         )
       ),
   };

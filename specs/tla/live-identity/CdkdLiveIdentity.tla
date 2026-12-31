@@ -23,7 +23,13 @@
        only the guard stops it (`SameIdCheck`);
      - each hop's `repl` equals the previous hop's `ident` (`ChainCheck`),
        except a hop pair this run wrote, which is trusted as a whole.
-   A path that does not vouch skips with a warning: nothing acts.
+   A path that does not vouch skips with a warning: nothing acts, and the
+  step journals no stamp (`Refuse`; RefuseStamp, TRUE on the fix: the
+  choke point reversal-stamp.ts#PendingReversalStamps refuses every stamp of
+  a step that recorded a skip before its save).  A stamp tells a re-run the
+  op is done (classify.ts `skip-already-done`), so FALSE, the
+  `LI-9445-stamp-on-skip-prefix` witness, takes an op no step settled as
+  done and no re-run reads or acts again.
 
    Assumed (the code paths these stand for are outside the link arm):
      - nothing reuses an id within one run: the guard is atomic with the
@@ -50,21 +56,25 @@
    classify.ts#classifyRollbackOp; `Guard` is the delete's identity check
    (recreated-copy-vouch.ts#assertCrossRunIdentitySent, from
    delete-gate.ts#gatedDeleteSend) and, for a reversal, the live read before
-   it creates anything (replay-reverse-replacement.ts#replayReverseReplacement).
+   it creates anything (replay-reverse-replacement.ts#replayReverseReplacement)
+   and, for an in-place revert, the same read before each attempt
+   (cross-run-identity-skip.ts#skipUnlessCrossRunIdentity).
    Reverse lets the state save land without the link; the code holds that
    save until the link lands (more than the model needs for NoStaleAct).
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/rollback-executor/recreated-copy-vouch.ts
+     src/deployment/rollback-executor/cross-run-identity-skip.ts
      src/deployment/rollback-executor/plan/classify.ts
      src/deployment/rollback-executor/revision-readers.ts
      src/deployment/rollback-executor/delete-gate.ts
      src/deployment/rollback-executor/replay-reverse-replacement.ts
+     src/deployment/rollback-executor/reversal-stamp.ts
      src/state/s3-state-backend/rollback-journal.ts
      src/types/rollback-journal-recreated-links.ts *)
 EXTENDS Naturals, FiniteSets, Sequences
 
-CONSTANTS LiveCheck, CompareRecord, ChainCheck, SameIdCheck,
+CONSTANTS LiveCheck, CompareRecord, ChainCheck, SameIdCheck, RefuseStamp,
           MaxInc, MaxRev, MaxEnv, MaxDeploys, MaxRuns
 
 Ids == 1..3
@@ -208,21 +218,24 @@ Carried(s) == \E i \in 1..Len(s) : s[i] \notin own
 
 Vouches(s) == LastVouches(s) /\ ChainVouches(s)
 
-(* The older op acts on the copy the record names (deletes it or reverses the
-   replacement; an in-place revert has no guard, and is #9445's).  Its
-   state save may be lost: the
+(* The older op acts on the copy the record names (deletes it, reverses the
+   replacement or reverts it in place).  Its state save may be lost: the
    record still names the id, and a re-run may act again. *)
-\* A record back on the op's own id acts by id: only the provider's guard stands in the way.
+\* A record back on the op's own id acts by id: only an identity check stands in the way, the
+\* provider's delete guard or, for an in-place revert, the live identity read before it (#9445).
 SelfCarried == ~\E l \in own : l.to = P0 /\ l.ident = rec[2]
+
+MayAct(isCarried) ==
+  \/ /\ rec[1] = P0 /\ rec[2] # 1
+     /\ (~SameIdCheck \/ Guard)
+     /\ isCarried = SelfCarried
+  \/ \E s \in Paths : Vouches(s) /\ isCarried = Carried(s)
 
 Act ==
   /\ running /\ rec[1] # None
   /\ liveInc[rec[1]] # None
   /\ \E isCarried \in BOOLEAN :
-       /\ \/ /\ rec[1] = P0 /\ rec[2] # 1
-             /\ (~SameIdCheck \/ Guard)
-             /\ isCarried = SelfCarried
-          \/ \E s \in Paths : Vouches(s) /\ isCarried = Carried(s)
+       /\ MayAct(isCarried)
        /\ acted' = acted \cup {liveInc[rec[1]]}
        /\ actedCarried' = IF isCarried THEN actedCarried \cup {liveInc[rec[1]]}
                                         ELSE actedCarried
@@ -235,7 +248,19 @@ Act ==
               ELSE /\ UNCHANGED <<rec, done>> /\ running' = FALSE /\ own' = {}
   /\ UNCHANGED <<nextInc, par, hist, journal, runs, revs, envs, deploys>>
 
-Next == Deploy \/ EnvDelete \/ EnvCreate \/ StartRun \/ Stop \/ Reverse \/ Act
+(* The step finds no path that vouches, or the identity read refuses the
+   copy: it records a skip and sends nothing more (cross-run-identity-skip.ts
+   #skipUnlessCrossRunIdentity); the journal is kept.  The record still on the
+   op's own first copy is outside the link arm. *)
+Refuse ==
+  /\ running /\ rec[1] # None /\ rec # <<P0, 1>>
+  /\ (liveInc[rec[1]] = None \/ ~\E c \in BOOLEAN : MayAct(c))
+  /\ running' = FALSE /\ own' = {}
+  /\ done' = ~RefuseStamp
+  /\ UNCHANGED <<liveInc, nextInc, par, rec, hist, journal, runs, revs, envs,
+                 deploys, acted, actedCarried, carried>>
+
+Next == Deploy \/ EnvDelete \/ EnvCreate \/ StartRun \/ Stop \/ Reverse \/ Act \/ Refuse
 
 Spec == Init /\ [][Next]_vars
 
@@ -249,6 +274,9 @@ DescendsFrom1(n, k) ==
 NoStaleAct == \A n \in actedCarried : DescendsFrom1(n, MaxInc)
 
 NeverActs == acted = {}
+
+\* An op a re-run takes as done is one a step settled (#9445).
+DoneSettled == done => rec = <<None, None>>
 
 \* A witness: an act on a link an earlier run wrote is reachable.
 NeverActsCarried == ~carried
