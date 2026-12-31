@@ -12,10 +12,10 @@ Every Cloud Control-routable type whose `primaryIdentifier` has more than one fi
 
 ## Summary
 
-- Types: **368**
+- Types: **367**
 - Mapped by `cfnRefValueFromPhysicalId`: **69**
 - `Ref` is the joined id too: **201**
-- No `Ref` documented: **41**
+- No `Ref` documented: **40**
 - `Ref` is no segment of the id: **6**
 - Single identifier, `Ref` measured as the physical id: **9**
 - `Ref` is a value CloudFormation generates, cdkd keeps its own id: **7**
@@ -263,7 +263,6 @@ Every Cloud Control-routable type whose `primaryIdentifier` has more than one fi
 | `AWS::Lambda::WebFunctionEndpoint` | 1 | EndpointArn |  | physical-id | docs Return values: Ref returns "the Amazon Resource Name (ARN) of the endpoint", the EndpointArn cdkd records |
 | `AWS::Lex::BotAlias` | 2 | BotAliasId, BotId |  | no-ref | docs: Return values documents Fn::GetAtt only, no Ref |
 | `AWS::Lex::BotVersion` | 2 | BotId, BotVersion |  | no-ref | docs: Return values documents Fn::GetAtt only, no Ref |
-| `AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint` | 2 | IdentityProviderArn, LicenseServerEndpointArn |  | no-ref | docs: the page has no Return values section |
 | `AWS::Lightsail::LoadBalancerTlsCertificate` | 2 | CertificateName, LoadBalancerName |  | compound | measured, CloudFormation stacks cdkd-probe-6628-* (us-east-1, 2026-11-20) |
 | `AWS::Location::TrackerConsumer` | 2 | TrackerName, ConsumerArn |  | compound | measured, CloudFormation stacks cdkd-probe-6628-* (us-east-1, 2026-11-20) |
 | `AWS::Logs::AccountPolicy` | 2 | AccountId, PolicyType, PolicyName |  | no-ref | docs: Return values documents Fn::GetAtt only, no Ref |

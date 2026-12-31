@@ -247,7 +247,6 @@ export const PRIMARY_IDENTIFIER_SNAPSHOT: ReadonlyMap<string, readonly string[]>
   ['AWS::Athena::SystemTables', ['/properties/TableName']],
   ['AWS::Athena::WorkGroup', ['/properties/Name']],
   ['AWS::AuditManager::Assessment', ['/properties/AssessmentId']],
-  ['AWS::AuditManager::AssessmentFramework', ['/properties/Arn']],
   ['AWS::AutoScaling::AutoScalingGroup', ['/properties/AutoScalingGroupName']],
   ['AWS::AutoScaling::LaunchConfiguration', ['/properties/LaunchConfigurationName']],
   [
@@ -972,7 +971,6 @@ export const PRIMARY_IDENTIFIER_SNAPSHOT: ReadonlyMap<string, readonly string[]>
   ['AWS::EC2::RouteServerPeer', ['/properties/Id']],
   ['AWS::EC2::RouteServerPropagation', ['/properties/RouteServerId', '/properties/RouteTableId']],
   ['AWS::EC2::RouteTable', ['/properties/RouteTableId']],
-  ['AWS::EC2::SecondaryNetwork', ['/properties/SecondaryNetworkArn']],
   ['AWS::EC2::SecurityGroup', ['/properties/Id']],
   ['AWS::EC2::SecurityGroupEgress', ['/properties/Id']],
   ['AWS::EC2::SecurityGroupIngress', ['/properties/Id']],
@@ -1563,10 +1561,6 @@ export const PRIMARY_IDENTIFIER_SNAPSHOT: ReadonlyMap<string, readonly string[]>
   [
     'AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider',
     ['/properties/SubscriptionProviderArn'],
-  ],
-  [
-    'AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint',
-    ['/properties/IdentityProviderArn', '/properties/LicenseServerEndpointArn'],
   ],
   ['AWS::Lightsail::Alarm', ['/properties/AlarmName']],
   ['AWS::Lightsail::Bucket', ['/properties/BucketName']],

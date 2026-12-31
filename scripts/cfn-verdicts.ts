@@ -254,7 +254,7 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     measuredOn: '2026-12-24',
     evidence: '#8040',
     remeasure:
-      'remove Description alone from a Glue schema, then again beside a Compatibility change; remove TypeName from a CloudFormation resource default version that declares VersionId. For types in earlier batch files, remove HttpConfig from an AppSync HTTP data source or HlsTagProcessorConfiguration from an HLS_TAG_PROCESSOR MediaTailor function. In eu-central-1, remove Name from a Connect analytics widget (only the executed update refuses it; Connect needs a role as the caller, so pass --role-arn).',
+      'remove Description alone from a Glue schema, then again beside a Compatibility change; remove TypeName from a CloudFormation resource default version that declares VersionId. For types in earlier batch files, remove HttpConfig from an AppSync HTTP data source, HlsTagProcessorConfiguration from an HLS_TAG_PROCESSOR MediaTailor function, or DashNodeProcessorConfiguration from a DASH_NODE_PROCESSOR one. In eu-central-1, remove Name from a Connect analytics widget (only the executed update refuses it; Connect needs a role as the caller, so pass --role-arn).',
   },
   {
     id: 'cc-readback-omitted-sdb-domain-description',

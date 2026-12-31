@@ -304,7 +304,6 @@ export const REF_SEGMENT_DISPOSITIONS: ReadonlyMap<string, Disposition> = new Ma
   ['AWS::Lambda::Permission', noRef(NO_RETURN_VALUES)],
   ['AWS::Lex::BotAlias', noRef(NO_REF_ENTRY)],
   ['AWS::Lex::BotVersion', noRef(NO_REF_ENTRY)],
-  ['AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint', noRef(NO_RETURN_VALUES)],
   ['AWS::Logs::AccountPolicy', noRef(NO_REF_ENTRY)],
   ['AWS::Logs::MetricFilter', noRef(NO_RETURN_VALUES)],
   ['AWS::NetworkMonitor::Probe', noRef(NO_RETURN_VALUES)],
