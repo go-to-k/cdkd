@@ -451,8 +451,7 @@ export async function replayRollbackUnbound(
   const keptForCleanup = keptUntilCleanup(movedIdCleanups, newCopyReaders, options.stepSaved);
   const pendingNewIds = new Set<string>();
   const runOp = async (op: CompletedOperation, deferral?: ReplayDeferral): Promise<void> => {
-    const failuresBefore = result.failures;
-    const skippedBefore = result.skipped;
+    const { failures: failuresBefore, skipped: skippedBefore } = stamps.begin(op, result);
     // Decide before the revert, which overwrites the record compared against.
     const regenerates = revertRegeneratesSecret(op, stateResources);
     const pendingRegeneration = pendingRegenerating.get(op.logicalId);
@@ -580,6 +579,7 @@ export async function replayRollbackUnbound(
       }
       return;
     }
+    stamps.end(op);
     if (result.failures > failuresBefore || result.skipped > skippedBefore) {
       failedOps.add(op);
       if (result.failures > failuresBefore) failedReverts.add(op);

@@ -796,48 +796,50 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     secrets,
     ctx.region
   );
+  const refreshed = await withRefreshedObservedBaseline(revertedRecord, {
+    provider,
+    routedTo: revertVia,
+    providerRegistry: ctx.providerRegistry,
+    op,
+    tagSends,
+    leftOut: revertResult?.leftOutProperties,
+    desiredProps: reverted.template,
+    sentBeside: reverted.beside,
+    restored: restoreBase,
+    stateResources,
+    secrets,
+    noEcho,
+    mask,
+    logger,
+    inScope: inOriginalPrefix,
+    capture: ctx.captureObservedState,
+    otherStacks: ctx.otherStacks,
+    publicTokens: new Set([ctx.region, stackName]),
+    ...putBackAfter(revertResult, {
+      provider,
+      op,
+      physicalId: revertAddressedId,
+      forwardProps: currentProps,
+      applied: true,
+      restored,
+      current,
+      maskStackSecretNames: replayStackMask(s),
+      shared: {
+        ...(revertClaimed && { inlinePolicyClaimed: revertClaimed }),
+        ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
+      },
+      ctx,
+      isInterrupted,
+      secrets,
+      mask,
+      inScope: inOriginalPrefix,
+      beforeSend: putBackRead,
+    }),
+  });
+  // A put-back refused by the identity read read the baseline from a copy that is not ours.
   stateResources[op.logicalId] = maskRestoredNoEchoRecord(
     redactRollbackRecord(
-      await withRefreshedObservedBaseline(revertedRecord, {
-        provider,
-        routedTo: revertVia,
-        providerRegistry: ctx.providerRegistry,
-        op,
-        tagSends,
-        leftOut: revertResult?.leftOutProperties,
-        desiredProps: reverted.template,
-        sentBeside: reverted.beside,
-        restored: restoreBase,
-        stateResources,
-        secrets,
-        noEcho,
-        mask,
-        logger,
-        inScope: inOriginalPrefix,
-        capture: ctx.captureObservedState,
-        otherStacks: ctx.otherStacks,
-        publicTokens: new Set([ctx.region, stackName]),
-        ...putBackAfter(revertResult, {
-          provider,
-          op,
-          physicalId: revertAddressedId,
-          forwardProps: currentProps,
-          applied: true,
-          restored,
-          current,
-          maskStackSecretNames: replayStackMask(s),
-          shared: {
-            ...(revertClaimed && { inlinePolicyClaimed: revertClaimed }),
-            ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
-          },
-          ctx,
-          isInterrupted,
-          secrets,
-          mask,
-          inScope: inOriginalPrefix,
-          beforeSend: putBackRead,
-        }),
-      }),
+      putBackSkipped ? revertedRecord : refreshed,
       secrets,
       new Set([ctx.region, stackName]),
       restored.properties,
@@ -872,7 +874,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   );
   const left = { op, current, noEcho, stateResources, stackName, ctx };
   stateResources[op.logicalId] = withMaskedValuesLeft(stateResources[op.logicalId]!, left);
-  noteRevertOnRecreatedCopy(op, current.physicalId, s.moves);
+  noteRevertOnRecreatedCopy(op, current, s.moves);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   // This run's revert left the previous copy on a moved or answered id: an older op on the
   // previous id owns it (#9435).
@@ -899,13 +901,15 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     );
   }
   const rollbackPartial = updatePartialReason(revertResult);
-  if (rollbackPartial !== undefined) {
+  if (putBackSkipped) {
+    // The skip's warning is the op's line.
+  } else if (rollbackPartial !== undefined) {
     // Keep the mask: `updatePartialMessage` renders provider-authored prose about a bag this
     // replay resolved to plaintext.
     logger.warn(
       mask(`  Rollback: ${safe(op.logicalId)} restored, ${updatePartialMessage(rollbackPartial)}`)
     );
-  } else if (!putBackSkipped) {
+  } else {
     logger.info(`  Rollback: ${safe(op.logicalId)} restored ${revertedHow(op)}`);
   }
   await afterOp?.(op.logicalId);

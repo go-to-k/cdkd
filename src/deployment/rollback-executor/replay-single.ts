@@ -273,7 +273,7 @@ export async function replaySingle(
           stateResources[op.logicalId]!,
           op.previousState!
         );
-        noteRevertOnRecreatedCopy(op, stateResources[op.logicalId]!.physicalId, scope.moves);
+        noteRevertOnRecreatedCopy(op, stateResources[op.logicalId]!, scope.moves);
         logger.info(
           safeMsg`  Rollback: ${safe(op.logicalId)} (${safe(op.resourceType)}) DeletionPolicy / UpdateReplacePolicy restored in state (no AWS call)`
         );

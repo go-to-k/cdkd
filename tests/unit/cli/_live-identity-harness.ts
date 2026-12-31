@@ -177,6 +177,8 @@ export interface Options {
   killAtDelete?: { id: string; sent: boolean };
   /** Someone frees and re-creates `id` right after its `after`-th identity read answers. */
   reuseAfterRead?: { id: string; after: number };
+  /** An update keeps every setting it does not send. */
+  mergeUpdates?: boolean;
   /** The process dies right after the first re-create evidence write lands. */
   killAfterFirstEvidence?: boolean;
 }
@@ -248,7 +250,8 @@ export function harness(mocks: Mocks, opts: Options = {}) {
       }
       const answered = opts.answers?.[logicalId] ?? physicalId;
       updates.push({ physicalId, desired });
-      live.set(answered, desired);
+      // A provider that leaves an undeclared setting as it is (what a put-back sends back).
+      live.set(answered, opts.mergeUpdates === true ? { ...live.get(physicalId), ...desired } : desired);
       if (fault?.reuseAfter !== undefined) {
         live.set(physicalId, fault.reuseAfter);
         identities.set(physicalId, `AROA-reused-${++incarnations}`);

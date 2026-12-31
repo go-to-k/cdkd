@@ -12,6 +12,8 @@ import type { ReplayOpScope } from './replay-scope.js';
 import { markNonRetryable } from '../retryable-errors/marks.js';
 import type { CompletedOperation } from './types.js';
 import type { ReplayMoves } from './plan/classify.js';
+import type { ResourceState } from '../../types/state.js';
+import { physicalIdIsIdentity } from '../recorded-identity-attributes.js';
 
 const CROSS_RUN_IDENTITY_SKIP_CAUSE =
   'AWS no longer answers the identity of the copy an earlier run of this rollback re-created (ids are reused)';
@@ -47,13 +49,15 @@ export async function skipUnlessCrossRunIdentity(
 /**
  * The step landed on a copy a re-create made, which a later run takes as an earlier run's: stamp it
  * as `maskedValuesLeft` does, so a re-run whose record already holds the restored values takes it as
- * done instead of skipping it.
+ * done instead of skipping it. An id AWS minted needs none: classify never gates it on a link.
  */
 export function noteRevertOnRecreatedCopy(
   op: CompletedOperation,
-  physicalId: string,
+  record: ResourceState,
   moves: ReplayMoves | undefined
 ): void {
+  const { physicalId, resourceType } = record;
+  if (physicalIdIsIdentity(resourceType, physicalId, record.provisionedBy ?? 'sdk')) return;
   if (
     crossRunIdentities(op.logicalId, physicalId) !== undefined ||
     moves?.recreatedCopy?.(op.logicalId, physicalId) === true
