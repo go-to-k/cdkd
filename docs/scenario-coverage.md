@@ -407,6 +407,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`firehose-kinesis-source-replace`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/firehose-kinesis-source-replace/)
 - [`firehose-kms-refused-create`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/firehose-kms-refused-create/)
 - [`firehose-msk-source`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/firehose-msk-source/)
+- [`firehose-throttled-create`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/firehose-throttled-create/)
 - [`force-delete-options`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/force-delete-options/)
 - [`foreign-holder-creates`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/foreign-holder-creates/)
 - [`frauddetector-detector`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/frauddetector-detector/)
