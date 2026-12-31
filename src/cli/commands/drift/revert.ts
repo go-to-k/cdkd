@@ -60,6 +60,7 @@ import {
   unreadUnsettledRefusal,
   withRevertMarks,
 } from './revert-unapplied-mark.js';
+import { saveAwsOrder } from './revert-own-order.js';
 import {
   siblingRevertRefusal,
   customWriterRevertRefusal,
@@ -129,6 +130,7 @@ async function runRevert(
   redetect: RevertRedetect
 ): Promise<false | void> {
   const logger = getLogger();
+  const savedByRun = new Map<StackDriftReport, StackState['resources']>();
   const out = humanTextSink(options.json);
   const lockRecovery: LockRecoveryContext = {
     profile: options.profile,
@@ -735,6 +737,7 @@ async function runRevert(
           // --all.
           try {
             await stateBackend.saveState(report.stackName, report.region, newState, saveOptions);
+            savedByRun.set(report, newState.resources);
             if (moves.size > 0 || recordHoldsUnsentWork(newState)) leftToDeploy.push(report);
             logger.info(
               `✓ State updated for ${report.stackName} (${report.region}): recorded ${recordedWhat}.`
@@ -814,6 +817,22 @@ async function runRevert(
     totalUnverified += verified.unverified;
     totalIntroduced += verified.introduced;
     totalRemovalLeft += verified.removalLeft ?? 0;
+    const unsaved = await saveAwsOrder(
+      report,
+      verified.asSent ?? [],
+      {
+        stateBackend,
+        lockManager: new LockManager(awsClients.s3, stateConfig),
+        owner: revertLockOwner(),
+        logger,
+      },
+      savedByRun.get(report) ?? report.state.resources
+    ).catch((error: unknown) => describeAwsFailure(error).detail);
+    if (unsaved !== undefined) {
+      logger.warn(
+        safeMsg`${report.stackName} (${report.region}): reverted, but AWS answers a list in another order than the one sent, and cdkd could not record that order: ${unsaved}. The next 'cdkd drift' reports the order; to record it, run ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))}.`
+      );
+    }
   }
 
   finishRevertRun(

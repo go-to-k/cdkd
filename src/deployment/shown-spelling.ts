@@ -1,6 +1,7 @@
 /** Whether AWS shows a sent value under the spelling or the default the drift comparison folds. */
 import { isDeepStrictEqual } from 'node:util';
 import type { ResourceProvider } from '../types/resource.js';
+import { inSentOrder } from './aws-own-order.js';
 import type { EarlierSides } from './aws-filled-members.js';
 
 const isBag = (value: unknown): value is Record<string, unknown> =>
@@ -70,4 +71,18 @@ export function foldedAsDrift(
     ...[...inShown.keys()].filter((path) => !leftShown.has(path)),
   ];
   return lost.some(decides) ? undefined : { sent: ownSent, shown: ownShown };
+}
+
+/** `shown` in the order sent, unless an earlier value AWS may hold is not known. */
+export function inOwnOrder(
+  resourceType: string,
+  name: string,
+  sent: unknown,
+  shown: unknown,
+  sides: EarlierSides
+): unknown {
+  // With no earlier value named, nothing says the write changed more than the order.
+  if (sides.unsettled || !sides.beforeRead || sides.named.length === 0) return shown;
+  const earlier = [...sides.named, sides.before];
+  return inSentOrder({ resourceType, name, sent, shown, earlier });
 }
