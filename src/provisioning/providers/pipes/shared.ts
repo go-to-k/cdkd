@@ -302,6 +302,8 @@ export interface SourceParameterRestore {
   readonly observed: unknown;
   /** The live read hid SourceParameters (a failed pipe), so any block may have been set. */
   readonly unknown?: boolean;
+  /** 'unsettled' only: the recorded template declared no FilterCriteria, so none was dropped. */
+  readonly filterUndeclared?: boolean;
   readonly unread?: (name: string, outcome: 'default' | 'kept') => void;
 }
 
@@ -322,25 +324,28 @@ export function toUpdateSourceParameters(
   if (restore === undefined && !declared) return undefined;
   const prev = asRecord(previous) ?? {};
   const next = { ...asRecord(desired) };
+  let clearsFilter = declared;
   if (restore !== undefined) {
     const unsettled = restore.arm === 'unsettled';
+    clearsFilter = unsettled && declared && restore.filterUndeclared !== true;
     const observed = asRecord(restore.observed) ?? {};
     for (const [block, fallback] of SOURCE_BLOCK_DEFAULTS) {
       if (next[block] !== undefined) continue;
       // A deploy clears a filter dropped from a kept SourceParameters.
-      if (unsettled && declared && block === 'FilterCriteria') continue;
+      if (clearsFilter && block === 'FilterCriteria') continue;
       const recorded = asRecord(observed[block]);
       const usable = recorded !== undefined && !isRedactedRecordedValue(recorded);
       const maybeSet =
-        observed[block] !== undefined ||
-        (block === 'FilterCriteria' && asRecord(restore.observed) !== undefined);
+        prev[block] !== undefined ||
+        (unknown && (observed[block] !== undefined || block === 'FilterCriteria'));
       // A side that declares SourceParameters without the block can have cleared it.
-      const maybeCleared = usable && asRecord(previous) !== undefined;
-      if (prev[block] === undefined && !maybeCleared && !(unknown && maybeSet)) continue;
+      const maybeCleared = observed[block] !== undefined && asRecord(previous) !== undefined;
+      if (!maybeSet && !maybeCleared) continue;
       // An observed bag without the block is a reading: AWS held none.
       if (!usable && (observed[block] !== undefined || asRecord(restore.observed) === undefined)) {
-        restore.unread?.(block, unsettled ? 'kept' : 'default');
-        if (unsettled) continue;
+        const kept = unsettled || !maybeSet;
+        restore.unread?.(block, kept ? 'kept' : 'default');
+        if (kept) continue;
       }
       next[block] = usable ? recorded : fallback;
     }
@@ -366,7 +371,7 @@ export function toUpdateSourceParameters(
   const out: Record<string, unknown> = {};
   if (next['FilterCriteria'] !== undefined) {
     out['FilterCriteria'] = next['FilterCriteria'];
-  } else if (declared && (unknown || prev['FilterCriteria'] !== undefined)) {
+  } else if (clearsFilter && (unknown || prev['FilterCriteria'] !== undefined)) {
     out['FilterCriteria'] = { Filters: [] };
   }
   for (const [block, members] of UPDATABLE_SOURCE_MEMBERS) {

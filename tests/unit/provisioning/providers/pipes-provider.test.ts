@@ -280,6 +280,37 @@ describe('toUpdateSourceParameters (issue #4423)', () => {
       ).toEqual({ SqsQueueParameters: { BatchSize: 4 }, FilterCriteria: { Filters: [] } });
     });
 
+    it('unsettled: an undeclared live filter is cleared only when the recorded template declared one', async () => {
+      const held = { SqsQueueParameters: { BatchSize: 10 }, FilterCriteria: filter };
+      const next = { SqsQueueParameters: { BatchSize: 8 } };
+      const run = async (recorded: Record<string, unknown> | undefined, observed: object = held): Promise<unknown> => {
+        mockSend.mockReset();
+        const accepted = new Date('2026-10-03T00:00:10.000Z');
+        route({
+          UpdatePipeCommand: () => ({ LastModifiedTime: accepted }),
+          DescribePipeCommand: () => described({ LastModifiedTime: accepted }),
+        });
+        await new PipesPipeProvider({ sleep: noSleep }).update(
+          'Pipe', NAME, TYPE,
+          { ...KINESIS_PREVIOUS, SourceParameters: next },
+          { ...KINESIS_PREVIOUS, SourceParameters: held },
+          {
+            unsettledProperties: new Set(['SourceParameters']),
+            currentRecordObservedProperties: { SourceParameters: observed },
+            ...(recorded && { unsettledRecordedValues: recorded }),
+          }
+        );
+        return (sent(UpdatePipeCommand)[0]!.input.SourceParameters as Record<string, unknown>)['FilterCriteria'];
+      };
+      expect(await run({ SourceParameters: { SqsQueueParameters: { BatchSize: 10 } } })).toEqual(filter);
+      expect(await run({ SourceParameters: held })).toEqual({ Filters: [] });
+      expect(await run(undefined)).toEqual({ Filters: [] });
+      // The unfinished deploy added the filter: AWS held none before.
+      expect(
+        await run({ SourceParameters: { SqsQueueParameters: { BatchSize: 10 } } }, { SqsQueueParameters: { BatchSize: 10 } })
+      ).toEqual({ Filters: [] });
+    });
+
     it.each(['restored', 'unsettled'] as const)('%s: an unread live value counts as possibly set', (arm) => {
       const run = (desired: unknown, observed: unknown): unknown =>
         toUpdateSourceParameters(desired, undefined, { arm, observed, unknown: true });
@@ -292,7 +323,34 @@ describe('toUpdateSourceParameters (issue #4423)', () => {
       });
       const kinesis = { KinesisStreamParameters: { BatchSize: 100 } };
       expect(run(undefined, kinesis)).toEqual({ FilterCriteria: { Filters: [] } });
-      expect(run(undefined, undefined)).toBeUndefined();
+    });
+
+    // Every arm x declared x previous x observed: nothing is reset to a default without a warning.
+    it('never resets or leaves a block it could not read without naming it', () => {
+      const masked = { SqsQueueParameters: '***', FilterCriteria: '***' };
+      const bags = { undeclared: undefined, declared: { SqsQueueParameters: { MaximumBatchingWindowInSeconds: 5 } } };
+      const before = { hidden: undefined, empty: {}, block: { ...sqs, FilterCriteria: filter } };
+      for (const arm of ['restored', 'unsettled'] as const) {
+        for (const [side, desired] of Object.entries(bags)) {
+          for (const [was, previous] of Object.entries(before)) {
+            for (const observed of [undefined, masked]) {
+              const names: string[] = [];
+              const outcomes: string[] = [];
+              const sentBag = toUpdateSourceParameters(desired, previous, {
+                arm, observed, unknown: previous === undefined,
+                unread: (name, outcome) => { names.push(name); outcomes.push(outcome); },
+              });
+              const label = `${arm} ${side} ${was} ${JSON.stringify(observed)}`;
+              // A deploy clears a filter dropped from a declared SourceParameters, as CloudFormation.
+              const clears = arm === 'unsettled' && side === 'declared';
+              if (sentBag?.FilterCriteria && !clears) expect(names, label).toContain('FilterCriteria');
+              if (observed && !clears) expect(names, label).toContain('FilterCriteria');
+              if (outcomes.includes('default')) expect(arm, label).toBe('restored');
+              expect(JSON.stringify(sentBag ?? {}), label).not.toContain('***');
+            }
+          }
+        }
+      }
     });
 
     it('update() sends an UpdatePipe for a failed pipe whose SourceParameters the live read hid', async () => {

@@ -1,4 +1,5 @@
 import type { PipesPipeProvider } from '../pipes-provider.js';
+import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import {
   UpdatePipeCommand,
@@ -29,6 +30,7 @@ import type { ResourceUpdateResult, UpdateContext } from '../../../types/resourc
 import { isDriftRevert, revertReplacementRefusal } from '../../revert-no-replace.js';
 import { createOnlySourceChanges } from './readback-params.js';
 import {
+  asRecord,
   desiredTagMap,
   parameterMembersLeftInPlace,
   parameterMembersLeftInPlaceWarning,
@@ -326,7 +328,12 @@ function sourceParameterRestore(
   }
   if (context?.unsettledProperties?.has('SourceParameters') === true) {
     const observed = context.currentRecordObservedProperties?.['SourceParameters'];
-    return { arm: 'unsettled', observed, unknown, unread };
+    const recorded = context.unsettledRecordedValues;
+    const filterUndeclared =
+      recorded !== undefined &&
+      asRecord(recorded['SourceParameters'])?.['FilterCriteria'] === undefined &&
+      !isRedactedRecordedValue(recorded['SourceParameters']);
+    return { arm: 'unsettled', observed, unknown, filterUndeclared, unread };
   }
   return undefined;
 }
