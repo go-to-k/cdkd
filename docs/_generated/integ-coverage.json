@@ -2679,6 +2679,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -2898,6 +2899,9 @@
           "l2"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-managed-instances-provider": [
           "l2"
         ],
         "drift-nested-unset-members": [
@@ -3276,6 +3280,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -3486,6 +3491,9 @@
           "l2"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-managed-instances-provider": [
           "l2"
         ],
         "drift-nested-unset-members": [
@@ -3929,6 +3937,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -4136,6 +4145,9 @@
           "l2"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-managed-instances-provider": [
           "l2"
         ],
         "drift-nested-unset-members": [
@@ -4498,6 +4510,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -4713,6 +4726,9 @@
           "l2"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-managed-instances-provider": [
           "l2"
         ],
         "drift-nested-unset-members": [
@@ -5078,6 +5094,7 @@
         "diff-cross-stack-ssm",
         "docdb-neptune",
         "drift-cross-stack-writers",
+        "drift-managed-instances-provider",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-cc-sg-rule-direction",
@@ -5234,6 +5251,9 @@
           "l2"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-managed-instances-provider": [
           "l2"
         ],
         "drift-no-snapshot-spellings": [
@@ -5612,6 +5632,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -5882,6 +5903,9 @@
           "l2"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-managed-instances-provider": [
           "l2"
         ],
         "drift-nested-unset-members": [
@@ -6365,6 +6389,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -6570,6 +6595,9 @@
           "l2"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-managed-instances-provider": [
           "l2"
         ],
         "drift-nested-unset-members": [
@@ -6954,6 +6982,7 @@
         "docdb-restore",
         "drift-cross-stack-writers",
         "drift-firewall-rule-group",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -7269,6 +7298,9 @@
         "drift-firewall-rule-group": [
           "l1",
           "literal"
+        ],
+        "drift-managed-instances-provider": [
+          "l2"
         ],
         "drift-nested-unset-members": [
           "l2"
@@ -7833,6 +7865,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -8051,6 +8084,9 @@
           "l2"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-managed-instances-provider": [
           "l2"
         ],
         "drift-nested-unset-members": [
@@ -8509,6 +8545,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "diagnose-failed-deploy",
         "drift-ecs-capacity-association",
+        "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert",
@@ -8552,6 +8589,9 @@
         "drift-ecs-capacity-association": [
           "l1",
           "literal"
+        ],
+        "drift-managed-instances-provider": [
+          "l2"
         ],
         "drift-nested-unset-members": [
           "l2"
