@@ -18,6 +18,9 @@ export const CC_UPDATE_REFUSED_PATHS: ReadonlyMap<
     'AWS::OpenSearchService::Application',
     [['AppConfigs'], ['DataSources'], ['IamIdentityCenterOptions']],
   ],
+  ['AWS::RTBFabric::InboundExternalLink', [['LinkAttributes']]],
+  ['AWS::RTBFabric::Link', [['LinkAttributes']]],
+  ['AWS::RTBFabric::OutboundExternalLink', [['LinkAttributes']]],
 ]);
 
 let registry: ReplacementRulesRegistry | undefined;

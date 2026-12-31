@@ -154,6 +154,12 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
     sites: 1,
     why: 'A `:`-form COPY of the baseline without the members AWS chooses, only compared: never saved.',
   },
+  'src/cli/commands/drift/revert-own-order.ts': {
+    sites: 1,
+    why:
+      "A `:`-form WRITE of the record's own bag with its lists in the order AWS answers " +
+      '(go-to-k/cdkd#9858): no value of the read is stored, and a masked list is left alone.',
+  },
   'src/cli/commands/drift/revert.ts': {
     sites: 2,
     why:
@@ -374,8 +380,8 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(63);
-    expect(Object.keys(EXPECTED)).toHaveLength(38);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(64);
+    expect(Object.keys(EXPECTED)).toHaveLength(39);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {

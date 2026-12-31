@@ -165,7 +165,7 @@ describe('routing', () => {
     expect(r.getProviderFor({ resourceType: ZONE, properties: PLAIN }).provisionedBy).toBe('sdk');
   });
 
-  it('is a route, not a drop: the record and diff narrowings never see it', () => {
+  it('is a route by value, not an SDK-unwired top-level property', () => {
     expect(findSdkUnwiredProperties(ZONE, GUARDED)).toEqual([]);
     expect(findActionableSdkUnwired(ZONE, GUARDED, new Set()).map((d) => d.property)).toEqual([
       'HostedZoneFeatures',
@@ -225,6 +225,36 @@ describe('routing', () => {
     // The removal deploy: Cloud Control must clear the member it applied.
     expect(back(PLAIN, GUARDED)).toBe(false);
     expect(back(PLAIN, PLAIN)).toBe(true);
+  });
+
+  it('--prefer-sdk-route does not take a resource off Cloud Control while its record holds the member (#9849)', () => {
+    const r = registry();
+    const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() };
+    (r as unknown as { logger: typeof logger }).logger = logger;
+    r.allowUnsupportedProperties([`${ZONE}:HostedZoneFeatures`]);
+    const route = (properties: Record<string, unknown>, previousProperties: Record<string, unknown>) =>
+      r.getProviderFor({
+        resourceType: ZONE,
+        properties,
+        previousProperties,
+        provisionedBy: 'cc-api',
+      }).provisionedBy;
+    expect(route(GUARDED, GUARDED)).toBe('cc-api');
+    expect(route(PLAIN, GUARDED)).toBe('cc-api');
+    expect(route(GUARDED, PLAIN)).toBe('sdk');
+    r.reportSdkUnwiredDecisions([
+      {
+        logicalId: 'Zone',
+        resourceType: ZONE,
+        properties: GUARDED,
+        previousProperties: GUARDED,
+        provisionedBy: 'cc-api',
+      },
+    ]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    const line = logger.warn.mock.calls[0]![0] as string;
+    expect(line).toContain('--prefer-sdk-route had no effect for HostedZoneFeatures');
+    expect(line).not.toContain('keeps this resource on its SDK provider');
   });
 });
 

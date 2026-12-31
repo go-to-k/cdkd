@@ -33,6 +33,8 @@ export interface ServiceTagType {
    * Cloud Control fails only the tag changes: it then applies the rest of the update.
    */
   readonly refusal?: string;
+  /** What the handler answers, with nothing changed, to an update the service itself can make. */
+  readonly handlerRefusal?: string;
   readonly open: (region: string, arn: string) => Promise<ServiceTagClient>;
   /** Reads the ARN from the model, for a type whose physical id is not one. */
   readonly arn?: (model: Model) => unknown;
@@ -47,6 +49,30 @@ export interface ServiceTagType {
 
 /** The control plane of this global service answers in us-west-2 only. */
 const GLOBAL_ACCELERATOR_REGION = 'us-west-2';
+
+/** RTB Fabric changes nothing else on an external link. */
+function rtbFabricLinkRow(kind: string): [string, ServiceTagType] {
+  const updatable = kind === 'Link' ? 'tags and LogSettings' : 'tags';
+  return [
+    `AWS::RTBFabric::${kind}`,
+    {
+      noun: kind === 'Link' ? 'link' : 'external link',
+      service: 'RTB Fabric',
+      evidence: `\`#/LinkAttributes/ResponderErrorMasking: expected minimum item count: 1\`, and \`Only ${updatable} can be updated\` once the patch removes it, for a link that masks no errors`,
+      refusal: '#/LinkAttributes/ResponderErrorMasking: expected minimum item count',
+      handlerRefusal: `Only ${updatable} can be updated for ${kind} resource type`,
+      open: async (region, resourceArn) => {
+        const { RTBFabricClient, TagResourceCommand, UntagResourceCommand } =
+          await import('@aws-sdk/client-rtbfabric');
+        const client = new RTBFabricClient({ ...ambientClientDefaults(), region });
+        return serviceTagClient(client, {
+          tag: (tags) => client.send(new TagResourceCommand({ resourceArn, tags })),
+          untag: (tagKeys) => client.send(new UntagResourceCommand({ resourceArn, tagKeys })),
+        });
+      },
+    },
+  ];
+}
 
 /**
  * Types whose tags Cloud Control cannot change. The read model can fail its own schema, which no patch
@@ -221,6 +247,7 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       },
     },
   ],
+  ...(['InboundExternalLink', 'Link', 'OutboundExternalLink'] as const).map(rtbFabricLinkRow),
   [
     'AWS::SCN::Dataset',
     {
@@ -423,10 +450,13 @@ export async function withListedTags(
 const APP_TYPE = 'AWS::SageMaker::App';
 const APP_REFUSAL = '#/ResourceSpec/SageMakerImageArn';
 
-/** Whether Cloud Control refused the model it read back itself, before it applied anything. */
+/** Whether Cloud Control refused the update over its own model, before it applied anything. */
 export function isReadModelRefusal(resourceType: string, error: unknown): error is Error {
   const type = SERVICE_TAG_TYPES.get(resourceType);
   const refusal = resourceType === APP_TYPE ? APP_REFUSAL : type?.refusal;
+  if (type?.handlerRefusal && error instanceof Error) {
+    if (error.message.includes(type.handlerRefusal)) return true;
+  }
   return (
     refusal !== undefined &&
     error instanceof Error &&
@@ -442,9 +472,17 @@ export async function applyRefusedUpdate(
   error: unknown,
   input: TypeTagsInput
 ): Promise<ServiceStepResult | undefined> {
+  return isReadModelRefusal(resourceType, error) ? updateByService(resourceType, input) : undefined;
+}
+
+/** Undefined when the service has no call for a part of the update. */
+export async function updateByService(
+  resourceType: string,
+  input: TypeTagsInput
+): Promise<ServiceStepResult | undefined> {
   const type = SERVICE_TAG_TYPES.get(resourceType);
   const update = SERVICE_UPDATES.get(resourceType);
-  if (!type || !update || !isReadModelRefusal(resourceType, error)) return undefined;
+  if (!type || !update) return undefined;
   const region = canonicalizeRegion((await input.region())?.trim());
   return applyServiceUpdate(update, input, region, (at) => type.open(at, input.physicalId));
 }
@@ -457,10 +495,12 @@ export function explainRefusedUpdate(resourceType: string, error: unknown): unkn
     field.removalFails ? `${name} (but not remove it)` : name
   );
   const lead =
-    `\ncdkd: Cloud Control refuses every update of this ${resourceType}, because ` +
-    (type?.unread
-      ? 'it cannot read it (go-to-k/cdkd#8999)'
-      : 'the model it reads back fails its own schema (go-to-k/cdkd#8873)') +
+    (type?.handlerRefusal && error.message.includes(type.handlerRefusal)
+      ? `\ncdkd: Cloud Control refuses this update of the ${resourceType}`
+      : `\ncdkd: Cloud Control refuses every update of this ${resourceType}, because ` +
+        (type?.unread
+          ? 'it cannot read it (go-to-k/cdkd#8999)'
+          : 'the model it reads back fails its own schema (go-to-k/cdkd#8873)')) +
     `, so this update did not change the resource. `;
   const remedy =
     type === undefined

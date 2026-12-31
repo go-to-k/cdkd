@@ -6,6 +6,7 @@ import { WaitConditionSignalStore } from './wait-condition-signal-store.js';
 import { getLogger } from '../utils/logger.js';
 import { closedCloudControlRouteReason, hasNoCloudControlHandlers } from './unsupported-types.js';
 import { findActionableSdkUnwired } from './property-coverage.js';
+import { findSdkUnmodelledNestedProperties } from './sdk-unmodelled-nested-paths.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { getAccountInfo } from '../deployment/intrinsic-function-resolver.js';
 import { derivePartitionAndUrlSuffix } from '../utils/aws-partition.js';
@@ -188,6 +189,9 @@ export function wouldReturnToSdkProvider(input: ReturnToSdkInput): boolean {
   if (forceCcApi) return false;
   if (desiredProperties === undefined) return false;
   if (previousProperties === undefined) return false;
+  // Not even under `--prefer-sdk-route`: AWS holds the member, and an SDK record would leave it out,
+  // so a later rollback would remove it.
+  if (findSdkUnmodelledNestedProperties(resourceType, previousProperties).length > 0) return false;
   return [desiredProperties, previousProperties].every(
     (bag) => findActionableSdkUnwired(resourceType, bag, allowedUnsupportedProperties).length === 0
   );

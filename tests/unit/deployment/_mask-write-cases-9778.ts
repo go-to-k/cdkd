@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { SOURCES, textsOf, type SourceName } from './_mask-write-app-9778.js';
+import { SOURCES, TEXTS, textsOf, type SourceName } from './_mask-write-app-9778.js';
 import { changes, outcomes, pathsOf, type Outcome } from './_mask-write-scenario-9778.js';
 
 /** `other`: another stack holds the value. `same`: a resource answers it. `nested`: a nested stack does. */
@@ -12,23 +12,24 @@ function readsOnlyTheMask(kind: Kind, { edit, scope }: Outcome['step']): boolean
   return kind === 'other' ? scope !== undefined && scope !== 'all' : edit !== "the source's stack too";
 }
 
-/** Its nested stack is marked to run again: a deploy that has the value puts it back. */
-const IN_NESTED_STACK = 'text inside the nested stack that is given it';
-
 /** The deploys that exit 0 while AWS holds another value than the app asks for. */
 function leavesAnotherValue(kind: Kind, path: string, text: string): boolean {
   // As in CloudFormation: a stack that is not deployed does not hand its new value on.
   if (path === "the reader's stack alone, the secret") return kind === 'other';
-  // A rollback keeps the newer value under a mask, and nothing records that AWS holds it.
-  if (path === 'the old app after a rollback, the text') {
-    return kind === 'other' && text !== 'whole' && text !== IN_NESTED_STACK;
-  }
+  // The rollback only warns: nothing recorded tells whether a source in the same stack moved.
   if (path === 'the old app after a rollback, the secret') return kind === 'same';
   return false;
 }
 
+/** Where a rollback must say that AWS keeps the deploy's value. */
+const saysSo = (kind: Kind, edit: string, text: string): boolean =>
+  // A resource inside a nested stack is named as itself, not by its reader's row.
+  TEXTS[text]!.taken === undefined &&
+  ((kind === 'other' && (edit === 'the secret' || (edit === 'the text' && text !== 'whole'))) ||
+    (kind === 'same' && edit === 'the secret'));
+
 function expectOutcomes(kind: Kind, path: string, text: string, steps: readonly Outcome[]): void {
-  steps.forEach(({ step, exitCode, planned, sent, refused, holds, holdsFirst }, index) => {
+  steps.forEach(({ step, exitCode, planned, sent, refused, told, holds, holdsFirst }, index) => {
     const at = `${text}, step ${index + 1} (${step.does})`;
     const blind = step.does === 'deploy' && readsOnlyTheMask(kind, step);
     const changed = changes(text, step.edit);
@@ -44,6 +45,7 @@ function expectOutcomes(kind: Kind, path: string, text: string, steps: readonly 
       expect(sent, `${at}: writes`).toBe(reached && isPublic ? 1 : 0);
       if (reached) expect(holds, `${at}: AWS holds the deploy's value`).toBe(true);
       expect(holdsFirst, `${at}: AWS holds the value from before`).toBe(!reached || isPublic);
+      if (saysSo(kind, step.edit, text)) expect(told, `${at}: says so`).toBe(true);
       return;
     }
     expect(refused, `${at}: refused with the source named`).toBe(blind && changed);
@@ -53,6 +55,9 @@ function expectOutcomes(kind: Kind, path: string, text: string, steps: readonly 
     }
     if (exitCode === 0) {
       expect(holds, `${at}: AWS holds the value`).toBe(!leavesAnotherValue(kind, path, text));
+    }
+    if (step.fails === 'roll back' && saysSo(kind, step.edit, text)) {
+      expect(told, `${at}: says so`).toBe(true);
     }
     if (step.fails) return;
     // `cdkd diff` does not see that a secret changed, unless its source changes in the same stack.
@@ -64,9 +69,7 @@ function expectOutcomes(kind: Kind, path: string, text: string, steps: readonly 
 /** The old app after a rollback sends the value again: the rollback could not put it back. */
 const resends = (kind: Kind, path: string, text: string, index: number): number =>
   index === 1 &&
-  ((path === 'the old app after a rollback, the text' &&
-    (kind === 'parameter' || kind === 'nested' || (kind === 'other' && text === IN_NESTED_STACK)) &&
-    text !== 'whole') ||
+  ((path === 'the old app after a rollback, the text' && kind !== 'same' && text !== 'whole') ||
     (path === 'the old app after a rollback, the secret' && kind !== 'same'))
     ? 1
     : 0;

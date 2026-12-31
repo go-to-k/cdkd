@@ -7,7 +7,8 @@ import {
   acceptedCreateOnlyDropsEvidence,
   withoutSdkUnwiredProperties,
 } from '../../provisioning/property-coverage.js';
-import { acceptedCreateOnlyDropsOf, type ResourceState } from '../../types/state.js';
+import { withoutSdkUnmodelledNestedMembers } from '../../provisioning/sdk-unmodelled-nested-paths.js';
+import { acceptedCreateOnlyDropsOf, isReadableBag, type ResourceState } from '../../types/state.js';
 import type { CloudFormationTemplate, EffectivePropertiesResult } from '../../types/resource.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -242,6 +243,29 @@ export function propertiesToRecord(
       ? withoutSdkUnwiredProperties(resourceType, desiredProperties)
       : desiredProperties;
   return markWrittenFromDeployedTemplate(markSameGenerationBag(written));
+}
+
+/**
+ * An older cdkd recorded a nested member its SDK write never sent. Returns the input itself when
+ * nothing applies, so a malformed container still reaches the check that refuses it.
+ */
+export function withoutUnsentNestedMembers(
+  resources: Record<string, ResourceState>
+): Record<string, ResourceState> {
+  if (!isReadableBag(resources)) return resources;
+  let next = resources;
+  for (const [logicalId, record] of Object.entries(resources)) {
+    const bag = record?.properties as unknown;
+    if (record?.provisionedBy === 'cc-api' || bag === null || typeof bag !== 'object') continue;
+    const properties = withoutSdkUnmodelledNestedMembers(
+      record.resourceType,
+      bag as Record<string, unknown>
+    );
+    if (properties === bag) continue;
+    if (next === resources) next = { ...resources };
+    next[logicalId] = { ...record, properties };
+  }
+  return next;
 }
 
 /** Always returns both keys, so a spread clears a policy the user removed. */

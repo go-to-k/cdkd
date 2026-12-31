@@ -468,7 +468,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_15: ReadonlyArray<
     'AWS::RTBFabric::Link',
     {
       LinkAttributes: refused15(
-        'RTB Fabric can update only the tags and log settings of a link',
+        'RTB Fabric can update only the tags, log settings and modules of a link',
         'keep LinkAttributes in the template'
       ),
       Tags: RESET_15,

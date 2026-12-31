@@ -47,8 +47,11 @@ export type CcWriteOnlyRemovalMeasurement =
       readonly evidence: string;
     }
   | {
-      /** cdkd's own step around the Cloud Control send applies the removal, as CloudFormation does. */
-      readonly verdict: 'update-step-cfn-parity';
+      /**
+       * cdkd's own step around the Cloud Control send applies the removal: as CloudFormation does,
+       * or (`update-step`) beyond what CloudFormation can do.
+       */
+      readonly verdict: 'update-step-cfn-parity' | 'update-step';
       readonly measuredOn: string;
       readonly evidence: string;
     }
@@ -87,6 +90,20 @@ const LIST_ENTRY_STEP = {
   verdict: 'update-step-cfn-parity',
   measuredOn: '2026-12-30',
   evidence: '#9761',
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
+/** `deployment-stage.ts` takes the settings out. */
+const STAGE_STEP = {
+  verdict: 'update-step-cfn-parity',
+  measuredOn: '2026-12-30',
+  evidence: '#9832',
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
+/** RTB Fabric takes an empty list. CloudFormation's own handler fails on this removal. */
+const LINK_MODULES_STEP = {
+  verdict: 'update-step',
+  measuredOn: '2026-12-31',
+  evidence: '#9816',
 } as const satisfies CcWriteOnlyRemovalMeasurement;
 
 const MEASURED_IN_9373 = {
@@ -483,6 +500,8 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   ['AWS::CloudFormation::StackSet', { OperationPreferences: MEASURED_IN_9856 }],
   ['AWS::Cognito::ManagedLoginBranding', { ReturnMergedResources: MEASURED_IN_9856 }],
   ['AWS::Location::APIKey', { ForceUpdate: MEASURED_IN_9856, NoExpiry: KEPT_IN_9856 }],
+  ['AWS::ApiGateway::Deployment', { StageDescription: STAGE_STEP }],
+  ['AWS::RTBFabric::Link', { ModuleConfigurationList: LINK_MODULES_STEP }],
   ['AWS::RAM::ResourceShare', { ResourceArns: LIST_ENTRY_STEP }],
   ['AWS::Lex::Bot', { TestBotAliasTags: { ...LIST_ENTRY_STEP, evidence: '#9774' } }],
   ['AWS::PaymentCryptography::Key', { ReplicationRegions: LIST_ENTRY_STEP }],
@@ -687,6 +706,7 @@ export function decideCcWriteOnlyRemoval(
         | 'no-op-cfn-parity'
         | 'reapply-cfn-parity'
         | 'update-step-cfn-parity'
+        | 'update-step'
         | 'completes-without-sibling';
     }
   | { refused: true; measurement?: Extract<CcWriteOnlyRemovalMeasurement, { verdict: 'refuse' }> } {
@@ -709,7 +729,9 @@ export function decideCcWriteOnlyRemoval(
   ) {
     return { refused: false, why: row.verdict };
   }
-  if (row?.verdict === 'update-step-cfn-parity') return { refused: false, why: row.verdict };
+  if (row?.verdict === 'update-step-cfn-parity' || row?.verdict === 'update-step') {
+    return { refused: false, why: row.verdict };
+  }
   if (row?.verdict === 'refuse') {
     if (row.completesRemovedWith?.every(removedTogether) === true) {
       return { refused: false, why: 'completes-without-sibling' };

@@ -164,6 +164,7 @@ const DIFF_RECURSIVE_ORDER = [
   'unsettled-suspects.ts',
   'preflight-refusals.ts',
   'node-refusals.ts',
+  'nested-reads-preview.ts',
   'build-tree.ts',
   'stack-trees.ts',
   'previewed-stacks.ts',
@@ -6042,7 +6043,11 @@ describe('a file hosting BOTH a read-only view and a writer refuses per FLOW', (
       body.includes('saveState('),
       'runDriftForStack now writes state, so its REPAIR arm can launder a malformed record.'
     ).toBe(false);
-    expect(src.match(/saveState\(/g) ?? []).toHaveLength(3);
+    expect(src.match(/saveState\(/g) ?? []).toHaveLength(4);
+    // Writes only a record it reordered, so a malformed bag, which has none, is never written back.
+    expect(flow(src, 'async function saveAwsOrder(')).toContain('saveState(');
+    expect(src.match(/saveAwsOrder\(/g) ?? []).toHaveLength(2);
+    expect(flow(src, 'async function runRevert(')).toContain('saveAwsOrder(');
     expect(flow(src, 'async function writeAheadRevertAttestations(')).toContain('saveState(');
     expect(src.match(/writeAheadRevertAttestations\(/g) ?? []).toHaveLength(2);
     expect(flow(src, 'async function runRevert(')).toContain('writeAheadRevertAttestations(');

@@ -15,6 +15,7 @@ import {
   refuseMalformedDesiredTags,
   tagPlanWarning,
 } from '../tag-list.js';
+import { startInterruptWatch } from '../interrupt-watch.js';
 import { neverReachedAws } from '../never-reached-aws.js';
 import { serviceTagBaseline } from './rollback-tag-ownership.js';
 import type { UpdateLiveModel } from './update-live-read.js';
@@ -99,6 +100,47 @@ export function watchAttempts(client: SdkClient): () => boolean {
     { name: 'cdkdAttempts', relation: 'after', toMiddleware: 'retryMiddleware' }
   );
   return () => maySet || sending;
+}
+
+/** Before a write: a Ctrl-C during the read before it must stop the update. */
+export function throwIfInterrupted(what: string): void {
+  const watch = startInterruptWatch(what);
+  try {
+    if (watch.isInterrupted()) throw watch.onInterrupted();
+  } finally {
+    watch.dispose();
+  }
+}
+
+/**
+ * Sends one write through its own client, never after a Ctrl-C or `--resource-timeout`. `applied`
+ * runs once AWS can have applied it: a call it refused changed nothing.
+ */
+export async function sendMarked<T>(
+  client: SdkClient,
+  what: string,
+  send: () => Promise<T>,
+  applied: () => void
+): Promise<T> {
+  const maySet = watchAttempts(client);
+  const mark = (): void => {
+    if (maySet()) applied();
+  };
+  throwIfInterrupted(what);
+  throwIfDeadlineExpired();
+  // At --resource-timeout the engine saves the marks at once, not when this call ends.
+  const deadline = enclosingDeadlineSignal();
+  deadline?.addEventListener('abort', mark);
+  try {
+    const response = await send();
+    applied();
+    return response;
+  } catch (error) {
+    mark();
+    throw error;
+  } finally {
+    deadline?.removeEventListener('abort', mark);
+  }
 }
 
 export function serviceTagClient(
@@ -193,7 +235,9 @@ export async function applyServiceTags(input: ServiceTagsInput): Promise<Service
   // Not when the removal makes too little room: the resource would lose a tag for a refused call.
   const untagFirst =
     own.length > MAX_TAGS && own.filter((key) => !plan.remove.includes(key)).length <= MAX_TAGS;
+  const interruptible = `the ${noun} tag update`;
   if (untagFirst) {
+    throwIfInterrupted(interruptible);
     // Its own client: `maySet` must judge the tag call alone.
     const first = await input.open();
     try {
@@ -204,6 +248,7 @@ export async function applyServiceTags(input: ServiceTagsInput): Promise<Service
       first.destroy();
     }
   }
+  throwIfInterrupted(interruptible);
   const client = await input.open();
   try {
     context?.markUnsettled?.('Tags');
@@ -228,7 +273,10 @@ export async function applyServiceTags(input: ServiceTagsInput): Promise<Service
       }
       attempted();
     }
-    if (plan.remove.length && !untagFirst) await client.untag(plan.remove);
+    if (plan.remove.length && !untagFirst) {
+      if (plan.set.size) throwIfInterrupted(interruptible);
+      await client.untag(plan.remove);
+    }
   } finally {
     live.invalidate();
     client.destroy();

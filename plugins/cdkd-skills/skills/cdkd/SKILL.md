@@ -260,7 +260,7 @@ Scrubbing needs the CDK app (`--app` / `CDKD_APP` / `cdk.json`) because state re
 
 ## Reclaim asset storage
 
-`cdkd destroy` keeps content-addressed assets (another stack or a rollback may use them), so asset storage grows. `cdkd gc` deletes only assets no state file references, one region per invocation, and never touches CDK's own bootstrap storage:
+`cdkd destroy` keeps content-addressed assets (another stack or a rollback may use them), so asset storage grows. `cdkd gc` (experimental) deletes only assets no state file references, one region per invocation, plus abandoned custom resource response placeholders and orphaned wait condition signal objects in the state bucket, for the whole account. It never touches CDK's own bootstrap storage:
 
 ```bash
 AWS_PROFILE='<profile>' AWS_REGION='<region>' cdkd gc --dry-run  # print the reclaim plan first

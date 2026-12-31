@@ -197,10 +197,13 @@ release notes call that out. These are marked experimental:
 | `cdkd refactor` | [`cdkd refactor`](cli-refactor.md) |
 | `cdkd orphan` | [Orphan Instead of Destroy](orphan-vs-destroy.md) |
 | `cdkd publish-assets` | [`cdkd publish-assets`](cli-publish-assets.md) |
+| `cdkd gc` | [`cdkd gc`](cli-gc.md) |
 
 `cdkd diagnose`, `cdkd validate`, `cdkd refactor`, `cdkd orphan` and
 `cdkd publish-assets` follow AWS CDK CLI commands that the CDK CLI still marks
-unstable, so cdkd changes with them.
+unstable, so cdkd changes with them. `cdkd gc` does not follow `cdk gc`, which
+collects other storage with other options, but that command is unstable too, and
+cdkd may take up its design once it settles.
 
 ## Deprecation
 

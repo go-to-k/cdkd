@@ -73,10 +73,12 @@ import { UNTRIMMED_COMPARISON_FAILED } from '../padded-comparison.js';
 import { warnUnprovenHeldKeys } from './held-noecho.js';
 import { parametersForConditions, resolveDeployParameters } from './deploy-flow/parameters.js';
 import { evaluateDeployConditions } from './deploy-flow/conditions.js';
+import { withoutUnsentNestedMembers } from './record-shape.js';
 import { validateAndBuildGraph } from './deploy-flow/validate.js';
 import { comparingQuietly } from '../earlier-comparison.js';
 import { recordedDigestsOf } from '../nested-output-digests.js';
 import { nestedRowsHoldingSentText, nestedSentTextNote } from '../nested-unsent-references.js';
+import { nestedUnsentPropertyNote } from '../nested-unsent-properties.js';
 import { nestedRowsPassingSsmKey, nestedSsmKeyDeferredNote } from '../nested-ssm-key-rows.js';
 import { nestedOutsideReadRowsOf, noteNestedRowsLeftBehind } from './deploy-flow/outside-reads.js';
 import { calculateDeployDiff } from './deploy-flow/diff.js';
@@ -188,6 +190,8 @@ export async function doDeployWithPrefetch(
     const loadedRecord = snapshotLoadedRecord(currentState, currentStateData?.bodyText);
     // Before the journal copies any record: an older cdkd may have stored a sibling's secret.
     currentState.resources = stateWithoutRedactedSiblingMembers(currentState).resources;
+    // Also before the journal: a rollback must remove a member this deploy is the first to send.
+    currentState.resources = withoutUnsentNestedMembers(currentState.resources);
     // The raw body may hold pre-scrub plaintext: keep it only in the snapshot.
     if (currentStateData) delete currentStateData.bodyText;
     if (!engine.options.parentStackInfo) {
@@ -458,26 +462,30 @@ export async function doDeployWithPrefetch(
       conditions,
     });
     for (const row of ssmKeyRows.deferredRows) engine.logger.info(nestedSsmKeyDeferredNote(row));
-    const [unfinishedChildren, outsideReads] = await Promise.all([
-      unfinishedNestedChildren({
-        segments: engine.replacementRun.ccCreateSegments,
-        state: currentState,
-        template: effectiveTemplate,
-        stackName,
-        region: engine.stackRegion,
-        loadJournal: (name, region) => engine.stateBackend.loadRollbackJournal(name, region),
-      }),
-      nestedOutsideReadRowsOf(engine, {
-        template: effectiveTemplate,
-        resources: currentState.resources,
-        stackName,
-        alreadyForced: new Set([
-          ...(nestedCheck?.forcedRows ?? []),
-          ...sentTextRows,
-          ...ssmKeyRows.forcedRows,
-        ]),
-      }),
-    ]);
+    const [unfinishedChildren, { outside: outsideReads, unsent: unsentProperties }] =
+      await Promise.all([
+        unfinishedNestedChildren({
+          segments: engine.replacementRun.ccCreateSegments,
+          state: currentState,
+          template: effectiveTemplate,
+          stackName,
+          region: engine.stackRegion,
+          loadJournal: (name, region) => engine.stateBackend.loadRollbackJournal(name, region),
+        }),
+        nestedOutsideReadRowsOf(engine, {
+          template: effectiveTemplate,
+          resources: currentState.resources,
+          stackName,
+          alreadyForced: new Set([
+            ...(nestedCheck?.forcedRows ?? []),
+            ...sentTextRows,
+            ...ssmKeyRows.forcedRows,
+          ]),
+        }),
+      ]);
+    for (const row of unsentProperties.forcedRows) {
+      engine.logger.info(nestedUnsentPropertyNote(row));
+    }
     const marksNestedCheck =
       nestedCheck?.complete === true &&
       !Object.values(orphanPlan.adopted).some(
@@ -491,7 +499,11 @@ export async function doDeployWithPrefetch(
       parameterValues,
       conditions,
       clock,
-      forcedNestedChildRuns: new Set([...(nestedCheck?.forcedRows ?? []), ...sentTextRows]),
+      forcedNestedChildRuns: new Set([
+        ...(nestedCheck?.forcedRows ?? []),
+        ...sentTextRows,
+        ...unsentProperties.forcedRows,
+      ]),
       ssmKeyChildRuns: ssmKeyRows.forcedRows,
       outsideReadChildRuns: outsideReads.forcedRows,
       unfinishedChildren,
@@ -504,7 +516,12 @@ export async function doDeployWithPrefetch(
         notRun: new Set(left.keys()),
       });
     noteUnfinishedNestedStacks(engine, unfinishedChildren, left, changes);
-    noteNestedRowsLeftBehind(engine, outsideReads.deferredRows, changes);
+    noteNestedRowsLeftBehind(
+      engine,
+      outsideReads.deferredRows,
+      unsentProperties.deferredRows,
+      changes
+    );
     clock.lap('diff');
     createOnlyPrefetch.cancel();
     for (const [logicalId, fingerprints] of maskedInputs?.rebaselined ?? []) {
@@ -729,6 +746,12 @@ export async function doDeployWithPrefetch(
       }))
     ) {
       newState.nestedSsmNamesChecked = true;
+    }
+    // A row that was not sent did not take its new tags.
+    for (const id of engine.noEchoRun.updatesNotSent) {
+      if (expectedChildTags.has(id)) {
+        expectedChildTags.set(id, currentState.nestedStackTags?.[id]);
+      }
     }
     recordNestedStackTags(newState, expectedChildTags);
     stampSupersededJournalSegments(newState, engine.journalSegmentsAtStart);

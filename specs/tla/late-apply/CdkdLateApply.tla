@@ -75,6 +75,8 @@
        (classify.ts#classifyRollbackOp); ClassifyGate = TRUE (main) keeps a record naming
        unsettled properties in the revert (classify.ts#classifyRollbackOp), whether or not
        the restored record named them too: the forward update re-sent them.
+       Not modeled: marks the op's own landed revert left for a masked value
+       (`maskedValuesLeft`), which a re-run has no value to send for.
      ManualRollback  `cdkd rollback` after failNoRb: the same Revert over the
        saved record.
      Land    AWS makes the pending write visible, at any point.
@@ -148,6 +150,11 @@
          On a revert it also takes the exact value the last read before the
          failed deploy showed for d (restoredShownNames, #9672): AWS's own
          spelling of d, so still equality on what AWS holds.
+         The capture, a rollback's baseline and the check after a revert also
+         take the elements of d in another order (aws-own-order.ts, #9858),
+         only where no earlier value of the list held the same elements: a
+         read that lags cannot show them, so it is `Respell`'s "fold".  A
+         change of the order alone stays "nofold".
 
    FORWARD REMOVAL ON THE CLOUD CONTROL ROUTE (#8493).  A forward removal
    whose read-back lags is recorded applied (A6); the rollback's re-add was a

@@ -383,6 +383,49 @@ describe('FirehoseProvider.update — a removed destination sub-field is kept, a
   });
 });
 
+// #9760: measured on real domains; every other member of these destinations is kept.
+describe.each([
+  ['AmazonopensearchserviceDestinationConfiguration', 'AmazonopensearchserviceDestinationUpdate'],
+  ['ElasticsearchDestinationConfiguration', 'ElasticsearchDestinationUpdate'],
+])('FirehoseProvider %s — a removed DocumentIdOptions', (destKey, updateKey) => {
+  const base = { DomainARN: 'arn:aws:es:us-east-1:111:domain/d', IndexName: 'i', RoleARN: ROLE };
+  const NO_ID = { DefaultDocumentIdFormat: 'NO_DOCUMENT_ID' };
+  const update = async (desired: object, previous: object): Promise<unknown> => {
+    await new FirehoseProvider().update('L', PHYSICAL_ID, RESOURCE_TYPE, { [destKey]: desired }, { [destKey]: previous });
+    const updates = sentUpdates();
+    expect(updates).toHaveLength(1);
+    return (updates[0]![updateKey] as Record<string, unknown>)['DocumentIdOptions'];
+  };
+
+  it('is reset to the Firehose default, as CloudFormation resets it', async () => {
+    expect(await update(base, { ...base, DocumentIdOptions: NO_ID })).toEqual({
+      DefaultDocumentIdFormat: 'FIREHOSE_DEFAULT',
+    });
+  });
+
+  it('a rollback puts back what AWS held before the undone change', async () => {
+    const revert = async (held: unknown): Promise<unknown> => {
+      mockSend.mockClear();
+      await new FirehoseProvider().update(
+        'L', PHYSICAL_ID, RESOURCE_TYPE, { [destKey]: base }, { [destKey]: { ...base, DocumentIdOptions: NO_ID } },
+        { replayingState: true, restoredObservedProperties: { [destKey]: { DocumentIdOptions: held } } }
+      );
+      return (sentUpdates()[0]![updateKey] as Record<string, unknown>)['DocumentIdOptions'];
+    };
+    expect(await revert(NO_ID)).toEqual(NO_ID);
+    expect(await revert('***')).toEqual({ DefaultDocumentIdFormat: 'FIREHOSE_DEFAULT' });
+  });
+
+  it('is not sent when the template never declared it', async () => {
+    expect(await update({ ...base, IndexName: 'j' }, base)).toBeUndefined();
+  });
+
+  it('is sent as declared while the template keeps it', async () => {
+    const kept = { ...base, DocumentIdOptions: NO_ID };
+    expect(await update({ ...kept, IndexName: 'j' }, kept)).toEqual(NO_ID);
+  });
+});
+
 // The ExtendedS3 mappers dropped `FileExtension`, `CustomTimeZone` and
 // `DynamicPartitioningConfiguration`: a create never applied them (CloudFormation
 // does), and an update never changed them.

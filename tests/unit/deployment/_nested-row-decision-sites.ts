@@ -10,6 +10,7 @@ export const SIGNALS = [
   'ssmKey',
   'ssmName',
   'sentText',
+  'unsentProperty',
   'unfinished',
   'stackTags',
   'childRecord',
@@ -62,6 +63,7 @@ export const SITES: Site[] = [
       ssmKey: 'unionOfRows(forcedNestedChildRuns, ssmKeyChildRuns)',
       ssmName: 'nestedCheck?.forcedRows',
       sentText: 'sentTextRows',
+      unsentProperty: '...unsentProperties.forcedRows',
       unfinished: 'unionOfRows(outsideReadChildRuns, unfinishedChildren)',
       stackTags: 'settleStackTagChildRuns({',
       childRecord: 'unfinishedNestedChildren({',
@@ -72,6 +74,7 @@ export const SITES: Site[] = [
     role: 'verdict',
     files: [
       'src/cli/commands/diff-recursive/build-tree.ts',
+      'src/cli/commands/diff-recursive/nested-reads-preview.ts',
       'src/cli/commands/diff-recursive/compute-stack-diff.ts',
     ],
     decides: 'cdkd diff (with or without --recursive): show the row as changed',
@@ -81,6 +84,7 @@ export const SITES: Site[] = [
       ssmKey: 'ssmKeyChildRunsFor({',
       ssmName: 'nestedSsmCheck?.forcedRows',
       sentText: 'sentTextRows',
+      unsentProperty: '...unsentProperties.forcedRows',
       unfinished: 'unionOfRows(options.forcedNestedChildRuns, options.unfinishedChildren)',
       stackTags: 'settleStackTagChildRuns({',
       childRecord: 'unfinishedNestedChildrenInBackend({',
@@ -97,6 +101,7 @@ export const SITES: Site[] = [
       ssmKey: BY_RUN,
       ssmName: BY_RUN,
       sentText: BY_RUN,
+      unsentProperty: BY_RUN,
       unfinished: BY_RUN,
       stackTags: BY_RUN,
       childRecord: 'withoutChildRecordMark(op.resourceType, current.properties)',
@@ -120,6 +125,12 @@ export const SITES: Site[] = [
     files: ['src/deployment/nested-unsent-references.ts'],
     anchor: 'export async function nestedRowsHoldingSentText(',
     why: "rows whose child's record holds reference text an earlier cdkd sent",
+  },
+  {
+    role: 'signal',
+    files: ['src/deployment/nested-unsent-properties.ts'],
+    anchor: 'export function mayBeUnsentProperty(',
+    why: 'which properties of a child --prefer-sdk-route may have left unsent',
   },
   {
     role: 'flag-gate',
@@ -338,6 +349,12 @@ export const SITES: Site[] = [
       why: "reads a verdict site's changes after its signals are applied",
     })
   ),
+  {
+    role: 'no-row-equality',
+    files: ['src/deployment/rollback-executor/masked-values-left.ts'],
+    anchor: 'if (record.resourceType === NESTED_STACK_ROW_TYPE) continue;',
+    why: 'names masked values a rollback may leave; a nested row is passed over, never judged',
+  },
   {
     role: 'no-row-equality',
     files: ['src/deployment/rollback-executor/plan/failed-ops.ts'],

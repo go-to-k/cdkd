@@ -8,7 +8,6 @@ import {
   type Scope,
   type CaptchaConfig,
   type ChallengeConfig,
-  type AssociationConfig,
   type DataProtectionConfig,
   type OnSourceDDoSProtectionConfig,
   type ApplicationConfig,
@@ -24,6 +23,7 @@ import { generatedNameFor } from '../../resource-name.js';
 import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
 import {
+  associationConfigForWire,
   customResponseBodiesForWire,
   sanitizeDescription,
   toSdkRules,
@@ -85,7 +85,7 @@ export async function create(
         CaptchaConfig: properties['CaptchaConfig'] as CaptchaConfig | undefined,
         ChallengeConfig: properties['ChallengeConfig'] as ChallengeConfig | undefined,
         TokenDomains: properties['TokenDomains'] as string[] | undefined,
-        AssociationConfig: properties['AssociationConfig'] as AssociationConfig | undefined,
+        AssociationConfig: associationConfigForWire(properties['AssociationConfig']),
         DataProtectionConfig: properties['DataProtectionConfig'] as
           | DataProtectionConfig
           | undefined,

@@ -132,7 +132,7 @@ describe('a resumed replay knows the new copy an earlier run deleted (#9452)', (
       await replayRollback([op], state, 'S', ctx, {
         afterOp: async () => undefined,
         recordReversal: async (stamped, fact) => {
-          stamps.push([stamped, fact]);
+          stamps.push([stamped, fact!]);
           stamped.reversal = fact;
           return true;
         },
@@ -274,7 +274,7 @@ describe('a resumed replay reads the stamp for what the reversal did (#9452)', (
       revisionMoves: moves,
       afterOp: async () => undefined,
       recordReversal: async (_op, f) => {
-        stamped.push(f);
+        stamped.push(f!);
         return true;
       },
     });
@@ -287,7 +287,7 @@ describe('a resumed replay reads the stamp for what the reversal did (#9452)', (
       revisionMoves: new Map([['X', new Map([['t-new', 't-moved']])]]),
       afterOp: async () => undefined,
       recordReversal: async (_op, f) => {
-        bare.push(f);
+        bare.push(f!);
         return true;
       },
     });
@@ -302,7 +302,7 @@ describe('a resumed replay reads the stamp for what the reversal did (#9452)', (
     await replayRollback([op], state, 'S', ctx, {
       afterOp: async () => undefined,
       recordReversal: async (_op, f) => {
-        stamped.push(f);
+        stamped.push(f!);
         return true;
       },
     });
@@ -330,7 +330,7 @@ describe('a resumed replay reads the stamp for what the reversal did (#9452)', (
     await replayRollback([replaced('T')], { T: rec('', { updateReplacePolicy: 'Retain' }) }, 'S', ctx, {
       afterOp: async () => undefined,
       recordReversal: async (_op, f) => {
-        stamped.push(f);
+        stamped.push(f!);
         return true;
       },
     });
@@ -349,7 +349,7 @@ describe('a resumed replay reads the stamp for what the reversal did (#9452)', (
         saves.push(state['T']?.physicalId);
       },
       recordReversal: async (_op, f) => {
-        stamped.push(f);
+        stamped.push(f!);
         return true;
       },
     });

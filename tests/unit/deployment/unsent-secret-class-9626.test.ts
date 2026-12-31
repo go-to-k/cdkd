@@ -43,6 +43,7 @@ import {
   withUnheldSecretsReplaced,
 } from '../../../src/deployment/secret-redaction/redact-state/unheld-secrets.js';
 import { recordedSecretExpressions } from '../../../src/deployment/secret-redaction/mask-only.js';
+import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import { withLeftOutKeys } from '../../../src/deployment/unsent-baseline.js';
 import { type Bag, UnsentSecretWorld } from './_unsent-secret-harness-9626.js';
 
@@ -52,15 +53,18 @@ const SRC = join(import.meta.dirname, '../../../src/provisioning');
  * What such a file does about a property it leaves out: `reports` it as `leftOutProperties`, or a
  * reason why there is nothing to report (`always sent`: wherever a secret is). `on main` is for a type
  * that stays as it was: a change made outside cdkd to a text beside the secret can still become the
- * baseline there.
+ * baseline there. The schema of a `write-only` one says that no read returns it, so it has no baseline
+ * to test.
  */
-type Answer = 'reports' | `reported by ${string}` | 'never read back' | 'always sent' | 'decides no write' | 'on main';
+type Answer = 'reports' | `reported by ${string}` | 'never read back' | 'write-only' | 'always sent' | 'decides no write' | 'on main';
 
 /** By each file that reads `changedProperties`: a type it updates, a property holding text, and
  * what it answers for one it leaves out. */
 const READERS: Readonly<Record<string, readonly [string, string, Answer] | 'names no property'>> = {
+  'cloud-control/deployment-stage.ts': ['AWS::ApiGateway::Deployment', 'StageDescription', 'write-only'],
   'cloud-control/redshift-system-tables.ts': ['AWS::Redshift::Cluster', 'Description', 'decides no write'],
-  'cloud-control/service-tag-types.ts': ['AWS::MWAA::Environment', 'AirflowConfigurationOptions', 'reported by cloud-control/update.ts'],
+  'cloud-control/service-api-update.ts': ['AWS::RTBFabric::Link', 'ModuleConfigurationList', 'write-only'],
+  'cloud-control/service-tag-types.ts': ['AWS::MWAA::Environment', 'AirflowConfigurationOptions', 'reported by cloud-control/service-steps.ts'],
   'providers/apigateway-provider.ts': ['AWS::ApiGateway::RestApi', 'Body', 'never read back'],
   'providers/apigateway/core.ts': ['AWS::ApiGateway::RestApi', 'Body', 'never read back'],
   'providers/apigateway/rest-api.ts': ['AWS::ApiGateway::RestApi', 'Body', 'never read back'],
@@ -99,6 +103,7 @@ const TARGETS = [
   ...new Map(
     Object.values(READERS)
       .filter((reader) => typeof reader !== 'string')
+      .filter(([, , answer]) => answer !== 'write-only')
       .map(([type, key]) => [`${type}.${key}`, [type, key] as const])
   ).values(),
 ];
@@ -250,6 +255,13 @@ it('says for each of them how a property it leaves out is known', () => {
     if (answer.startsWith('reported by ')) {
       expect(reportsLeftOut(answer.replace('reported by ', '')), path).toBe(true);
     }
+  }
+});
+
+it('calls write-only only what the schema does', () => {
+  for (const reader of Object.values(READERS)) {
+    if (typeof reader === 'string' || reader[2] !== 'write-only') continue;
+    expect(WRITE_ONLY_PATHS_SNAPSHOT.get(reader[0])).toContainEqual([reader[1]]);
   }
 });
 

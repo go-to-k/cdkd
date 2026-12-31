@@ -38,14 +38,17 @@ interface Case {
   putBack: boolean;
   /** Its nested stack cannot run, which every deploy says. */
   skipped?: true;
+  /** Only a deploy with the other stack has every value: until then each deploy says so. */
+  withOther?: true;
   /** The reader is planned already, so a deploy without the other stack is refused. */
   refused?: true;
 }
 const CASES: Record<string, Case> = {
-  'Fn::ImportValue': { read: { 'Fn::ImportValue': 'mask-key' }, putBack: false },
+  'Fn::ImportValue': { read: { 'Fn::ImportValue': 'mask-key' }, putBack: false, withOther: true },
   'Fn::GetStackOutput': {
     read: { 'Fn::GetStackOutput': { StackName: 'P', OutputName: 'Key' } },
     putBack: false,
+    withOther: true,
   },
   'a parameter given a nested output': {
     read: { Ref: 'Given' },
@@ -171,8 +174,16 @@ describe.each(Object.entries(CASES))('%s', (_name, given) => {
       warned.push(lines.filter((line) => line.includes('L: Password may still hold')).length);
     }
     expect(sent).toEqual([given.putBack && !given.refused ? 1 : 0, 0, 0]);
-    expect(warned).toEqual([given.putBack || given.skipped ? 0 : 1, 0, 0]);
+    expect(warned).toEqual(given.withOther ? [1, 1, 1] : [0, 0, 0]);
     expect(notRun).toEqual(given.skipped ? [1, 1, 1] : [0, 0, 0]);
+    if (!given.withOther) return;
+    expect((await deploy('--all')).exitCode).toBe(0);
+    expect(inner()).toBe(`one-${SECRET}`);
+    world.sent.splice(0);
+    const settled = await deploy('R', '--exclusively');
+    expect(settled.exitCode).toBe(0);
+    expect(settled.lines.join('\n')).not.toContain('may still hold');
+    expect(world.sent).toEqual([]);
   });
 });
 

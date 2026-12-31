@@ -24,8 +24,10 @@ import {
   unprovenTagKeys,
   unprovenTagsWarning,
 } from './rollback-tag-ownership.js';
-import { failedUpdate, serviceHolds } from './service-api-update.js';
+import { failedUpdate, keepsOutside, outsideEntries, serviceHolds } from './service-api-update.js';
 import { SERVICE_UPDATES } from './service-api-update-types.js';
+import { HIDDEN_PROPERTY } from './service-steps.js';
+import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { withoutServiceAddedEntries } from '../cc-service-added-entries.js';
 import {
   keptAliasEntriesWarning,
@@ -156,9 +158,11 @@ export function confirmableRemovals(
   unsettled: ReadonlySet<string> | undefined
 ): string[] {
   const measured = CC_TOP_LEVEL_REMOVALS.get(resourceType) ?? {};
+  const fixed = SERVICE_UPDATES.get(resourceType)?.fixed;
   return [...(unsettled ?? [])].filter(
     (name) =>
       desired[name] === undefined &&
+      !fixed?.includes(name) &&
       name !== 'Tags' &&
       !(measured[name] && keepsRemovedValue(measured[name]))
   );
@@ -525,6 +529,50 @@ function changesTagsByService(resourceType: string): boolean {
   );
 }
 
+/**
+ * The read with what only the service shows. A property Cloud Control's read never holds would
+ * otherwise pass as removed, and as confirmed. Undefined when the service cannot be read.
+ */
+async function withServiceRead(
+  ids: {
+    logicalId: string;
+    resourceType: string;
+    desired: Readonly<Record<string, unknown>>;
+    previous?: Readonly<Record<string, unknown>>;
+    context: UpdateContext | undefined;
+    log: IdLogSink;
+  },
+  model: Record<string, unknown>,
+  physicalId: string,
+  region: () => Promise<string | undefined> | undefined
+): Promise<Record<string, unknown> | undefined> {
+  const hidden = HIDDEN_PROPERTY.get(ids.resourceType);
+  const update = SERVICE_UPDATES.get(ids.resourceType);
+  const openRead = update?.openRead;
+  if (!openRead || !hidden || !ids.context?.unsettledProperties?.has(hidden)) return model;
+  try {
+    const { client, read } = await openRead(canonicalizeRegion((await region())!), physicalId);
+    try {
+      const shown = await read();
+      // Entries set outside the stack, which the update keeps, do not deny what it sent.
+      const outside = keepsOutside(hidden, ids) ? outsideEntries(update, hidden, ids, shown) : [];
+      const list = shown[hidden];
+      const left =
+        outside.length > 0 && Array.isArray(list)
+          ? list.filter((entry: { Name?: unknown }) => !outside.includes(String(entry.Name)))
+          : list;
+      return { ...model, ...shown, [hidden]: left };
+    } finally {
+      client.destroy();
+    }
+  } catch (error) {
+    ids.log.debug(
+      `${ids.logicalId}: could not read ${hidden} from its service: ${describeAwsFailure(error).detail}`
+    );
+    return undefined;
+  }
+}
+
 export async function confirmedUpdate(
   provider: {
     readCcResourceModel: (
@@ -622,9 +670,14 @@ export async function confirmedUpdate(
       (await keysMissingFromIncompleteRead({ ...ids, physicalId: current }, answer, evidence))
         .length > 0;
     const read = incomplete ? undefined : answer;
-    const model =
+    const shown =
       read &&
-      (await withoutDrainingTargets(ids.resourceType, read, {
+      (await withServiceRead(ids, read, current, () =>
+        provider.cloudControlClient?.config.region()
+      ));
+    const model =
+      shown &&
+      (await withoutDrainingTargets(ids.resourceType, shown, {
         physicalId: current,
         region: async () => provider.cloudControlClient?.config.region(),
         debug: (message) => ids.log.debug(message),

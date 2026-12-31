@@ -209,6 +209,8 @@ if [ "${LIVE3_PW}" = "${RB_PW}" ]; then
   echo "FAIL: the failed function holds the password from before the v3 deploy, which the secret no longer serves (go-to-k/cdkd#6597)" >&2
   exit 1
 fi
+# A 24-character value is the v3 deploy's password, read before AWSCURRENT caught up (go-to-k/cdkd#9805).
+expect_eq "rolled-back failed function PW length" "${#LIVE3_PW}" "20"
 expect_eq "rolled-back failed function PW equals the secret's current password" \
   "$([ "${LIVE3_PW}" = "${RB3_PW}" ] && echo yes || echo no)" "yes"
 expect_eq "rolled-back failed function PLAIN" \
