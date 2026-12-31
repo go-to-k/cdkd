@@ -711,7 +711,7 @@ s3-configuration-order	2026-12-30T04:33:38Z	PASS	115	verify.sh	us-east-2, rc=0, 
 s3-directory-bucket	2026-12-30T04:29:15Z	PASS	281	verify.sh	rc ok, orph clean; PR #9751
 s3-event-notification	2026-12-03T15:02:26Z	PASS	405	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-fix-forward-orphan	2026-11-29T11:04:33Z	PASS	328	verify.sh	rc ok, orph clean; #7208 full sweep
-s3-lifecycle	2026-12-25T21:36:42Z	PASS	771	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=shared, orph clean
+s3-lifecycle	2026-12-31T07:26:44Z	PASS	682	verify.sh	us-east-2, PR #9897, rc ok, orph clean
 s3-object-lock	2026-12-30T12:34:27Z	PASS	173	verify.sh	PR #9813; rc ok, orph clean
 s3-replication-and-filter	2026-12-08T17:45:54Z	PASS	135	verify.sh	rc ok, orph clean (#7873 self-logging arm: {LogFilePrefix} then {}; probe reverting the fix FAILs assert_self_logging)
 s3-retry-own-bucket	2026-11-29T12:54:51Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
