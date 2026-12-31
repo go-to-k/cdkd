@@ -225,6 +225,8 @@ and cdkd warns that `--prefer-sdk-route had no effect` for it.
   nothing, and Cloud Control keeps writing every property. Moving the resource
   back is a destroy and recreate: see
   [`--recreate-via-sdk-provider`](cli-deploy-safety-recreate.md#recreate-via-sdk-provider-deploy).
+  A resource on Cloud Control for a nested member returns by itself once a
+  deploy has removed that member.
 - **The property is create-only**, which means AWS accepts it only when the
   resource is created. cdkd accepts the flag, but removing it later cannot
   apply the property in place. See

@@ -29,12 +29,19 @@ export function sdkUnmodelledNestedRationale(path: string): string {
   return `${path} is not sent by cdkd's SDK provider`;
 }
 
+/** A template's type can name an `Object.prototype` member. */
+function declaredPaths(resourceType: string): readonly string[] {
+  return Object.hasOwn(SDK_UNMODELLED_NESTED_PATHS, resourceType)
+    ? SDK_UNMODELLED_NESTED_PATHS[resourceType]!
+    : [];
+}
+
 export function findSdkUnmodelledNestedProperties(
   resourceType: string,
   templateProperties: Record<string, unknown> | undefined
 ): Array<{ property: string; rationale: string }> {
-  const declared = SDK_UNMODELLED_NESTED_PATHS[resourceType];
-  if (declared === undefined || templateProperties === undefined) return [];
+  const declared = declaredPaths(resourceType);
+  if (templateProperties === undefined) return [];
   const routed = new Map<string, string>();
   for (const path of declared) {
     const [top, ...rest] = path.split('.');
@@ -55,7 +62,7 @@ export function withoutSdkUnmodelledNestedMembers(
   properties: Record<string, unknown>
 ): Record<string, unknown> {
   let written = properties;
-  for (const path of SDK_UNMODELLED_NESTED_PATHS[resourceType] ?? []) {
+  for (const path of declaredPaths(resourceType)) {
     const segments = path.split('.');
     if (holdsPath(written, segments)) written = withoutPath(written, segments) ?? {};
   }

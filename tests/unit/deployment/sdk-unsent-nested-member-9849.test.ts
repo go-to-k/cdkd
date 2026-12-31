@@ -128,6 +128,7 @@ describe('withoutSdkUnmodelledNestedMembers', () => {
 
   it.each([
     ['a type with no declaration', 'AWS::SQS::Queue', { QueueName: 'q' }],
+    ['a type named like an Object.prototype member', 'constructor', { QueueName: 'q' }],
     ['a zone without a declared member', ZONE, { HostedZoneFeatures: {} }],
     ['an empty list, which routes nowhere', ZONE, { HostedZoneFeatures: { ChangeGuardrails: [] } }],
     ['a null member', ZONE, { HostedZoneFeatures: { EnablePublicDNSFallback: null } }],
@@ -211,6 +212,19 @@ describe('a hosted zone over successive deploys', () => {
 
     await deploy(guarded);
     expect(ccUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the member recorded when the flag comes after Cloud Control sent it', async () => {
+    await deploy(zone('a', FEATURES), FLAG);
+    await deploy(zone('a', FEATURES));
+    const flagged = await deploy(zone('b', FEATURES), FLAG);
+    expect(sdkUpdate).not.toHaveBeenCalled();
+    expect(flagged).toMatchObject({ provisionedBy: 'cc-api', properties: zone('b', FEATURES) });
+
+    const removed = await deploy(zone('b'), FLAG);
+    expect(ccUpdate).toHaveBeenCalledTimes(3);
+    expect(ccUpdate.mock.calls[2]![4]).toEqual(zone('b', FEATURES));
+    expect(removed.properties).toEqual(zone('b'));
   });
 
   it('gives Cloud Control the member when a record of an older cdkd holds it and another property changes', async () => {

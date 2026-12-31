@@ -10,7 +10,7 @@ import * as route53 from 'aws-cdk-lib/aws-route53';
  */
 const PHASES: Record<string, { nested: boolean; comment: string }> = {
   base: { nested: false, comment: 'a' },
-  route: { nested: true, comment: 'a' },
+  route: { nested: true, comment: 'd' },
   return: { nested: true, comment: 'c' },
   removal: { nested: false, comment: 'c' },
   back: { nested: false, comment: 'b' },

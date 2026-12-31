@@ -100,7 +100,7 @@ assert_jwt() { # usage: assert_jwt <phase-label> <a|b>
   [ "${got}" = "cdkd-nested-route-$2" ] || { echo "FAIL: $1: JWT authorizer ${AID} holds audience '${got}', expected 'cdkd-nested-route-$2'" >&2; exit 1; }
 }
 
-assert_comments() { # usage: assert_comments <phase-label> <a|b>
+assert_comments() { # usage: assert_comments <phase-label> <a|b|c|d>
   local zc dc want="cdkd-nested-route phase-$2"
   zc=$(aws route53 get-hosted-zone --id "${ZID}" --query 'HostedZone.Config.Comment' --output text) || return 1
   dc=$(aws cloudfront get-distribution --id "${DID}" --query 'Distribution.DistributionConfig.Comment' --output text) || return 1
@@ -199,6 +199,7 @@ deploy route "${LOG_DIR}/prefer.log" "${PREFER_SDK[@]}"
 grep -F "${ZONE} (" "${LOG_DIR}/prefer.log" | grep -qF "ChangeGuardrails is not sent by cdkd's SDK provider" \
   || { echo "FAIL: phase 1b: the deploy never warned that ${ZONE}'s ChangeGuardrails is not sent" >&2; exit 1; }
 assert_unsent "phase 1b"
+assert_comments "phase 1b" d
 if grep -F "${DIST} (" "${LOG_DIR}/prefer.log" | grep -qF 'routing via Cloud Control API'; then
   echo "FAIL: phase 1b: the deploy routed ${DIST} via Cloud Control for a member the SDK provider sends (issue 6932)" >&2
   exit 1
@@ -231,7 +232,7 @@ GR=$(live_guardrail "${ZID}") || { echo "FAIL: phase 2: cannot read zone ${ZID} 
 HV=$(live_origin_http "${DID}") || { echo "FAIL: phase 2: cannot read distribution ${DID} through Cloud Control" >&2; exit 1; }
 [ "${HV}" = "http1.1" ] || { echo "FAIL: phase 2: OriginHttpVersion is ${HV} on ${DID}; the SDK provider never sent it" >&2; exit 1; }
 assert_observed_origin_http "phase 2 (SDK read-back)" http1.1
-assert_comments "phase 2" a
+assert_comments "phase 2" d
 echo "    OK: zone on Cloud Control (same id, NS_OCCLUSION_CHECK ENABLED); distribution on the SDK route holding OriginHttpVersion http1.1"
 
 echo "==> Phase 3: no drift on the routed records"
@@ -270,8 +271,10 @@ HV=$(live_origin_http "${DID}") || { echo "FAIL: phase 4: cannot read distributi
 [ "${HV}" = "http1.1" ] || { echo "FAIL: phase 4: OriginHttpVersion is ${HV} on the Cloud Control distribution ${DID}" >&2; exit 1; }
 echo "    OK: distribution ${DID} recorded on Cloud Control holding OriginHttpVersion http1.1"
 
-echo "==> Phase 5: THE 6932 ARM -- its next change returns the distribution to the SDK provider, same id, member kept"
-deploy return "${LOG_DIR}/return.log"
+echo "==> Phase 5: THE 6932 ARM -- its next change returns the distribution to the SDK provider, same id, member kept; the flag does not move the zone (issue 9849)"
+deploy return "${LOG_DIR}/return.log" "${PREFER_SDK[@]}"
+grep -F "${ZONE} (" "${LOG_DIR}/return.log" | grep -qF -- '--prefer-sdk-route had no effect for HostedZoneFeatures' \
+  || { echo "FAIL: phase 5: the deploy never said the flag has no effect on ${ZONE}, which Cloud Control sent the guardrail for" >&2; exit 1; }
 grep -F "${DIST} (" "${LOG_DIR}/return.log" | grep -qF 'returning to the SDK provider' \
   || { echo "FAIL: phase 5: the deploy never told the user ${DIST} returns to the SDK provider" >&2; exit 1; }
 load_state
@@ -280,6 +283,9 @@ assert_id "phase 5" "${DIST}" "${DID}"
 assert_layer "phase 5" "${ZONE}" cc-api
 assert_id "phase 5" "${ZONE}" "${ZID}"
 assert_comments "phase 5" c
+GR=$(live_guardrail "${ZID}") || { echo "FAIL: phase 5: cannot read zone ${ZID} through Cloud Control" >&2; exit 1; }
+[ "${GR}" = "ENABLED" ] || { echo "FAIL: phase 5: NS_OCCLUSION_CHECK is ${GR} on ${ZID} after an update under the flag" >&2; exit 1; }
+[ "$(record "${ZONE}" '.properties | has("HostedZoneFeatures")')" = "true" ] || { echo "FAIL: phase 5: state dropped HostedZoneFeatures, which AWS still holds (issue 9849)" >&2; exit 1; }
 HV=$(live_origin_http "${DID}") || { echo "FAIL: phase 5: cannot read distribution ${DID} through Cloud Control" >&2; exit 1; }
 [ "${HV}" = "http1.1" ] || { echo "FAIL: phase 5: the SDK provider's update left OriginHttpVersion '${HV}' on ${DID}" >&2; exit 1; }
 assert_observed_origin_http "phase 5 (SDK read-back after the return)" http1.1
