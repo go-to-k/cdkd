@@ -158,11 +158,15 @@ export async function updateWithRollbackRetry(
     }
     return result === undefined ? undefined : withoutInjectedRemovals(result, removal.injected);
   };
-  const attempt = async (): Promise<ResourceUpdateResult> => {
+  const attempt = async (
+    send: () => Promise<ResourceUpdateResult>
+  ): Promise<ResourceUpdateResult> => {
     await beforeSend?.();
-    return await withCurrentResourceSecrets(secrets, () => keeping.update(...revertArgs));
+    return await withCurrentResourceSecrets(secrets, send);
   };
-  if (provider.disableOuterRetry) return recorded(await attempt());
+  if (provider.disableOuterRetry) {
+    return recorded(await attempt(() => keeping.update(...revertArgs)));
+  }
   const maskedLogger = createMaskedRetryLogger(logger, mask);
   const shownId = safe(logicalId);
   const interrupt = (message: string) =>
@@ -175,7 +179,7 @@ export async function updateWithRollbackRetry(
     () =>
       withRetry(
         // Bind secrets inside the retry arrow, once per attempt.
-        attempt,
+        () => attempt(() => keeping.update(...revertArgs)),
         shownId,
         {
           logger: maskedLogger,
