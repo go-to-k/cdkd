@@ -36,6 +36,7 @@ function indexOwner(record: WriterRecord, live: Set<string>): void {
   const type = record.resourceType;
   // Handlers choose both Data and PhysicalResourceId. Either can forward a lookup result.
   if (isCustomResourceType(type)) return;
+  const typeName = type.split('::').pop()!.toLowerCase();
   const inputs = stringLeaves(record.properties, new Set());
   stringLeaves(record.observedProperties, inputs);
   const id = record.physicalId;
@@ -44,10 +45,14 @@ function indexOwner(record: WriterRecord, live: Set<string>): void {
     live.add(injectiveKey(type, id));
     // A URL's FunctionArn and an instance's VpcId identify a different resource.
     const suffix = id.startsWith('arn:') ? 'arn' : 'id';
-    live.add(injectiveKey('physical', type.split('::').pop()!.toLowerCase() + suffix, id));
+    live.add(injectiveKey('identity', typeName + suffix, id));
   }
   for (const [name, value] of Object.entries(record.attributes ?? {})) {
     if (typeof value !== 'string' || !value) continue;
+    // GuardrailId belongs to the guardrail even inside a version's composite ID.
+    if (!inputs.has(value) && name.toLowerCase() === typeName + 'id') {
+      live.add(injectiveKey('identity', name.toLowerCase(), value));
+    }
     if (value.startsWith('arn:') && isOwnArnAttribute(type, name)) {
       if (!inputs.has(value)) live.add(injectiveKey(value));
     } else if (
@@ -72,7 +77,7 @@ function deletedIds(record: WriterRecord, live: ReadonlySet<string>): string[] {
   for (const [name, value] of Object.entries(record.attributes ?? {})) {
     if (
       typeof value === 'string' &&
-      (live.has(injectiveKey('physical', name.toLowerCase(), value)) ||
+      (live.has(injectiveKey('identity', name.toLowerCase(), value)) ||
         (!parts.includes(value) &&
           !(value.startsWith('arn:') && isOwnArnAttribute(type, name)) &&
           live.has(injectiveKey('attribute', name, value))))

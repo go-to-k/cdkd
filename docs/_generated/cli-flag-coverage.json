@@ -5330,6 +5330,7 @@
     "--group-name",
     "--groups",
     "--guardrail-identifier",
+    "--guardrail-version",
     "--handler",
     "--harness-id",
     "--health-check-id",

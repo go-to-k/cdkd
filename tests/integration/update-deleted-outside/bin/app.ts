@@ -56,6 +56,20 @@ if (process.env['CDKD_TEST_OBSERVER'] === 'true') {
     type: 'String',
     value: `${first!.attrAvailabilityZoneId}/${instance.attrAvailabilityZone}/${instance.attrVpcId}`,
   });
+  const guardrail = new cdk.aws_bedrock.CfnGuardrail(observer, 'Guardrail', {
+    name: observer.stackName,
+    blockedInputMessaging: 'blocked',
+    blockedOutputsMessaging: 'blocked',
+    wordPolicyConfig: { wordsConfig: [{ text: 'cdkd' }] },
+  });
+  const version = new cdk.aws_bedrock.CfnGuardrailVersion(observer, 'GuardrailVersion', {
+    guardrailIdentifier: guardrail.attrGuardrailArn,
+  });
+  new cdk.aws_ssm.CfnParameter(observer, 'GuardrailReader', {
+    name: `/cdkd-integ/${observer.stackName}/guardrail`,
+    type: 'String',
+    value: version.attrGuardrailId,
+  });
   const role = new cdk.aws_iam.Role(observer, 'LookupRole', {
     assumedBy: new cdk.aws_iam.ServicePrincipal('lambda.amazonaws.com'),
   });

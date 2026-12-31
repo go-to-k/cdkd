@@ -68,6 +68,20 @@ it('a stale IP on an instance cannot protect either segment of a released addres
   expect(deletedResourceIds([source])[0]!.ids).toEqual([ip, allocation, target.physicalId]);
 });
 
+it('the guardrail owns the ID in the version key only while it survives', () => {
+  const id = 'abcd123';
+  const guardrailArn = 'arn:aws:bedrock:us-east-1:example:guardrail/' + id;
+  const parent = { resourceType: 'AWS::Bedrock::Guardrail', physicalId: guardrailArn, properties: {},
+    attributes: { GuardrailId: id, GuardrailArn: guardrailArn } };
+  const target = { resourceType: 'AWS::Bedrock::GuardrailVersion', physicalId: id + '|1',
+    properties: { GuardrailIdentifier: guardrailArn }, attributes: { GuardrailId: id, Version: '1' } };
+  const row = { ...deleted, resourceType: target.resourceType };
+  const source = report('S', { Target: target, Parent: parent }, [row]);
+  expect(deletedResourceIds([source])[0]!.ids).toEqual(['1', target.physicalId]);
+  const both = report('S', source.state.resources, [row, { ...deleted, logicalId: 'Parent', resourceType: parent.resourceType }]);
+  expect(deletedResourceIds([both])[0]!.ids).toContain(id);
+});
+
 it('a URL cannot shield a deleted function by forwarding its qualified ARN under the same key', () => {
   const fn = 'arn:aws:lambda:us-east-1:example:function:orders';
   const target = { resourceType: 'AWS::Lambda::Function', physicalId: 'orders', properties: {}, attributes: { FunctionArn: fn } };

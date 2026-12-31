@@ -41,6 +41,7 @@ CHILD_GROUP="/apps/${OBSERVER_STACK}"
 FROM_CHILD="/cdkd-integ/${OBSERVER_STACK}/from-child"
 SHARED_ZONE="/cdkd-integ/${OBSERVER_STACK}/shared-zone"
 ADDRESS_READER="/cdkd-integ/${OBSERVER_STACK}/address"
+GUARDRAIL_READER="/cdkd-integ/${OBSERVER_STACK}/guardrail"
 OBSERVER_STARTED=false
 GROUP_NAME="/apps/${STACK}"
 ARN_REFERENCE_NAME="/cdkd-integ/${STACK}/arn"
@@ -372,17 +373,35 @@ fi
 aws ec2 terminate-instances --instance-ids "${INSTANCE_ID}" --region "${REGION}" >/dev/null
 aws ec2 delete-subnet --subnet-id "${FIRST_SUBNET}" --region "${REGION}"
 aws ec2 wait instance-terminated --instance-ids "${INSTANCE_ID}" --region "${REGION}"
+guardrail_value() {
+  aws ssm get-parameter --name "${GUARDRAIL_READER}" --region "${REGION}" --query Parameter.Value --output text
+}
+GUARDRAIL_ID="$(jq -er '.resources.Guardrail.attributes.GuardrailId | select(test("^[a-z0-9]+$"))' <<<"${OBSERVER_STATE}")"
+VERSION="$(jq -er '.resources.GuardrailVersion.attributes.Version | select(test("^[1-9][0-9]*$"))' <<<"${OBSERVER_STATE}")"
+if [ "$(guardrail_value)" != "${GUARDRAIL_ID}" ] ||
+  [ "$(jq -er '.resources.GuardrailVersion.physicalId' <<<"${OBSERVER_STATE}")" != "${GUARDRAIL_ID}|${VERSION}" ]; then
+  echo "FAIL: expected the guardrail ID in both the parameter and the version key" >&2
+  exit 1
+fi
+aws bedrock delete-guardrail --guardrail-identifier "${GUARDRAIL_ID}" --guardrail-version "${VERSION}" --region "${REGION}"
+aws ssm put-parameter --name "${GUARDRAIL_READER}" --value manual --overwrite --region "${REGION}" >/dev/null
+test "$(guardrail_value)" = manual
 aws ssm put-parameter --name "${SHARED_ZONE}" --value manual --overwrite --region "${REGION}" >/dev/null
 test "$(zone_value)" = manual
 aws logs delete-log-group --log-group-name "${CHILD_GROUP}" --region "${REGION}"
 aws ssm put-parameter --name "${FROM_CHILD}" --value manual --overwrite --region "${REGION}" >/dev/null
 CHILD_LOG="${LOG_DIR}/phase2d.log"
-revert_identity_snapshot "${CHILD_LOG}.before" "${OBSERVER_STACK}" FromChild SharedZone
+revert_identity_snapshot "${CHILD_LOG}.before" "${OBSERVER_STACK}" FromChild SharedZone GuardrailReader AddressReader
 RC=0
 CDKD_TEST_OBSERVER=true node "${LOCAL_DIST}" drift "${OBSERVER_STACK}" --revert --yes \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${CHILD_LOG}" 2>&1 || RC=$?
 cat "${CHILD_LOG}"
-revert_identity_verify "${CHILD_LOG}.before" "${CHILD_LOG}.after" 2 "${CHILD_LOG}" expect-refusal
+revert_identity_verify "${CHILD_LOG}.before" "${CHILD_LOG}.after" 4 "${CHILD_LOG}" expect-refusal
+if ! grep -qF 'GuardrailVersion (AWS::Bedrock::GuardrailVersion): NOT reverted' "${CHILD_LOG}" ||
+  [ "$(guardrail_value)" != "${GUARDRAIL_ID}" ]; then
+  echo "FAIL: deleting a version prevented restoration of the surviving guardrail ID" >&2
+  exit 1
+fi
 if [ "${RC}" -ne 2 ] || ! grep -qF 'FromChild (AWS::SSM::Parameter): refused to revert — its revert would send the id of ChildGroup (AWS::Logs::LogGroup)' "${CHILD_LOG}" ||
   [ "$(child_value)" != manual ]; then
   echo "FAIL: a forwarded ARN allowed a revert to the deleted ChildGroup" >&2
@@ -400,6 +419,8 @@ sweep_stack_lambda_log_groups "${OBSERVER_STACK}" "${REGION}"
 assert_gone "observer VPC survived destroy" aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}"
 assert_gone "zone parameter survived destroy" aws ssm get-parameter --name "${SHARED_ZONE}" --region "${REGION}"
 assert_gone "address parameter survived destroy" aws ssm get-parameter --name "${ADDRESS_READER}" --region "${REGION}"
+assert_gone "guardrail parameter survived destroy" aws ssm get-parameter --name "${GUARDRAIL_READER}" --region "${REGION}"
+assert_gone "guardrail survived destroy" aws bedrock get-guardrail --guardrail-identifier "${GUARDRAIL_ID}" --region "${REGION}"
 assert_gone "observer state survived destroy" aws s3api head-object \
   --bucket "${STATE_BUCKET}" --key "${OBSERVER_PREFIX}/state.json"
 assert_gone "observer bucket survived destroy" aws s3api head-bucket \
