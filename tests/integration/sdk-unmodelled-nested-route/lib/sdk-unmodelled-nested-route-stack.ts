@@ -5,12 +5,12 @@ import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 
 /**
- * Consecutive phases must change each resource to provision, as NO_CHANGE never re-routes; only
- * the `--recreate-via-cc-api` redeploy of `route` needs no change.
+ * Consecutive phases must change each resource to provision, as NO_CHANGE never re-routes. `route`
+ * redeploys unchanged: without `--prefer-sdk-route`, and under `--recreate-via-cc-api`.
  */
 const PHASES: Record<string, { nested: boolean; comment: string }> = {
   base: { nested: false, comment: 'a' },
-  route: { nested: true, comment: 'a' },
+  route: { nested: true, comment: 'd' },
   return: { nested: true, comment: 'c' },
   removal: { nested: false, comment: 'c' },
   back: { nested: false, comment: 'b' },

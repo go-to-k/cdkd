@@ -2020,6 +2020,7 @@
         "nested-stack-replace-guard",
         "s3-tables",
         "sdk-to-cc-autoroute",
+        "sdk-unmodelled-nested-route",
         "unrecognized-key-autoroute"
       ]
     },

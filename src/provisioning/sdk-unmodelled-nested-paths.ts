@@ -29,12 +29,19 @@ export function sdkUnmodelledNestedRationale(path: string): string {
   return `${path} is not sent by cdkd's SDK provider`;
 }
 
+/** A template's type can name an `Object.prototype` member. */
+function declaredPaths(resourceType: string): readonly string[] {
+  return Object.hasOwn(SDK_UNMODELLED_NESTED_PATHS, resourceType)
+    ? SDK_UNMODELLED_NESTED_PATHS[resourceType]!
+    : [];
+}
+
 export function findSdkUnmodelledNestedProperties(
   resourceType: string,
   templateProperties: Record<string, unknown> | undefined
 ): Array<{ property: string; rationale: string }> {
-  const declared = SDK_UNMODELLED_NESTED_PATHS[resourceType];
-  if (declared === undefined || templateProperties === undefined) return [];
+  const declared = declaredPaths(resourceType);
+  if (templateProperties === undefined) return [];
   const routed = new Map<string, string>();
   for (const path of declared) {
     const [top, ...rest] = path.split('.');
@@ -44,6 +51,35 @@ export function findSdkUnmodelledNestedProperties(
     }
   }
   return [...routed].map(([property, rationale]) => ({ property, rationale }));
+}
+
+/**
+ * Drops exactly what `findSdkUnmodelledNestedProperties` finds, and an object that leaves empty.
+ * Returns the input itself when nothing applies.
+ */
+export function withoutSdkUnmodelledNestedMembers(
+  resourceType: string,
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  let written = properties;
+  for (const path of declaredPaths(resourceType)) {
+    const segments = path.split('.');
+    if (holdsPath(written, segments)) written = withoutPath(written, segments) ?? {};
+  }
+  return written;
+}
+
+function withoutPath<T>(value: T, segments: readonly string[]): T | undefined {
+  if (!holdsPath(value, segments)) return value;
+  const [head, ...rest] = segments;
+  if (head === undefined) return undefined;
+  if (Array.isArray(value)) {
+    return value.map((item: unknown) => withoutPath(item, segments) ?? {}) as T;
+  }
+  const { [head]: child, ...others } = value as Record<string, unknown>;
+  const kept = withoutPath(child, rest);
+  if (kept !== undefined) return { ...value, [head]: kept };
+  return Object.keys(others).length > 0 ? (others as T) : undefined;
 }
 
 function holdsPath(value: unknown, segments: readonly string[]): boolean {

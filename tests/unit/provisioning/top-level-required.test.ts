@@ -366,6 +366,7 @@ describe('deploy-flow threading', () => {
       providerRegistry: registry,
       logger: { debug: vi.fn() },
       dagBuilder: { buildGraph: vi.fn(), getExecutionLevels: vi.fn(() => []) },
+      options: {},
       noEchoRun: { noEchoConditions: undefined as Record<string, boolean> | undefined },
     };
     const effectiveTemplate = {
