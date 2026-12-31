@@ -65,7 +65,11 @@
    settle.ts `settleJournalAfterCleanRollback`).  A Ctrl-C may land between any two steps (MaxInterrupts); FALSE
    = main before that fix, the `S-7746-persist-prefix` witness: a Ctrl-C after
    the newer segment popped leaves the older one with no evidence, and C is
-   sent the deleted id 1 on every re-run. *)
+   sent the deleted id 1 on every re-run.  Assumed: evidence an earlier run
+   saved vouches on a re-run (CdkdLiveIdentity.tla, #9741: an admitted type
+   whose record carries the link's identity, and a done arm the reversal
+   stamp proves, which lands within StepP); otherwise the re-run skips and
+   keeps the journal, outside this model. *)
 EXTENDS Naturals, Sequences
 
 CONSTANTS RecognizeRestored, Persist, SaveEvidence, PropsEvidence, MaxRuns, MaxInterrupts

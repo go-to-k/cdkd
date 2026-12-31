@@ -39,6 +39,7 @@ import {
   waitForFleetReady,
   findFleetForPoll,
 } from './emr-instance-fleet-config/wait.js';
+import { type FailedReads } from '../status-read-again.js';
 
 export function resetEMRInstanceFleetCreateRetryStateForTests(): void {
   addInstanceFleetLatch.resetForTests();
@@ -281,7 +282,7 @@ export class EMRInstanceFleetConfigProvider implements ResourceProvider {
   findFleetForPoll(
     clusterId: string,
     fleetId: string,
-    transientState: { count: number },
+    transientState: FailedReads,
     maxConsecutiveTransient?: number
   ): Promise<InstanceFleet | undefined> {
     return findFleetForPoll.call(this, clusterId, fleetId, transientState, maxConsecutiveTransient);

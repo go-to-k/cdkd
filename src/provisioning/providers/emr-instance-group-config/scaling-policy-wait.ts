@@ -8,6 +8,7 @@ import {
   sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
+import { failedReadNote, type FailedReads } from '../../status-read-again.js';
 
 const ATTACHING_STATES: ReadonlySet<string> = new Set(['PENDING', 'ATTACHING']);
 
@@ -54,7 +55,7 @@ export async function waitForAutoScalingPolicySettled(
   // If the call answered an attaching state, an early ATTACHED can be the previous policy's: count
   // it only after an attaching read or the grace polls.
   let seenAttaching = opts.answeredState === undefined || !ATTACHING_STATES.has(opts.answeredState);
-  const transientState = { count: 0 };
+  const transientState: FailedReads = { count: 0 };
   const watch = startInterruptWatch(m(what));
   let last = 'none read';
   try {
@@ -63,11 +64,11 @@ export async function waitForAutoScalingPolicySettled(
       // The engine's deadline does not cancel this call chain, so check it here.
       if (enclosingDeadlineRemainingMs() <= 0) {
         throw scalingPolicyFailure(
-          `The resource timeout expired while waiting for ${what} (last state: ${last}); ` +
+          `The resource timeout expired while waiting for ${what} (last state: ${last})${failedReadNote(transientState.error)}; ` +
             'the change is not confirmed'
         );
       }
-      const group = await this.findGroupForPoll(clusterId, groupId, transientState, maxPolls);
+      const group = await this.findGroupForPoll(clusterId, groupId, transientState);
       if (transientState.count === 0) {
         const status = group?.AutoScalingPolicy?.Status;
         last = group === undefined ? 'group absent' : (status?.State ?? 'no policy');
@@ -101,7 +102,7 @@ export async function waitForAutoScalingPolicySettled(
     watch.dispose();
   }
   throw scalingPolicyFailure(
-    `Timed out waiting for ${what}: still ${last} after ${(maxPolls * pollMs) / 1000} seconds; ` +
+    `Timed out waiting for ${what}: still ${last} after ${(maxPolls * pollMs) / 1000} seconds${failedReadNote(transientState.error)}; ` +
       'the change is not confirmed'
   );
 }

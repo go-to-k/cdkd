@@ -20,6 +20,17 @@ export {
   type LeftLiveReaderCopy,
 } from './rollback-journal-left-live-reads.js';
 import { isLeftAttempts, type LeftAttempt } from './rollback-journal-left-attempts.js';
+import {
+  isRecreatedLinks,
+  safeMoveKey,
+  type RecreatedLinks,
+} from './rollback-journal-recreated-links.js';
+
+export {
+  safeMoveKey,
+  type RecreatedLink,
+  type RecreatedLinks,
+} from './rollback-journal-recreated-links.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { displaySafe, safeMsg, UNRENDERABLE } from '../utils/display-safe.js';
 import { describeJsonParseFailure, utf8ByteLength } from '../utils/json-parse-failure.js';
@@ -48,6 +59,7 @@ export type RestoredRecords = Record<string, string>;
 
 export interface JournalEvidence {
   recreatedCopies?: RestoredMoves;
+  recreatedLinks?: RecreatedLinks;
   heldCopies?: HeldCopies;
   /** Replaces the segment's own, `{}` included. */
   leftCopies?: HeldCopies;
@@ -95,6 +107,8 @@ export interface RollbackJournalSegment {
    * records the copy, and carried onto the older segment by the pop like `restoredMoves`.
    */
   recreatedCopies?: RestoredMoves;
+  /** `recreatedCopies` with identities, self-links included; an older cdkd ignores it. */
+  recreatedLinks?: RecreatedLinks;
   /**
    * By logical id, copies a newer segment's op left in the record on its new copy (its reversal
    * held, kept or left behind): no op of this segment or an older one takes one for its own, as ids
@@ -784,6 +798,13 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
         );
       }
     }
+    const links = seg['recreatedLinks'];
+    if (links !== undefined && !isRecreatedLinks(links)) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].recreatedLinks must map logical ids to arrays of {from, to, identity?, replacedIdentity?} strings when present.`
+      );
+    }
     for (const field of ['heldCopies', 'leftCopies'] as const) {
       const heldCopies = seg[field];
       if (
@@ -977,14 +998,6 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
     region: j.region ?? '',
     segments: j.segments,
   };
-}
-
-/**
- * `constructor` and `prototype` are legitimate ids; only the empty string and `__proto__` are
- * refused.
- */
-export function safeMoveKey(key: string): boolean {
-  return key !== '' && key !== '__proto__';
 }
 
 /** Whether two sets of held copies name the same copies, in any order. */

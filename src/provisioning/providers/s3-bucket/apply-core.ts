@@ -47,6 +47,7 @@ import { getAccountInfo } from '../../../deployment/intrinsic-function-resolver.
 import { s3BucketArn } from '../../../utils/s3-endpoints.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { waitReads } from '../../status-read-again.js';
 
 export async function applyVersioning(
   this: S3BucketProvider,
@@ -443,11 +444,16 @@ export async function waitForMetadataTables(
   stateBorne: boolean
 ): Promise<void> {
   const deadline = Date.now() + METADATA_TABLE_BUDGET_MS;
+  const reads = waitReads(
+    this.logger,
+    `S3 Metadata of ${this.shown(bucketName)}`,
+    'ends-on-interrupt'
+  );
   const warned = new Set<string>();
   for (;;) {
     let result: MetadataConfigurationResult | undefined;
     try {
-      result = await this.readMetadataConfigurationResult(bucketName);
+      result = (await reads.answer(() => this.readMetadataConfigurationResult(bucketName)))?.value;
     } catch (err) {
       if (!stateBorne) throw err;
       this.logger.warn(
@@ -483,7 +489,7 @@ export async function waitForMetadataTables(
     if (pending === undefined) return;
     if (Date.now() >= deadline) {
       this.logger.warn(
-        safeMsg`Gave up waiting for ${pending} of bucket ${this.shown(bucketName)}'s S3 Metadata configuration; it may still finish, and an Fn::GetAtt on its ARN fails until then. Read it with aws s3api get-bucket-metadata-configuration`
+        safeMsg`Gave up waiting for ${pending} of bucket ${this.shown(bucketName)}'s S3 Metadata configuration${reads.note()}; it may still finish, and an Fn::GetAtt on its ARN fails until then. Read it with aws s3api get-bucket-metadata-configuration`
       );
       return;
     }

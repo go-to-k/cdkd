@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { rollbackStepSaves } from '../../../src/deployment/deploy-engine/execute/rollback-step-save.js';
+import { noteRunLink } from '../../../src/deployment/rollback-executor/recreated-copy-vouch.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
 import type {
   ResourceState,
@@ -129,5 +130,41 @@ describe('a step save of the automatic rollback (#9242)', () => {
     // A refused overwrite (another process wrote the record) stops every later step save.
     expect(await steps.save(progress())).toBe(false);
     expect(engine.stateBackend.saveState).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops every later step save, and keeps the journal, when a re-create link is not saved (#9741)', async () => {
+    const engine = engineWith(async () => 'etag-2');
+    Object.assign(engine, { options: {} });
+    Object.assign(engine.stateBackend, {
+      addRollbackJournalEvidence: vi.fn(async () => {
+        throw new Error('AccessDenied: cannot write the journal');
+      }),
+    });
+    const steps = rollbackStepSaves(engine as never, 'S', { version: 1, stackName: 'S', resources: {}, outputs: {} } as never, {}, [], [], { current: 'etag-1' }, 7);
+    const revisionMoves = new Map();
+    noteRunLink(revisionMoves, 'T', { from: 'role-d', to: 'role-d', identity: 'AROA1' });
+    await steps.saveRecreatedCopies!({ ...progress(), revisionMoves });
+    expect(steps.readsUnsaved?.()).toBe(true);
+    expect(await steps.save({ ...progress(), revisionMoves })).toBe(false);
+    expect(engine.stateBackend.saveState).not.toHaveBeenCalled();
+  });
+
+  it('with no journal segment, a step that re-created a copy saves no state and keeps the journal (#9741)', async () => {
+    const { steps, engine } = setup();
+    const revisionMoves = new Map();
+    noteRunLink(revisionMoves, 'T', { from: 'role-d', to: 'role-e', identity: 'AROA1' });
+    expect(await steps.save({ ...progress(), revisionMoves })).toBe(false);
+    expect(steps.readsUnsaved?.()).toBe(true);
+    expect(engine.stateBackend.saveState).not.toHaveBeenCalled();
+  });
+
+  it('with no journal segment and no older one, a step that re-created a copy saves its state, as on main', async () => {
+    const engine = Object.assign(engineWith(async () => 'etag-2'), { journalSegmentsAtStart: [] });
+    const steps = rollbackStepSaves(engine as never, 'S', { version: 1, stackName: 'S', resources: {}, outputs: {} } as never, {}, [], [], { current: 'etag-1' });
+    const revisionMoves = new Map();
+    noteRunLink(revisionMoves, 'T', { from: 'role-d', to: 'role-e', identity: 'AROA1' });
+    expect(await steps.save({ ...progress(), revisionMoves })).toBe(true);
+    expect(engine.stateBackend.saveState).toHaveBeenCalledTimes(1);
+    expect(steps.readsUnsaved?.()).toBe(false);
   });
 });

@@ -127,6 +127,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'lattice-target-drain/CdkdLatticeDrain.tla',
       'ledger-entry/CdkdLedgerEntry.tla',
       'list-entry-removal/CdkdListEntryRemoval.tla',
+      'live-identity/CdkdLiveIdentity.tla',
       'local-creds-guard/CdkdLocalCredsGuard.tla',
       'lock/CdkdLock.tla',
       'lost-child-readers/CdkdLostChildReaders.tla',

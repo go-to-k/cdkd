@@ -222,6 +222,7 @@ export async function updateDBInstance(
       logger: this.logger,
       label: 'DocDB DBInstance',
       logicalId,
+      onInterrupt: 'ends-on-interrupt',
       remainingMs: enclosingDeadlineRemainingMs(),
     });
 

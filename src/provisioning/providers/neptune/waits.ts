@@ -4,6 +4,7 @@ import {
   DescribeDBClustersCommand,
   DescribeDBInstancesCommand,
   type DBCluster,
+  type DBInstance,
 } from '@aws-sdk/client-neptune';
 import {
   deadlineSleep,
@@ -14,7 +15,7 @@ import { isTerminalDbWaitStatus } from '../deletion-protection-compensation.js';
 import { CLUSTER_AVAILABLE_MAX_WAIT_MS, DEADLINE_MARGIN_MS, SETTLE_MAX_WAIT_MS } from './shared.js';
 import { abortableSleep, throwIfReadinessAborted } from '../../deferred-readiness.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
-import { readsStatusAgain } from '../../status-read-again.js';
+import { readsStatusAgain, waitReads } from '../../status-read-again.js';
 import { isDbClusterGone, isDbInstanceGone } from '../../final-snapshot/in-flight-delete.js';
 
 export async function waitForApplied(
@@ -38,8 +39,9 @@ export async function pollUntilSettled(
   const capMs = Math.min(maxWaitMs, enclosingDeadlineRemainingMs() - DEADLINE_MARGIN_MS);
   const startTime = Date.now();
   let delay = 2_000;
+  const reads = waitReads(this.logger, 'Neptune', 'ends-on-interrupt');
   for (;;) {
-    if (await settled()) return true;
+    if (await reads.next(settled)) return true;
     if (Date.now() - startTime + delay >= capMs) return false;
     await this.sleep(delay);
     delay = Math.min(delay * 2, 10_000);
@@ -72,22 +74,28 @@ export async function waitForMemberAfterSecurityGroupChange(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
+  const reads = waitReads(
+    this.logger,
+    `A member of Neptune DBCluster ${clusterLogicalId}`,
+    'ends-on-interrupt'
+  );
   while (Date.now() - startTime < maxWaitMs) {
-    let status: string | undefined;
+    let read: { value: DBInstance | undefined } | undefined;
     try {
-      status = (await this.describeDBInstance(dbInstanceIdentifier))?.DBInstanceStatus;
+      read = await reads.answer(() => this.describeDBInstance(dbInstanceIdentifier));
     } catch (error) {
       if (this.isNotFoundError(error, 'DBInstanceNotFoundFault')) return;
       throw error;
     }
-    if (status !== 'modifying') return;
+    if (read && read.value?.DBInstanceStatus !== 'modifying') return;
     await this.sleep(delay);
     delay = Math.min(delay * 2, 10_000);
   }
   // Do not name the member instance: its id can be secret-derived and this cluster's masking bag
   // does not cover it.
   throw new Error(
-    safeMsg`Timed out waiting for a member instance of Neptune DBCluster ${clusterLogicalId} to finish applying its new VPC security groups`
+    safeMsg`Timed out waiting for a member instance of Neptune DBCluster ${clusterLogicalId} to finish applying its new VPC security groups` +
+      reads.note()
   );
 }
 
@@ -123,29 +131,29 @@ export async function waitForSecurityGroupsApplied(
   const want = [...new Set(expected)].sort().join(' ');
   const startTime = Date.now();
   let delay = 5_000;
+  const reads = waitReads(this.logger, `Neptune DBCluster ${logicalId}`, 'ends-on-interrupt');
   while (Date.now() - startTime < maxWaitMs) {
-    const cluster = this.requireClusterWhileWaiting(
-      await this.describeDBCluster(dbClusterIdentifier),
-      logicalId
-    );
-    const groups = cluster.VpcSecurityGroups ?? [];
+    const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
+    const cluster = read && this.requireClusterWhileWaiting(read.value, logicalId);
+    const groups = cluster?.VpcSecurityGroups ?? [];
     const ids = groups
       .map((group) => group.VpcSecurityGroupId ?? '')
       .sort()
       .join(' ');
     const settled =
+      cluster !== undefined &&
       cluster.Status !== 'modifying' &&
       groups.every((group) => group.Status === 'active') &&
       ids === want;
     if (settled) return;
     this.logger.debug(
-      safeMsg`Neptune DBCluster ${logicalId} security groups not settled yet (status ${cluster.Status ?? 'unknown'})`
+      safeMsg`Neptune DBCluster ${logicalId} security groups not settled yet (status ${cluster?.Status ?? 'unknown'})`
     );
     await this.sleep(delay);
     delay = Math.min(delay * 2, 10_000);
   }
   throw new Error(
-    `Timed out waiting for Neptune DBCluster ${logicalId} to apply its new VPC security groups`
+    `Timed out waiting for Neptune DBCluster ${logicalId} to apply its new VPC security groups${reads.note()}`
   );
 }
 
@@ -159,11 +167,12 @@ export async function waitForClusterAvailable(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 5_000;
+  const reads = waitReads(this.logger, `Neptune DBCluster ${logicalId}`, 'ends-on-interrupt');
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
-    const cluster = await this.describeDBCluster(dbClusterIdentifier);
-    const status = cluster?.Status;
+    const read = await reads.answer(() => this.describeDBCluster(dbClusterIdentifier));
+    const status = read?.value?.Status;
 
     this.logger.debug(`Neptune DBCluster ${dbClusterIdentifier} status: ${status}`);
 
@@ -179,7 +188,7 @@ export async function waitForClusterAvailable(
   }
 
   throw new Error(
-    `Timed out waiting for Neptune DBCluster ${dbClusterIdentifier} to become available`
+    `Timed out waiting for Neptune DBCluster ${dbClusterIdentifier} to become available${reads.note()}`
   );
 }
 
@@ -223,11 +232,12 @@ export async function waitForInstanceAvailable(
 ): Promise<void> {
   const startTime = Date.now();
   let delay = 10_000;
+  const reads = waitReads(this.logger, `Neptune DBInstance ${logicalId}`, 'ends-on-interrupt');
 
   while (Date.now() - startTime < maxWaitMs) {
     throwIfReadinessAborted(signal);
-    const instance = await this.describeDBInstance(dbInstanceIdentifier);
-    const status = instance?.DBInstanceStatus;
+    const read = await reads.answer(() => this.describeDBInstance(dbInstanceIdentifier));
+    const status = read?.value?.DBInstanceStatus;
 
     this.logger.debug(`Neptune DBInstance ${dbInstanceIdentifier} status: ${status}`);
 
@@ -243,7 +253,7 @@ export async function waitForInstanceAvailable(
   }
 
   throw new Error(
-    `Timed out waiting for Neptune DBInstance ${dbInstanceIdentifier} to become available`
+    `Timed out waiting for Neptune DBInstance ${dbInstanceIdentifier} to become available${reads.note()}`
   );
 }
 

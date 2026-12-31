@@ -78,6 +78,9 @@ BUG_CONFIGS="$BUG_CONFIGS held-copies/S-9446-reuse-prefix:HeldStays held-copies/
 # attempt-guard/CdkdAttemptGuard.tla (#9838).
 CI_CONFIGS="$CI_CONFIGS attempt-guard/G"
 BUG_CONFIGS="$BUG_CONFIGS attempt-guard/G-prefix:NoChangeUnderShownAttempt attempt-guard/G-carry-prefix:NoChangeUnderShownAttempt attempt-guard/G-noread-prefix:NoChangeUnderShownAttempt attempt-guard/G-unproved-prefix:HoldEarned"
+# live-identity/CdkdLiveIdentity.tla (#9741, #9445): a carried re-create link acts only on a live identity match.
+CI_CONFIGS="$CI_CONFIGS live-identity/LI-9741"
+BUG_CONFIGS="$BUG_CONFIGS live-identity/LI-9741-acts:NeverActs live-identity/LI-9741-acts-carried:NeverActsCarried live-identity/LI-9741-nocheck-prefix:NoStaleAct live-identity/LI-9741-compare-record-not-aws-prefix:NoStaleAct live-identity/LI-9741-chain-without-replaced-identity-prefix:NoStaleAct live-identity/LI-9741-same-id-unchecked-prefix:NoStaleAct"
 CI_CONFIGS="$CI_CONFIGS kept-creates/K kept-creates/K-chain"
 BUG_CONFIGS="$BUG_CONFIGS kept-creates/K-prefix:NoDeleteReadByNewer kept-creates/K-chain-prefix:NoDeleteReadByNewer kept-creates/K-restored-prefix:RefusesOnlyForLeft kept-creates/K-stale-proof:NoDeleteReadByNewer kept-creates/K-uncontained-prefix:OwnSegmentRuns kept-creates/K-unrecorded-prefix:NoDeleteReadByNewer kept-creates/K-leave-prefix:NoDeleteReadByNewer"
 # moved-id-cleanup/CdkdMovedIdCleanup.tla (#9470).
@@ -99,7 +102,7 @@ BUG_CONFIGS="$BUG_CONFIGS retained-copies/R-9444-prefix:RetainedNamed retained-c
 # queued-reader-hold/CdkdQueuedReaderHold.tla (#9641).
 CI_CONFIGS="$CI_CONFIGS queued-reader-hold/Q queued-reader-hold/Q-registry"
 BUG_CONFIGS="$BUG_CONFIGS queued-reader-hold/Q-prefix:NoUnusedKept queued-reader-hold/Q-release-prefix:NoDeleteUnderReader queued-reader-hold/A-prefix:NoDeleteUnderReader"
-BUG_CONFIGS="$BUG_CONFIGS create-settle/S-prefix:NoPropagationFailureSurfaced"
+BUG_CONFIGS="$BUG_CONFIGS create-settle/S-prefix:NoPropagationFailureSurfaced create-settle/S-9884-prefix:NoThrottleFailsCreate"
 BUG_CONFIGS="$BUG_CONFIGS delete-in-flight/A-prefix:OwnRetryJoins delete-in-flight/P-prefix:SnapshotBehindOk delete-in-flight/N-prefix:OwnRetryJoins delete-in-flight/N-message:WaitsOnADelete"
 CI_CONFIGS="$CI_CONFIGS esm-residue/E esm-residue/E-cc"
 BUG_CONFIGS="$BUG_CONFIGS esm-residue/E-prefix:NoSgFailure esm-residue/E-wait-prefix:NoSgFailure esm-residue/E-clean-prefix:NoStrandedEni esm-residue/E-late-foreign-prefix:NoStrandedEniAnywhere esm-residue/E-cc-prefix:NoStrandedEniAnywhere"
@@ -137,7 +140,7 @@ BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-9837-prefix:ProvenIsRemoved"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-9837-noreread:NoForeignDelete"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-9837-noregions:NoForeignDelete"
 CI_CONFIGS="$CI_CONFIGS nat-clear/N"
-BUG_CONFIGS="$BUG_CONFIGS nat-clear/N-prefix:ConfirmVisible"
+BUG_CONFIGS="$BUG_CONFIGS nat-clear/N-prefix:ConfirmVisible nat-clear/N-9884-prefix:ConfirmVisible"
 CI_CONFIGS="$CI_CONFIGS cc-delete-settle/D"
 # cc-update-settle/CdkdCcUpdateSettle.tla (#8748).
 CI_CONFIGS="$CI_CONFIGS cc-update-settle/U"
@@ -434,6 +437,7 @@ module_for() {
     segments) echo CdkdSegments.tla ;;
     stale-update) echo CdkdStaleUpdate.tla ;;
     held-copies) echo CdkdHeldCopies.tla ;;
+    live-identity) echo CdkdLiveIdentity.tla ;;
     late-apply) echo CdkdLateApply.tla ;;
     ecs-rollout-wait) echo CdkdEcsRolloutWait.tla ;;
     managed-stack-settle) echo CdkdManagedStackSettle.tla ;;

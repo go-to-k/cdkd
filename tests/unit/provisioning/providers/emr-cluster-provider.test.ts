@@ -1984,7 +1984,7 @@ describe('EMRClusterProvider getAttribute', () => {
   });
 });
 
-/** A transient throttling error the poll loop should absorb (up to its budget). */
+/** A transient throttling error the poll loop should absorb. */
 function throttle(): Error {
   const e = new Error('Rate exceeded');
   e.name = 'ThrottlingException';
@@ -1996,27 +1996,29 @@ describe('EMRClusterProvider polling + error paths', () => {
     vi.clearAllMocks();
   });
 
-  it('absorbs transient DescribeCluster throttles under the budget during a create poll', async () => {
+  it('absorbs transient DescribeCluster throttles during a create poll', async () => {
     routeSend({
       RunJobFlowCommand: { JobFlowId: CLUSTER_ID },
-      // 3 consecutive throttles (< maxConsecutiveTransient=5) then WAITING.
       DescribeClusterCommand: [throttle(), throttle(), throttle(), clusterOf('WAITING')],
     });
     const result = await newProvider().create('MyCluster', RESOURCE_TYPE, { ...BASE_PROPS });
     expect(result.physicalId).toBe(CLUSTER_ID);
   });
 
-  it('rethrows when consecutive DescribeCluster throttles exceed the budget, and rolls back', async () => {
+  it('reads through DescribeCluster throttles until the wait times out, and rolls back', async () => {
     routeSend({
       RunJobFlowCommand: { JobFlowId: CLUSTER_ID },
-      DescribeClusterCommand: throttle(), // always throttles → exceeds budget
+      DescribeClusterCommand: throttle(),
       SetTerminationProtectionCommand: {},
       TerminateJobFlowsCommand: {},
     });
     await expect(
-      newProvider().create('MyCluster', RESOURCE_TYPE, { ...BASE_PROPS })
-    ).rejects.toThrow(ProvisioningError);
+      newProvider({ maxWaitMs: 30 }).create('MyCluster', RESOURCE_TYPE, { ...BASE_PROPS })
+    ).rejects.toThrow(
+      /Timed out .*last status read failed: ThrottlingException/
+    );
     expect(callsOf(TerminateJobFlowsCommand)).toHaveLength(1);
+      expect(callsOf(DescribeClusterCommand).length).toBeGreaterThan(6);
   });
 
   it('rolls back on a create timeout, flipping SetTerminationProtection(false) BEFORE terminating', async () => {

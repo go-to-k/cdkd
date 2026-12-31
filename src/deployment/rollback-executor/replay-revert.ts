@@ -309,6 +309,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       entry !== undefined &&
       held === undefined &&
       readers.keptUntilCleanup?.({
+        physicalId: current.physicalId,
         release: () => releaseReadoptedNewCopy(s, current, entry, report),
         keep: report,
       }) === true;

@@ -120,9 +120,13 @@ export async function readMarker(
   return answer === true;
 }
 
+type ReadScope = Omit<RecreatedCopyScope, 'record' | 'op'> & {
+  op: Pick<RecreatedCopyScope['op'], 'logicalId'>;
+};
+
 /** Use the type's provider, not the record's route: Cloud Control's has no resourceIdentity. */
-async function readLiveIdentity(
-  s: RecreatedCopyScope,
+export async function readLiveIdentity(
+  s: ReadScope,
   oldType: string,
   physicalId: string,
   timeoutMs: number
@@ -143,7 +147,7 @@ async function readLiveIdentity(
 
 /** `undefined` for a read that failed or did not answer in time. */
 async function boundedRead(
-  s: Omit<RecreatedCopyScope, 'record'>,
+  s: ReadScope,
   resourceType: string,
   timeoutMs: number,
   ask: (provider: ResourceProvider, signal: AbortSignal) => Promise<unknown>

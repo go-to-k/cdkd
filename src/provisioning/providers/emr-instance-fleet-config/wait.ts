@@ -10,6 +10,12 @@ import type { MaskerFn } from '../../masked-retry-logger.js';
 import { FAILED_STATES, READY_STATES, toNumber } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import {
+  failedReadNote,
+  type FailedReads,
+  isTransientReadFailureByName,
+} from '../../status-read-again.js';
+import { endWaitIfInterrupted } from '../../interrupt-watch.js';
 
 /**
  * Never sum dimensions: swapping On-Demand and Spot at a constant total would pass on the stale
@@ -44,7 +50,7 @@ export async function waitForFleetReady(
   mask?: MaskerFn
 ): Promise<void> {
   const startTime = Date.now();
-  const transientState = { count: 0 };
+  const transientState: FailedReads = { count: 0 };
   let initialState: InstanceFleetState | undefined;
   let hasLeftInitialState = false;
 
@@ -103,7 +109,7 @@ export async function waitForFleetReady(
 
   throw new ProvisioningError(
     `Timed out waiting for EMR instance fleet ${fleetId} to reach RUNNING with capacity ` +
-      `${target.onDemand} on-demand / ${target.spot} spot (${Math.round(sdkWaitCapMs('AWS::EMR::InstanceFleetConfig', this.maxWaitMs) / 60000)} min)`,
+      `${target.onDemand} on-demand / ${target.spot} spot (${Math.round(sdkWaitCapMs('AWS::EMR::InstanceFleetConfig', this.maxWaitMs) / 60000)} min)${failedReadNote(transientState.error)}`,
     resourceType,
     logicalId,
     fleetId
@@ -114,8 +120,8 @@ export async function findFleetForPoll(
   this: EMRInstanceFleetConfigProvider,
   clusterId: string,
   fleetId: string,
-  transientState: { count: number },
-  maxConsecutiveTransient = 5
+  transientState: FailedReads,
+  maxConsecutiveTransient = Number.POSITIVE_INFINITY
 ): Promise<InstanceFleet | undefined> {
   try {
     let marker: string | undefined;
@@ -129,28 +135,22 @@ export async function findFleetForPoll(
       const found = (resp.InstanceFleets ?? []).find((f) => f.Id === fleetId);
       if (found) {
         transientState.count = 0;
+        transientState.error = undefined;
         return found;
       }
       marker = resp.Marker;
     } while (marker);
     transientState.count = 0;
+    transientState.error = undefined;
     return undefined;
   } catch (error) {
-    const name = error instanceof Error ? error.name : '';
-    // Use `.detail`, not `.summary`: the substring test matches AWS's own wording.
     const msg = describeAwsFailure(error).detail;
-    const transient =
-      name === 'ThrottlingException' ||
-      name === 'InternalServerException' ||
-      name === 'InternalServerError' ||
-      name === 'TimeoutError' ||
-      /rate exceeded|too many requests|throttl|timed? ?out|ECONNRESET|EPIPE|socket hang up/i.test(
-        msg
-      );
-    if (transient && transientState.count < maxConsecutiveTransient) {
+    if (isTransientReadFailureByName(error) && transientState.count < maxConsecutiveTransient) {
+      endWaitIfInterrupted('EMR instance fleet wait');
       transientState.count += 1;
+      transientState.error = error;
       this.logger.debug(
-        `Transient ListInstanceFleets error while polling ${fleetId} (${transientState.count}/${maxConsecutiveTransient}): ${msg} — retrying`
+        `Transient ListInstanceFleets error while polling ${fleetId} (${transientState.count} in a row): ${msg} — retrying`
       );
       return undefined;
     }

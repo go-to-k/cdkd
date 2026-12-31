@@ -51,6 +51,7 @@ import type { EC2Provider } from '../ec2-provider.js';
 import { revalidateArming } from './instance-volume-identity.js';
 import { armingWithheldReason } from './instance-delete-on-termination.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
+import { waitReads } from '../../status-read-again.js';
 
 export function planPrivateDnsNameOptions(
   this: EC2Provider,
@@ -587,6 +588,15 @@ export async function waitForInstanceState(
   const capAt = Date.now() + sdkWaitCapMs('AWS::EC2::Instance', INSTANCE_STATE_WAIT_CAP_MS);
   let last: string | undefined;
   let stoppedReads = 0;
+  const reads = waitReads(this.logger, `EC2 Instance ${logicalId}`, 'ends-on-interrupt');
+  const pause = (): Promise<void> =>
+    abortableSleep(
+      async (ms) => {
+        await sleepWithinDeadline(ms, (t) => this.sleep(t));
+      },
+      Math.max(0, Math.min(INSTANCE_STATE_POLL_MS, enclosingDeadlineRemainingMs())),
+      opts.signal
+    );
   try {
     for (;;) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
@@ -595,15 +605,21 @@ export async function waitForInstanceState(
       if (remaining <= 0) {
         throw markNonRetryable(
           new ProvisioningError(
-            `${logicalId} (${resourceType}): timed out waiting for instance ${physicalId} to be ${target} (last state: ${last ?? 'none reported'})`,
+            `${logicalId} (${resourceType}): timed out waiting for instance ${physicalId} to be ${target} (last state: ${last ?? 'none reported'})${reads.note()}`,
             resourceType,
             logicalId,
             physicalId
           )
         );
       }
+      const read = await reads.answer(() => this.readInstanceState(physicalId));
+      if (read === undefined) {
+        if (watch.isInterrupted()) throw watch.onInterrupted();
+        await pause();
+        continue;
+      }
       const previous = last;
-      last = await this.readInstanceState(physicalId);
+      last = read.value;
       if (last === target) return last;
       stoppedReads = last === 'stopped' ? stoppedReads + 1 : 0;
       // After a start, `pending` back to `stopped` (or a persisting `stopped`) means AWS undid the
@@ -635,13 +651,7 @@ export async function waitForInstanceState(
         );
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      await abortableSleep(
-        async (ms) => {
-          await sleepWithinDeadline(ms, (t) => this.sleep(t));
-        },
-        Math.max(0, Math.min(INSTANCE_STATE_POLL_MS, enclosingDeadlineRemainingMs())),
-        opts.signal
-      );
+      await pause();
     }
   } finally {
     watch.dispose();

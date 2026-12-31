@@ -18,6 +18,7 @@ import {
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { noteRunLink } from '../../../src/deployment/rollback-executor/recreated-copy-vouch.js';
 import { withRetry } from '../../../src/deployment/retry.js';
 import { createPreDeleteFinalSnapshot } from '../../../src/provisioning/final-snapshot.js';
 import { awsSdkError } from '../_aws-sdk-error.js';
@@ -380,7 +381,11 @@ describe('classifyRollbackOp', () => {
     const state = { B: res({ physicalId: 'phys-old-recreated', properties: { a: 1 } }) };
     expect(classifyRollbackOp(op, state, new Set())).toBe('skip-mismatch');
     const moves: RevisionMoves = new Map();
+    // An earlier run's link with no identity, on a type with none: the re-run skips (#9741).
     addRecreatedCopies(moves, { B: { 'phys-old': 'phys-old-recreated' } });
+    expect(classifyRollbackOp(op, state, new Set(), replayMovesOf(moves))).toBe('skip-mismatch');
+    // This run's own re-create.
+    noteRunLink(moves, 'B', { from: 'phys-old', to: 'phys-old-recreated' });
     expect(classifyRollbackOp(op, state, new Set(), replayMovesOf(moves))).toBe('skip-already-done');
   });
 });

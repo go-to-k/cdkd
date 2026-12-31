@@ -562,7 +562,7 @@ export async function runScenario(sc: Scenario) {
       }
       const id = recreated(`${logicalId.toLowerCase()}-old`);
       live.add(id);
-      return { physicalId: id, attributes: {} };
+      return { physicalId: id, attributes: { test: `incarnation-${id}` } };
     }),
     delete: vi.fn(async (logicalId: string, physicalId: string) => {
       if (sc.newCopyGoneOnDelete === true && physicalId === 'a-new') {

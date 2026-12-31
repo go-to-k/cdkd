@@ -529,6 +529,7 @@ export async function updateDBInstance(
           label: 'RDS DBInstance',
           action: 'promotion',
           logicalId,
+          onInterrupt: 'ends-on-interrupt',
           remainingMs: enclosingDeadlineRemainingMs(),
         });
         // The following ModifyDBInstance needs the promotion finished, so wait even under
@@ -642,6 +643,7 @@ export async function updateDBInstance(
       logger: this.logger,
       label: 'RDS DBInstance',
       logicalId,
+      onInterrupt: 'ends-on-interrupt',
       remainingMs: enclosingDeadlineRemainingMs(),
     });
 

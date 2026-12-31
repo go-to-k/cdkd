@@ -1,3 +1,4 @@
+import { endWaitIfInterrupted } from '../../interrupt-watch.js';
 import type { FSxFileSystemProvider } from '../fsx-filesystem-provider.js';
 import {
   DescribeFileSystemsCommand,
@@ -22,6 +23,7 @@ import {
   withServerClock,
 } from '../server-clock.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { failedReadNote, type FailedReads, type OnInterrupt } from '../../status-read-again.js';
 
 export async function isSameResource(
   this: FSxFileSystemProvider,
@@ -129,19 +131,23 @@ function assertFileSystemType(resourceType: string): void {
 export async function describeForPoll(
   this: FSxFileSystemProvider,
   fileSystemId: string,
-  transientState: { count: number },
-  maxConsecutiveTransient = 5
+  transientState: FailedReads,
+  onInterrupt: OnInterrupt
 ): Promise<FileSystem | undefined> {
   try {
     const response = await this.getClient().send(
       new DescribeFileSystemsCommand({ FileSystemIds: [fileSystemId] })
     );
     transientState.count = 0;
+    transientState.error = undefined;
     return response.FileSystems?.[0];
   } catch (error) {
     const msg = describeAwsFailure(error).detail;
-    if (isTransientFsxError(error) && transientState.count < maxConsecutiveTransient) {
+    if (isTransientFsxError(error)) {
+      if (onInterrupt === 'ends-on-interrupt')
+        endWaitIfInterrupted(`FSx file system ${fileSystemId}`);
       transientState.count += 1;
+      transientState.error = error;
       this.logger.debug(
         `Transient DescribeFileSystems error while polling ${fileSystemId} (${transientState.count} in a row): ${msg} — retrying`
       );
@@ -159,10 +165,10 @@ export async function waitForFileSystemAvailable(
   mask?: MaskerFn
 ): Promise<FileSystem> {
   const startTime = Date.now();
-  const transientState = { count: 0 };
+  const transientState: FailedReads = { count: 0 };
 
   while (Date.now() - startTime < sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs)) {
-    const fs = await this.describeForPoll(fileSystemId, transientState);
+    const fs = await this.describeForPoll(fileSystemId, transientState, 'ends-on-interrupt');
     const lifecycle = fs?.Lifecycle;
 
     if (fs && lifecycle === 'AVAILABLE') return fs;
@@ -189,7 +195,7 @@ export async function waitForFileSystemAvailable(
   }
 
   throw new ProvisioningError(
-    `Timed out waiting for FSx FileSystem ${fileSystemId} to become AVAILABLE (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min)`,
+    `Timed out waiting for FSx FileSystem ${fileSystemId} to become AVAILABLE (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min)${failedReadNote(transientState.error)}`,
     resourceType,
     logicalId,
     fileSystemId
@@ -210,11 +216,11 @@ export async function waitForUpdateActionComplete(
   deadline: number,
   mask?: MaskerFn
 ): Promise<FileSystem> {
-  const transientState = { count: 0 };
+  const transientState: FailedReads = { count: 0 };
   let seenTrackedAction = false;
 
   while (Date.now() < deadline) {
-    const fs = await this.describeForPoll(fileSystemId, transientState);
+    const fs = await this.describeForPoll(fileSystemId, transientState, 'ends-on-interrupt');
 
     if (fs) {
       const updateActions = (fs.AdministrativeActions ?? []).filter(
@@ -253,7 +259,7 @@ export async function waitForUpdateActionComplete(
   }
 
   throw new ProvisioningError(
-    `Timed out waiting for FSx FileSystem ${fileSystemId} update to complete (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min)`,
+    `Timed out waiting for FSx FileSystem ${fileSystemId} update to complete (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min)${failedReadNote(transientState.error)}`,
     resourceType,
     logicalId,
     fileSystemId
@@ -268,13 +274,13 @@ export async function waitForFileSystemDeleted(
   mask?: MaskerFn
 ): Promise<void> {
   const startTime = Date.now();
-  const transientState = { count: 0 };
+  const transientState: FailedReads = { count: 0 };
 
   while (Date.now() - startTime < sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs)) {
     let fs: FileSystem | undefined;
     let sawResponse = true;
     try {
-      fs = await this.describeForPoll(fileSystemId, transientState, Number.POSITIVE_INFINITY);
+      fs = await this.describeForPoll(fileSystemId, transientState, 'finishes');
       if (fs === undefined && transientState.count > 0) {
         sawResponse = false;
       }

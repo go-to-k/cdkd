@@ -7,6 +7,8 @@ import type { CompletedOperation } from './types.js';
 
 /** A new copy a reversal kept in `supersededResources`, and what to do with it once decided. */
 export interface KeptNewCopy {
+  /** The kept copy's id, which a carried re-create moved off the op's (#9741). */
+  physicalId: string;
   /** Deletes it and settles its entry; reports its own failure. */
   release: () => Promise<void>;
   /** Reports that it stays listed, and why. */
@@ -30,8 +32,8 @@ export function keptUntilCleanup(
   const isWaiting = (logicalId: string): boolean =>
     [...waiting.keys()].some((op) => op.logicalId === logicalId);
   queue.awaitsCleanup = (row) =>
-    [...waiting.keys()].some(
-      (op) => op.logicalId === row.logicalId && op.physicalId === row.state.physicalId
+    [...waiting].some(
+      ([op, kept]) => op.logicalId === row.logicalId && kept.physicalId === row.state.physicalId
     );
   const whyKept = (op: CompletedOperation, interrupted: boolean): string => {
     if (interrupted) return 'the rollback was interrupted before its delete';

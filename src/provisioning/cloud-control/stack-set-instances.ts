@@ -17,6 +17,8 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { maskCallerIdentity } from './caller-identity.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
+import { getLogger } from '../../utils/logger.js';
+import { waitReads } from '../status-read-again.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import type { DirectDelete } from './write-only-delete-parameters.js';
 import { isNamed } from './write-only-delete-parameters/direct-delete-wait.js';
@@ -184,14 +186,14 @@ interface Session {
   waitedMs: number;
 }
 
-async function pause(ms: number, session: Session): Promise<void> {
+async function pause(ms: number, session: Session, note = ''): Promise<void> {
   const what = safeMsg`the wait for the operations of stack set ${session.stackSet}`;
   if (!(await waitUnlessInterrupted(deadlineSleep, ms, what))) throw new InterruptedWaitError(what);
   throwIfDeadlineExpired();
   session.waitedMs += ms;
   if (session.waitedMs >= MAX_WAIT_MS && enclosingDeadlineRemainingMs() === Infinity) {
     throw new Error(
-      safeMsg`The operations of stack set ${session.stackSet} did not finish in time. Retry once they have.`
+      safeMsg`The operations of stack set ${session.stackSet} did not finish in time${note}. Retry once they have.`
     );
   }
 }
@@ -243,10 +245,27 @@ async function operationFailure(
   const { DescribeStackSetOperationCommand, ListStackSetOperationResultsCommand } =
     await import('@aws-sdk/client-cloudformation');
   const operation = { StackSetName: session.stackSet, OperationId, ...session.callAs };
+  const reads = waitReads(getLogger(), `Stack set ${session.stackSet}`, 'ends-on-interrupt');
+  const instancesNotDone = async (): Promise<StackSetOperationResultSummary[]> => {
+    const found: StackSetOperationResultSummary[] = [];
+    let NextToken: string | undefined;
+    do {
+      const page = await session.client.send(
+        new ListStackSetOperationResultsCommand({
+          ...operation,
+          ...(NextToken !== undefined && { NextToken }),
+        })
+      );
+      found.push(...(page.Summaries ?? []).filter((s) => s.Status !== 'SUCCEEDED'));
+      NextToken = page.NextToken;
+    } while (NextToken !== undefined);
+    return found;
+  };
   for (;;) {
-    const { StackSetOperation } = await session.client.send(
-      new DescribeStackSetOperationCommand(operation)
+    const answer = await reads.next(() =>
+      session.client.send(new DescribeStackSetOperationCommand(operation))
     );
+    const StackSetOperation = answer?.StackSetOperation;
     const status = StackSetOperation?.Status;
     // A failure tolerance lets an operation succeed with failed instances.
     const { FailureToleranceCount, FailureTolerancePercentage } =
@@ -257,18 +276,11 @@ async function operationFailure(
       return { reason: StackSetOperation?.StatusReason || status, stopped: true };
     }
     if (status === 'SUCCEEDED' || status === 'FAILED') {
-      const failed: StackSetOperationResultSummary[] = [];
-      let NextToken: string | undefined;
-      do {
-        const page = await session.client.send(
-          new ListStackSetOperationResultsCommand({
-            ...operation,
-            ...(NextToken !== undefined && { NextToken }),
-          })
-        );
-        failed.push(...(page.Summaries ?? []).filter((s) => s.Status !== 'SUCCEEDED'));
-        NextToken = page.NextToken;
-      } while (NextToken !== undefined);
+      const failed = await reads.next(instancesNotDone);
+      if (failed === undefined) {
+        await pause(POLL_MS, session, reads.note());
+        continue;
+      }
       if (status === 'SUCCEEDED' && failed.length === 0) return undefined;
       const reasons = new Set(failed.map((s) => s.StatusReason).filter(Boolean));
       return {
@@ -276,7 +288,7 @@ async function operationFailure(
         stopped: false,
       };
     }
-    await pause(POLL_MS, session);
+    await pause(POLL_MS, session, reads.note());
   }
 }
 

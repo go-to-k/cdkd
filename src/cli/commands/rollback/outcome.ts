@@ -1,3 +1,4 @@
+import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import { PartialFailureError } from '../../../utils/error-handler.js';
 
 /** The error a finished `cdkd rollback` run ends with, if any, the declined rewrite first. */
@@ -9,6 +10,7 @@ export function rollbackOutcomeError(run: {
   interruptedError: () => Error;
   totalFailures: number;
   totalWarnings: number;
+  keptForLinks: boolean;
   newerRefused: boolean;
   failedTail: () => string;
 }): Error | undefined {
@@ -32,7 +34,10 @@ export function rollbackOutcomeError(run: {
   }
   if (run.totalWarnings > 0) {
     return new PartialFailureError(
-      `Rollback completed with ${run.totalWarnings} skipped/unrecoverable operation(s) (see warnings above).`
+      `Rollback completed with ${run.totalWarnings} skipped/unrecoverable operation(s) (see warnings above).` +
+        (run.keptForLinks
+          ? ` Journal preserved: settle the resources the warnings name with ${cdkdRemedy('cdkd deploy')} or ${cdkdRemedy('cdkd destroy')}.`
+          : '')
     );
   }
   return undefined;

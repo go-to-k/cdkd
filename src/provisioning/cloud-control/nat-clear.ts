@@ -8,7 +8,7 @@ type Model = Record<string, unknown>;
  */
 export async function confirmNatClear(
   model: Model,
-  reread: () => Promise<Model | undefined>,
+  reread: () => Promise<{ model: Model } | { unanswered?: boolean }>,
   sleep: (ms: number) => Promise<void>
 ): Promise<Model | undefined> {
   for (let attempt = 0; ; attempt++) {
@@ -25,8 +25,8 @@ export async function confirmNatClear(
 
     if (attempt === 3 || !(await waitUnlessInterrupted(sleep, 5000, 'NAT gateway address release')))
       return undefined;
-    const fresh = await reread();
-    if (!fresh) return undefined;
-    model = fresh;
+    const read = await reread();
+    if ('model' in read) model = read.model;
+    else if (read.unanswered !== true) return undefined;
   }
 }

@@ -144,6 +144,27 @@ describe('provisionedProductTagsToApply (go-to-k/cdkd#8180)', () => {
 });
 
 describe('applyProvisionedProductTags (go-to-k/cdkd#8180)', () => {
+  it('does not take an unanswered read for a product that is gone (#9884)', async () => {
+    const live = { productId: 'prod-live', provisioningArtifactId: 'pa-live', recordId: 'rec-last' };
+    const fake = fakeClient({
+      states: [
+        { ...live, status: 'UNDER_CHANGE' },
+        { ...live, status: 'AVAILABLE' },
+      ],
+    });
+    const describeOnce = fake.client.describe;
+    let reads = 0;
+    fake.client.describe = async (id) => {
+      if (++reads === 1) {
+        throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+      }
+      return describeOnce(id);
+    };
+    await (await run({ ...BASE, Tags: [K1] }, { ...BASE, Tags: [K2] }, fake)).promise;
+    expect(reads).toBe(3);
+    expect(fake.updates).toHaveLength(1);
+  });
+
   it('sends the declared tags with the live product, version, path and UsePreviousValue parameters', async () => {
     const fake = fakeClient();
     const { promise, sink, unapplied } = await run({ ...BASE, Tags: [K1] }, { ...BASE, Tags: [K2] }, fake);

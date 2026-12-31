@@ -137,6 +137,7 @@ describe('modifyDbInstanceWhenAvailable (#5194)', () => {
       logger,
       label: 'Neptune DBInstance',
       logicalId: 'Instance',
+      onInterrupt: 'ends-on-interrupt',
       remainingMs: extra.remainingMs ?? Number.POSITIVE_INFINITY,
       ...(extra.maxWaitMs !== undefined && { maxWaitMs: extra.maxWaitMs }),
     });

@@ -63,6 +63,7 @@ import {
   waitForKinesisUpdatable,
 } from '../dynamodb-settle-waits.js';
 import { recordTagWrite } from '../../tags-own-write-baseline.js';
+import { type OnInterrupt, waitReads } from '../../status-read-again.js';
 
 export async function deleteOldStreamPolicy(
   this: DynamoDBGlobalTableProvider,
@@ -464,7 +465,7 @@ export async function sendLocalSettingUpdate(
   try {
     markUnsettled(input.SSESpecification !== undefined ? 'SSESpecification' : 'Replicas');
     await this.dynamoDBClient.send(new UpdateTableCommand(input));
-    await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets);
+    await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, 'ends-on-interrupt');
   } catch (error) {
     if (fromTemplate || isInterruptedWaitError(error)) throw error;
     this.logger.debug(
@@ -503,13 +504,13 @@ export async function waitForGlobalTableSettled(
   tableName: string,
   logicalId: string,
   maskSecrets: SecretMasker,
+  onInterrupt: OnInterrupt,
   opts: {
     writeBounds?: { minCapacity: number; maxCapacity: number };
     replicaUpdate?: UpdateReplicationGroupMemberAction;
     region?: string;
     budget?: ElapsedBudget | undefined;
     maxPolls?: number;
-    interruptible?: boolean;
     ignoreIndexes?: boolean;
   } = {}
 ): Promise<TableDescription> {
@@ -521,14 +522,19 @@ export async function waitForGlobalTableSettled(
   const watch = startInterruptWatch(
     maskSecrets(`DynamoDB global table ${tableName} settling after an update`)
   );
+  const reads = waitReads(this.logger, `Table ${tableName}`, onInterrupt, maskSecrets);
   // Settled except for an index still UPDATING.
   let settledTable: TableDescription | undefined;
   try {
     while (wait.nextPoll()) {
-      if (opts.interruptible !== false && watch.isInterrupted()) throw watch.onInterrupted();
-      const response = await this.dynamoDBClient.send(
-        new DescribeTableCommand({ TableName: tableName })
+      if (onInterrupt === 'ends-on-interrupt' && watch.isInterrupted()) throw watch.onInterrupted();
+      const response = await reads.next(() =>
+        this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }))
       );
+      if (response === undefined) {
+        await deadlineSleep(1000);
+        continue;
+      }
       const table = response.Table;
       const writes = table?.ProvisionedThroughput?.WriteCapacityUnits;
       settledTable = undefined;
@@ -545,12 +551,14 @@ export async function waitForGlobalTableSettled(
         const replica =
           region === undefined
             ? undefined
-            : await this.getRegionalClient(region).send(
-                new DescribeTableCommand({ TableName: tableName })
+            : await reads.next(() =>
+                this.getRegionalClient(region).send(
+                  new DescribeTableCommand({ TableName: tableName })
+                )
               );
         if (
-          replica === undefined ||
-          (replica.Table?.TableStatus === 'ACTIVE' &&
+          region === undefined ||
+          (replica?.Table?.TableStatus === 'ACTIVE' &&
             (!opts.replicaUpdate || hasReplicaReads(replica.Table, opts.replicaUpdate)))
         ) {
           settledTable = table;
@@ -582,11 +590,11 @@ export async function waitForGlobalTableSettled(
     maskSecrets(
       opts.writeBounds
         ? `Table ${tableName} and its replicas did not settle within ${wait.pollsRun} polls with write capacity ` +
-            'inside the new bounds. Check Application Auto Scaling activity and retry the deployment.'
+            `inside the new bounds${reads.note()}. Check Application Auto Scaling activity and retry the deployment.`
         : opts.replicaUpdate
-          ? `Table ${tableName} and its replica in ${opts.replicaUpdate.RegionName} did not settle within ${wait.pollsRun} polls${wait.note()}. ` +
+          ? `Table ${tableName} and its replica in ${opts.replicaUpdate.RegionName} did not settle within ${wait.pollsRun} polls${wait.note()}${reads.note()}. ` +
             'Check the regional table status and table and index read capacities before retrying.'
-          : `Table ${tableName} and its replicas did not settle within ${wait.pollsRun} polls${wait.note()}`
+          : `Table ${tableName} and its replicas did not settle within ${wait.pollsRun} polls${wait.note()}${reads.note()}`
     ),
     'AWS::DynamoDB::GlobalTable',
     logicalId,
@@ -629,10 +637,9 @@ export async function restoreReplicaDeletionProtection(
   for (let attempt = 1; ; attempt++) {
     try {
       if (attempt === 1) {
-        await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, {
+        await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, 'finishes', {
           region,
           maxPolls: REPLICA_PROTECTION_SETTLE_POLLS,
-          interruptible: false,
           // The replica is unprotected until the write below.
           ignoreIndexes: true,
         }).catch(() => undefined);

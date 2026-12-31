@@ -365,8 +365,17 @@ const isFunctionLike = (n: ts.Node): boolean =>
   ts.isFunctionExpression(n) ||
   ts.isArrowFunction(n);
 
+/** `reads.next(() => client.send(...))` (status-read-again.ts) polls in the function around it. */
+const isWaitRead = (n: ts.Node): boolean =>
+  ts.isArrowFunction(n) &&
+  ts.isCallExpression(n.parent) &&
+  ts.isPropertyAccessExpression(n.parent.expression) &&
+  n.parent.expression.name.text === 'next';
+
 const enclosingFunction = (node: ts.Node): ts.Node | undefined => {
-  for (let n: ts.Node | undefined = node.parent; n; n = n.parent) if (isFunctionLike(n)) return n;
+  for (let n: ts.Node | undefined = node.parent; n; n = n.parent) {
+    if (isFunctionLike(n) && !isWaitRead(n)) return n;
+  }
   return undefined;
 };
 

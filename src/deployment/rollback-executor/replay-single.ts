@@ -1,5 +1,9 @@
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
-import type { ReplayMoves } from './plan/classify.js';
+import { carriedCopyVouched, heldByAnother, type ReplayMoves } from './plan/classify.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
+import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { linkFroms, noteLinkSkip } from './recreated-copy-vouch.js';
+import { physicalIdIsIdentity } from '../recorded-identity-attributes.js';
 import { ownRecord } from './replay-failed-checks.js';
 import { isAttemptHold } from './attempt-guard.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -170,6 +174,27 @@ export async function replaySingle(
           );
           return;
         }
+        const why =
+          current === undefined
+            ? undefined
+            : recreatedSkipCause(movedView, op, current, stateResources);
+        if (current !== undefined && why !== undefined) {
+          noteLinkSkip(ctx, op.logicalId);
+          // Only a CREATE's rollback would have deleted the copy; never suggest deleting a live one.
+          const next =
+            op.changeType === 'CREATE'
+              ? safeMsg`Check it with ${proseQuoted(cdkdRemedy('cdkd state show'))}, then delete it by hand if it is that copy, or run ${proseQuoted(cdkdRemedy('cdkd deploy'))} to converge.`
+              : safeMsg`Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} to converge it.`;
+          logger.warn(
+            safeMsg`  Rollback: Skipping ${safe(op.logicalId)} — its record holds ${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}, which a run of this rollback re-created from this resource, but ${why}, so the rollback left it as it is. ${next}`
+          );
+          recordRollbackSkip(
+            scope,
+            op,
+            safeMsg`Its record holds a copy a run of this rollback re-created from this resource, but ${why}, so the rollback left it as it is. ${next}`
+          );
+          return;
+        }
         logger.warn(
           `  Rollback: Skipping ${safe(op.logicalId)} — its physical id changed since the failed deploy ` +
             `(replaced by a later attempt); manual attention may be required`
@@ -290,4 +315,34 @@ export async function replaySingle(
       action === 'skip-already-done' || ownRecord(stateResources, op.logicalId) !== recordBefore
     );
   }
+}
+
+/** Why a skip leaves a copy a re-create link names; undefined: the generic line. */
+function recreatedSkipCause(
+  moves: ReplayMoves | undefined,
+  op: CompletedOperation,
+  current: ResourceState,
+  stateResources: Record<string, ResourceState>
+): string | undefined {
+  if (
+    moves?.carriedCopy?.(op.logicalId, current.physicalId) === true &&
+    !physicalIdIsIdentity(current.resourceType, current.physicalId, current.provisionedBy ?? 'sdk')
+  ) {
+    if (heldByAnother(stateResources, op.logicalId, current)) {
+      return 'another resource of the stack records the same id';
+    }
+    return carriedCopyVouched(op, current, moves)
+      ? 'only a delete would compare its identity with AWS across runs, and this step sends none (ids are reused)'
+      : 'the record does not carry the identity that copy was created with (ids are reused)';
+  }
+  const froms = linkFroms(op).filter((from) => from !== current.physicalId);
+  if (!froms.some((from) => moves?.linkNames?.(op.logicalId, from, current.physicalId) === true)) {
+    return undefined;
+  }
+  if (froms.some((from) => moves?.recreatedFrom?.(op.logicalId, from, current) === true)) {
+    return heldByAnother(stateResources, op.logicalId, current)
+      ? 'another resource of the stack records the same id'
+      : undefined;
+  }
+  return 'the record does not carry the identity that copy was created with (ids are reused)';
 }

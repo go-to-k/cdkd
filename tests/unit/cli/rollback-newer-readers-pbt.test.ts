@@ -1351,11 +1351,8 @@ async function earned(s: Spec, revision: number): Promise<boolean> {
 
 /** Whether some deploy's failed in-place update left part of its attempt in AWS. */
 const landedAny = (s: Spec): boolean =>
-  s.deploys.some((plans) =>
-    plans.some(
-      (p) => (p.kind === 'update' || p.kind === 'none') && p.failed && p.applied !== false && p.partial
-    )
-  ) ||
+  // Any plan may become an in-place update: one that reads a replaced id is sent as one.
+  s.deploys.some((plans) => plans.some((p) => p.failed && p.applied !== false && p.partial)) ||
   (s.revertFailed && (s.partialUpdate ?? []).some(Boolean));
 
 async function check(s: Spec): Promise<void> {

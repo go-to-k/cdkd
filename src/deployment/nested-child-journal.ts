@@ -1,3 +1,4 @@
+import { takeLinkSkips } from './rollback-executor/recreated-copy-vouch.js';
 import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
@@ -627,11 +628,16 @@ async function revertNestedChildScoped(args: {
       () => (readsUnsaved = true)
     );
     let readsUnsaved = false;
+    let linksUnsaved = false;
     const save = async (): Promise<void> => {
       displacedUnsaved = !(await keepDisplacedKeys(base, mintedOrphans));
       if (displacedUnsaved) return;
       readsUnsaved = false;
-      await evidence.save();
+      // Unsaved re-create links: no state save, so a re-run never finds the record without them.
+      if (!(await evidence.save())) {
+        linksUnsaved = displacedUnsaved = true;
+        return;
+      }
       // The state save may drop the record that is the only other note of what was left live.
       if ((displacedUnsaved = readsUnsaved)) return;
       await saver.save();
@@ -894,10 +900,19 @@ async function revertNestedChildScoped(args: {
       }
       // An older segment must not act on a state a failed newer one left (#9435).
       if (result.failures > 0) break;
+      // A copy a re-create link did not vouch for: the child keeps the step, as a failure.
+      if (takeLinkSkips(execCtx)) {
+        failures++;
+        break;
+      }
       restoredNow.set(segment, restoredByReplay(segment, stateResources));
       guards.end(segment, failedOps.replay.get(segment));
       if (!(await keepRetained(segment))) failures++;
-      else if (!(await evidence.markLeft(revisionMoves, segment, stateResources))) failures++;
+      // The drop carries only saved re-create links: without this run's, keep the segment.
+      else if (linksUnsaved || (!displacedUnsaved && !(await evidence.save()))) {
+        failures++;
+        linksUnsaved = true;
+      } else if (!(await evidence.markLeft(revisionMoves, segment, stateResources))) failures++;
       if (failures > 0) break;
     }
     guards.close();
@@ -933,6 +948,11 @@ async function revertNestedChildScoped(args: {
     const recreatedSettled = restoring && execCtx.deleteMarks?.dropRecreated?.() === true;
     await save();
     saver.throwIfDeclined();
+    if (linksUnsaved) {
+      refuse(
+        'which resources its revert re-created could not be saved to the rollback journal, so its journal is kept.'
+      );
+    }
     if (readsUnsaved) {
       refuse(
         'which resources its revert left in AWS and what they still read could not be saved to the rollback journal, so its state was not saved.'

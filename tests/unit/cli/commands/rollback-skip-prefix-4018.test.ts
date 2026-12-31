@@ -192,6 +192,7 @@ function installRollback(opts: {
       saveState,
       popRollbackJournalSegment: popSegment,
       setRollbackJournalFailedOperations: vi.fn().mockResolvedValue(undefined),
+      addRollbackJournalEvidence: vi.fn().mockResolvedValue(undefined),
       deleteState: vi.fn().mockResolvedValue(undefined),
       deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
     },

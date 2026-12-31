@@ -18,9 +18,10 @@ import {
   enclosingDeadlineRemainingMs,
   throwIfDeadlineExpired,
 } from '../deployment/resource-deadline.js';
-import { markNonRetryable, isThrottlingError } from '../deployment/retryable-errors.js';
+import { markNonRetryable } from '../deployment/retryable-errors.js';
 import type { Logger } from '../types/config.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { isTransientReadFailure } from './status-read-again.js';
 
 /** Mask `name` as a value first: a short secret-derived name is below the masker's substring floor. */
 export function maskedLogger(
@@ -224,9 +225,9 @@ export async function waitForIndexesSettled(opts: {
         }
       } catch (err) {
         const message = describeAwsFailure(err).detail;
-        if (isThrottlingError(err)) {
+        if (isTransientReadFailure(err)) {
           logger.debug(
-            `DescribeTable throttled while waiting for indexes on ${tableName} ` +
+            `DescribeTable got no answer while waiting for indexes on ${tableName} ` +
               `(attempt ${attempt}/${effectiveCap()}); still waiting: ${message}`
           );
           await deadlineRetrySleep(INDEX_SETTLE_POLL_INTERVAL_MS, err);

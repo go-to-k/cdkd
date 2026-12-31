@@ -1,4 +1,10 @@
 import { confirmGone } from './delete-gate.js';
+import {
+  crossRunIdentities,
+  crossRunIdentityMatches,
+  noteLinkSkip,
+} from './recreated-copy-vouch.js';
+import { readLiveIdentity, RECREATED_COPY_READ_TIMEOUT_MS } from './recreated-copy-read.js';
 import { replayCreateBags } from '../../provisioning/cloud-control/shared-data-lake-settings.js';
 import { currentAttemptGuard } from './attempt-guard.js';
 import { getStackRecords } from '../stack-records-scope.js';
@@ -146,6 +152,9 @@ const REREAD_VERDICTS: ReadonlySet<ReplacedSurvivorVerdict> = new Set([
   'unreadable',
   'interrupted',
 ]);
+
+const CROSS_RUN_IDENTITY_SKIP_CAUSE =
+  'AWS no longer answers the identity of the copy an earlier run of this rollback re-created (ids are reused)';
 
 export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> {
   const {
@@ -315,6 +324,29 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
   // order.
   if (!rollbackRetainsNewResource(current)) {
     assertNoUnmeasuredProtection(op.resourceType, current.properties, current.observedProperties);
+  }
+  // An earlier run's link allows this reversal: AWS must answer the identity it vouched on before
+  // anything is created.
+  if (
+    crossRunIdentities(op.logicalId, current.physicalId) !== undefined &&
+    !crossRunIdentityMatches(
+      op.logicalId,
+      current.physicalId,
+      await readLiveIdentity(
+        { op, ctx, secrets },
+        op.resourceType,
+        current.physicalId,
+        RECREATED_COPY_READ_TIMEOUT_MS
+      )
+    )
+  ) {
+    logger.warn(
+      safeMsg`  ⚠ Rollback: skipping ${shownLogicalId(op.logicalId)}: ${CROSS_RUN_IDENTITY_SKIP_CAUSE}. ` +
+        safeMsg`Settle it with ${cdkdRemedy('cdkd deploy')} or ${cdkdRemedy('cdkd destroy')}.`
+    );
+    recordRollbackSkip(s, op, CROSS_RUN_IDENTITY_SKIP_CAUSE);
+    noteLinkSkip(ctx, op.logicalId);
+    return;
   }
   const resolvedPrevProps =
     (await resolveReplayProps(prev.properties, resolver, secrets, ctx, op.logicalId, prev)) ?? {};

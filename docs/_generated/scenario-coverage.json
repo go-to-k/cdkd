@@ -2275,6 +2275,11 @@
       "scenarios": []
     },
     {
+      "name": "firehose-throttled-create",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "force-delete-options",
       "annotated": false,
       "scenarios": []
@@ -6018,6 +6023,7 @@
     "firehose-kinesis-source-replace",
     "firehose-kms-refused-create",
     "firehose-msk-source",
+    "firehose-throttled-create",
     "force-delete-options",
     "foreign-holder-creates",
     "frauddetector-detector",

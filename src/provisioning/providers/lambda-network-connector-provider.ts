@@ -59,7 +59,7 @@ import {
   relayedNameCollision,
 } from '../../deployment/retryable-errors.js';
 import { describeAwsFailure, describeAwsStatusReason } from '../../utils/aws-failure-text.js';
-import { readsStatusAgain } from '../status-read-again.js';
+import { readsStatusAgain, waitReads } from '../status-read-again.js';
 
 const POLL_INTERVAL_MS = 1000;
 const MAX_POLL_ATTEMPTS = 1200;
@@ -565,8 +565,19 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     logicalId: string,
     operation: 'create' | 'update'
   ): Promise<GetNetworkConnectorResponse> {
+    const reads = waitReads(
+      this.logger,
+      `Lambda network connector ${logicalIdShown(logicalId)}`,
+      'ends-on-interrupt'
+    );
     for (let attempt = 1; attempt <= MAX_POLL_ATTEMPTS; attempt++) {
-      const resp = await this.client.send(new GetNetworkConnectorCommand({ Identifier: arn }));
+      const resp = await reads.next(() =>
+        this.client.send(new GetNetworkConnectorCommand({ Identifier: arn }))
+      );
+      if (resp === undefined) {
+        await sleep(POLL_INTERVAL_MS);
+        continue;
+      }
       if (
         resp.State === 'FAILED' ||
         resp.State === 'DELETING' ||
@@ -591,7 +602,7 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     }
     throw new Error(
       `Lambda network connector ${logicalIdShown(logicalId)} did not finish ${operation} within ` +
-        `${(MAX_POLL_ATTEMPTS * POLL_INTERVAL_MS) / 1000}s.`
+        `${(MAX_POLL_ATTEMPTS * POLL_INTERVAL_MS) / 1000}s${reads.note()}.`
     );
   }
 
