@@ -93,7 +93,6 @@ const PINNED: Readonly<Record<string, { count: number; why: string }>> = {
   'src/cli/commands/drift/accept.ts#runAccept#report.state.resources': { count: 3, why: NOT_A_WRITER_QUESTION },
   'src/cli/commands/drift/revert.ts#runRevert#report.state.resources': { count: 4, why: NOT_A_WRITER_QUESTION },
   'src/cli/commands/drift/revert-own-order.ts#saveAwsOrder#loaded?.state.resources': { count: 1, why: NOT_A_WRITER_QUESTION },
-  'src/cli/commands/drift/revert-own-order.ts#saveAwsOrder#loaded.state.resources': { count: 1, why: NOT_A_WRITER_QUESTION },
   'src/cli/commands/drift/revert-attestation.ts#writeAheadRevertAttestations#report.state.resources': {
     count: 1,
     why: NOT_A_WRITER_QUESTION,

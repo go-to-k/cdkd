@@ -83,9 +83,10 @@ export async function saveAwsOrder(
   }
   try {
     const loaded = await deps.stateBackend.getState(stackName, region);
-    if (!loaded?.state.resources) return undefined;
+    const now = loaded?.state.resources;
+    if (!loaded || !now) return undefined;
     // The read says nothing about a record another run has written since.
-    const own = Object.entries(loaded.state.resources).filter(([id, record]) => {
+    const own = Object.entries(now).filter(([id, record]) => {
       const was = hasOwnKey(recorded, id) ? recorded[id] : undefined;
       return (
         was?.physicalId === record?.physicalId &&
@@ -93,7 +94,11 @@ export async function saveAwsOrder(
       );
     });
     const reordered = reorder(Object.fromEntries(own));
-    if (Object.keys(reordered).length === 0) return undefined;
+    if (Object.keys(reordered).length === 0) {
+      return Object.keys(reorder(now)).length === 0
+        ? undefined
+        : 'another run has changed the record since';
+    }
     // Every writer that rebuilds state outside a deploy drops `skippedOutputs`.
     const { skippedOutputs: _dropped, ...carried } = loaded.state;
     const newState = {

@@ -188,11 +188,12 @@ describe('the baseline after a revert', () => {
 
   it('leaves a record another run wrote after the revert', async () => {
     const recorded = record({ L: ['c', 'b'] });
-    const other = { ...recorded, properties: { L: ['c', 'b'] } };
-    const { why, deps } = await run(other, true, recorded);
-    expect(why).toBeUndefined();
-    expect(deps.stateBackend.saveState).not.toHaveBeenCalled();
-    expect(deps.lockManager.releaseLock).toHaveBeenCalledTimes(1);
+    for (const written of [{ properties: { L: ['c', 'b'] } }, { physicalId: 'other' }]) {
+      const { why, deps } = await run({ ...recorded, ...written }, true, recorded);
+      expect(why).toContain('another run');
+      expect(deps.stateBackend.saveState).not.toHaveBeenCalled();
+      expect(deps.lockManager.releaseLock).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('still reports a masked list whose order alone was changed, beside another key', () => {

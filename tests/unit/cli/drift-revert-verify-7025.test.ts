@@ -288,6 +288,24 @@ describe('cdkd drift --revert verifies each reverted resource (go-to-k/cdkd#7025
       expect(mockSaveState).not.toHaveBeenCalled();
     });
 
+    it('is saved where a later re-read fails', async () => {
+      const provider = providerReading(
+        reads(['z']),
+        reads(['a', 'b', 'c'], { BatchSize: 99 })
+      );
+      mockRegistryGetProvider.mockReturnValue(provider);
+      // The detection, the first re-read, then the failing one.
+      const good = mockGetState.getMockImplementation()!;
+      let loads = 0;
+      mockGetState.mockImplementation(async (stack, region) => {
+        loads++;
+        if (loads === 3) throw new Error('throttled');
+        return good(stack, region);
+      });
+      await runRevert();
+      expect(saved()).toEqual(reads(['a', 'b', 'c']));
+    });
+
     it('is not saved once a later read is clean', async () => {
       const provider = providerReading(
         reads(['z']),

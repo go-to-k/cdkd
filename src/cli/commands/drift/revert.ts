@@ -130,6 +130,7 @@ async function runRevert(
   redetect: RevertRedetect
 ): Promise<false | void> {
   const logger = getLogger();
+  const savedByRun = new Map<StackDriftReport, StackState['resources']>();
   const out = humanTextSink(options.json);
   const lockRecovery: LockRecoveryContext = {
     profile: options.profile,
@@ -736,6 +737,7 @@ async function runRevert(
           // --all.
           try {
             await stateBackend.saveState(report.stackName, report.region, newState, saveOptions);
+            savedByRun.set(report, newState.resources);
             if (moves.size > 0 || recordHoldsUnsentWork(newState)) leftToDeploy.push(report);
             logger.info(
               `✓ State updated for ${report.stackName} (${report.region}): recorded ${recordedWhat}.`
@@ -824,7 +826,7 @@ async function runRevert(
         owner: revertLockOwner(),
         logger,
       },
-      report.state.resources
+      savedByRun.get(report) ?? report.state.resources
     ).catch((error: unknown) => describeAwsFailure(error).detail);
     if (unsaved !== undefined) {
       logger.warn(
