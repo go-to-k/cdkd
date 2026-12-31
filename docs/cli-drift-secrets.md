@@ -149,10 +149,11 @@ State keeps a JSON document with the reference in it, such as
 `{"user":"app","password":"{{resolve:...}}"}`, but not whether the template
 escaped the value there: `Fn::ToJsonString` does for some values, and `Fn::Sub`
 never does. When the secret now holds a quote, a backslash or a control
-character, cdkd cannot tell which text AWS should hold, so drift does not compare
-the property and `--revert` does not send it. The same applies to a rollback and
-to another stack that reads the document from an output. The secret version the
-last deploy used is not affected.
+character, cdkd cannot tell which text AWS should hold. Drift then warns and does
+not compare the secret properties of that resource, and `--revert` does not
+write to it. A rollback, and another stack that reads the document from an
+output, refuse in the same way. The secret version the last deploy used is not
+affected.
 
 Run `cdkd deploy` for the stack, which writes the document from the template, or
 give the secret a value without those characters.
