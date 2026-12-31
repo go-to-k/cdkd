@@ -8,8 +8,7 @@ import {
 import { readerRepointOp } from '../../../deployment/rollback-executor/reader-repoint-op.js';
 import { skipKeepsLinkedCopy } from '../../../deployment/rollback-executor/replay-single.js';
 import type { ResourceState } from '../../../types/state.js';
-import type { PlannedHold, PlannedReader } from './preview-holds.js';
-import { keeps } from './preview-repoints.js';
+import type { PlannedReader } from './preview-holds.js';
 import { safe } from './render.js';
 import { clearCrossRunVouches } from '../../../deployment/rollback-executor/recreated-copy-vouch.js';
 
@@ -22,18 +21,15 @@ export interface LinkStops {
   may: RollbackPlanItem[];
 }
 
-/** A row the run keeps sends nothing, so it reads no identity either. */
 export function linkStopItems(
   plan: readonly RollbackPlanItem[],
   view: Record<string, ResourceState>,
-  moves: ReplayMoves,
-  held: ReadonlyMap<RollbackPlanItem, PlannedHold>
+  moves: ReplayMoves
 ): LinkStops {
   return {
     sure: plan.filter((item) => skipKeepsLinkedCopy(item.action, item.op, view, moves)),
     may: plan.filter(
       (item) =>
-        !keeps(held.get(item)) &&
         CROSS_RUN_READ_ACTS.has(item.action) &&
         Object.hasOwn(view, item.op.logicalId) &&
         readsCrossRunIdentity(item.op.logicalId, view[item.op.logicalId]!.physicalId)

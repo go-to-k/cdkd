@@ -237,8 +237,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       hitBy(new Set([...newerIds, ...unsure, ...strippable]), mayLeave);
     for (const op of failedToReplay) replayedFailed.add(op.logicalId);
     // A move may change what this segment's ops or a newer segment's resources read, and rewrite a
-    // record a proof names, so the check's verdict is the run's: show it as possible, and from here
-    // every op's worst case.
+    // record a proof names: show the check as possible, and from here every op's worst case.
     const moveDecides = repoints.mayDecideNewerCheck(
       new Set([
         ...newerIds,
@@ -325,6 +324,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
         const failedRows = rowKeys(`${s}|f`, failedPlan);
         for (const [i, item] of failedPlan.entries()) {
           const reader = repoints.reaches(item.op, startView[item.op.logicalId]);
+          if (reader !== undefined) failedReaders.push(reader);
           if (tail || failedHeld.has(item)) {
             logger.info(undecidedLabel(item.op));
             // What the plan knows of the row stays shown, bar a skip a move makes false.
@@ -422,7 +422,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       keptOps(plan, held, tail, startView)
     );
     const readersAfter = readersByUpstream(plan, repoints.readers(reached, startView, segmentIds));
-    const linkStops = linkStopItems(plan, planStateView, replayMovesOf(moves), held);
+    const linkStops = linkStopItems(plan, planStateView, replayMovesOf(moves));
     addReaderStops(linkStops, failedReaders, planStateView, replayMovesOf(moves), orphanLogicalIds);
     // A move the plan cannot pin decides what every later op meets, here and in older segments
     // and their nested children: from it on, each shows its worst case (fail-closed).
@@ -460,8 +460,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       const thisTail = itemTail;
       if (hold === 'runtime' || movers.has(item.op.logicalId) || gateHeld.has(item))
         itemTail = true;
-      // Only a reverted row replays its child; any other leaves the child's journal as it is. A
-      // moved row may revert after all: its child is the run's to decide.
+      // Only a reverted row replays its child; a moved row may revert after all: the run decides.
       const movedRow = moved.some((r) => r.logicalId === item.op.logicalId);
       if (revertedNestedRowIds([item.op]).length === 0) continue;
       // As main's plan: a held row it shows outside its tail replays no child.
@@ -746,7 +745,6 @@ async function previewChildPass(
           break;
         }
         // Past a refusal the run may make, the child's view is a guess for every later parent segment.
-        // Main's walk keeps no such flag: only the overlay marks the guess.
         if (
           !walk.recording &&
           sureHit !== undefined &&
@@ -772,8 +770,10 @@ async function previewChildPass(
       const failedHeld = childGate.held(failedPlan);
       if (failedHeld.size > 0) CHILD_UNDECIDED.add(revisionMoves);
       const failedRows = rowKeys(`${s}|f`, failedPlan);
+      const failedReaders: PlannedReader[] = [];
       for (const [i, item] of failedPlan.entries()) {
         const reader = repoints.reaches(item.op, startView[item.op.logicalId]);
+        if (reader !== undefined) failedReaders.push(reader);
         const rowTail = undecided || failedHeld.has(item);
         if (rowTail || reader === undefined || !repointReplacesLabel(item.action)) {
           if (rowTail) lines.push(`    ${undecidedLabel(item.op)}`);
@@ -816,9 +816,9 @@ async function previewChildPass(
           ).map((line) => `    ${line}`)
         );
       }
-      const failedReaders = repoints.readers(failedReached, startView, segmentIds);
-      for (const reader of failedReaders)
-        lines.push(`    ${repointLabel(reader, reader.upstreams)}`);
+      const swept = repoints.readers(failedReached, startView, segmentIds);
+      failedReaders.push(...swept);
+      for (const reader of swept) lines.push(`    ${repointLabel(reader, reader.upstreams)}`);
       applyFailedPlanToPreview(failedPlan, view, skipFinalSnapshot);
       const childWrote = CHILD_WROTE.get(revisionMoves) ?? { value: false };
       CHILD_WROTE.set(revisionMoves, childWrote);
@@ -859,7 +859,7 @@ async function previewChildPass(
         childPlan,
         repoints.readers(reached, startView, segmentIds)
       );
-      const linkStops = linkStopItems(childPlan, view, replayMovesOf(revisionMoves), held);
+      const linkStops = linkStopItems(childPlan, view, replayMovesOf(revisionMoves));
       addReaderStops(linkStops, failedReaders, view, replayMovesOf(revisionMoves), new Set());
       // As the top-level plan: from a move the plan cannot pin, every later op shows its worst case.
       const movers = new Set([...[...reached.values()].flat(), ...repoints.selfMoved]);
