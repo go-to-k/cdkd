@@ -2000,6 +2000,14 @@ to send the template's value again) or repeat the template's removal. The next c
 both, and `--accept` of every change under the key clears its entry in
 `sentUnshownKeys`, `sdkRemovalShownKeys` and `ccRemovalShownKeys`.
 
+A member only AWS shows inside a list entry (a default it filled in) does not
+put a key in `sentUnshownKeys`, unless the last template named that member or
+AWS showed it before cdkd set the property. An entry also survives a deploy that
+does not send the key, while the baseline is still the read taken after the
+earlier write and AWS shows another value, or whatever AWS shows where the
+property holds a member AWS chooses again (a DLM policy's `Times`) (issue
+[#9815](https://github.com/go-to-k/cdkd/issues/9815)).
+
 Older versions could mark a list as unconfirmed when AWS returned its
 entries in a different order. For a list the registry, a measurement or the
 recorded provider identifies as unordered, `drift --revert` checks the saved
@@ -3111,7 +3119,7 @@ interface ResourceState {
   sentUnshownKeys?: string[]                  // optional, no bump: changed or added keys whose read right after an in-place update did not show the sent value (every changed key when that comparison or read failed); `drift --revert` refuses an unconfirmed key and marks it unsettled unless the saved values confirm the write, `--accept` of the key and the next capture clear it (issue #9108)
   awsReadRecordedKeys?: string[]              // optional, no bump: keys whose `properties` value was copied from AWS's read (`cdkd import`'s pending changes, a rollback keeping a live value); a Cloud Control re-send of an unsettled key removes no nested member on its strength, and a successful deploy's rebuilt record drops it unless the key stays unsettled (issue #8724); an import that refuses the baseline it read writes at least an empty list, so no deploy takes one from before it (issue #9001)
   observedCaptureMissed?: true                // optional, no bump: the read right after cdkd's own create / update (or a rollback re-create) found the resource missing or failed, or the deploy failed before its drain installed the baseline (set when the record is built, issue #8575), so there is no observedProperties; drift reports the record as not compared (`captureMissed`) while it has no baseline, and an older binary ignores it (issue #8569)
-  undeclaredWrittenKeys?: string[]            // optional, no bump: undeclared keys an in-place re-capture read set after an empty capture (another writer set them); drift keeps skipping one while it stays undeclared (issue #8255)
+  undeclaredWrittenKeys?: string[]            // optional, no bump: undeclared keys an in-place re-capture read set after an empty capture (another writer set them); drift keeps skipping one while it stays undeclared (issue #8255), except a Classic ELB's cookie policy list while the template's `Policies` declares one of that type (issue #9867)
   unsettledProperties?: string[]              // v14+: top-level property names (never values) a failed or unconfirmed update may have changed in AWS; the next deploy treats them as changed
   unsettledItems?: Record<string, string[]>   // v15+: per unsettled collection path, the identity names an accepted add call sent; under `<Property>.dropped`, the members an unsettled update dropped (issue #9794); names only
   unsettledReplacedKeys?: string[]            // optional, no bump: unsettled names whose `properties` value is the one a successful update replaced, while AWS may still apply the value it sent (issue #9108)

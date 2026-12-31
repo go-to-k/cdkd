@@ -4,6 +4,11 @@
  * template says, the difference from an earlier baseline is cdkd's own write (go-to-k/cdkd#9060).
  * So is a member AWS chose again because the write left it out.
  */
+import { CLASSIC_ELB_RESOURCE_TYPE } from '../provisioning/cloud-control/elb-classic-held-before.js';
+import {
+  hasHiddenPolicy,
+  withClassicElbMirrors,
+} from '../provisioning/cloud-control/elb-classic-mirrors.js';
 import { MIRRORED_TOP_LEVEL_VALUES } from '../provisioning/mirrored-values.js';
 import { repickedPaths } from '../provisioning/repicked-members.js';
 import { sentUnshownKeysOf, setSentUnshownKeys } from '../state/sent-unshown-keys.js';
@@ -155,5 +160,21 @@ export function withMirroredMembers(
     if (holdsDeclared(path.reduce<unknown>(child, read))) out = withMember(out, read, path) as Bag;
     else if (removed === true) out = withMember(out, {}, path) as Bag;
   }
+  return out;
+}
+
+/** Only `keys` change, and none where one of `beside` hides a policy. */
+export function withMirroredEntries(
+  resourceType: string,
+  declared: Bag,
+  sentFrom: readonly Bag[],
+  { earlier, read, beside = [] }: { earlier: Bag; read: Bag; beside?: readonly Bag[] },
+  keys: ReadonlySet<string>
+): Bag {
+  if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || hasHiddenPolicy(beside)) return earlier;
+  const settled = withClassicElbMirrors(resourceType, { declared, sentFrom, earlier, read });
+  if (settled === earlier) return earlier;
+  const out = { ...earlier };
+  for (const key of keys) if (hasOwnKey(settled, key)) defineOwnKey(out, key, settled[key]);
   return out;
 }

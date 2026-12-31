@@ -178,7 +178,8 @@ export interface ResourceProvider {
 
   /**
    * Keep separate from canonicalizeDriftProperties, which may strip members and so prove a value
-   * settled unread; gets a single-key bag.
+   * settled unread; gets a single-key bag. Without this hook the capture after an update tries the
+   * drift fold itself, under guards (`deployment/shown-spelling.ts`); with it, only this one.
    */
   canonicalizeUnsettledProperties?(
     resourceType: string,

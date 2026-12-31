@@ -422,6 +422,7 @@ export const OWNER_VERSION_ATTRS: Readonly<Record<string, readonly string[]>> = 
   'AWS::IoTCoreDeviceAdvisor::SuiteDefinition': ['SuiteDefinitionVersion'],
   'AWS::Lambda::MicrovmImage': ['LatestActiveImageVersion'],
   'AWS::Lambda::NetworkConnector': ['LatestVersion', 'LatestVersionArn'],
+  'AWS::MSK::Configuration': ['LatestRevision.Revision'],
   'AWS::MWAAServerless::Workflow': ['WorkflowVersion'],
   'AWS::QuickSight::Brand': ['VersionId'],
   'AWS::QuickSight::Dashboard': ['Version.Arn', 'Version.VersionNumber'],

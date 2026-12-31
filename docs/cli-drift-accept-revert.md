@@ -37,6 +37,12 @@ last deployed template stay as they were. A resource with no snapshot, recorded
 by an older cdkd, gets one: `--accept` captures it from AWS, as
 [`cdkd state refresh-observed`](cli-state-writing.md#cdkd-state-refresh-observed) does, so the template
 properties stay as they were too.
+A resource attribute that repeated the value (an SSM parameter's `Value`) takes
+the accepted one too, so the next deploy gives it to every resource and output
+that reads it with `Fn::GetAtt`, and updates those that held the old one. They
+keep getting the old one, and `--accept` says so, when the new one could replace
+a resource that holds data (one named after the value) or whose name stays taken,
+or change an output another stack reads: to pass it on, write it into your CDK code.
 A list entry added in AWS and accepted is not read as an entry to remove.
 A property your template declares that was removed in AWS and accepted is
 compared again once it is set outside cdkd to anything but the template's
@@ -197,7 +203,9 @@ What to do for each:
   next `cdkd deploy` sends your app's value again (`--dry-run` marks nothing).
   An entry the deploy left in place in a list it changed, such as a managed
   policy or a security group rule added outside cdkd, does not count as not
-  shown, so the revert removes it.
+  shown, so the revert removes it. Neither does a member AWS filled into a list
+  entry that your last template did not set, nor a KMS alias AWS answers with
+  its key: the revert asks KMS which key the alias names.
   The line can also say that an earlier failed update left a property
   unsettled and cdkd could not read it from AWS. Then nothing is sent for the
   whole resource and its marks stay. Run `--revert` again once cdkd can read it.

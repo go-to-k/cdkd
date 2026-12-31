@@ -257,7 +257,8 @@ resources beside another stack whose state could not be read. The plan checks dr
 and properties the update would send again, including write-only values
 absent from the live read. The final update repeats the check before sending. If cdkd
 cannot narrow a potential Auto Scaling group writer to specific keys, the
-guard covers the entire group.
+guard covers the entire group. An API Gateway deployment counts as a writer of a
+stage only when it declares `StageName`.
 
 The command also exits `2` for a revert AWS accepted without applying
 (go-to-k/cdkd#7025): after the updates, each stack with a reverted resource is
@@ -734,6 +735,23 @@ the member, the member is dropped the same way, and the top-level property
 carries any drift; where it declares the member alone, the top-level value is
 the one dropped. A side that holds the member without its top-level value,
 which AWS never returns, is an older record's stale copy and drops it too.
+
+A Classic ELB does this with list entries (`cloud-control/elb-classic-mirrors.ts`,
+go-to-k/cdkd#9867): `Listeners[].PolicyNames` names every attached policy, also
+one that `Policies[].LoadBalancerPorts` attached; a cookie policy of `Policies`
+is listed under `LBCookieStickinessPolicy` or `AppCookieStickinessPolicy`; and
+ELB adds its default SSL policy to `Policies` once a listener has TLS. Nothing
+is dropped here. The baseline follows what a deploy or a rollback attached and
+detached, and the comparison settles an older record the same way: a name the
+template defines but does not attach there, and neither does AWS, or whose policy
+neither the baseline nor AWS lists, is stale. A policy attached, detached or replaced outside cdkd
+stays drift, except where AWS then holds what the template says. An unfinished
+deploy leaves two gaps: a change at a listener only it added, and a detach that
+puts a listener back to what it held before that deploy. None of this
+applies to a load balancer whose policies hold a mask or a dynamic reference
+(`hasHiddenPolicy`): it is saved and compared as any other list. A deploy that
+resolved the reference has its value, so it can still record what it attached. Which other types read one value at two properties is mostly
+unmeasured: `scripts/mirrored-values-unmeasured-baseline.txt` lists the candidates.
 
 `--revert` on a Cloud Control routed record sends the template's value at
 every write-only position (`revertWriteOnlyResendNames` /

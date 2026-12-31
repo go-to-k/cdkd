@@ -4,8 +4,9 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 // go-to-k/cdkd#9684: AWS reads one value back under two properties. `drift --accept` of the copy
 // records its source too: a copy alone reads as one an older cdkd left.
 
+const warn = vi.hoisted(() => vi.fn<(message: string) => void>());
 vi.mock('../../../src/utils/logger.js', () => {
-  const logger = { setLevel: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const logger = { setLevel: vi.fn(), debug: vi.fn(), info: vi.fn(), warn, error: vi.fn() };
   return { reserveStdoutForPayload: vi.fn(), getLogger: () => ({ ...logger, child: () => logger }) };
 });
 vi.mock('../../../src/cli/config-loader.js', () => ({
@@ -49,6 +50,7 @@ const provider = vi.hoisted(() => ({
   readCurrentState: vi.fn(),
   update: vi.fn(),
   canonicalizeDriftProperties: undefined as unknown,
+  canonicalizeDriftPair: undefined as unknown,
 }));
 vi.mock('../../../src/provisioning/provider-registry.js', () => ({
   ProviderRegistry: vi.fn(() => ({
@@ -95,9 +97,10 @@ const state = (observed: Record<string, unknown> = pool): { state: StackState; e
   etag: '"etag-1"',
 });
 
-async function runDrift(args: string[]): Promise<void> {
+async function runDrift(args: string[]): Promise<string> {
+  let printed = '';
   const original = process.stdout.write.bind(process.stdout);
-  process.stdout.write = (() => true) as typeof process.stdout.write;
+  process.stdout.write = ((text: string) => (printed += text) !== '') as typeof process.stdout.write;
   try {
     const cmd = createDriftCommand();
     cmd.exitOverride();
@@ -112,6 +115,7 @@ async function runDrift(args: string[]): Promise<void> {
   } finally {
     process.stdout.write = original;
   }
+  return printed;
 }
 
 let exitSpy: ReturnType<typeof vi.spyOn>;
@@ -120,13 +124,14 @@ beforeEach(() => {
   mockSaveState.mockReset().mockResolvedValue('"etag-2"');
   provider.readCurrentState.mockReset();
   provider.update.mockReset();
+  warn.mockReset();
   exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
     throw new Error('__exit__');
   }) as never);
 });
 afterEach(() => exitSpy.mockRestore());
 
-const saved = (): ResourceState => mockSaveState.mock.calls[0]![2].resources['M']!;
+const saved = (): ResourceState => mockSaveState.mock.calls.at(-1)![2].resources['M']!;
 
 it('drift --accept records a copy with its source, and a later removal is reported', async () => {
   provider.readCurrentState.mockResolvedValue(structuredClone(byHand));
@@ -162,4 +167,60 @@ it.each([
   await runDrift(['--revert', '--yes']);
   expect(provider.update).toHaveBeenCalledTimes(1);
   expect(provider.update.mock.calls[0]![3]).toEqual(read('declared'));
+});
+
+describe('drift --accept of a Classic ELB policy changed by hand', () => {
+  beforeEach(async () => {
+    const { CloudControlProvider } = await vi.importActual<typeof import('../../../src/provisioning/cloud-control-provider.js')>('../../../src/provisioning/cloud-control-provider.js');
+    // Its constructor needs clients, which this method does not.
+    provider.canonicalizeDriftPair = CloudControlProvider.prototype.canonicalizeDriftPair;
+  });
+  afterEach(() => {
+    provider.canonicalizeDriftPair = undefined;
+  });
+  const hidden = '{{resolve:secretsmanager:s}}';
+  const listener = (names?: string[]) => ({ LoadBalancerPort: '80', InstancePort: '80', Protocol: 'HTTP', ...(names && { PolicyNames: names }) });
+  const cookies = (...names: string[]) => names.map((name) => ({ PolicyName: name, CookieName: 'mycookie' }));
+  const read = { Policies: [], LBCookieStickinessPolicy: [] };
+  const accept = async (seeded: ReturnType<typeof state>, names: string[], all: string[]) => {
+    mockGetState.mockResolvedValue(seeded);
+    provider.readCurrentState.mockResolvedValue({ ...read, Listeners: [listener(names)], AppCookieStickinessPolicy: cookies(...all) });
+    await runDrift(['--accept', '--yes']);
+    const next = { ...seeded, state: { ...seeded.state, resources: { ...seeded.state.resources, M: saved() } } };
+    mockGetState.mockResolvedValue(next);
+    expect(await runDrift([])).not.toContain('drift detected on');
+    return next;
+  };
+  const seed = (value: string) => {
+    const seeded = state();
+    Object.assign(seeded.state.resources['M']!, {
+      resourceType: 'AWS::ElasticLoadBalancing::LoadBalancer',
+      properties: {
+        Listeners: [listener()],
+        Policies: [{
+          PolicyName: 'a', PolicyType: 'AppCookieStickinessPolicyType', LoadBalancerPorts: ['80'],
+          Attributes: [{ Name: 'CookieName', Value: value }],
+        }],
+      },
+      observedProperties: { ...read, Listeners: [listener(['a'])], AppCookieStickinessPolicy: [{ PolicyName: 'a', CookieName: value }] },
+    });
+    return seeded;
+  };
+
+  it.each([hidden, '***'])('never saves a secret the policy repeats, nor renames a policy (%s)', async (value) => {
+    const held = seed(value);
+    if (value === '***') held.state.resources['M']!.observedMaskedLeaves = [['AppCookieStickinessPolicy', 0, 'CookieName']];
+    mockGetState.mockResolvedValue(held);
+    provider.readCurrentState.mockResolvedValue({ ...read, Listeners: [listener(['x'])], AppCookieStickinessPolicy: cookies('a', 'x') });
+    await runDrift(['--accept', '--yes']);
+    expect(saved().observedProperties!['Listeners']).toEqual([listener(['x'])]);
+    expect(saved().observedProperties!['AppCookieStickinessPolicy']).toEqual([{ PolicyName: 'a', CookieName: value }]);
+    expect(JSON.stringify(saved())).not.toContain('mycookie');
+  });
+
+  it('records that no policy is attached any more', async () => {
+    await accept(seed('mycookie'), [], ['a']);
+    expect(saved().observedProperties!['Listeners']).toEqual([listener([])]);
+    expect(warn.mock.calls.join()).not.toContain('NOT recorded');
+  });
 });

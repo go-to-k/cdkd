@@ -1229,6 +1229,42 @@ fi
 rm -f "${P3D_LOG}"
 echo "    OK: ${CID_P3D} kept; core group 2/2 RUNNING; UnhealthyNodeReplacement False"
 
+echo "==> Phase 3d2: Instances changed out of band is put back, though EMR filled members into the task group entry (#9815)"
+P3D2_UNSET="$(state_query 'JSON.stringify((st.resources["Cluster"]?.properties?.Instances?.TaskInstanceGroups ?? []).map((g) => g.Market ?? null))')"
+P3D2_FILLED="$(state_query 'JSON.stringify((st.resources["Cluster"]?.observedProperties?.Instances?.TaskInstanceGroups ?? []).map((g) => g.Market ?? null))')"
+if [ "${P3D2_UNSET}" != "[null]" ] || [ "${P3D2_FILLED}" != '["ON_DEMAND"]' ]; then
+  echo "FAIL [9815]: premise: the task group's Market is ${P3D2_UNSET} in the template and ${P3D2_FILLED} in the read, expected [null] and [\"ON_DEMAND\"]" >&2
+  exit 1
+fi
+P3D2_MARKS="$(state_query 'JSON.stringify([st.resources["Cluster"]?.sentUnshownKeys ?? [], st.resources["Cluster"]?.unsettledProperties ?? []])')"
+if [ "${P3D2_MARKS}" != "[[],[]]" ]; then
+  echo "FAIL [9815]: the resize EMR applied is recorded as not shown: ${P3D2_MARKS}" >&2
+  exit 1
+fi
+aws emr modify-cluster-attributes --cluster-id "${CID_P3D}" --region "${REGION}" --unhealthy-node-replacement \
+  || { echo "FAIL [9815]: modify-cluster-attributes on ${CID_P3D} failed" >&2; exit 1; }
+P3D2_OOB="$(aws emr describe-cluster --cluster-id "${CID_P3D}" --region "${REGION}" \
+  --query 'Cluster.UnhealthyNodeReplacement' --output text)" \
+  || { echo "FAIL [9815]: DescribeCluster ${CID_P3D} failed" >&2; exit 1; }
+if [ "${P3D2_OOB}" != "True" ]; then
+  echo "FAIL [9815]: the out-of-band UnhealthyNodeReplacement did not land (${P3D2_OOB}); the revert below would be vacuous" >&2
+  exit 1
+fi
+P3D2_LOG="$(mktemp)"
+P3D2_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --revert --yes >"${P3D2_LOG}" 2>&1 || P3D2_RC=$?
+P3D2_UNR="$(aws emr describe-cluster --cluster-id "${CID_P3D}" --region "${REGION}" \
+  --query 'Cluster.UnhealthyNodeReplacement' --output text)" \
+  || { echo "FAIL [9815]: DescribeCluster ${CID_P3D} failed" >&2; exit 1; }
+if [ "${P3D2_RC}" -ne 0 ] || [ "${P3D2_UNR}" != "False" ]; then
+  sed 's/^/  /' "${P3D2_LOG}" >&2
+  echo "FAIL [9815]: drift --revert exited ${P3D2_RC} and UnhealthyNodeReplacement is '${P3D2_UNR}', expected 0 and False" >&2
+  exit 1
+fi
+rm -f "${P3D2_LOG}"
+echo "    OK: no mark after the resize, and --revert put UnhealthyNodeReplacement back to False"
+
 echo "==> Phase 3e: remove UnhealthyNodeReplacement (must reset to true in place)"
 P3E_LOG="$(mktemp)"
 set +e
@@ -1258,7 +1294,7 @@ fi
 rm -f "${P3E_LOG}"
 echo "    OK: ${CID_P3E} kept; UnhealthyNodeReplacement reset to True"
 
-# MIN is the core group's 2 nodes (limits count core and task only) so it never scales down; EMR
+# MIN is the core group's 2 nodes and the task group's 1 (limits count core and task only) so it never scales down; EMR
 # refuses MAX = MIN.
 echo "==> Phase 3f: an undeclared ManagedScalingPolicy put out of band is drift, and --revert removes it (#8554)"
 msp_drift_paths() {
@@ -1278,7 +1314,7 @@ live_msp() {
   aws emr get-managed-scaling-policy --cluster-id "${CID_P3E}" --region "${REGION}" \
     --query 'ManagedScalingPolicy.ComputeLimits.MaximumCapacityUnits' --output text
 }
-MSP_LIMITS='ComputeLimits={UnitType=Instances,MinimumCapacityUnits=2,MaximumCapacityUnits=3}'
+MSP_LIMITS='ComputeLimits={UnitType=Instances,MinimumCapacityUnits=3,MaximumCapacityUnits=4}'
 MSP_BEFORE="$(msp_drift_paths)" || exit 1
 if [ "${MSP_BEFORE}" != "[]" ]; then
   echo "FAIL [8554]: ManagedScalingPolicy reported on a cluster whose template never declared it: ${MSP_BEFORE}" >&2
@@ -1362,7 +1398,7 @@ if [ "${MSP_KEPT}" != "[]" ]; then
   exit 1
 fi
 MSP_LIVE_P3G="$(live_msp)" || { echo "FAIL [8554]: get-managed-scaling-policy on ${CID_P3E} failed" >&2; exit 1; }
-if [ "${MSP_LIVE_P3G}" != "3" ]; then
+if [ "${MSP_LIVE_P3G}" != "4" ]; then
   echo "FAIL [8554]: the in-place deploy changed the accepted ManagedScalingPolicy (MaximumCapacityUnits '${MSP_LIVE_P3G}')" >&2
   exit 1
 fi
@@ -1496,4 +1532,4 @@ if ! grep -qiE '404|Not Found' <<<"${HEAD_ERR}"; then
 fi
 echo "    cdkd state removed (confirmed via a 404, not an ambiguous error)"
 
-echo "[verify] PASS — AWS::EMR::Cluster SDK provider: deploy + in-place update (incl. tag removal) + StepConcurrencyLevel removal warning + import round-trip (orphan -> import -> observedProperties from live AWS) + fix-forward of a failed CREATE (#4606) + Instances change replaces the cluster (#5418) + core resize / UnhealthyNodeReplacement in place (#5422) + UnhealthyNodeReplacement removal resets to true (#8006) + SessionEnabled / MonitoringConfiguration on RunJobFlow (#5824) + an undeclared KeepJobFlowAliveWhenNoSteps keeps the cluster (#9002) + drift beside an automatic scaling policy (#9821) + destroy (TERMINATED) all passed"
+echo "[verify] PASS — AWS::EMR::Cluster SDK provider: deploy + in-place update (incl. tag removal) + StepConcurrencyLevel removal warning + import round-trip (orphan -> import -> observedProperties from live AWS) + fix-forward of a failed CREATE (#4606) + Instances change replaces the cluster (#5418) + core resize / UnhealthyNodeReplacement in place (#5422) + drift --revert over a list entry EMR filled in (#9815) + UnhealthyNodeReplacement removal resets to true (#8006) + SessionEnabled / MonitoringConfiguration on RunJobFlow (#5824) + an undeclared KeepJobFlowAliveWhenNoSteps keeps the cluster (#9002) + drift beside an automatic scaling policy (#9821) + destroy (TERMINATED) all passed"
