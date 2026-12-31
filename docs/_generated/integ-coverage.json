@@ -330,6 +330,7 @@
         "cc-to-sdk-reroute-common-types-7",
         "cc-to-sdk-reroute-rest-api",
         "drift-nested-unset-members",
+        "drift-older-release-baseline",
         "drift-sdk-unset-keys",
         "local-start-api-user-pool-authorizer",
         "sdk-to-cc-identifier",
@@ -387,6 +388,10 @@
         ],
         "drift-nested-unset-members": [
           "l1"
+        ],
+        "drift-older-release-baseline": [
+          "l1",
+          "literal"
         ],
         "drift-sdk-unset-keys": [
           "l1"
@@ -458,6 +463,7 @@
         "cc-to-sdk-reroute-rest-api",
         "destroy-nested-cross-region",
         "drift-nested-unset-members",
+        "drift-older-release-baseline",
         "drift-sdk-unset-keys",
         "drift-unread-properties",
         "local-invoke-nested-stack-from-state",
@@ -529,6 +535,9 @@
           "literal"
         ],
         "drift-nested-unset-members": [
+          "l1"
+        ],
+        "drift-older-release-baseline": [
           "l1"
         ],
         "drift-sdk-unset-keys": [
@@ -1054,6 +1063,7 @@
       "integs": [
         "appconfig",
         "appconfig-environment-delete-protection",
+        "drift-older-release-baseline",
         "export-composite-identifiers",
         "force-delete-options",
         "migrate-from-cfn"
@@ -1063,6 +1073,9 @@
           "literal"
         ],
         "appconfig-environment-delete-protection": [
+          "literal"
+        ],
+        "drift-older-release-baseline": [
           "literal"
         ],
         "export-composite-identifiers": [
@@ -2711,6 +2724,7 @@
         "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
+        "drift-older-release-baseline",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -2938,6 +2952,10 @@
         ],
         "drift-no-snapshot-spellings": [
           "l2"
+        ],
+        "drift-older-release-baseline": [
+          "l1",
+          "literal"
         ],
         "drift-revert-arrays": [
           "l2"

@@ -67,6 +67,8 @@ import {
   withFailedTagCaptureUnread,
   withUnreadFromBaseline,
 } from '../../../provisioning/unread-keys.js';
+import { withUncapturedKeysUnread } from '../../../provisioning/uncaptured-keys.js';
+import { writeOnlyDriftPaths } from './baseline-keys.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
@@ -120,7 +122,8 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     ownStackResources,
   } = args;
   const publicTokens = new Set([region, ...(stackName === undefined ? [] : [stackName])]);
-  const captured = withFailedTagCaptureUnread(args.resource, awsRead);
+  const tagsChecked = withFailedTagCaptureUnread(args.resource, awsRead);
+  const captured = withUncapturedKeysUnread(tagsChecked, awsRead);
   const {
     compared: resource,
     shown: maskedRecord,
@@ -216,7 +219,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   const unreadNow = new Set([
     ...(readContext?.unreadKeys ?? []),
     ...unreadElementsAtCaptureOf(resource),
-    ...(captured.observedProperties !== args.resource.observedProperties ? ['Tags'] : []),
+    ...(tagsChecked.observedProperties !== args.resource.observedProperties ? ['Tags'] : []),
   ]);
   const unreadBefore = unreadAtCaptureOf(resource);
   // `--revert` and `--accept` address the read by the keys of the resolved baseline.
@@ -225,13 +228,10 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     comparisonBaseline,
     withUnreadFromBaseline(awsRead, comparisonBaseline, unreadNow)
   );
-  const allCompared = await computeDriftChanges({
+  const shared = {
     resource,
     logicalId,
     provider,
-    logger,
-    comparisonBaseline,
-    recordedBaseline: baseline,
     aws,
     resolvePrincipalUniqueId,
     ...(readContext && { readContext }),
@@ -239,7 +239,32 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     ...(writeOnlyPathsLookup && { writeOnlyPathsLookup }),
     ...(notComparedPolicyArns && { notComparedPolicyArns }),
     ...(ownStackResources && { ownStackResources }),
-  });
+  };
+  const sentKeys = new Set(
+    unreadBefore.filter((key) => hasOwnKey(resource.properties ?? {}, key) && !unreadNow.has(key))
+  );
+  const topLevelKey = (change: PropertyDrift): string =>
+    String(change.keys?.[0] ?? change.path.split(/[.[]/, 1)[0]);
+  const allCompared = (
+    await computeDriftChanges({
+      ...shared,
+      logger,
+      comparisonBaseline,
+      recordedBaseline: baseline,
+    })
+  ).filter((change) => !sentKeys.has(topLevelKey(change)));
+  if (sentKeys.size > 0) {
+    const againstTemplate = await computeDriftChanges({
+      ...shared,
+      againstTemplate: true,
+      comparisonBaseline: secretResolutionFailed ? (resource.properties ?? {}) : resolvedProperties,
+      recordedBaseline: resource.properties ?? {},
+      ...(readOnlyPathsLookup && {
+        writeOnlyPathsLookup: writeOnlyDriftPaths(resource.resourceType),
+      }),
+    });
+    allCompared.push(...againstTemplate.filter((change) => sentKeys.has(topLevelKey(change))));
+  }
   // The template says nothing about the members AWS fills in.
   const compared = allCompared.filter(
     (change) =>

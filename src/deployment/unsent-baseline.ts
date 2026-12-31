@@ -13,6 +13,7 @@ import { propertyScrutinies } from '../analyzer/security-changes/scrutiny.js';
 import { undeclaredGrantDriftKeys } from '../analyzer/drift-undeclared-grants.js';
 import type { PropertyDrift } from '../analyzer/drift-calculator.js';
 import { keyOrderFreeJson } from './deploy-value-equality.js';
+import { declaredKeysNotCaptured } from '../provisioning/uncaptured-keys.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { CLASSIC_ELB_RESOURCE_TYPE } from '../provisioning/cloud-control/elb-classic-held-before.js';
@@ -296,10 +297,14 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
     new Set([...(args.keys ?? [])].filter((key) => args.byTemplate?.(key) !== true))
   );
   const record = { ...args.record, observedProperties: unsent };
+  const notCaptured = new Set(declaredKeysNotCaptured(args.record, read, args.unsent));
   // A mask cannot be compared with AWS's value, so only the template decides there.
   const byTemplate = new Set(
     [...(args.keys ?? [])].filter(
-      (key) => args.byTemplate?.(key) === true || maskedLeafCoordinatesOf(unsent[key]).length > 0
+      (key) =>
+        args.byTemplate?.(key) === true ||
+        notCaptured.has(key) ||
+        maskedLeafCoordinatesOf(unsent[key]).length > 0
     )
   );
   const keys = new Set([...(args.keys ?? [])].filter((key) => !byTemplate.has(key)));
@@ -353,7 +358,11 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
     read: baseline,
     against: 'template',
     keys: byTemplate,
-    proof: unsent,
+    // A key the proof lacks would count as moved there too.
+    proof: {
+      ...unsent,
+      ...Object.fromEntries([...notCaptured].map((key) => [key, declared[key]])),
+    },
   });
   return { ...seeded, seeded: [...kept, ...seeded.seeded].sort() };
 }

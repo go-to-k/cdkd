@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-drift-older-release-baseline",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A snapshot an older cdkd release recorded: a declared property it lacks is compared, and a read-only one it holds is not drift (#9920, #9921)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

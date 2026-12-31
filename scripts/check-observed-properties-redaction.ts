@@ -210,14 +210,6 @@ export const EXEMPTIONS: readonly Exemption[] = [
       'none; what is left was judged at the site that wrote it',
   },
   {
-    file: 'src/provisioning/providers/elbv2/oidc-secret.ts',
-    fn: 'withoutRecordOidcSecret',
-    count: 1,
-    reason:
-      'a state load (go-to-k/cdkd#8399) takes one member, an OIDC client secret, out of the stored bag ' +
-      'and adds none',
-  },
-  {
     file: 'src/provisioning/cloud-control/versioned-read-members.ts',
     fn: 'withCurrentVersionSnapshot',
     count: 1,
@@ -378,13 +370,6 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     count: 1,
     kind: 'stored-rewrite',
     reason: 'a baseline loses the members another record may own as a redacted value, never gains one (#8931)',
-  },
-  {
-    file: 'src/provisioning/providers/elbv2/oidc-secret.ts',
-    fn: 'withoutRecordOidcSecret',
-    count: 1,
-    kind: 'stored-rewrite',
-    reason: 'a stored baseline loses the OIDC client secret an older capture kept (#8399)',
   },
   {
     file: 'src/cli/commands/import/observed-capture.ts',

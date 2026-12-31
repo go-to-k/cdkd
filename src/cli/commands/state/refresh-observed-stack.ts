@@ -9,6 +9,7 @@ import {
   unreadAtCaptureOf,
   putDeclaredTagsWhereNeverRead,
 } from '../../../provisioning/unread-keys.js';
+import { declaredKeysNotCaptured } from '../../../provisioning/uncaptured-keys.js';
 import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
 import {
   type CrossStackWriterLoader,
@@ -544,7 +545,10 @@ async function keepingDeclaredDrift(
 ): Promise<Record<string, unknown>> {
   const declared = resource.properties ?? {};
   const prior = resource.observedProperties;
-  const unread = new Set(unreadAtCaptureOf(resource));
+  const unread = new Set([
+    ...unreadAtCaptureOf(resource),
+    ...declaredKeysNotCaptured(resource, read),
+  ]);
   // AWS moves an engine within the version the template names on its own.
   const keys = Object.keys(declared).filter(
     (key) => key !== 'EngineVersion' || !isWithinVersion(read[key], declared[key])

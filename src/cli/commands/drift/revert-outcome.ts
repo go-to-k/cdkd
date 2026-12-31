@@ -1,5 +1,6 @@
 import { withClusterDecidedValues } from '../../../provisioning/db-cluster-member-baseline.js';
 import { withFailedTagCaptureUnread } from '../../../provisioning/unread-keys.js';
+import { withUncapturedKeysUnread } from '../../../provisioning/uncaptured-keys.js';
 import { isDeepStrictEqual } from 'node:util';
 import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
@@ -186,7 +187,10 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     recordPhysicalNameCopy(secrets, id);
   }
   const revertBaseline = driftBaselineOf(
-    withFailedTagCaptureUnread(stateResource, outcome.awsProperties)
+    withUncapturedKeysUnread(
+      withFailedTagCaptureUnread(stateResource, outcome.awsProperties),
+      outcome.awsProperties
+    )
   );
   const unresolvedTokens = new Set<string>();
   const noteUnresolved = (tokens: string[]): void => {

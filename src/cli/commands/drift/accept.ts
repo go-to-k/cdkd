@@ -63,6 +63,7 @@ import { readersThatKeep, withAcceptedAttributes } from './accept-attributes.js'
 import { ReplacementRulesRegistry } from '../../../analyzer/replacement-rules.js';
 import { withheldAcceptRefusal } from './withheld-members.js';
 import { stampAcceptedLateReadPaths } from '../../../provisioning/late-read-paths.js';
+import { declaredKeysNotCaptured } from '../../../provisioning/uncaptured-keys.js';
 import { settleUnreadKeysAtCapture } from '../../../provisioning/unread-keys.js';
 import { displayDriftPath } from './report.js';
 
@@ -291,6 +292,28 @@ export async function runAccept(
         for (const [key, value] of outcome.recordedInstead ?? []) {
           if (value === undefined) delete newBaseline[key];
           else newBaseline[key] = structuredClone(value);
+        }
+        const notCaptured = new Set(declaredKeysNotCaptured(existing, outcome.awsProperties));
+        const refusedKeys = new Set(
+          outcome.changes
+            .filter(
+              (change) =>
+                withheldAcceptRefusal(change, outcome.withheld) !== undefined ||
+                acceptRefusalReason(change, outcome.maskedPaths) !== undefined
+            )
+            .map((change) => segmentsOf(changeAddress(change))[0]!)
+        );
+        for (const change of outcome.changes) {
+          const key = segmentsOf(changeAddress(change))[0]!;
+          if (!notCaptured.has(key)) continue;
+          // A path below a key the baseline lacks would record that member alone.
+          defineOwnKey(
+            newBaseline,
+            key,
+            structuredClone(
+              refusedKeys.has(key) ? existing.properties[key] : outcome.awsProperties[key]
+            )
+          );
         }
         const recorded = [existing.properties, existing.observedProperties];
         const rawValueAt = (path: string): ReturnType<typeof acceptRawReadValue> =>

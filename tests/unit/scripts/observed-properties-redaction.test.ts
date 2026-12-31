@@ -106,7 +106,6 @@ describe('check-observed-properties-redaction (go-to-k/cdkd#6765)', () => {
       'src/deployment/secret-redaction/off-template-echo.ts#snapshotForDrift',
       'src/provisioning/providers/apigateway/method-cfn-shape.ts#withCfnShapedMethodBaselines',
       'src/deployment/sibling-redacted-baselines.ts#recordWithoutRedactedSiblingMembers',
-      'src/provisioning/providers/elbv2/oidc-secret.ts#withoutRecordOidcSecret',
       'src/provisioning/cloud-control/versioned-read-members.ts#withCurrentVersionSnapshot',
       'src/provisioning/readback-key-aliases.ts#withSnapshotUnderDeclaredKeys',
       'src/deployment/deploy-engine/observed-capture.ts#drainObservedCaptures',
