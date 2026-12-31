@@ -111,7 +111,7 @@ async function run(args: {
     state,
     args.template,
     'us-east-1',
-    undefined as never,
+    {} as never,
     getLogger(),
     deployed
   );
@@ -663,7 +663,7 @@ describe('ARM 4 across SEVERAL resources in one stack', () => {
       state,
       args.template,
       'us-east-1',
-      undefined as never,
+      {} as never,
       getLogger(),
       DeployedParameters.fromDescribeStacks(args.deployed)
     );
@@ -973,7 +973,7 @@ describe('a RE-IMPORT must not discharge an unverifiable-parameter refusal it ca
       state,
       template,
       'us-east-1',
-      undefined as never,
+      {} as never,
       getLogger(),
       args.deployed === 'none' ? undefined : DeployedParameters.fromDescribeStacks(args.deployed)
     );
@@ -1327,7 +1327,7 @@ describe('a REFUSED record a selective import PRESERVES ends with NO baseline (i
       state,
       template,
       'us-east-1',
-      undefined as never,
+      {} as never,
       getLogger(),
       DeployedParameters.fromDescribeStacks([
         { ParameterKey: 'DbPassword', ParameterValue: DEPLOYED_SENTINEL },
@@ -1362,7 +1362,7 @@ describe('a REFUSED record a selective import PRESERVES ends with NO baseline (i
       state,
       templateWith({}, {}, { Properties: { Other: { Ref: 'NoSuchThing' } } }),
       'us-east-1',
-      undefined as never,
+      {} as never,
       getLogger(),
       undefined
     );

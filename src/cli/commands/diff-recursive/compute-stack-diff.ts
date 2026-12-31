@@ -140,7 +140,7 @@ export async function computeStackDiff(
     template,
     region,
     stackName,
-    comparesTwice ? memoizeCrossStackStateReads(stateBackend) : stateBackend,
+    comparesTwice ? memoizeCrossStackStateReads(stateBackend, { readOnly: true }) : stateBackend,
     diffCalculator,
     options
   )) as StackDiffResult;

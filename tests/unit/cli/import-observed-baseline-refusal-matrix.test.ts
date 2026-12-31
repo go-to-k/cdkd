@@ -1078,7 +1078,7 @@ async function classify(row: Row): Promise<{ refused: boolean; persisted: Record
     state,
     templateFor(row),
     'us-east-1',
-    undefined as never,
+    {} as never,
     getLogger()
   );
   return { refused: refusedIds.has('Res'), persisted: state.resources['Res']!.properties };
@@ -1178,7 +1178,7 @@ describe('cdkd import: which resources may take an observedProperties baseline (
           Resources: { Res: { Type: 'AWS::SQS::Queue', Properties: {} } },
         } as CloudFormationTemplate,
         'us-east-1',
-        undefined as never,
+        {} as never,
         getLogger()
       );
       return {
