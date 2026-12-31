@@ -28,6 +28,7 @@ import {
 } from '../utils/json-parse-failure.js';
 import {
   isListParameterType,
+  isSsmParameterType,
   SSM_PARAMETER_VALUE_PREFIX,
   ssmResolvedValueType,
 } from '../utils/parameter-types.js';
@@ -495,7 +496,10 @@ function buildParameterValues(
     const defType = typeof defObj['Type'] === 'string' ? (defObj['Type'] as string) : undefined;
     const passed = nested === 'unknown' || nested?.has(key) === true;
     const noEcho = declaresNoEcho(defObj);
-    const known = standInTemplate && passed && !noEcho ? nestedValues?.get(key) : undefined;
+    const given = standInTemplate && passed && !noEcho ? nestedValues?.get(key) : undefined;
+    // An SSM type is given a name; the value it stands for is read when the child deploys.
+    const ssm = defType !== undefined && isSsmParameterType(defType);
+    const known = ssm ? undefined : given;
     const sentinel =
       known === undefined
         ? sentinelFor(defObj, defType, passed, token, sentinels.length)
@@ -504,7 +508,9 @@ function buildParameterValues(
       const jsonUnsafe = isJsonUnsafe(defDefault);
       sentinels.push({ sentinel, ref: key, ...(jsonUnsafe && { jsonUnsafe: true }) });
     }
-    const value = sentinel ?? known ?? stringifyParamDefault(defDefault, defType, key, logger);
+    const ssmName = ssm && (defDefault === undefined || defDefault === null) ? given : undefined;
+    const value =
+      sentinel ?? known ?? ssmName ?? stringifyParamDefault(defDefault, defType, key, logger);
     if (sentinel !== undefined) {
       unsettled.set(key, {});
     } else if (

@@ -321,6 +321,23 @@ describe('AWS::LanguageExtensions decisions on values the expansion does not hol
     expect(sentParameters).toEqual([{ ParameterKey: 'Tier', ParameterValue: 'free' }]);
   });
 
+  it.each([
+    [{ Default: '/default' }, '/default'],
+    [{}, '/given'],
+  ])('leaves the value behind an SSM parameter name to the deploy (%j)', async (def, name) => {
+    const t: Bag = {
+      Parameters: { P: { Type: 'AWS::SSM::Parameter::Value<String>', ...def } },
+      Conditions: { C: { 'Fn::Equals': [{ Ref: 'P' }, 'x'] } },
+      Resources: { Q: { Type: 'T', Properties: { V: { Ref: 'P' }, W: { 'Fn::If': ['C', 1, 2] } } } },
+    };
+    const expanded = await expand(t, { nested: ['P'], known: { P: '/given' } });
+    expect(sentParameters).toEqual([{ ParameterKey: 'P', ParameterValue: name }]);
+    expect(expanded).toMatchObject({
+      Conditions: t['Conditions'] as Bag,
+      Resources: { Q: { Properties: { V: { Ref: 'P' }, W: { 'Fn::If': ['C', 1, 2] } } } },
+    });
+  });
+
   it('evaluates a function of a value the parent passes literally inside a JSON document', async () => {
     const t = withValue({
       'Fn::ToJsonString': { a: { 'Fn::FindInMap': ['M', { Ref: 'Stage' }, 'v'] }, b: { Ref: 'Stage' } },

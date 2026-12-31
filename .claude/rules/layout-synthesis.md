@@ -89,10 +89,10 @@ parses `manifest.json`; **context-providers/** resolves missing context.
   `string | undefined` but may arrive parsed — handle both; cleanup runs in a
   NotFound-tolerant `finally`. `AWS::LanguageExtensions` writes the stack
   name, ID and parameter values in as literals: a parameter cdkd cannot know
-  (no `Default`, nested) or must mask (`NoEcho`) goes as a sentinel, which
+  (no `Default`, nested non-literal) or must mask (`NoEcho`) goes as a sentinel, which
   `transient-stack-values.ts` turns back into a `Ref` with the name and ID,
-  failing closed on any residue (#9319); `hidden-decisions.ts` keeps every
-  function that chooses by such a value out of the transform (#9902). Inline up to
+  failing closed on any residue (#9319); `hidden-decisions.ts` hides
+  functions choosing by one (#9902). Inline up to
   51,200 bytes, `TemplateURL` up to 1 MB, refusal above; a still-macro-carrying
   expansion hard-errors. A changeset FAILED by an `AWS::EarlyValidation::*` hook
   (any once a template-NAMED resource exists, #6077) still serves the Processed
