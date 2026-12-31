@@ -26,6 +26,7 @@ import {
 } from '../../state/unsettled-properties.js';
 import { shownLogicalId } from './messages.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource/read-state.js';
+import { CloudControlProvider } from '../../provisioning/cloud-control-provider.js';
 
 export const ROLLBACK_NEWER_ATTEMPT_HELD = 'ROLLBACK_NEWER_ATTEMPT_HELD';
 
@@ -167,8 +168,9 @@ function notingGone(provider: ResourceProvider): {
 /**
  * Whether a read of AWS shows `record`'s copy holding what the record names on every key the
  * attempt may have sent, or the copy gone, which then holds nothing. An attempt of unknown keys, a
- * masked or dynamic-reference key, an unsettled key the deploy's settle would not read,
- * a key AWS is still changing, a refused, failed or partial read proves nothing.
+ * masked or dynamic-reference key, an unsettled key whose read hides or misses what was sent, a key
+ * AWS is still changing, a key the record lacks under a read that may leave it out, and a refused,
+ * failed or partial read prove nothing.
  */
 type HeldVerdict = 'held' | 'gone' | 'differs' | 'uncomparable' | 'unreadable' | 'moving';
 
@@ -192,13 +194,19 @@ async function recordHeldOn(
   // would not trust a read either.
   const unsettledProperties = unsettledPropertiesOf(record);
   const unsettled = new Set(keys.filter((key) => unsettledProperties.has(key)));
-  const itemKeys = new Set([...unsettledItemsOf(record).keys()].map(unsettledItemsTopKey));
+  // The tags an attempt added are compared as any other: AWS's tags must be the record's.
+  const itemKeys = new Set(
+    [...unsettledItemsOf(record).keys()].filter((path) => path !== 'Tags').map(unsettledItemsTopKey)
+  );
   const replaced = unsettledReplacedKeysOf(record);
   if ([...unsettled].some((key) => itemKeys.has(key) || replaced.has(key))) return 'uncomparable';
   try {
     const routed = routedProvider(record, registry);
     if (routed === undefined) return 'unreadable';
     if (unsettled.size > 0 && routed.unsettledReadHides !== undefined) return 'uncomparable';
+    // Only a Cloud Control model names every key AWS holds: an SDK read may leave out one the record lacks.
+    const complete = routed instanceof CloudControlProvider;
+    if (!complete && keys.some((key) => !Object.hasOwn(recorded, key))) return 'uncomparable';
     const { provider, gone } = notingGone(routed);
     const identity = {
       provider,
@@ -228,10 +236,12 @@ async function recordHeldOn(
     const held = keys.every((key) =>
       // A key the record lacks, as one a failed deploy adds: held only where AWS shows none.
       !Object.hasOwn(recorded, key)
-        ? live[key] === undefined
+        ? MERGE_SEMANTICS_KEYS.has(key)
+          ? tagsHeld(withoutAwsTags(live[key]), undefined)
+          : live[key] === undefined
         : Object.hasOwn(live, key) &&
           !sentValueUnheld(cmp, key, recorded, sent, live, record.physicalId) &&
-          // Tags compare as a subset; an attempt may have added one the record lacks.
+          // AWS's own tags aside, every tag AWS holds must be one the record names.
           (!MERGE_SEMANTICS_KEYS.has(key) || tagsHeld(withoutAwsTags(live[key]), recorded[key]))
     );
     return held ? 'held' : 'differs';

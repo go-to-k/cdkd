@@ -3,7 +3,7 @@ import { revertedPropertiesOf } from '../../../src/deployment/masked-property-fi
 import { runStacksForMaskedReads } from '../../../src/deployment/masked-read-runs.js';
 import { maskedUpdatesOf, withMaskedAttemptLeft, withMaskedValuesLeft } from '../../../src/deployment/rollback-executor/masked-values-left.js';
 import { classifyRollbackOp } from '../../../src/deployment/rollback-executor.js';
-import { app, AUTHORS_MASK, SOURCES, type SourceName } from './_mask-write-app-9778.js';
+import { app, SOURCES, type SourceName } from './_mask-write-app-9778.js';
 import { SERVICE, TwinWorld } from './_secret-twin-world.js';
 
 const FIRST = {
@@ -308,9 +308,10 @@ describe('the next deploy sends the old text again (go-to-k/cdkd#9784)', () => {
   });
 
   it("after two failed deploys whose Last sends a masked value", TIMEOUT, async () => {
-    const masked = (_p: Json, _w: Json, resources: Json): void => {
+    // Last sends the secret Web1 reads, which cdkd records masked.
+    const masked = (web1: Json, _w: Json, resources: Json): void => {
       const last = resources['Last'] as { Properties: { Password: unknown } };
-      last.Properties.Password = AUTHORS_MASK;
+      last.Properties.Password = web1['Password'];
     };
     story = new Story('Fn::ImportValue');
     const s = story;
@@ -320,6 +321,7 @@ describe('the next deploy sends the old text again (go-to-k/cdkd#9784)', () => {
     await s.run('deploy', [...ALL, '--no-rollback'], ['last']);
     s.publish({ lead: 'db://new:', revision: 'r2', attempt: 2 }, masked);
     await s.run('deploy', [...ALL, '--no-rollback'], ['last']);
+    expect(JSON.stringify(s.state().resources['Last'])).toContain('***');
     const rollback = await s.run('rollback', ['R', '--yes']);
     expect(rollback.exitCode).toBe(2);
     expect(rollback.output).toMatch(/touches Last .*names a value no read of AWS can compare/);

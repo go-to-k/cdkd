@@ -14,6 +14,7 @@ import { restoreHeldInlinePolicies } from '../../../src/deployment/rollback-exec
 import { unprovenMarker } from '../../../src/deployment/rollback-executor/segment-attempt-guard.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource/read-state.js';
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction/pairs.js';
 import type { LeftAttempt } from '../../../src/types/rollback-journal-left-attempts.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -49,23 +50,29 @@ function setup(
     nestedChild?: boolean;
     unorphanable?: ReadonlySet<string>;
     provider?: Record<string, unknown>;
+    /** Route the copy through Cloud Control, whose model names every key AWS holds. */
+    cc?: boolean;
   } = {}
 ) {
   const reads: string[] = [];
   const order: string[] = [];
-  const provider = {
+  const provider = Object.assign(opts.cc === true ? Object.create(CloudControlProvider.prototype) : {}, {
     readCurrentState: vi.fn(async (physicalId: string) => {
       reads.push(physicalId);
       order.push('read');
       return opts.read !== undefined ? opts.read() : (opts.live ?? { V: 'old', K: 'k' });
     }),
     ...opts.provider,
-  };
+  });
+  const route = opts.cc === true ? 'cc-api' : 'sdk';
+  const records = Object.fromEntries(
+    Object.entries(opts.records ?? { Q: record() }).map(([id, r]) => [id, { ...r, provisionedBy: route }])
+  ) as Record<string, ResourceState>;
   const persisted: LeftAttempt[][] = [];
   const guard = attemptGuard({
     entries: opts.entries ?? [entry()],
-    records: opts.records ?? { Q: record() },
-    registry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) } as never,
+    records,
+    registry: { getProviderFor: () => ({ provider, provisionedBy: route }) } as never,
     pending: new Set(opts.pending ?? []),
     persist:
       opts.persist ??
@@ -236,11 +243,42 @@ describe('attemptGuard (#9838)', () => {
     expect(guard.remaining()).toEqual([]);
   });
 
-  it('retires an entry on a key the record lacks when AWS shows none either', async () => {
-    const { guard, reads } = setup({ entries: [entry({ keys: ['Z'] })] });
+  it('retires an entry on a key the record lacks when a Cloud Control model shows none', async () => {
+    const { guard, reads } = setup({ entries: [entry({ keys: ['Z'] })], cc: true });
     await expect(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' })).resolves.toBe('admitted');
     expect(reads).toEqual(['q-1']);
     expect(guard.remaining()).toEqual([]);
+  });
+
+  it('holds an entry on a key the record lacks when only an SDK read, which may leave it out, shows none', async () => {
+    const { guard, reads } = setup({ entries: [entry({ keys: ['Z'] })], provider: { readUnsettled: async () => ({ V: 'old', K: 'k' }) } });
+    const error = await held(guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' }));
+    expect(error.message).toContain('no read of AWS can compare');
+    expect(reads).toEqual([]);
+    expect(guard.remaining()).toHaveLength(1);
+  });
+
+  it.each<[string, unknown, string | undefined, unknown, 'admitted' | 'held']>([
+    ['the attempt added a tag AWS does not hold', [{ Key: 'a', Value: '1' }], 'b', [{ Key: 'a', Value: '1' }], 'admitted'],
+    ['the attempt added a tag AWS holds', [{ Key: 'a', Value: '1' }], 'b', [{ Key: 'a', Value: '1' }, { Key: 'b', Value: '2' }], 'held'],
+    ['the record names no tags and AWS holds only its own', undefined, 'b', [{ Key: 'aws:cloudformation:stack-name', Value: 'S' }], 'admitted'],
+    ['the record names no tags and AWS holds the added one', undefined, 'b', [{ Key: 'b', Value: '2' }], 'held'],
+  ])('on Tags when %s', async (_what, recordedTags, added, liveTags, verdict) => {
+    const { guard } = setup({
+      entries: [entry({ keys: ['Tags'] })],
+      records: {
+        Q: record({
+          properties: { V: 'old', K: 'k', ...(recordedTags !== undefined && { Tags: recordedTags }) },
+          unsettledProperties: ['Tags'],
+          ...(added !== undefined && { unsettledItems: { Tags: [added] } }),
+        } as Partial<ResourceState>),
+      },
+      live: { V: 'old', K: 'k', Tags: liveTags },
+      cc: true,
+    });
+    const admit = guard.admit({ logicalId: 'R', physicalId: 'r-1', resourceType: TYPE, kind: 'update' });
+    if (verdict === 'admitted') await expect(admit).resolves.toBe('admitted');
+    else expect((await held(admit)).message).toContain('holds something other than its record names');
   });
 
   it('says AWS is still changing it', async () => {
@@ -267,8 +305,8 @@ describe('attemptGuard (#9838)', () => {
     ["the provider's read hides what a failed update sent to an unsettled key", { records: { Q: record(UNSETTLED_V) }, provider: { unsettledReadHides: () => true } }],
     ['the record names items a failed update sent to an unsettled key', { records: { Q: record({ ...UNSETTLED_V, unsettledItems: { 'V.items': ['a'] } } as Partial<ResourceState>) } }],
     ['the record names an unsettled key as replaced', { records: { Q: record({ ...UNSETTLED_V, unsettledReplacedKeys: ['V'] } as Partial<ResourceState>) } }],
-    ['AWS holds a key the record lacks', { entries: [entry({ keys: ['Z'] })], live: { V: 'old', K: 'k', Z: 'added' } }],
-    ['a read never shows the key the record lacks', { entries: [entry({ keys: ['Z'] })], provider: { getDriftUnknownPaths: () => ['Z.Inner'] } }],
+    ['AWS holds a key the record lacks', { entries: [entry({ keys: ['Z'] })], live: { V: 'old', K: 'k', Z: 'added' }, cc: true }],
+    ['a read never shows the key the record lacks', { entries: [entry({ keys: ['Z'] })], cc: true, provider: { getDriftUnknownPaths: () => ['Z.Inner'] } }],
     ['the attempt sent keys no one knows', { entries: [entry({ keys: '*' })] }],
     ['the record names a dynamic reference', { records: { Q: record({ properties: { V: '{{resolve:ssm:/p}}', K: 'k' } }) }, live: { V: 'plain', K: 'k' } }],
     ['AWS holds a tag the record lacks', { entries: [entry({ keys: ['Tags'] })], records: { Q: record({ properties: { Tags: [{ Key: 'a', Value: '1' }] } }) }, live: { Tags: [{ Key: 'a', Value: '1' }, { Key: 'b', Value: '2' }] } }],

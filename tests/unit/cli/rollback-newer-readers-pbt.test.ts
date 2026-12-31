@@ -77,6 +77,8 @@ const calls = vi.hoisted(() => ({
   unretired: null as null | ((revision: number, logicalId: string) => void),
   /** A hold over an entry whose copy AWS shows holding other than its record, as the oracle reads it. */
   differed: null as null | ((revision: number) => void),
+  /** An admit an entry matched, by revision: the guard decided something there. */
+  decided: null as null | ((revision: number) => void),
   retired: null as null | ((revision: number) => void),
   /** The guard's reads of AWS, and those an admit no entry matched made: never. */
   guardReads: 0,
@@ -121,8 +123,11 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
       const revision = calls.revision();
       calls.guard = { revision, remaining: () => guard.remaining() };
       // No read can compare unknown or masked keys: a hold over one is the residual.
-      const undecidable = () =>
+      const names = (message: string, id: string) =>
+        message.includes(`touches ${id} `) || message.includes(`${id}, whose copy`);
+      const undecidable = (message: string) =>
         guard.remaining().some((entry) => {
+          if (!names(message, entry.logicalId)) return false;
           const record = args.records[entry.logicalId];
           if (record === undefined) return false;
           const props = record.properties ?? {};
@@ -139,21 +144,25 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
           try {
             const verdict = await guard.admit(target);
             if (verdict === 'none' && calls.guardReads > reads) calls.readOnUnmatched++;
-            if (verdict !== 'none') calls.matched++;
+            if (verdict !== 'none') {
+              calls.matched++;
+              calls.decided?.(revision);
+            }
             if (retired()) calls.retired?.(revision);
             return verdict;
           } catch (error) {
             calls.matched++;
+            calls.decided?.(revision);
             if (retired()) calls.retired?.(revision);
             if (actual.isAttemptHold(error) && !calls.dead()) {
               calls.held?.(revision, target.logicalId, String((error as Error).message).includes('--orphan'));
-              if (undecidable()) calls.undecidable?.(revision);
               const message = String((error as Error).message);
+              if (undecidable(message)) calls.undecidable?.(revision);
               for (const entry of guard.remaining()) {
                 const record = args.records[entry.logicalId];
                 const live = calls.liveOf?.(entry.physicalId);
                 if (record === undefined || live === undefined || entry.keys === '*') continue;
-                if (!message.includes(`touches ${entry.logicalId} `) && !message.includes(`${entry.logicalId}, whose copy`)) continue;
+                if (!names(message, entry.logicalId)) continue;
                 const props = record.properties ?? {};
                 const holds = entry.keys.every(
                   (key) => !mentionsMask(props[key]) && same(live[key], props[key])
@@ -677,7 +686,7 @@ function install(w: World, refused: Set<string>, refusedUpdates: Set<string>, ga
       previous: Record<string, unknown> = {}
     ) => {
       write(gate);
-      w.sent.push(`update ${physicalId} ${JSON.stringify(properties)}`);
+      w.sent.push(`update ${physicalId} ${JSON.stringify(properties)} over ${JSON.stringify(previous)}`);
       w.calledIds.add(physicalId);
       if (!w.live.has(physicalId)) throw new Error('test: no such queue');
       if (refusedUpdates.delete(physicalId)) {
@@ -1005,6 +1014,8 @@ async function runWorld(
     undecidableAt: new Set<number>(),
     /** The revisions where a hold fell on a copy AWS shows holding other than its record. */
     differedAt: new Set<number>(),
+    /** The revisions where an admit matched an entry. */
+    decidedAt: new Set<number>(),
     /** The harms that run through no failed update the run leaves, by revision. */
     preflightHarm: new Map<number, string>(),
   };
@@ -1115,6 +1126,7 @@ async function runWorld(
   calls.dead = () => gate.dead;
   calls.undecidable = (revision) => out.undecidableAt.add(revision);
   calls.differed = (revision) => out.differedAt.add(revision);
+  calls.decided = (revision) => out.decidedAt.add(revision);
   calls.liveOf = (physicalId) => w.live.get(physicalId) as Record<string, unknown> | undefined;
   calls.unretired = (revision, logicalId) =>
     out.findings.push(`run-${revision} holds on ${logicalId}, whose copy AWS shows holding its record`);
@@ -1236,6 +1248,7 @@ async function runWorld(
     calls.undecidable = null;
     calls.liveOf = null;
     calls.differed = null;
+    calls.decided = null;
     calls.unretired = null;
     calls.retired = null;
     calls.guard = null;
@@ -1285,11 +1298,10 @@ async function check(s: Spec): Promise<void> {
   // the guard-off run must harm there through none either (#9877).
   for (const [revision, found] of real.preflightHarm) {
     // It may name another record: the guard-off run counts a call AWS refused as a change. Or the
-    // guard-off run sends AWS the very calls this run did: the guard changed nothing.
+    // guard matched no write there and the guard-off run sends AWS the very calls this run did.
     const off = await runWorld(s, revision);
-    if (!off.preflightHarm.has(revision) && JSON.stringify(off.sent) !== JSON.stringify(real.sent)) {
-      continue;
-    }
+    const same = !real.decidedAt.has(revision) && JSON.stringify(off.sent) === JSON.stringify(real.sent);
+    if (!off.preflightHarm.has(revision) && !same) continue;
     reach.preflightHarm++;
     findings = findings.filter((finding) => finding !== found);
   }
