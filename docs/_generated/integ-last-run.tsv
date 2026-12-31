@@ -690,7 +690,7 @@ rollback-same-id-recreate	2026-12-31T03:56:26Z	PASS	175	verify.sh	PR 9810 at 55d
 rollback-skip-delete-first	2026-12-30T23:33:10Z	PASS	300	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
 rollback-split-inline-policy-failed-reader	2026-12-31T04:03:24Z	PASS	386	verify.sh	PR 9810 at 55de9a5982: rc ok, orph clean
 rollback-sqs-cooldown	2026-12-30T23:46:42Z	PASS	170	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
-rollback-stacked-renames	2026-12-30T23:39:50Z	FAIL	71	verify.sh	PR 9810 at f294719e6f: rollback exit 2; known main failure
+rollback-stacked-renames	2026-12-31T04:19:49Z	FAIL	90	verify.sh	PR 9810 at 55de9a5982: rollback exit 2, segment 1 refused (Subscription depends on Queue); orph clean
 rollback-stacked-updates	2026-12-31T03:59:34Z	PASS	156	verify.sh	PR 9810 at 55de9a5982: rc ok, orph clean
 rollback-type-change-listed-reader	2026-12-30T23:41:32Z	PASS	186	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
 rollback-type-change-same-id	2026-12-30T23:45:05Z	PASS	75	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
