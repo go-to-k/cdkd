@@ -1,4 +1,7 @@
 import { writerStackLabel, type WriterRecord } from '../../../deployment/cross-stack-writers.js';
+import { isOwnArnAttribute } from '../../../deployment/intrinsic-resolver/getatt-refusals.js';
+import { isRecordedIdentityAttribute } from '../../../deployment/recorded-identity-attributes.js';
+import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import { injectiveKey } from '../../../state/record-keys.js';
 import { hasOwnKey, ownValue } from '../../../utils/own-keys.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -31,15 +34,23 @@ const isBareToken = (value: string): boolean => /^[A-Za-z]+$/.test(value) || /^[
 
 function recordIds(record: WriterRecord, status: 'live' | 'deleted'): Set<string> {
   const ids = new Set<string>();
-  // The parent stores a child's outputs as attributes, even when the child owns the ID.
-  if (status === 'live' && record.resourceType === 'AWS::CloudFormation::Stack') {
-    for (const [name, value] of Object.entries(record.attributes ?? {})) {
-      if (!name.startsWith('Outputs.')) stringLeaves(value, ids);
-    }
-  } else {
+  const type = record.resourceType;
+  if (status === 'deleted') {
     stringLeaves(record.attributes, ids);
+    stringLeaves(record.physicalId, ids);
+  } else if (!isCustomResourceType(type)) {
+    // Outputs, handler data and service responses can forward IDs absent from the inputs.
+    for (const [name, value] of Object.entries(record.attributes ?? {})) {
+      if (typeof value !== 'string' || !value) continue;
+      if (
+        value.startsWith('arn:')
+          ? isOwnArnAttribute(type, name)
+          : isRecordedIdentityAttribute(type, name)
+      ) {
+        ids.add(value);
+      }
+    }
   }
-  if (status === 'deleted') stringLeaves(record.physicalId, ids);
   // An attribute can echo an input (SSM Value), including one taken with --accept.
   const inputs = stringLeaves(record.properties, new Set());
   if (status === 'live') stringLeaves(record.observedProperties, inputs);

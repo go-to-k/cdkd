@@ -97,7 +97,9 @@ export async function updateWithRollbackRetry(
   mask: MaskerFn,
   logOnlyNeedles?: RecordedSecretValues,
   /** The caller built the previous side from AWS itself, so its unsettled names are not re-read. */
-  previousSettled = false
+  previousSettled = false,
+  /** Awaited right before every attempt's send; a throw ends the retries. */
+  beforeSend?: () => Promise<void>
 ): Promise<ResourceUpdateResult | undefined> {
   const [, , resourceType, recordedDesired, recordedPrevious, context] = args;
   const desired = await convertReplayedScalars(resourceType, recordedDesired, [
@@ -156,8 +158,14 @@ export async function updateWithRollbackRetry(
     }
     return result === undefined ? undefined : withoutInjectedRemovals(result, removal.injected);
   };
+  const attempt = async (
+    send: () => Promise<ResourceUpdateResult>
+  ): Promise<ResourceUpdateResult> => {
+    await beforeSend?.();
+    return await withCurrentResourceSecrets(secrets, send);
+  };
   if (provider.disableOuterRetry) {
-    return recorded(await withCurrentResourceSecrets(secrets, () => keeping.update(...revertArgs)));
+    return recorded(await attempt(() => keeping.update(...revertArgs)));
   }
   const maskedLogger = createMaskedRetryLogger(logger, mask);
   const shownId = safe(logicalId);
@@ -171,7 +179,7 @@ export async function updateWithRollbackRetry(
     () =>
       withRetry(
         // Bind secrets inside the retry arrow, once per attempt.
-        () => withCurrentResourceSecrets(secrets, () => keeping.update(...revertArgs)),
+        () => attempt(() => keeping.update(...revertArgs)),
         shownId,
         {
           logger: maskedLogger,

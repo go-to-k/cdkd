@@ -11,7 +11,7 @@
  *   generic ones such as `80` or `default` included);
  * - a reader with no edge names it only by an ARN.
  *
- * Identity values another live record holds, or the deleted record was given
+ * Identity values another live record owns, or the deleted record was given
  * in its own properties, are not its own. The oracle is written apart from
  * the implementation: a regex at a token boundary over the payload's leaves.
  */

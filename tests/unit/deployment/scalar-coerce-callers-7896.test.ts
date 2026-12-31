@@ -443,7 +443,7 @@ describe('every bag sent to a provider is converted through the one helper (go-t
       'deployment/rollback-executor/replay-failed.ts',
     ]) {
       expect(text(file), file).toMatch(
-        /updateWithRollbackRetry\([\s\S]*?mask,\s*ctx\.logOnlyNeedlesFor\?\.\(op\.logicalId\)\s*\)/
+        /updateWithRollbackRetry\([\s\S]*?mask,\s*ctx\.logOnlyNeedlesFor\?\.\(op\.logicalId\)\s*[,)]/
       );
     }
   });

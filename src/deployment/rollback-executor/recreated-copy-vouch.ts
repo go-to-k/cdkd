@@ -62,6 +62,10 @@ export function carriedCopyAt(moves: Moves, logicalId: string, physicalId: strin
   return to.length > 0 && !to.some((link) => link.inRun);
 }
 
+export function recreatedCopyAt(moves: Moves, logicalId: string, physicalId: string): boolean {
+  return (linksOf(moves).get(logicalId) ?? []).some((link) => link.to === physicalId);
+}
+
 /** A re-create of this run, with what its create returned and the copy it re-created. */
 export function noteRunLink(moves: Moves, logicalId: string, link: RecreatedLink): void {
   // This run's create made `to`: no earlier run's vouch speaks for it any more.

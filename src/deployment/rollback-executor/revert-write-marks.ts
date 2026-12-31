@@ -17,18 +17,36 @@ export class RevertWriteMarks {
   private readonly addressed = new Map<string, string>();
   private readonly sent = new Set<string>();
   private readonly written = new Set<string>();
+  private readonly admitted = new Set<string>();
+  private readonly carried: (logicalId: string, physicalId: string) => boolean;
 
   /** Read before the replay changes `resources`. */
-  constructor(ops: readonly CompletedOperation[], resources: Record<string, ResourceState>) {
+  /**
+   * `carried`: whether a copy only an earlier run re-created is at the id, which may be another
+   * owner's until the revert's identity read passes (#9445).
+   */
+  constructor(
+    ops: readonly CompletedOperation[],
+    resources: Record<string, ResourceState>,
+    carried: (logicalId: string, physicalId: string) => boolean = () => false,
+    /** Whether a re-create, of this run or an earlier one, made the copy at the id. */
+    recreated: (logicalId: string, physicalId: string) => boolean = carried
+  ) {
+    this.carried = carried;
     for (const op of ops) {
       if (op.changeType !== 'UPDATE' || op.resourceType === NESTED_STACK_TYPE) continue;
       const record = Object.hasOwn(resources, op.logicalId) ? resources[op.logicalId] : undefined;
       const previous = op.previousState;
       if (record === undefined || previous === undefined) continue;
-      if (record.physicalId !== previous.physicalId) continue;
-      // One id can name two resources: no reversal writes the old one's values to the new one.
-      const twoCopies = record.resourceType !== previous.resourceType || oldAndNewCopyDiffer(op);
-      if (isReplacementOp(op) && twoCopies) continue;
+      // An in-place revert writes to the record's id, even one a re-create moved it to (#9435,
+      // #9445), never to a copy it does not own (a stale update); a replacing one writes nowhere
+      // under a differing id, and no reversal writes the old copy's values to a new one under the id.
+      const moved = record.physicalId !== previous.physicalId;
+      const twoCopies =
+        moved || record.resourceType !== previous.resourceType || oldAndNewCopyDiffer(op);
+      if (isReplacementOp(op) ? twoCopies : moved && !recreated(op.logicalId, record.physicalId)) {
+        continue;
+      }
       const now = record.properties ?? {};
       const before = previous.properties ?? {};
       const names = [...new Set([...Object.keys(now), ...Object.keys(before)])].filter(
@@ -52,6 +70,24 @@ export class RevertWriteMarks {
 
   noteSent(logicalId: string): void {
     this.sent.add(logicalId);
+  }
+
+  /** Nothing of the revert was sent after all: its keys are no longer unsettled. */
+  withdraw(logicalId: string): void {
+    this.sent.delete(logicalId);
+    this.pending.delete(logicalId);
+    this.admitted.delete(logicalId);
+  }
+
+  /**
+   * The revert passed its identity read, if it needs one: its keys join the overlay. True when that
+   * changed what a save writes (a copy only an earlier run re-created, #9445).
+   */
+  admit(logicalId: string): boolean {
+    if (this.admitted.has(logicalId)) return false;
+    this.admitted.add(logicalId);
+    const id = this.addressed.get(logicalId);
+    return id !== undefined && this.carried(logicalId, id);
   }
 
   /** Only after the replay returned. True when the bodies on disk do not say so yet. */
@@ -83,6 +119,7 @@ export class RevertWriteMarks {
       const record = Object.hasOwn(out, logicalId) ? out[logicalId] : undefined;
       // A record moved to a copy a replacing revert created names a resource holding these values.
       if (record === undefined || record.physicalId !== this.addressed.get(logicalId)) continue;
+      if (!this.admitted.has(logicalId) && this.carried(logicalId, record.physicalId)) continue;
       this.written.add(logicalId);
       out[logicalId] = withUnsettledProperties(record, names);
     }

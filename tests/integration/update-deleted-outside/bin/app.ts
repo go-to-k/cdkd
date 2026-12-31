@@ -15,6 +15,26 @@ new UpdateDeletedOutsideStack(app, 'CdkdUpdateDeletedOutsideExample', {
 if (process.env['CDKD_TEST_OBSERVER'] === 'true') {
   const observer = new cdk.Stack(app, 'CdkdDeletedObserverExample', { env });
   new s3.CfnBucket(observer, 'ObserverBucket');
+  const role = new cdk.aws_iam.Role(observer, 'LookupRole', {
+    assumedBy: new cdk.aws_iam.ServicePrincipal('lambda.amazonaws.com'),
+  });
+  const handler = new cdk.aws_lambda.CfnFunction(observer, 'LookupHandler', {
+    handler: 'index.handler',
+    runtime: 'nodejs22.x',
+    role: role.roleArn,
+    timeout: 30,
+    code: {
+      zipFile: `
+const response = require('cfn-response');
+exports.handler = (event, context) => {
+  const prefix = context.invokedFunctionArn.split(':').slice(0, 5);
+  prefix[2] = 'logs';
+  const Arn = prefix.join(':') + ':log-group:/apps/${observer.stackName}:*';
+  response.send(event, context, response.SUCCESS, { Arn }, 'group-lookup');
+};`,
+    },
+  });
+  new cdk.CfnCustomResource(observer, 'Lookup', { serviceToken: handler.attrArn });
   const child = new cdk.NestedStack(observer, 'Source');
   child.nestedStackResource!.overrideLogicalId('Source');
   const group = new cdk.aws_logs.CfnLogGroup(child, 'ChildGroup', {

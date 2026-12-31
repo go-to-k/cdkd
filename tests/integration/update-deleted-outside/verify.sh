@@ -315,6 +315,10 @@ child_arn() {
     jq -r --arg name "${CHILD_GROUP}" '.logGroups[] | select(.logGroupName == $name) | .arn'
 }
 CHILD_ARN="$(child_arn)"
+if ! jq -e --arg arn "${CHILD_ARN}" '.resources.Lookup.attributes.Arn == $arn' <<<"${OBSERVER_STATE}" >/dev/null; then
+  echo "FAIL: the custom resource did not return the group ARN in its response" >&2
+  exit 1
+fi
 if [ -z "${CHILD_ARN}" ] || [ "$(child_value)" != "log=${CHILD_ARN}" ] ||
   ! jq -e --arg arn "${CHILD_ARN}" 'any(.resources.Source.attributes | to_entries[];
     (.key | startswith("Outputs.")) and .value == $arn)' <<<"${OBSERVER_STATE}" >/dev/null; then
@@ -332,7 +336,7 @@ cat "${CHILD_LOG}"
 revert_identity_verify "${CHILD_LOG}.before" "${CHILD_LOG}.after" 1 "${CHILD_LOG}" expect-refusal
 if [ "${RC}" -ne 2 ] || ! grep -qF 'FromChild (AWS::SSM::Parameter): refused to revert — its revert would send the id of ChildGroup (AWS::Logs::LogGroup)' "${CHILD_LOG}" ||
   [ "$(child_value)" != manual ]; then
-  echo "FAIL: the nested output allowed a revert to the deleted ChildGroup" >&2
+  echo "FAIL: a forwarded ARN allowed a revert to the deleted ChildGroup" >&2
   exit 1
 fi
 CDKD_TEST_OBSERVER=true node "${LOCAL_DIST}" destroy "${OBSERVER_STACK}" \

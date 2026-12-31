@@ -496,12 +496,14 @@ refused resource `⊘ ... NOT reverted` and names the deleted one.
 
 The check excludes a value AWS already holds at the same position, a value
 the deleted resource received in its own properties (a bucket policy's bucket
-name), and an identifier another live resource owns. A copy of an input in
-an attribute does not establish ownership. For example, if a String parameter
-stored a log group's ARN and you changed it after deleting the group,
-`--revert` leaves the new value in place. This also holds when a nested
-stack exported the ARN to its parent or another stack in the run loaded a
-copy of the deleted group's record.
+name), and an identifier another live resource owns. The check recognizes
+physical IDs and attributes that identify the resource itself. A forwarded
+value, such as a nested stack output or a custom resource response, does
+not establish ownership.
+
+For example, if a String parameter stored a log group's ARN and you changed
+it after deleting the group, `--revert` leaves the new value in place. This
+also holds when another stack in the run loaded the deleted group's record.
 
 A plain `cdkd deploy` does not bring the resource back either. A deploy
 compares your template with cdkd state, and neither of those changed when the

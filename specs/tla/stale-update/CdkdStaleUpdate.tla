@@ -35,8 +35,9 @@
    the record stays on 2).  The run's re-point moves (`noteReversalMove`) gain
    1 -> 3 when the delete-first reversal ran, unless the ids are not movable
    tokens.  Re-create evidence (revision-readers.ts `noteRecreatedCopy`, from
-   the create's own result, in memory for this run only: a re-run after a
-   kill has none, and refuses, #9445) gains 1 -> the created copy; CreatedOnly
+   the create's own result, in memory for this run; a re-run after a kill
+   acts only on a link the journal carries, after a live identity read,
+   CdkdLiveIdentity.tla, #9741, #9445) gains 1 -> the created copy; CreatedOnly
    (TRUE on main) refuses a returned id the run already knew (the copy it
    replaces).
 

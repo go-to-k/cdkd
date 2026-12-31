@@ -1,7 +1,7 @@
 import { expect, it } from 'vite-plus/test';
 import { createCrossStackWriterLoader } from '../../../src/deployment/cross-stack-writers.js';
 import type { StackDriftReport, DriftedOutcome } from '../../../src/cli/commands/drift/outcome.js';
-import { deletedReferenceRefusals } from '../../../src/cli/commands/drift/revert-deleted-refs.js';
+import { deletedReferenceRefusals, deletedResourceIds } from '../../../src/cli/commands/drift/revert-deleted-refs.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const region = 'us-east-1';
@@ -16,19 +16,36 @@ function report(stackName: string, resources: Record<string, ResourceState>, out
   return { stackName, region: at, state: { stackName, region: at, resources }, outcomes } as unknown as StackDriftReport;
 }
 
+it('distinguishes a recorded role ID from a string copied by another resource', () => {
+  const id = 'AROAEXAMPLE';
+  for (const key of ['RoleId', 'Value']) {
+    const source = report('Source', {
+      Target: { ...gone, attributes: { RoleId: id } },
+      Other: { ...role('other'), attributes: { [key]: id } },
+    }, [deleted]);
+    expect(deletedResourceIds([source]).flatMap(row => row.ids)).toEqual(key === 'RoleId' ? [] : [id]);
+  }
+});
+
 it('only a distinct owner can excuse a deleted identity across the reports and their writer snapshots', async () => {
   let checked = 0;
   for (const at of [region, 'us-west-2']) {
     for (const placement of ['same', 'other', 'writer']) {
-      for (const source of ['input', 'accepted', 'output', 'own', 'physical', 'stackId']) {
-        const copy = {
-          ...role('copy'),
-          ...(source === 'output' || source === 'stackId' ? { resourceType: 'AWS::CloudFormation::Stack' } : {}),
-          attributes: source === 'output' ? { 'Outputs.Exp': arn } : { Links: [{ Role: arn }] },
-          properties: source === 'input' || source === 'physical' ? { Target: [arn] } : {},
-          observedProperties: source === 'accepted' ? { Target: [arn] } : {},
-          physicalId: source === 'physical' ? arn : 'copy',
-        };
+      const cases: [string, Partial<ResourceState>, boolean][] = [
+        ['declared', { attributes: { Arn: arn }, properties: { Target: [arn] } }, true],
+        ['accepted', { attributes: { Arn: arn }, observedProperties: { Target: [arn] } }, true],
+        ['output', { resourceType: 'AWS::CloudFormation::Stack', attributes: { 'Outputs.Exp': arn } }, true],
+        ['forwarded', { attributes: { Links: [{ Role: arn }] } }, true],
+        ['topic', { resourceType: 'AWS::CloudTrail::Trail', attributes: { SnsTopicArn: arn } }, true],
+        ['handler', { resourceType: 'Custom::Lookup', attributes: { Arn: arn } }, true],
+        ['data', { resourceType: 'AWS::CloudFormation::CustomResource', attributes: { Arn: arn } }, true],
+        ['nested', { attributes: { Arn: [arn] } }, true],
+        ['own', { attributes: { Arn: arn } }, false],
+        ['qualified', { attributes: { RoleArn: arn } }, false],
+        ['physical', { physicalId: arn, properties: { Target: [arn] } }, false],
+      ];
+      for (const [source, fields, refuse] of cases) {
+        const copy = { ...role('copy'), attributes: {}, ...fields };
         const reader = {
           ...role('reader'),
           properties: { Target: 'role=' + arn },
@@ -50,10 +67,10 @@ it('only a distinct owner can excuse a deleted identity across the reports and t
         if (placement === 'writer') expect(Object.values(observer.crossStackWriters.siblings)).toContainEqual(copy);
         const reports = [observer, origin, ...(placement === 'other' ? [third] : [])];
         const refused = deletedReferenceRefusals(reports, () => [], () => false);
-        expect(refused.has(change), [at, placement, source].join('/')).toBe(['input', 'accepted', 'output'].includes(source));
+        expect(refused.has(change), [at, placement, source].join('/')).toBe(refuse);
         checked++;
       }
     }
   }
-  expect(checked).toBe(36);
+  expect(checked).toBe(66);
 });

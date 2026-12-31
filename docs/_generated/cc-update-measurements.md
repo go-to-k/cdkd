@@ -23,12 +23,12 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
-- Population: **1866**
+- Population: **1863**
 - Measured: **346**
 - Excluded from measurement (see each row for the missing prerequisite): **10**
-- No mutable property, read from the schema (no row): **341**
+- No mutable property, read from the schema (no row): **339**
 - Not yet measured, attempted (frozen): **0**
-- Not yet measured (baseline): **1169**
+- Not yet measured (baseline): **1168**
 
 <details><summary>No mutable property, read from the schema</summary>
 
@@ -149,7 +149,6 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 - AWS::EC2::RouteServerPeer
 - AWS::EC2::RouteServerPropagation
 - AWS::EC2::RouteTable
-- AWS::EC2::SecondaryNetwork
 - AWS::EC2::SecurityGroupVpcAssociation
 - AWS::EC2::Snapshot
 - AWS::EC2::SubnetCidrBlock
@@ -238,7 +237,6 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 - AWS::Lambda::Permission
 - AWS::Lambda::WebFunctionRevision
 - AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider
-- AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint
 - AWS::Lightsail::Certificate
 - AWS::Lightsail::ContactMethod
 - AWS::Lightsail::DatabaseSnapshot

@@ -9498,6 +9498,12 @@
       "FieldName",
       "TypeName"
     ],
+    "AWS::AuditManager::AssessmentFramework": [
+      "Arn",
+      "CreatedAt",
+      "CreatedBy",
+      "FrameworkId"
+    ],
     "AWS::Backup::BackupSelection": [
       "BackupPlanId"
     ],
@@ -9548,6 +9554,12 @@
     ],
     "AWS::EC2::Instance": [
       "AvailabilityZone"
+    ],
+    "AWS::EC2::SecondaryNetwork": [
+      "Ipv4CidrBlockAssociations",
+      "OwnerId",
+      "SecondaryNetworkArn",
+      "SecondaryNetworkId"
     ],
     "AWS::EC2::SecurityGroup": [
       "VpcId"
@@ -9655,6 +9667,14 @@
     "AWS::Kinesis::StreamConsumer": [
       "ConsumerName",
       "StreamARN"
+    ],
+    "AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint": [
+      "CreationTime",
+      "LicenseServerEndpointArn",
+      "LicenseServerEndpointId",
+      "LicenseServers",
+      "ServerEndpoint",
+      "ServerType"
     ],
     "AWS::Location::Map": [
       "DataSource"

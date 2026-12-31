@@ -84,6 +84,7 @@ import {
   type RevisionMoves,
 } from './revision-readers.js';
 import {
+  IN_PLACE_ACTIONS,
   noteEarlierReplayCopy,
   REVERSAL_ACTIONS,
   settleLostCopyRevert,
@@ -450,8 +451,7 @@ export async function replayRollbackUnbound(
   const keptForCleanup = keptUntilCleanup(movedIdCleanups, newCopyReaders, options.stepSaved);
   const pendingNewIds = new Set<string>();
   const runOp = async (op: CompletedOperation, deferral?: ReplayDeferral): Promise<void> => {
-    const failuresBefore = result.failures;
-    const skippedBefore = result.skipped;
+    const { failures: failuresBefore, skipped: skippedBefore } = stamps.begin(op, result);
     // Decide before the revert, which overwrites the record compared against.
     const regenerates = revertRegeneratesSecret(op, stateResources);
     const pendingRegeneration = pendingRegenerating.get(op.logicalId);
@@ -516,7 +516,7 @@ export async function replayRollbackUnbound(
       options.onOrphan,
       inlinePolicyWriters,
       // Note a move, and the restored record a reversal's stamp waits on, before the save.
-      (revertMayMoveRevision(op) || newCopyFate !== undefined || action === 'revert') &&
+      (revertMayMoveRevision(op) || newCopyFate !== undefined || IN_PLACE_ACTIONS.has(action)) &&
         afterOp !== undefined
         ? async (logicalId: string): Promise<void> => {
             if (logicalId === op.logicalId) {
@@ -573,6 +573,7 @@ export async function replayRollbackUnbound(
       discardedProducers,
       () => heldRevert(op)
     );
+    stamps.end(op);
     if (postponed) {
       if (pendingRegeneration !== undefined) {
         pendingRegenerating.set(op.logicalId, pendingRegeneration);

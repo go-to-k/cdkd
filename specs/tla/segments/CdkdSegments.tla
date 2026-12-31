@@ -68,7 +68,8 @@
    sent the deleted id 1 on every re-run.  Assumed: evidence an earlier run
    saved vouches on a re-run (CdkdLiveIdentity.tla, #9741: an admitted type
    whose record carries the link's identity, and a done arm the reversal
-   stamp proves, which lands within StepP); otherwise the re-run skips and
+   stamp proves, which lands within StepP and never for a step that recorded
+   a skip, #9445); otherwise the re-run skips and
    keeps the journal, outside this model. *)
 EXTENDS Naturals, Sequences
 

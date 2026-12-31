@@ -1,5 +1,14 @@
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
-import { carriedCopyVouched, heldByAnother, type ReplayMoves } from './plan/classify.js';
+import {
+  noteRevertOnRecreatedCopy,
+  skipUnlessCrossRunIdentity,
+} from './cross-run-identity-skip.js';
+import {
+  carriedCopyVouched,
+  heldByAnother,
+  isReplacementOp,
+  type ReplayMoves,
+} from './plan/classify.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { linkFroms, noteLinkSkip } from './recreated-copy-vouch.js';
@@ -257,10 +266,14 @@ export async function replaySingle(
         return await replayRevert(scope);
 
       case 'restore-policies': {
+        if (await skipUnlessCrossRunIdentity(scope, stateResources[op.logicalId]!.physicalId)) {
+          return;
+        }
         stateResources[op.logicalId] = withPreviousPolicies(
           stateResources[op.logicalId]!,
           op.previousState!
         );
+        noteRevertOnRecreatedCopy(op, stateResources[op.logicalId]!, scope.moves);
         logger.info(
           safeMsg`  Rollback: ${safe(op.logicalId)} (${safe(op.resourceType)}) DeletionPolicy / UpdateReplacePolicy restored in state (no AWS call)`
         );
@@ -329,7 +342,14 @@ function recreatedSkipCause(
     if (heldByAnother(stateResources, op.logicalId, current)) {
       return 'another resource of the stack records the same id';
     }
-    return carriedCopyVouched(op, current, moves)
+    const vouched = carriedCopyVouched(op, current, moves);
+    if (op.changeType === 'UPDATE' && !isReplacementOp(op) && vouched) {
+      return 'the record already holds what this update reverts to, and nothing journals that a run of this rollback restored that copy (ids are reused)';
+    }
+    if (op.changeType === 'UPDATE' && !isReplacementOp(op)) {
+      return 'an update compares its identity with AWS only for a type whose create returned it, and the record does not carry that identity (ids are reused)';
+    }
+    return vouched
       ? 'only a delete would compare its identity with AWS across runs, and this step sends none (ids are reused)'
       : 'the record does not carry the identity that copy was created with (ids are reused)';
   }
