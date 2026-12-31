@@ -75,6 +75,7 @@ import { ownArnsOf } from './compare-changes.js';
 import type { ApplyRevertUpdateArgs } from './revert-outcome.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import { sentDiffPaths } from './revert-verify.js';
+import { orderableBefore } from './revert-own-order.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { withWriteOnlyGapsFilled, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
 import {
@@ -505,6 +506,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       ...(args.nestedWithheld ?? []),
       ...keptForSiblings,
     ];
+    const before = orderableBefore(stateResource, verifiedPaths, outcome.awsProperties);
     const cluster = clusterWrittenThrough(outcome, outcome.awsProperties, report.state.resources);
     tally.reverted.push({
       stackName: report.stackName,
@@ -518,6 +520,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         ...refusedChangePaths(outcome),
       ],
       ...(withheld.length > 0 && { withheld }),
+      ...(before && { before }),
       // A kept member was sent back as it is, so only its path can show it still differs.
       differsFromSent: (live) => [
         ...sentDiffPaths(
@@ -534,7 +537,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
           stateResource.properties ?? {},
           sentScalarTypes,
           stateResource.physicalId,
-          ownArnsOf(stateResource)
+          ownArnsOf(stateResource),
+          before
         ),
         ...keptForSiblings.map((kept) => kept.path),
       ],

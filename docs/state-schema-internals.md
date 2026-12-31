@@ -1835,6 +1835,13 @@ Not so for a key the provider reports AWS is still applying
 (`ownUpdateInTransition`, else `unsettledInTransition`) or under `--no-wait`.
 Either way `observedProperties` takes the sent value, so drift ends when AWS
 applies it ([#9094](https://github.com/go-to-k/cdkd/issues/9094)).
+A read that holds exactly the elements sent, in another order, holds the sent
+value where no earlier value of that list held the same elements
+([#9858](https://github.com/go-to-k/cdkd/issues/9858),
+`src/deployment/aws-own-order.ts`): AWS applied the write and the order is its
+own. A write that changed only the order stays unproven, since the old order can
+be a late apply. The check after a `drift --revert` and the baseline after a
+rollback ask the same, and the baseline takes AWS's order.
 `cdkd drift` compares such a key against `properties`
 (`cli/commands/drift/unsettled-changes.ts`).
 

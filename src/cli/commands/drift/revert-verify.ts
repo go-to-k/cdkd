@@ -12,6 +12,7 @@ import type { ScalarTypeTree } from '../../../provisioning/schema-scalar-coerce.
 import { canonicalizeIpProtocols } from '../../../analyzer/drift-protocol-normalize.js';
 import { verbatimEchoDriftKeys } from '../../../analyzer/drift-verbatim-paths.js';
 import { defineOwnKey } from '../../../utils/own-keys.js';
+import { inSentOrder } from '../../../deployment/aws-own-order.js';
 
 export interface RevertedResource {
   stackName: string;
@@ -23,6 +24,8 @@ export interface RevertedResource {
   /** The sent bag holds resolved secrets: compare it, never print it. */
   differsFromSent: (live: Record<string, unknown>) => readonly string[];
   withheld?: ReadonlyArray<{ path: string; reason: string }>;
+  /** What AWS held before the revert, for the keys whose baseline can take AWS's order. */
+  before?: Readonly<Record<string, unknown>>;
   /** Keys this revert removed again instead of sending the baseline's value. */
   resentRemovals?: readonly string[];
   /** This revert can move `key` of another resource of the stack too. */
@@ -50,7 +53,9 @@ export function sentDiffPaths(
   recordedProperties: Record<string, unknown>,
   sentScalarTypes?: ScalarTypeTree,
   physicalId?: string,
-  ownArns?: readonly string[]
+  ownArns?: readonly string[],
+  /** What AWS held before the revert, where the baseline can take AWS's order after it. */
+  before?: Record<string, unknown>
 ): string[] {
   const keys = new Set(paths.map((p) => p.split('.', 1)[0] ?? ''));
   const sentTargets: Record<string, unknown> = {};
@@ -70,6 +75,10 @@ export function sentDiffPaths(
         aws: provider.canonicalizeDriftProperties(resourceType, protocols.aws),
       }
     : protocols;
+  if (before !== undefined) {
+    const held = provider.canonicalizeDriftProperties?.(resourceType, before) ?? before;
+    perSide.aws = inOrderOfSent(resourceType, perSide.baseline, perSide.aws, held);
+  }
   const canonical = provider.spellUnsetAsBaseline
     ? {
         baseline: perSide.baseline,
@@ -100,6 +109,23 @@ export function sentDiffPaths(
     .filter((path) => paths.some((target) => overlaps(path, target)));
 }
 
+/** `live` with the lists AWS answered in an order of its own put in the order sent. */
+export function inOrderOfSent(
+  resourceType: string,
+  sent: Readonly<Record<string, unknown>>,
+  live: Readonly<Record<string, unknown>>,
+  before: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  const out = { ...live };
+  for (const name of Object.keys(sent)) {
+    if (!Object.hasOwn(live, name)) continue;
+    const earlier = [before[name]];
+    const args = { resourceType, name, sent: sent[name], shown: live[name], earlier };
+    defineOwnKey(out, name, inSentOrder(args));
+  }
+  return out;
+}
+
 export type RevertRedetect = (stackName: string, region: string) => Promise<StackDriftReport>;
 
 export const REVERT_VERIFY_RETRY_DELAYS_MS: readonly number[] = [5_000, 8_000];
@@ -109,6 +135,8 @@ export interface RevertVerifyResult {
   withheld: number;
   unverified: number;
   introduced: number;
+  /** What the last read showed of the resources AWS holds as sent, while drift still differs. */
+  asSent?: ReadonlyArray<{ resource: RevertedResource; live: Record<string, unknown> }>;
   /** Resources whose resent removal left another value than the baseline's. */
   removalLeft?: number;
 }
@@ -167,6 +195,7 @@ export async function verifyRevertedStack(
       safeMsg`  ✗ ${row}: not reverted at ${withheld.map((w) => reportPath(w.path)).join(', ')} — cdkd withheld it: ${reasonsOf(withheld)} cdkd could not verify the rest: ${why}.`
     );
   };
+  const asSent = new Map<RevertedResource, Record<string, unknown>>();
   const introducedPaths = new Map<RevertedResource, Array<{ path: string; moved: boolean }>>();
   for (let attempt = 0; attempt <= delays.length && pending.length > 0; attempt++) {
     if (attempt > 0) await sleep(delays[attempt - 1]!);
@@ -262,10 +291,12 @@ export async function verifyRevertedStack(
           ].some((q) => overlaps(p, q))
         );
       if (differing.length === 0) {
+        if (r.before !== undefined) asSent.set(r, outcome.awsProperties);
         if (introduced.length > 0) next.push(r);
         continue;
       }
       next.push(r);
+      asSent.delete(r);
       stillDiffering.set(
         r,
         differing.map((p) => reportPath(displayDriftPath(outcome, p)))
@@ -333,6 +364,9 @@ export async function verifyRevertedStack(
     withheld: withheldCount,
     unverified,
     introduced: introducedPaths.size,
+    ...(asSent.size > 0 && {
+      asSent: [...asSent].map(([resource, live]) => ({ resource, live })),
+    }),
     ...(removalLeft > 0 && { removalLeft }),
   };
 }

@@ -158,6 +158,11 @@ const SITES: Record<string, Site> = {
     why: 'writes back the parent record read under its lock, adding only a record-only mark (`true`) to one nested row',
     count: 1,
   },
+  ['src/cli/commands/drift/revert-own-order.ts#saveAwsOrder#newState']: {
+    kind: 'carry',
+    why: 'writes back the record read under its lock, moving recorded baseline list elements only',
+    count: 1,
+  },
   ['src/cli/commands/drift/revert-attestation.ts#writeAheadRevertAttestations#state']: {
     kind: 'carry',
     why: 'strips the version attestation marker from loaded records',
