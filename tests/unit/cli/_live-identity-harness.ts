@@ -166,7 +166,7 @@ export interface Options {
   /** Physical ids whose delete fails. */
   failDeletes?: string[];
   /** A name-idempotent create: it answers this live id instead of making a copy. */
-  createAnswers?: string;
+  createAnswers?: string | Record<string, string>;
   /** Physical ids whose delete call snapshots the saved state: what a kill there leaves. */
   snapshotAtDelete?: string[];
   /**
@@ -203,23 +203,53 @@ export function harness(mocks: Mocks, opts: Options = {}) {
   let killedAfterEvidence = false;
   let reusedAfterRead = false;
   let statePuts = 0;
+  const stateBodies: StackState[] = [];
+  let updateFault:
+    | {
+        id: string;
+        throttle?: { reuse: Record<string, unknown>; owes?: string };
+        killAfter?: boolean;
+      }
+    | undefined;
   const dies = (): void => {
     if (dead) throw new Error('test: killed');
   };
   mocks.holder.provider = {
-    create: async (_id: string, _type: string, properties: Record<string, unknown>) => {
-      const physicalId = opts.createAnswers ?? `role-re-${++minted}`;
+    create: async (logicalId: string, _type: string, properties: Record<string, unknown>) => {
+      const answer = typeof opts.createAnswers === 'string' ? opts.createAnswers : opts.createAnswers?.[logicalId];
+      const physicalId = answer ?? `role-re-${++minted}`;
       live.set(physicalId, properties);
-      if (opts.createAnswers === undefined || !identities.has(physicalId)) {
+      if (answer === undefined || !identities.has(physicalId)) {
         identities.set(physicalId, `AROA-made-${++incarnations}`);
       }
       return { physicalId, attributes: { RoleId: identities.get(physicalId) } };
     },
-    update: async (logicalId: string, physicalId: string, _type: string, desired: Record<string, unknown>) => {
+    update: async (
+      logicalId: string,
+      physicalId: string,
+      _type: string,
+      desired: Record<string, unknown>,
+      _previous?: unknown,
+      context?: { markAttempted?: (path: string, items: readonly string[]) => void }
+    ) => {
       if (!live.has(physicalId)) throw new Error(`test: ${physicalId} is not live`);
+      const fault = updateFault?.id === physicalId ? updateFault : undefined;
+      if (fault?.throttle !== undefined) {
+        // The attempt sent part of the update before it failed: it owes that item.
+        if (fault.throttle.owes !== undefined) context?.markAttempted?.(fault.throttle.owes, ['item-1']);
+        // Someone frees and re-creates the id during the retry's backoff.
+        live.set(physicalId, fault.throttle.reuse);
+        identities.set(physicalId, `AROA-reused-${++incarnations}`);
+        delete fault.throttle;
+        throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+      }
       const answered = opts.answers?.[logicalId] ?? physicalId;
       updates.push({ physicalId, desired });
       live.set(answered, desired);
+      if (fault?.killAfter === true) {
+        dead = true;
+        throw new Error('test: killed');
+      }
       return {
         physicalId: answered,
         wasReplaced: answered !== physicalId || opts.replacesSameId?.includes(logicalId) === true,
@@ -369,6 +399,7 @@ export function harness(mocks: Mocks, opts: Options = {}) {
         dies();
         statePuts++;
         saved = structuredClone(body);
+        stateBodies.push(saved);
         return 'e';
       },
       rollbackJournalKey: () => 'k',
@@ -401,9 +432,15 @@ export function harness(mocks: Mocks, opts: Options = {}) {
     guardRefusals,
     saved: () => saved,
     statePuts: () => statePuts,
+    /** Every state body this harness accepted, across runs. */
+    stateBodies,
     /** The journal accepts evidence again, as after a transient refusal. */
     healEvidence: () => {
       evidenceFails = false;
+    },
+    /** The next update of `id` is throttled while the id is reused, or the process dies after it lands. */
+    armUpdate: (fault: NonNullable<typeof updateFault>) => {
+      updateFault = fault;
     },
     /** Anyone frees `id` and creates a new copy under it: AWS gives it a new identity. */
     reuse: (id: string, props: Record<string, unknown>) => {

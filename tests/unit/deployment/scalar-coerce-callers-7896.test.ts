@@ -55,10 +55,10 @@ const PROVIDER_CALL_SITES: Readonly<Record<string, { route: Route; calls: number
   'deployment/deploy-engine/update-replace/create-first.ts': { route: 'resolved', calls: 1 },
   'deployment/deploy-engine/replacement/create-first.ts': { route: 'resolved', calls: 1 },
   'deployment/deploy-engine/replacement/delete-first.ts': { route: 'resolved', calls: 1 },
-  // The single-shot and the retried update, one `revertArgs` bag.
+  // One `attempt` sends the single-shot and the retried update, one `revertArgs` bag.
   'deployment/rollback-executor/replay-retry.ts': {
     route: { converts: 'deployment/rollback-executor/replay-retry.ts' },
-    calls: 2,
+    calls: 1,
   },
   'deployment/rollback-executor/replay-failed-replaced-deleted.ts': {
     route: { converts: 'deployment/rollback-executor/replay-failed-replaced-deleted.ts' },
@@ -213,8 +213,8 @@ describe('every bag sent to a provider is converted through the one helper (go-t
       };
       visit(source);
     }
-    // Floor: the deploy's update, the rollback retry's two, drift --revert's.
-    expect(seen).toBe(4);
+    // Floor: the deploy's update, the rollback retry's one, drift --revert's.
+    expect(seen).toBe(3);
     expect(unconverted).toEqual([]);
   });
 
@@ -443,7 +443,7 @@ describe('every bag sent to a provider is converted through the one helper (go-t
       'deployment/rollback-executor/replay-failed.ts',
     ]) {
       expect(text(file), file).toMatch(
-        /updateWithRollbackRetry\([\s\S]*?mask,\s*ctx\.logOnlyNeedlesFor\?\.\(op\.logicalId\)\s*\)/
+        /updateWithRollbackRetry\([\s\S]*?mask,\s*ctx\.logOnlyNeedlesFor\?\.\(op\.logicalId\)\s*[,)]/
       );
     }
   });

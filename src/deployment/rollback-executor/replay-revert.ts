@@ -34,6 +34,12 @@ import { deepEqual, movedIdLeftForCleanup } from './plan.js';
 import { nothingToRevert, templatePoliciesDiffer, withPreviousPolicies } from './plan/classify.js';
 import { noteLeftLiveCopy, queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
 import {
+  crossRunIdentityBeforeSend,
+  crossRunIdentitySkipped,
+  skipUnlessCrossRunIdentity,
+} from './cross-run-identity-skip.js';
+import { crossRunIdentities } from './recreated-copy-vouch.js';
+import {
   movedOffIdAlreadyDeleted,
   movedOffIdWasReused,
   replayMovedIdReadopt,
@@ -711,10 +717,28 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
           isInterrupted,
           secrets,
           mask,
-          ctx.logOnlyNeedlesFor?.(op.logicalId)
+          ctx.logOnlyNeedlesFor?.(op.logicalId),
+          false,
+          countedRead
         )
       )
     );
+  // Only an earlier run's re-create made this copy: send each attempt only while AWS answers its
+  // identity.
+  const identityRead = crossRunIdentityBeforeSend(s, current.physicalId);
+  let sends = 0;
+  const countedRead =
+    identityRead &&
+    (async () => {
+      await identityRead();
+      sends++;
+    });
+  // Before the unsettled mark is saved too: a skip that sent nothing leaves nothing to resend.
+  if (identityRead !== undefined && (await skipUnlessCrossRunIdentity(s, current.physicalId))) {
+    // The segment's saves mark every revert's keys until it settles: not this one's.
+    await ctx.afterSkip?.(op.logicalId, false);
+    return;
+  }
   await ctx.beforeRevert?.(op.logicalId);
   const reverted = await sendEarlierOrKeep({
     ...{ logicalId: op.logicalId, resourceType: op.resourceType, earlier },
@@ -726,12 +750,21 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
         ...{ logicalId: op.logicalId, resourceType: op.resourceType, restored: record, current },
         ...{ held: kept, viaCloudControl, warn: warnKept },
       })),
-  }).catch((error: unknown) => {
+  }).catch(async (error: unknown) => {
     stateResources[op.logicalId] = owed.keptOn(stateResources[op.logicalId]!);
-    throw error;
+    if (!crossRunIdentitySkipped(error)) throw error;
+    // An earlier attempt may have landed: save what it owes. None did: withdraw the marks, which
+    // would make the next deploy send them to another owner's resource.
+    await ctx.afterSkip?.(op.logicalId, sends > 0);
+    return undefined;
   });
+  if (reverted === undefined) return;
   const { result: revertResult, desired: desiredProps } = reverted;
   restored = reverted.record;
+  // A copy only an earlier run re-created keeps the identity its create returned, not the old one's.
+  if (crossRunIdentities(op.logicalId, current.physicalId) !== undefined) {
+    restored = onRecordedCopy(restored, current, undefined);
+  }
   // `NoEcho` returned attributes must become needles BEFORE the redaction below, or they persist
   // in the clear.
   if (revertResult) recordNoEchoAttributeValues(revertResult, secrets, desiredProps);
@@ -890,7 +923,7 @@ function answeredMove(
     : undefined;
 }
 
-function onRecordedCopy(
+export function onRecordedCopy(
   restored: ResourceState,
   current: ResourceState,
   answered: string | undefined

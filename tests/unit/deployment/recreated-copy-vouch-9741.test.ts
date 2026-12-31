@@ -402,3 +402,27 @@ describe('the vouch registry and self-links (#9741)', () => {
     expect(runLinksRecord(moves, () => true)).toEqual({ T: [{ from: 'q', to: 'q' }] });
   });
 });
+
+describe('an in-place update on a copy an earlier run re-created under a new id (#9445)', () => {
+  const op = {
+    logicalId: 'T',
+    changeType: 'UPDATE',
+    resourceType: ROLE,
+    provisionedBy: 'sdk',
+    physicalId: 'd',
+    previousState: { ...record('d', 'AROA0'), properties: { P: 1 } },
+    properties: { P: 2 },
+  } as CompletedOperation;
+  const current = { ...record('d2', 'AROA1'), properties: { P: 2 } };
+  const moves = () => replayMovesOf(carried([{ from: 'd', to: 'd2', identity: 'AROA1' }]));
+
+  it('reverts it on a vouched link, refuses it on none', () => {
+    expect(classifyRollbackOp(op, { T: current }, new Set(), moves())).toBe('revert');
+    expect(classifyRollbackOp(op, { T: current }, new Set(), replayMovesOf(new Map()))).toBe('refuse-stale-update');
+  });
+
+  it('refuses it while another row records the same id', () => {
+    const state = { T: current, U: { ...record('d2', 'AROA1') } };
+    expect(classifyRollbackOp(op, state, new Set(), moves())).toBe('refuse-stale-update');
+  });
+});

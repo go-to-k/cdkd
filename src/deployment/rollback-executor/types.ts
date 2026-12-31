@@ -239,6 +239,7 @@ export interface RollbackExecutorContext {
   sentInputs?: ((logicalId: string) => ReadonlyMap<string, string> | undefined) | undefined;
   deleteMarks?: ReplayDeleteMarks | undefined;
   beforeRevert?: ((logicalId: string) => Promise<void>) | undefined;
+  afterSkip?: ((logicalId: string, sent: boolean) => Promise<void>) | undefined;
   noteSending?: ((logicalId: string) => void) | undefined;
   /** Set ONLY on an explicit --remove-protection flag, never by a deploy's automatic rollback. */
   removeProtection?: boolean | undefined;

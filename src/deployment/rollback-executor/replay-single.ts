@@ -1,5 +1,11 @@
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
-import { carriedCopyVouched, heldByAnother, type ReplayMoves } from './plan/classify.js';
+import { skipUnlessCrossRunIdentity } from './cross-run-identity-skip.js';
+import {
+  carriedCopyVouched,
+  heldByAnother,
+  isReplacementOp,
+  type ReplayMoves,
+} from './plan/classify.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { linkFroms, noteLinkSkip } from './recreated-copy-vouch.js';
@@ -257,6 +263,9 @@ export async function replaySingle(
         return await replayRevert(scope);
 
       case 'restore-policies': {
+        if (await skipUnlessCrossRunIdentity(scope, stateResources[op.logicalId]!.physicalId)) {
+          return;
+        }
         stateResources[op.logicalId] = withPreviousPolicies(
           stateResources[op.logicalId]!,
           op.previousState!
@@ -328,6 +337,9 @@ function recreatedSkipCause(
   ) {
     if (heldByAnother(stateResources, op.logicalId, current)) {
       return 'another resource of the stack records the same id';
+    }
+    if (op.changeType === 'UPDATE' && !isReplacementOp(op)) {
+      return 'an update compares its identity with AWS only for a type whose create returned it, and the record does not carry that identity (ids are reused)';
     }
     return carriedCopyVouched(op, current, moves)
       ? 'only a delete would compare its identity with AWS across runs, and this step sends none (ids are reused)'

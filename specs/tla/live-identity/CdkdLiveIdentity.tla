@@ -50,12 +50,15 @@
    classify.ts#classifyRollbackOp; `Guard` is the delete's identity check
    (recreated-copy-vouch.ts#assertCrossRunIdentitySent, from
    delete-gate.ts#gatedDeleteSend) and, for a reversal, the live read before
-   it creates anything (replay-reverse-replacement.ts#replayReverseReplacement).
+   it creates anything (replay-reverse-replacement.ts#replayReverseReplacement)
+   and, for an in-place revert, the same read before each attempt
+   (cross-run-identity-skip.ts#skipUnlessCrossRunIdentity).
    Reverse lets the state save land without the link; the code holds that
    save until the link lands (more than the model needs for NoStaleAct).
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/rollback-executor/recreated-copy-vouch.ts
+     src/deployment/rollback-executor/cross-run-identity-skip.ts
      src/deployment/rollback-executor/plan/classify.ts
      src/deployment/rollback-executor/revision-readers.ts
      src/deployment/rollback-executor/delete-gate.ts
@@ -208,11 +211,11 @@ Carried(s) == \E i \in 1..Len(s) : s[i] \notin own
 
 Vouches(s) == LastVouches(s) /\ ChainVouches(s)
 
-(* The older op acts on the copy the record names (deletes it or reverses the
-   replacement; an in-place revert has no guard, and is #9445's).  Its
-   state save may be lost: the
+(* The older op acts on the copy the record names (deletes it, reverses the
+   replacement or reverts it in place).  Its state save may be lost: the
    record still names the id, and a re-run may act again. *)
-\* A record back on the op's own id acts by id: only the provider's guard stands in the way.
+\* A record back on the op's own id acts by id: only an identity check stands in the way, the
+\* provider's delete guard or, for an in-place revert, the live identity read before it (#9445).
 SelfCarried == ~\E l \in own : l.to = P0 /\ l.ident = rec[2]
 
 Act ==

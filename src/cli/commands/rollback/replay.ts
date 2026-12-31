@@ -2,6 +2,7 @@ import { newerIdsWalk } from '../../../deployment/rollback-executor/restored-rec
 import { heldStateSave } from './held-state-save.js';
 import { loadReplayJournal } from './replay-journal-load.js';
 import {
+  carriedCopyAt,
   clearCrossRunVouches,
   takeLinkSkips,
 } from '../../../deployment/rollback-executor/recreated-copy-vouch.js';
@@ -638,7 +639,9 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         noteSegmentCarry(segment, stateResources);
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
         const completedOps = completedSplit.replay;
-        reverts = new RevertWriteMarks(completedOps, stateResources);
+        reverts = new RevertWriteMarks(completedOps, stateResources, (l, id) =>
+          carriedCopyAt(revisionMoves, l, id)
+        );
         const cleanup = segmentCleanupOptions(completedOps.length > 0, supersededHost, baseState, {
           ...segment,
           journaled: journaledCopiesOf(journal.segments),

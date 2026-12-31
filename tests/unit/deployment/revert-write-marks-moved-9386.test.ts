@@ -39,3 +39,17 @@ describe('the revert overlay follows the record it was read from (#9386)', () =>
     expect(saved['Role']).toBe(copy);
   });
 });
+
+describe('a revert skipped before any send withdraws its marks (#9445)', () => {
+  it('later saves no longer name its keys, and settle leaves the record as it was', () => {
+    const before = { Role: rec('role-a', '7200') };
+    const marks = new RevertWriteMarks([op], before);
+    expect(marks.overlay(before)['Role']?.unsettledProperties).toContain('MaxSessionDuration');
+    marks.noteSent('Role');
+    marks.withdraw('Role');
+    expect(marks.overlay(before)['Role']?.unsettledProperties ?? []).toEqual([]);
+    const resources = { ...before };
+    marks.settle(resources);
+    expect(resources['Role']?.unsettledProperties ?? []).toEqual([]);
+  });
+});
