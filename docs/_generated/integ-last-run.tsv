@@ -561,7 +561,6 @@ nested-stack-3level	2026-12-29T16:39:32Z	PASS	343	verify.sh	PR 9699 at 8cd64020e
 nested-stack-deep	2026-12-28T18:03:08Z	PASS	144	verify.sh	PR 9644: rc ok, orph clean
 nested-stack-move-holder	2026-12-30T05:51:38Z	PASS	977	verify.sh	rc ok, orph clean
 nested-stack-replace-guard	2026-12-23T18:18:05Z	PASS	75	verify.sh	#9050 shared diff walk, orph clean
-nested-stack-rollback	2026-12-31T03:53:20Z	PASS	471	verify.sh	PR 9810 at 55de9a5982: rc ok, orph clean (us-west-2)
 nested-stack-rollback	2026-12-31T06:26:24Z	PASS	807	verify.sh	PR 9893 at d5bd00b904: rc ok, orph clean
 nested-stack-secret	2026-12-31T03:28:37Z	PASS	300	verify.sh	PR 9824 at cabe691b37: rc ok, orph clean
 nested-stack-transform	2026-12-30T06:54:17Z	PASS	200	verify.sh	#9770: rc ok, orph clean
@@ -653,10 +652,8 @@ replace-predelete-snapshot-failed-rollback	2026-12-30T23:44:57Z	PASS	155	verify.
 replace-resource-flag	2026-12-24T16:24:22Z	PASS	110	verify.sh	PR #9168; rc ok, orph clean
 replace-snapshot-failed-rollback	2026-12-30T23:31:00Z	PASS	1553	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
 replace-squatter-refusal	2026-11-29T12:45:47Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
-replaced-delete-failed-rollback	2026-12-30T23:43:53Z	PASS	215	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
-replaced-queue-topic-failed-rollback	2026-12-30T23:45:40Z	PASS	60	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
 replaced-delete-failed-rollback	2026-12-31T06:12:57Z	PASS	246	verify.sh	PR 9893 at d5bd00b904: rc ok, orph clean
-replaced-queue-topic-failed-rollback	2026-12-30T08:41:41Z	PASS	43	verify.sh	rc ok, orph clean (VM, #9738)
+replaced-queue-topic-failed-rollback	2026-12-30T23:45:40Z	PASS	60	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
 replaced-user-of-removed-resource	2026-11-29T12:50:57Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 replacement-fanout	2026-12-29T20:50:14Z	PASS	107	verify.sh	PR 9728 at 3fb51ac7f: rc ok, orph clean
 replacement-immutable-name	2026-12-24T05:01:34Z	PASS	331	verify.sh	PR 9089 at 7eb96dda50: rc ok, orph clean
@@ -668,10 +665,8 @@ retain-orphan-redeploy	2026-12-25T05:12:19Z	PASS	280	verify.sh	PR 9271 at ef5df7
 retain-orphan-secret	2026-12-26T19:38:30Z	PASS	105	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean, ap-northeast-1
 rollback-attribute-only-revert	2026-12-30T23:46:03Z	PASS	70	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
-rollback-command	2026-12-30T23:19:16Z	PASS	837	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
-rollback-attribute-only-revert	2026-12-30T08:31:41Z	PASS	33	verify.sh	rc ok, orph clean (VM, #9738)
 rollback-autodelete-bucket-rename	2026-12-31T05:36:19Z	PASS	238	verify.sh	rc ok, orph clean (#9886), us-east-1
-rollback-command	2026-12-30T08:45:10Z	PASS	570	verify.sh	rc ok, orph clean (VM, #9738)
+rollback-command	2026-12-30T23:19:16Z	PASS	837	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
 rollback-cross-region-secret	2026-12-31T03:28:12Z	PASS	276	verify.sh	PR 9824 at cabe691b37: rc ok, orph clean
 rollback-deferred-old-gone	2026-12-31T04:14:16Z	PASS	1037	verify.sh	PR 9810 at 55de9a5982: phases 1-33 ok, orph clean
 rollback-delete-first-failed-reader	2026-12-31T03:59:24Z	PASS	146	verify.sh	PR 9810 at 55de9a5982: rc ok, orph clean
@@ -689,7 +684,7 @@ rollback-nested-cross-region-secret	2026-12-31T03:31:02Z	PASS	445	verify.sh	PR 9
 rollback-observed-baseline-refresh	2026-12-30T23:27:41Z	PASS	531	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
 rollback-orphan-reader-keep	2026-12-30T23:44:17Z	PASS	91	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
 rollback-recreate-marker-types	2026-12-30T23:42:04Z	PASS	245	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
-rollback-recreated-connection-readers	2026-12-31T04:00:09Z	PASS	190	verify.sh	PR 9810 at 55de9a5982: rc ok, orph clean
+rollback-recreated-connection-readers	2026-12-31T05:36:00Z	PASS	219	verify.sh	rc ok, orph clean (#9886), us-east-1
 rollback-regenerated-secret	2026-12-31T04:49:40Z	PASS	287	verify.sh	PR 9810 at f2719ec5b2: rc ok, orph clean
 rollback-replacement-retain	2026-12-30T23:37:16Z	PASS	201	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
 rollback-replay-cc-generated-name	2026-12-30T23:43:51Z	PASS	180	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
@@ -703,23 +698,6 @@ rollback-stacked-renames	2026-12-31T04:19:49Z	FAIL	90	verify.sh	PR 9810 at 55de9
 rollback-stacked-updates	2026-12-31T03:59:34Z	PASS	156	verify.sh	PR 9810 at 55de9a5982: rc ok, orph clean
 rollback-type-change-listed-reader	2026-12-30T23:41:32Z	PASS	186	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
 rollback-type-change-same-id	2026-12-30T23:45:05Z	PASS	75	verify.sh	PR 9810 at f294719e6f: rc ok, orph clean
-rollback-observed-baseline-refresh	2026-12-30T11:22:00Z	PASS	551	verify.sh	PR 9799 at 0d3b5ce7ad (us-west-2): rc ok, orph clean
-rollback-orphan-reader-keep	2026-12-30T08:31:41Z	PASS	68	verify.sh	rc ok, orph clean (VM, #9738)
-rollback-recreate-marker-types	2026-12-30T08:41:41Z	PASS	168	verify.sh	rc ok, orph clean (VM, #9738)
-rollback-recreated-connection-readers	2026-12-31T05:36:00Z	PASS	219	verify.sh	rc ok, orph clean (#9886), us-east-1
-rollback-regenerated-secret	2026-12-31T03:28:12Z	PASS	275	verify.sh	PR 9824 at cabe691b37: rc ok, orph clean
-rollback-replacement-retain	2026-12-30T08:23:21Z	PASS	121	verify.sh	rc ok, orph clean (VM, #9738)
-rollback-replay-cc-generated-name	2026-12-30T08:31:41Z	PASS	98	verify.sh	rc ok, orph clean (VM, #9738)
-rollback-replay-effective-props	2026-12-30T08:31:41Z	PASS	204	verify.sh	rc ok, orph clean (VM, #9738)
-rollback-respelled-values	2026-12-30T08:41:41Z	PASS	565	verify.sh	rc ok, orph clean (VM, #9738)
-rollback-same-id-recreate	2026-12-30T08:19:11Z	PASS	190	verify.sh	rc ok, orph clean (VM, #9738)
-rollback-skip-delete-first	2026-12-30T08:41:41Z	PASS	266	verify.sh	rc ok, orph clean (VM, #9738)
-rollback-split-inline-policy-failed-reader	2026-12-28T13:15:50Z	PASS	381	verify.sh	rc ok, orph clean, post-rebase #9589
-rollback-sqs-cooldown	2026-12-30T08:23:21Z	PASS	120	verify.sh	rc ok, orph clean (VM, #9738)
-rollback-stacked-renames	2026-12-23T20:39:45Z	PASS	190	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
-rollback-stacked-updates	2026-12-30T08:41:41Z	PASS	74	verify.sh	rc ok, orph clean (VM, #9738)
-rollback-type-change-listed-reader	2026-12-30T08:23:21Z	PASS	115	verify.sh	rc ok, orph clean (VM, #9738)
-rollback-type-change-same-id	2026-12-30T08:15:42Z	PASS	121	verify.sh	rc ok, orph clean (local, #9738)
 route53	2026-12-30T00:25:14Z	PASS	1132	verify.sh	rc ok, orph clean (us-east-1)
 route53-drift-import	2026-12-30T00:08:57Z	PASS	155	verify.sh	rc ok, orph clean (us-east-1)
 route53-record-takeover	2026-12-30T01:29:30Z	PASS	311	verify.sh	PR #9718, us-east-1; rc=0, orph clean
