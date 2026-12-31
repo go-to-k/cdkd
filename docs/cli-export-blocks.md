@@ -238,7 +238,7 @@ There are three:
 In every case you can also export the stack without that resource and adopt it
 into CloudFormation by hand.
 
-## A value cdkd escapes in `Fn::ToJsonString`
+## A value cdkd escapes inside JSON text
 
 In a stack that uses `AWS::LanguageExtensions`, a value that only the deploy
 knows, such as a resource's `Ref` a parent stack passes, cannot be escaped while

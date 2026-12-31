@@ -762,7 +762,7 @@ State keeps a JSON document with the secret references in it, but not whether
 refuse to fill such a document, or one inside a longer text, with
 [a value that needs escaping](cli-drift-secrets.md#a-rotated-secret-inside-a-json-document),
 unless it is the version the deploy used. `cdkd export` refuses
-[a template that still holds a value cdkd escapes itself](cli-export-blocks.md#a-value-cdkd-escapes-in-fntojsonstring).
+[a template that still holds a value cdkd escapes itself](cli-export-blocks.md#a-value-cdkd-escapes-inside-json-text).
 
 Every transform receives the literal values a parent stack passes. A value cdkd
 does not know goes as a stand-in, under a declaration without the constraints
