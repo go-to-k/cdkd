@@ -117,7 +117,11 @@ export class S3LifecycleStack extends cdk.Stack {
             status: 'Enabled',
             prefix: 'archive/',
             transition: { storageClass: 'GLACIER', transitionInDays: 90 },
-            noncurrentVersionTransition: { storageClass: 'GLACIER', transitionInDays: 30 },
+            noncurrentVersionTransition: {
+              storageClass: 'GLACIER',
+              transitionInDays: 30,
+              newerNoncurrentVersions: update ? 3 : undefined,
+            },
             noncurrentVersionExpirationInDays: 365,
             // A `false` marker the writer never sends; phase 2f must read it as equal to absence.
             expiredObjectDeleteMarker: false,
