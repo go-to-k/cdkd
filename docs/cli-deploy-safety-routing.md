@@ -208,6 +208,11 @@ hosted zone's `HostedZoneConfig.HostedZoneTier` or an AgentCore evaluator's
 `PromptCachingConfig`. State leaves out that member and keeps the rest of its
 top-level property.
 
+A nested stack is updated for such a property too, even when nothing else about
+it changed. When cdkd stores a value the nested stack depends on masked, it may
+not be able to run the nested stack for this alone. It says so, and the next
+deploy that changes the nested stack sends the property.
+
 `cdkd diff` has no `--prefer-sdk-route`, so it previews the deploy without the
 flag. It shows the property as a pending change marked `[via CC API: <Prop>]`,
 or warns on a type Cloud Control cannot serve. A deploy that passes the flag

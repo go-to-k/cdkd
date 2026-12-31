@@ -36,6 +36,33 @@ function declaredPaths(resourceType: string): readonly string[] {
     : [];
 }
 
+/** As `findSdkUnmodelledNestedProperties`, where an intrinsic in the value may supply the member. */
+export function mayHoldSdkUnmodelledNestedMember(
+  resourceType: string,
+  property: string,
+  value: unknown
+): boolean {
+  return declaredPaths(resourceType).some((path) => {
+    const [top, ...rest] = path.split('.');
+    return top === property && mayReachPath(value, rest);
+  });
+}
+
+function mayReachPath(value: unknown, segments: readonly string[]): boolean {
+  if (value === undefined || value === null) return false;
+  if (Array.isArray(value)) return value.some((item) => mayReachPath(item, segments));
+  if (typeof value !== 'object') return segments.length === 0;
+  const node = value as Record<string, unknown>;
+  const branches = node['Fn::If'];
+  if (Array.isArray(branches)) {
+    return branches.slice(1).some((branch) => mayReachPath(branch, segments));
+  }
+  if (node['Ref'] === 'AWS::NoValue') return false;
+  if (Object.keys(node).some((key) => key === 'Ref' || key.startsWith('Fn::'))) return true;
+  const [head, ...rest] = segments;
+  return head === undefined || mayReachPath(node[head], rest);
+}
+
 export function findSdkUnmodelledNestedProperties(
   resourceType: string,
   templateProperties: Record<string, unknown> | undefined

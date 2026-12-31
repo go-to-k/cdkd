@@ -78,6 +78,7 @@ import { validateAndBuildGraph } from './deploy-flow/validate.js';
 import { comparingQuietly } from '../earlier-comparison.js';
 import { recordedDigestsOf } from '../nested-output-digests.js';
 import { nestedRowsHoldingSentText, nestedSentTextNote } from '../nested-unsent-references.js';
+import { nestedUnsentPropertyNote } from '../nested-unsent-properties.js';
 import { nestedRowsPassingSsmKey, nestedSsmKeyDeferredNote } from '../nested-ssm-key-rows.js';
 import { nestedOutsideReadRowsOf, noteNestedRowsLeftBehind } from './deploy-flow/outside-reads.js';
 import { calculateDeployDiff } from './deploy-flow/diff.js';
@@ -461,26 +462,30 @@ export async function doDeployWithPrefetch(
       conditions,
     });
     for (const row of ssmKeyRows.deferredRows) engine.logger.info(nestedSsmKeyDeferredNote(row));
-    const [unfinishedChildren, outsideReads] = await Promise.all([
-      unfinishedNestedChildren({
-        segments: engine.replacementRun.ccCreateSegments,
-        state: currentState,
-        template: effectiveTemplate,
-        stackName,
-        region: engine.stackRegion,
-        loadJournal: (name, region) => engine.stateBackend.loadRollbackJournal(name, region),
-      }),
-      nestedOutsideReadRowsOf(engine, {
-        template: effectiveTemplate,
-        resources: currentState.resources,
-        stackName,
-        alreadyForced: new Set([
-          ...(nestedCheck?.forcedRows ?? []),
-          ...sentTextRows,
-          ...ssmKeyRows.forcedRows,
-        ]),
-      }),
-    ]);
+    const [unfinishedChildren, { outside: outsideReads, unsent: unsentProperties }] =
+      await Promise.all([
+        unfinishedNestedChildren({
+          segments: engine.replacementRun.ccCreateSegments,
+          state: currentState,
+          template: effectiveTemplate,
+          stackName,
+          region: engine.stackRegion,
+          loadJournal: (name, region) => engine.stateBackend.loadRollbackJournal(name, region),
+        }),
+        nestedOutsideReadRowsOf(engine, {
+          template: effectiveTemplate,
+          resources: currentState.resources,
+          stackName,
+          alreadyForced: new Set([
+            ...(nestedCheck?.forcedRows ?? []),
+            ...sentTextRows,
+            ...ssmKeyRows.forcedRows,
+          ]),
+        }),
+      ]);
+    for (const row of unsentProperties.forcedRows) {
+      engine.logger.info(nestedUnsentPropertyNote(row));
+    }
     const marksNestedCheck =
       nestedCheck?.complete === true &&
       !Object.values(orphanPlan.adopted).some(
@@ -494,7 +499,11 @@ export async function doDeployWithPrefetch(
       parameterValues,
       conditions,
       clock,
-      forcedNestedChildRuns: new Set([...(nestedCheck?.forcedRows ?? []), ...sentTextRows]),
+      forcedNestedChildRuns: new Set([
+        ...(nestedCheck?.forcedRows ?? []),
+        ...sentTextRows,
+        ...unsentProperties.forcedRows,
+      ]),
       ssmKeyChildRuns: ssmKeyRows.forcedRows,
       outsideReadChildRuns: outsideReads.forcedRows,
       unfinishedChildren,
@@ -507,7 +516,12 @@ export async function doDeployWithPrefetch(
         notRun: new Set(left.keys()),
       });
     noteUnfinishedNestedStacks(engine, unfinishedChildren, left, changes);
-    noteNestedRowsLeftBehind(engine, outsideReads.deferredRows, changes);
+    noteNestedRowsLeftBehind(
+      engine,
+      outsideReads.deferredRows,
+      unsentProperties.deferredRows,
+      changes
+    );
     clock.lap('diff');
     createOnlyPrefetch.cancel();
     for (const [logicalId, fingerprints] of maskedInputs?.rebaselined ?? []) {

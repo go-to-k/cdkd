@@ -30,9 +30,10 @@ export function supersededNameHolderRemedy(
     `The holder is this stack's own old copy of ${displaySafe(entry.logicalId)}: an earlier ` +
     `deploy replaced it and has not deleted it yet, so cdkd keeps it in state to delete once a ` +
     `deploy succeeds. If that deploy failed, run ${rollback} to go back to it: the rollback re-adopts ` +
-    `that copy and deletes the new one. To keep the new one, deploy the template that deploy asked ` +
-    `for, or choose another name. Do not delete that copy by hand: it is the resource as it was ` +
-    `before that deploy.`
+    `that copy and deletes the new one. If a rollback of it has completed, the copy is one ` +
+    `it kept: deploy the template from before that deploy, which deletes it. To keep the new one, ` +
+    `if no rollback has run, deploy the template that deploy asked for, or choose another name. ` +
+    `Do not delete that copy by hand: it can be the resource as it was before that deploy.`
   );
 }
 
@@ -282,9 +283,10 @@ export function ownNameHolderAdvice(
   return (
     `This stack's state keeps an old copy of ${displaySafe(logicalId)}` +
     `${sameName ? ' recorded under that name' : ''}, which an earlier deploy replaced ` +
-    `and has not deleted yet. If the holder is that copy, do not delete it by hand: it is the ` +
+    `and has not deleted yet. If the holder is that copy, do not delete it by hand: it can be the ` +
     `resource as it was before that deploy. If that deploy failed, run ` +
-    `${rollbackCommand(stackName)} to go back to it. Otherwise choose a name no other resource ` +
+    `${rollbackCommand(stackName)} to go back to it; if a rollback of it has completed and kept the copy, ` +
+    `deploy the template from before that deploy, which deletes it. Otherwise choose a name no other resource ` +
     `holds.`
   );
 }

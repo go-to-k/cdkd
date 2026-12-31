@@ -14368,6 +14368,7 @@
         "recreate-via-cc-api",
         "redshift-cluster-getatt",
         "removal-delete-failure-kept",
+        "rollback-autodelete-bucket-rename",
         "rollback-command",
         "rollback-deferred-old-gone",
         "rollback-leftover-settings",
@@ -14662,6 +14663,10 @@
         "removal-delete-failure-kept": [
           "l2"
         ],
+        "rollback-autodelete-bucket-rename": [
+          "l2",
+          "literal"
+        ],
         "rollback-command": [
           "l2"
         ],
@@ -14769,6 +14774,7 @@
         "lost-child-after-failed-deploy",
         "migrate-from-cfn",
         "propagation-races-2",
+        "rollback-autodelete-bucket-rename",
         "s3-analytics-inventory",
         "s3-bucket-policy-existing",
         "s3-replication-and-filter"
@@ -14793,6 +14799,9 @@
         ],
         "propagation-races-2": [
           "l1"
+        ],
+        "rollback-autodelete-bucket-rename": [
+          "literal"
         ],
         "s3-analytics-inventory": [
           "l1"
@@ -15712,6 +15721,7 @@
         "retain-orphan-redeploy",
         "retain-orphan-secret",
         "rollback-attribute-only-revert",
+        "rollback-autodelete-bucket-rename",
         "rollback-command",
         "rollback-cross-region-secret",
         "rollback-deferred-old-gone",
@@ -16265,6 +16275,9 @@
         "rollback-attribute-only-revert": [
           "l1"
         ],
+        "rollback-autodelete-bucket-rename": [
+          "l1"
+        ],
         "rollback-command": [
           "l1"
         ],
@@ -16742,6 +16755,7 @@
         "retain-orphan-redeploy",
         "retain-orphan-secret",
         "rollback-attribute-only-revert",
+        "rollback-autodelete-bucket-rename",
         "rollback-command",
         "rollback-cross-region-secret",
         "rollback-deferred-old-gone",
@@ -17290,6 +17304,10 @@
         "rollback-attribute-only-revert": [
           "l2",
           "literal"
+        ],
+        "rollback-autodelete-bucket-rename": [
+          "l1",
+          "l2"
         ],
         "rollback-command": [
           "l2"

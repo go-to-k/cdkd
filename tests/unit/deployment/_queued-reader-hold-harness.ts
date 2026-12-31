@@ -75,6 +75,8 @@ export interface World {
   /** By logical id, the physical id a custom resource's update answers. */
   movesTo?: Record<string, string>;
   options?: Record<string, unknown>;
+  /** Answer a read of a resource: the rollback asks whether a deferred old copy is still there. */
+  readable?: boolean;
 }
 
 function awsFailure(
@@ -120,6 +122,10 @@ export async function replay(world: World): Promise<RollbackReplayResult> {
       world.timeline?.push(`deleted ${logicalId}:${physicalId}`);
     }),
     getAttribute: vi.fn(),
+    ...(world.readable === true && {
+      readCurrentState: vi.fn(async (id: string) => ({ Id: id })),
+      replacedSurvivorIdentity: vi.fn(async () => ({ kind: 'owned', identity: 'us-east-1|1' })),
+    }),
   };
   const ctx = {
     region: 'us-east-1',
@@ -134,7 +140,10 @@ export async function replay(world: World): Promise<RollbackReplayResult> {
       },
       error: vi.fn(),
     },
-    providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+    providerRegistry: {
+      getProvider: () => provider,
+      getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+    },
     supersededResources: [],
   } as unknown as RollbackExecutorContext;
   const { rows } = world;
