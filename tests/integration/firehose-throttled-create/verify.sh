@@ -26,8 +26,13 @@ stop_pressure() {
   fi
 }
 
+# The CLI's own retries: these reads can meet the rate the deploy just used up.
+firehose_aws() {
+  AWS_RETRY_MODE=standard AWS_MAX_ATTEMPTS=10 aws firehose "$@"
+}
+
 live_streams() {
-  aws firehose list-delivery-streams --region "${REGION}" --limit 100 \
+  firehose_aws list-delivery-streams --region "${REGION}" --limit 100 \
     --exclusive-start-delivery-stream-name "${CDKD_FTC_PREFIX}" \
     --query "DeliveryStreamNames[?starts_with(@, '${CDKD_FTC_PREFIX}-')]" --output text
 }
@@ -40,10 +45,21 @@ cleanup() {
   if [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  for s in $(live_streams 2>/dev/null); do
-    aws firehose delete-delivery-stream --delivery-stream-name "${s}" --region "${REGION}" >/dev/null 2>&1 || true
-    sleep 0.3
+  # AWS refuses to delete a stream that is still CREATING, so go on until none is listed.
+  local left="" i
+  for i in $(seq 1 40); do
+    if left="$(live_streams)" && { [ -z "${left}" ] || [ "${left}" = "None" ]; }; then
+      break
+    fi
+    for s in ${left}; do
+      firehose_aws delete-delivery-stream --delivery-stream-name "${s}" --region "${REGION}" >/dev/null 2>&1 || true
+    done
+    left="${left:-<the listing failed>}"
+    sleep 10
   done
+  if [ -n "${left}" ] && [ "${left}" != "None" ]; then
+    echo "WARNING: delivery streams left in ${REGION}, delete them by hand: ${left}" >&2
+  fi
   set -eu
 }
 
@@ -85,7 +101,7 @@ if [ "${THROTTLED}" -eq 0 ]; then
 fi
 echo "    deployed through ${THROTTLED} throttled status read(s)"
 
-echo "==> Phase 1: each stream was created once and is ACTIVE"
+echo "==> Phase 1: each stream is recorded and ACTIVE"
 RECORDED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
   | jq '[.resources[] | select(.resourceType == "AWS::KinesisFirehose::DeliveryStream")] | length')"
 if [ "${RECORDED}" -ne "${STREAMS}" ]; then
@@ -93,7 +109,7 @@ if [ "${RECORDED}" -ne "${STREAMS}" ]; then
   exit 1
 fi
 for i in $(seq 0 $((STREAMS - 1))); do
-  STATUS="$(aws firehose describe-delivery-stream --delivery-stream-name "${CDKD_FTC_PREFIX}-${i}" \
+  STATUS="$(firehose_aws describe-delivery-stream --delivery-stream-name "${CDKD_FTC_PREFIX}-${i}" \
     --region "${REGION}" --query 'DeliveryStreamDescription.DeliveryStreamStatus' --output text)"
   if [ "${STATUS}" != "ACTIVE" ]; then
     echo "FAIL: stream ${i} is ${STATUS}, expected ACTIVE" >&2
