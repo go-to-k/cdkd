@@ -76,7 +76,7 @@ read_state() { # $1 = jq filter
 assert_merged() { # $1 = expected sorted comma-separated descriptions
   local ids id status descriptions=""
   ids="$(aws appsync list-source-api-associations --api-id "${MERGED_ID}" --region "${REGION}" \
-    --query 'sourceApiAssociationSummaries[].associationId' --output json | jq -r '.[]')"
+    --query 'sourceApiAssociationSummaries[].associationId' --output json | jq -r '.[]')" || exit 1
   if [ "$(wc -l <<<"${ids}" | tr -d ' ')" != "2" ]; then
     echo "FAIL: merged API ${MERGED_ID} has associations '${ids}', expected 2" >&2
     exit 1
@@ -85,7 +85,7 @@ assert_merged() { # $1 = expected sorted comma-separated descriptions
     status=""
     for _ in $(seq 1 24); do
       status="$(aws appsync get-source-api-association --merged-api-identifier "${MERGED_ID}" --association-id "${id}" \
-        --region "${REGION}" --query sourceApiAssociation.sourceApiAssociationStatus --output text)"
+        --region "${REGION}" --query sourceApiAssociation.sourceApiAssociationStatus --output text)" || exit 1
       if [ "${status}" = "MERGE_SUCCESS" ]; then break; fi
       sleep 5
     done
@@ -94,7 +94,7 @@ assert_merged() { # $1 = expected sorted comma-separated descriptions
       exit 1
     fi
     descriptions+="$(aws appsync get-source-api-association --merged-api-identifier "${MERGED_ID}" --association-id "${id}" \
-      --region "${REGION}" --query sourceApiAssociation.description --output text)"$'\n'
+      --region "${REGION}" --query sourceApiAssociation.description --output text)"$'\n' || exit 1
   done <<<"${ids}"
   descriptions="$(grep -v '^$' <<<"${descriptions}" | LC_ALL=C sort | paste -sd, -)"
   if [ "${descriptions}" != "$1" ]; then
@@ -107,8 +107,8 @@ assert_merged() { # $1 = expected sorted comma-separated descriptions
 # The merged API answers with both sources' fields only when both merges reached its schema.
 assert_query() {
   local url key answer=""
-  url="$(aws appsync get-graphql-api --api-id "${MERGED_ID}" --region "${REGION}" --query graphqlApi.uris.GRAPHQL --output text)"
-  key="$(aws appsync list-api-keys --api-id "${MERGED_ID}" --region "${REGION}" --query 'apiKeys[0].id' --output text)"
+  url="$(aws appsync get-graphql-api --api-id "${MERGED_ID}" --region "${REGION}" --query graphqlApi.uris.GRAPHQL --output text)" || exit 1
+  key="$(aws appsync list-api-keys --api-id "${MERGED_ID}" --region "${REGION}" --query 'apiKeys[0].id' --output text)" || exit 1
   for _ in $(seq 1 24); do
     answer="$(curl -s -m 10 -H "x-api-key: ${key}" -H 'content-type: application/json' \
       --data-raw '{"query":"{ book author }"}' "${url}" || true)"
