@@ -140,7 +140,7 @@ cfn-managed-dependency	2026-12-24T22:08:19Z	PASS	551	verify.sh	PR 9192 at db805a
 ci-cd	2026-12-28T03:39:50Z	PASS	180	verify.sh	rc ok, orph clean
 cloudfront-continuous-deployment	2026-12-30T15:17:50Z	PASS	1087	verify.sh	PR 9850 at 4647465491: rc ok, orph clean
 cloudfront-function-url	2026-11-29T10:19:27Z	PASS	233	verify.sh	rc ok, orph clean; #7208 full sweep
-cloudtrail-trail	2026-12-29T04:50:29Z	PASS	677	verify.sh	PR #9659 sha 20a3c0213 (#9658 phase 2f); rc=0, orph clean
+cloudtrail-trail	2027-01-01T03:46:04Z	PASS	803	verify.sh	PR 9943 at ef1c15177a (phases 1c/1d): refusal seen in round 1; rc 0, orph clean
 cloudwatch	2026-12-30T20:02:14Z	PASS	206	verify.sh	PR 9854 at 2e88d1c802 (us-east-1): rc ok, orph clean
 cloudwatch-anomaly-detector	2026-12-18T23:06:34Z	PASS	380	verify.sh	rc ok, orph clean; #8604 Ref/GetAtt = AWS id
 cloudwatch-metric-stream-default-name	2026-12-24T17:11:27Z	PASS	454	verify.sh	us-east-1, PR #9154, Phase 3b2; rc ok, orph clean
