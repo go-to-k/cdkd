@@ -150,6 +150,7 @@ const DIFF_RECURSIVE_ORDER = [
   'naming-judges.ts',
   'masked-for-display.ts',
   'input-sources.ts',
+  'undecided-inputs.ts',
   'resolve-recording.ts',
   'compute-stack-diff.ts',
   'producer-states-from.ts',

@@ -119,6 +119,15 @@ export class ReplacementRulesRegistry {
     return rule.conditionalReplacements?.has(propertyPath) ?? false;
   }
 
+  /** Whether some new value of the property replaces the resource. */
+  mayReplace(resourceType: string, propertyPath: string, oldValue: unknown): boolean {
+    // Only clearing such a value replaces.
+    if (this.rules.get(resourceType)?.replacedWhenEmptied?.has(propertyPath) === true) {
+      return oldValue !== undefined && oldValue !== null && oldValue !== '';
+    }
+    return this.canReplace(resourceType, propertyPath);
+  }
+
   private initializeRules(): void {
     return initializeRules.call(this);
   }

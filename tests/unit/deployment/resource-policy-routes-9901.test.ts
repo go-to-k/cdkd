@@ -152,7 +152,7 @@ describe('the earlier run and diff', () => {
       resolve: async (v) => v,
       readsUnknown: () => false,
       holdsSecret: () => false,
-      mayWriteFrom: () => () => false,
+      gated: new Set(), mayWriteFrom: () => () => false,
     });
     const old = [...planned.get('P')!.parameters].find(([key]) => key.includes('old'));
     expect(old?.[1].kind).toBe(kind);

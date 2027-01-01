@@ -6,6 +6,7 @@ import { boundParameterText, isSsmParameterType } from '../../../utils/parameter
 import { type Padding, paddedBindingsOf } from '../../../deployment/untrimmed-bindings.js';
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
+import type { ParentRowInputs } from './types.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackState } from '../../../types/state.js';
 import { TemplateParser } from '../../../analyzer/template-parser.js';
@@ -48,6 +49,9 @@ import {
   isSelectOutOfBounds,
   isSubValueRefusal,
 } from '../../../deployment/intrinsic-resolver/string-functions.js';
+import { referenceTokensIn } from '../../../deployment/reference-provenance-record.js';
+import type { ComputeStackDiffOptions } from './types.js';
+import { readTemplateSsmParameters } from '../../../deployment/intrinsic-resolver/params-conditions.js';
 import {
   conditionSectionRefusal,
   isConditionSectionRefusal,
@@ -64,7 +68,7 @@ export function warnMovedConditions(
   const gated = gatedOn(template, conditions);
   if (gated.length === 0) return;
   logger.warn(
-    safeMsg`Stack ${displayStackName(stackName)}: ${gated.map((name) => displayIdent(name)).join(', ')} depend on a condition over a value the parent stack's deploy changes. This diff decides the condition on the current value, so the deploy may create or delete them.`
+    safeMsg`Stack ${displayStackName(stackName)}: ${gated.map((name) => displayIdent(name)).join(', ')} depend on a condition over a value only the deploy knows, so the deploy may create or delete them.`
   );
 }
 
@@ -85,6 +89,23 @@ export function warnConditionsOverResolvedText(
   logger.warn(
     safeMsg`Stack ${displayStackName(stackName)}: ${gated.map((name) => displayIdent(name)).join(', ')} depend on a condition over a parameter that receives a secret or a hidden (NoEcho) value. An earlier cdkd compared the text of the {{resolve:...}} reference there; the deploy compares the value, as CloudFormation does, so it may create or delete them. This diff does not read the value and shows no such change.`
   );
+}
+
+export function parametersOverResolvedText(
+  options: Pick<
+    ComputeStackDiffOptions,
+    'parameters' | 'inheritedNoEchoParameters' | 'inheritedReferenceProvenance'
+  >
+): string[] {
+  return Object.entries(options.parameters ?? {})
+    .filter(([name, value]) =>
+      [...referenceTokensIn(value)].some(
+        (token) =>
+          options.inheritedNoEchoParameters?.has(name) === true ||
+          options.inheritedReferenceProvenance?.get(token)?.throughParameter === true
+      )
+    )
+    .map(([name]) => name);
 }
 
 function gatedOn(template: CloudFormationTemplate, conditions: ReadonlySet<string>): string[] {
@@ -123,6 +144,7 @@ export async function bindParametersAndConditions({
   inheritedSecrets,
   hiddenParameters,
   parentUnresolvedParameters,
+  parentRow,
   attributeHealer,
   deployBinds,
   mayWriteSsm,
@@ -140,6 +162,7 @@ export async function bindParametersAndConditions({
   inheritedSecrets: RecordedSecretValues | undefined;
   hiddenParameters: ReadonlySet<string> | undefined;
   parentUnresolvedParameters: ReadonlySet<string> | undefined;
+  parentRow?: ParentRowInputs | undefined;
   attributeHealer: StaleAttributeHealer | undefined;
   /** False where the deploy runs no engine for this stack, so its refusals never surface. */
   deployBinds: boolean;
@@ -212,6 +235,13 @@ export async function bindParametersAndConditions({
       })
       .map(([name]) => name)
   );
+  const ssmReads = await readTemplateSsmParameters(intrinsicResolver, template, userParameters, {
+    skip: (name) =>
+      reuse !== undefined &&
+      !reuse.except.has(name) &&
+      (reuse.unbound.has(name) || Object.hasOwn(reuse.values, name)),
+    suppliedMayBeSecret: inheritedForResolver !== undefined || (hiddenParameters?.size ?? 0) > 0,
+  });
   for (const [name, definition] of Object.entries(declaredParameters)) {
     if (reuse && reuse.unbound.has(name) && !reuse.except.has(name)) {
       unboundParameterNames.add(name);
@@ -237,6 +267,7 @@ export async function bindParametersAndConditions({
           // Its deploy does not run, so nothing refuses the value its resources were given.
           ...(!deployBinds && { asDeployed: true as const }),
           ...(asGiven && { asGiven }),
+          ssmReads,
         }
       );
       const around = paddedBindingsOf(bound)?.get(name);
@@ -313,12 +344,15 @@ export async function bindParametersAndConditions({
     return false;
   };
   const trustedParameters = new Set<string>();
+  /** Bound to the previewed or the live SSM value; the caller knows the ones the run may move. */
+  const readAsDeployWill = new Set<string>();
   for (const [name, definition] of Object.entries(declaredParameters)) {
     if (unboundParameterNames.has(name) || parentUnresolvedParameters?.has(name)) continue;
     // Must precede the supplied branch: an SSM-typed parameter is never trusted, even when
     // supplied.
     const declaredType = (definition as { Type?: unknown } | undefined)?.Type;
     if (typeof declaredType === 'string' && declaredType.startsWith(SSM_VALUE_PARAMETER_PREFIX)) {
+      if (!carriesInheritedNoEcho(templateParameters[name])) readAsDeployWill.add(name);
       continue;
     }
     if (parameters !== undefined && Object.hasOwn(parameters, name)) {
@@ -341,14 +375,20 @@ export async function bindParametersAndConditions({
     bound: templateParameters,
     // `Ref` resolves state resources before parameters, so such a name is no parameter input.
     unavailable: new Set([
-      ...Object.keys(declaredParameters).filter((name) => !trustedParameters.has(name)),
+      ...Object.keys(declaredParameters).filter(
+        (name) => !trustedParameters.has(name) && !readAsDeployWill.has(name)
+      ),
       ...unusableTokens,
       ...Object.keys(currentState.resources ?? {}),
       // Withhold what the deploy withholds, so both fingerprints read the same inputs.
       ...parentSuppliedValues(template, parameters, tokenParameterNames),
     ]),
   });
+  // The deploy binds it, or may: nothing is decided on a guess.
+  const mayRun = deployBinds || parentRow?.mayRun === true;
   const mismatchedRecords: string[] = [];
+  /** No fingerprint to compare: no sign of a change either. */
+  const unjudgedRecords = new Set<string>();
   for (const name of unknownConditions) {
     if (!Object.hasOwn(recorded, name)) continue;
     const fingerprinted = conditionFingerprint(template, name, inputOf);
@@ -356,6 +396,7 @@ export async function bindParametersAndConditions({
       recordedVerdicts[name] = recorded[name]!.verdict;
     } else {
       mismatchedRecords.push(name);
+      if (fingerprinted === undefined) unjudgedRecords.add(name);
     }
   }
   const maskedParameters = Object.entries(parameters ?? {})
@@ -401,11 +442,14 @@ export async function bindParametersAndConditions({
       ...(inheritedForResolver && { inheritedSecrets: inheritedForResolver }),
       ...(attributeHealer && { attributeHealer }),
     });
-  const resolvePolicy = async (value: unknown): Promise<unknown> => {
+  const resolvePolicy = async (value: unknown, by: Record<string, boolean>): Promise<unknown> => {
     if (
       [...namesReadBy(value)].some(
         (name) =>
-          unsettledConditions.has(name) || laterValues.has(name) || unboundParameterNames.has(name)
+          (Object.hasOwn(template.Conditions ?? {}, name) && !Object.hasOwn(by, name)) ||
+          unsettledConditions.has(name) ||
+          laterValues.has(name) ||
+          unboundParameterNames.has(name)
       )
     ) {
       return undefined;
@@ -413,7 +457,7 @@ export async function bindParametersAndConditions({
     return intrinsicResolver.resolve(value, {
       template,
       resources: currentState.resources,
-      ...(conditions && { conditions }),
+      conditions: by,
       stateBackend,
       stackName,
       stackIdTail: () => stackIdTailOf(currentState, stackName),
@@ -431,19 +475,21 @@ export async function bindParametersAndConditions({
     if (deployBinds) refusals.push(sectionRefusal.message);
     else warnOfRefusal(logger, stackName, sectionRefusal.message);
   }
+  const pruneBy = async (by: Record<string, boolean>): Promise<CloudFormationTemplate> =>
+    new TemplateParser().filterResourcesByCondition(
+      await withResolvedPolicies(template, (value) => resolvePolicy(value, by), {
+        conditions: by,
+        // Shown as written: only the deploy knows the value.
+        onUnsettled: (logicalId, attribute) => template.Resources[logicalId]?.[attribute],
+      }),
+      by
+    );
   try {
     const evaluated = await evaluateWithout(unknownConditions);
     for (const [name, verdict] of Object.entries(recordedVerdicts)) evaluated[name] = verdict;
     conditions = evaluated;
     trustedConditions = trustedConditionNames(template, evaluated, trustedParameters);
-    effectiveTemplate = new TemplateParser().filterResourcesByCondition(
-      await withResolvedPolicies(template, resolvePolicy, {
-        conditions,
-        // Shown as written: only the deploy knows the value.
-        onUnsettled: (logicalId, attribute) => template.Resources[logicalId]?.[attribute],
-      }),
-      conditions
-    );
+    effectiveTemplate = await pruneBy(evaluated);
     everyConditionKnown = unboundParameterNames.size === 0 && unknownConditions.size === 0;
   } catch (error) {
     const message = `Diff condition evaluation for stack ${displayStackName(stackName)} skipped: ${describeAwsFailure(error).detail}`;
@@ -466,19 +512,48 @@ export async function bindParametersAndConditions({
       logger.debug(message);
     }
   }
-  if (mismatchedRecords.length > 0) {
-    logger.warn(
-      safeMsg`Stack ${displayStackName(stackName)}: condition(s) ${mismatchedRecords.map((name) => displayIdent(name)).join(', ')} read a secret-fed parameter and changed since the last deploy, or one of their inputs did. This diff cannot tell which branch the next deploy takes, and shows each Fn::If on them as its FALSE branch.`
-    );
-  }
   const stillUnknown = [...unknownConditions].filter(
     (name) => !Object.hasOwn(recordedVerdicts, name)
   );
-  if (stillUnknown.length > 0) {
-    const names = stillUnknown.map((name) => displayIdent(name)).join(', ');
-    logger.debug(
-      safeMsg`Stack ${displayStackName(stackName)}: condition(s) ${names} depend on a parameter this diff cannot bind or read and have no matching recorded verdict; resources gated on them are not pruned, and an Fn::If on them takes its FALSE branch`
+  // Not one whose key is a secret's reference: no permission lets this diff read it.
+  const unread = new Set(
+    mayRun ? [...unboundParameterNames].filter((name) => !tokenParameterNames.has(name)) : []
+  );
+  for (const name of parentRow?.unread ?? []) unread.add(name);
+  const undecided = new Set<string>();
+  if (mayRun) {
+    for (const name of unknownConditionNames(
+      template,
+      new Set([...unread, ...(parentRow?.changedParameters ?? [])])
+    )) {
+      if (!Object.hasOwn(recordedVerdicts, name) && unknownConditions.has(name))
+        undecided.add(name);
+    }
+    for (const name of mismatchedRecords) {
+      if (deployBinds || !unjudgedRecords.has(name)) undecided.add(name);
+    }
+  }
+  for (const [names, treatment] of [
+    [
+      mismatchedRecords.filter((name) => undecided.has(name)),
+      'treats what depends on them as unknown',
+    ],
+    [
+      mismatchedRecords.filter((name) => !undecided.has(name)),
+      'shows each Fn::If on them as its FALSE branch',
+    ],
+  ] as const) {
+    if (names.length === 0) continue;
+    logger.warn(
+      safeMsg`Stack ${displayStackName(stackName)}: condition(s) ${names.map((name) => displayIdent(name)).join(', ')} read a secret-fed parameter and changed since the last deploy, or one of their inputs did. This diff cannot tell which branch the next deploy takes, and ${treatment}.`
     );
+  }
+  const assumed = stillUnknown.filter((name) => !undecided.has(name));
+  if (assumed.length > 0) {
+    const names = assumed.map((name) => displayIdent(name)).join(', ');
+    const line = safeMsg`Stack ${displayStackName(stackName)}: condition(s) ${names} depend on a secret or hidden value and have no matching recorded verdict; resources gated on them are not pruned, and an Fn::If on them takes its FALSE branch`;
+    if (deployBinds) logger.warn(line);
+    else logger.debug(line);
   }
   if (deployBinds) {
     const unsettledParameters = new Set([
@@ -519,6 +594,9 @@ export async function bindParametersAndConditions({
     refusals,
     mergedParameters,
     unboundParameterNames,
+    unread,
+    undecided,
+    pruneBy,
     effectiveTemplate,
     conditions,
     trustedParameters,
