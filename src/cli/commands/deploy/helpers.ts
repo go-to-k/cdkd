@@ -66,7 +66,7 @@ export const FORCE_QUIT_ABORT_BUDGET_MS = 5000;
 
 export function forceQuitRollbackLine(stackName: string): string {
   const command = pasteableCommand('cdkd rollback', [{ value: stackName, hole: 'stack' }]).command;
-  return `What the deploy changed so far was recorded; revert it with: ${command}\n`;
+  return `What the deploy changed so far was recorded; revert it with: ${command} (add --revert-failed to revert what was still in progress too)\n`;
 }
 
 /**

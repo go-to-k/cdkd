@@ -614,6 +614,8 @@ gates:
       # ledger-entry/CdkdLedgerEntry.tla (#9145).
       - "src/provisioning/create-token-holders.ts"
       - "src/deployment/deploy-engine/deploy-flow/no-change.ts"
+      # force-quit-update/CdkdForceQuitUpdate.tla (#9940).
+      - "src/provisioning/cloud-control/running-operation.ts"
       # busy-call/CdkdBusyCall.tla (#9924, #9927).
       - "src/provisioning/cloud-control/update-conflict-resend.ts"
       - "src/provisioning/providers/firehose/encryption.ts"

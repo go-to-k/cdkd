@@ -172,6 +172,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 2,
     reason: 'the post-success cleanup pass, outside any resource deadline',
   },
+  'src/deployment/deploy-engine/execute/helpers.ts': {
+    count: 1,
+    reason: 'runs after the deadline fired: a bounded wait for an answer already on its way',
+  },
   'src/deployment/deploy-engine/execute/force-quit-flush.ts': {
     count: 1,
     reason: 'the force-quit flush, outside any resource deadline',

@@ -375,6 +375,18 @@ allows less: it sends `SIGKILL` about 2.5 seconds after the `SIGTERM` that
 force-quits the deploy, and a journal write still in progress then is lost
 with the process.
 
+AWS goes on with an update that was in progress when the deploy exited. The
+journal notes that AWS accepted it, so the next deploy sends the update again
+even when the template matches the state record. A deploy, `cdkd rollback` or
+`cdkd destroy` that Cloud Control refuses because the update still runs waits
+for it to end first. An update whose answer from AWS had not arrived when the
+deploy exited is not noted; `cdkd rollback --revert-failed` reverts it too. A
+custom resource is noted from the moment its handler is invoked. cdkd cannot
+see when that handler ends, so wait for it before you deploy again, or the two
+updates run side by side. A plain `cdkd rollback` reverts only completed
+operations and drops the note, so pass `--revert-failed` when an update was in
+progress.
+
 A deploy that is killed outright runs none of this: `kill -9`, an
 out-of-memory kill, a CI runner's final `SIGKILL`, or a power loss leave the
 resources already changed in AWS and in the state record, with no journal

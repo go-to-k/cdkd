@@ -2,6 +2,7 @@
  * A failed accepted update may be partly applied, so mark touched keys unsettled. Sync refusals,
  * NotFound, NotUpdatable and a refused read model changed nothing.
  */
+import type { UpdateResourceCommandOutput } from '@aws-sdk/client-cloudcontrol';
 import type { UpdateContext } from '../../types/resource.js';
 import { isReadModelRefusal } from './service-tag-types.js';
 import { CloudControlOperationFailedError } from './shared.js';
@@ -53,13 +54,54 @@ function handlerFoundNoResource(error: unknown): boolean {
   );
 }
 
+export function markTouched(
+  ops: Parameters<typeof patchTouchedTopLevelKeys>[0],
+  context: Pick<UpdateContext, 'markUnsettled'> | undefined
+): void {
+  for (const key of patchTouchedTopLevelKeys(ops)) context?.markUnsettled?.(key);
+}
+
+export function notingRequest(
+  answer: Promise<UpdateResourceCommandOutput>,
+  context: Pick<UpdateContext, 'noteRequest'> | undefined
+): Promise<UpdateResourceCommandOutput> {
+  context?.noteRequest?.(
+    answer.then((response) => response.ProgressEvent?.RequestToken !== undefined)
+  );
+  return answer;
+}
+
+// By the callback, which every copy of the context shares.
+const appliedKeys = new WeakMap<NonNullable<UpdateContext['markUnsettled']>, Set<string>>();
+
+/** Cloud Control can finish its part before a later step of the same update fails. */
+export async function markAppliedOnFailure<T>(
+  update: Promise<T>,
+  context: Pick<UpdateContext, 'markUnsettled'>
+): Promise<T> {
+  try {
+    return await update;
+  } catch (error) {
+    const mark = context.markUnsettled;
+    if (mark !== undefined) for (const key of appliedKeys.get(mark) ?? []) mark(key);
+    throw error;
+  }
+}
+
 export async function markTouchedKeysOnFailure<T>(
   wait: Promise<T>,
   ops: ReadonlyArray<{ readonly op?: unknown; readonly path?: unknown }>,
   context: Pick<UpdateContext, 'markUnsettled'> | undefined
 ): Promise<T> {
   try {
-    return await wait;
+    const done = await wait;
+    const mark = context?.markUnsettled;
+    if (mark !== undefined) {
+      const applied = appliedKeys.get(mark) ?? new Set();
+      for (const key of patchTouchedTopLevelKeys(ops)) applied.add(key);
+      appliedKeys.set(mark, applied);
+    }
+    return done;
   } catch (error) {
     if (handlerRefusedUpdate(error)) {
       Object.defineProperty(error, TOUCHED, {
@@ -67,7 +109,7 @@ export async function markTouchedKeysOnFailure<T>(
         configurable: true,
       });
     } else if (!handlerFoundNoResource(error)) {
-      for (const key of patchTouchedTopLevelKeys(ops)) context?.markUnsettled?.(key);
+      markTouched(ops, context);
     }
     throw error;
   }

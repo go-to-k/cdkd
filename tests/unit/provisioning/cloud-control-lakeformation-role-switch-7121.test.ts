@@ -359,3 +359,58 @@ describe('movesToOwnRole', () => {
     });
   });
 });
+
+describe('a role switch cut off midway (#9944)', () => {
+  it('says AWS accepted it once the location is unregistered, and marks nothing', async () => {
+    const sent = serve(SLR, ['FAILED', 'FAILED']);
+    const accepted: Array<[string, boolean]> = [];
+    const markUnsettled = vi.fn();
+    await expect(
+      new CloudControlProvider().update('Loc', ARN, T, own, slr, {
+        markUnsettled,
+        noteRequest: (answer: Promise<boolean>) => {
+          const after = sent.at(-1)!.name;
+          void answer.then((ok) => accepted.push([after, ok]));
+        },
+      } as never)
+    ).rejects.toThrow('not registered with Lake Formation now');
+    expect(accepted).toEqual([['DeleteResourceCommand', true]]);
+    expect(markUnsettled).not.toHaveBeenCalled();
+  });
+
+  it('marks the role once the location is registered again, so a stop after it is not lost', async () => {
+    const sent = serve(SLR);
+    const marks: string[] = [];
+    await new CloudControlProvider().update('Loc', ARN, T, own, slr, {
+      markUnsettled: (key: string) => void marks.push(`${key} after ${sent.at(-1)!.name}`),
+    } as never);
+    expect(marks).toContain('RoleArn after CreateResourceCommand');
+  });
+
+  it.each([
+    ['registers', ['SUCCESS'], false, true],
+    ['registers while its status cannot be read', ['SUCCESS'], true, true],
+    ['fails to register', ['FAILED'], false, false],
+  ] as const)('a location gone already that %s', async (_name, creates, unreadable, marked) => {
+    serve('gone', [...creates]);
+    if (unreadable) {
+      const answer = mockCcSend.getMockImplementation()!;
+      mockCcSend.mockImplementation((command: { constructor: { name: string } }) =>
+        command.constructor.name === 'GetResourceRequestStatusCommand'
+          ? Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDeniedException' }))
+          : (answer(command) as unknown)
+      );
+    }
+    const noteRequest = vi.fn();
+    const markUnsettled = vi.fn();
+    const update = new CloudControlProvider()
+      .update('Loc', ARN, T, own, slr, { noteRequest, markUnsettled } as never)
+      .then(
+        () => 'done',
+        () => 'failed'
+      );
+    expect(await update).toBe(marked && !unreadable ? 'done' : 'failed');
+    await expect(noteRequest.mock.calls[0]![0]).resolves.toBe(true);
+    expect(markUnsettled.mock.calls.flat().includes('RoleArn')).toBe(marked);
+  });
+});

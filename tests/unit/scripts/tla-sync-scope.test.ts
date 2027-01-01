@@ -106,6 +106,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'export-index-removal/CdkdExportIndexRemoval.tla',
       'failed-create-recovery/CdkdFailedCreateRecovery.tla',
       'failed-update-revert/CdkdFailedUpdateRevert.tla',
+      'force-quit-update/CdkdForceQuitUpdate.tla',
       'gc-scan/CdkdGcScan.tla',
       'generated-name-order/CdkdGeneratedNameOrder.tla',
       'global-table-capacity/CdkdGlobalTableCapacity.tla',

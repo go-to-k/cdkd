@@ -42,6 +42,8 @@ import { maskForResource } from '../masking.js';
 import { withNameGenerationReached } from '../../../state/name-generation.js';
 import {
   deadlineFiredFor,
+  REQUEST_ANSWER_WAIT_MS,
+  settledWithin,
   forwardCopyLeft,
   journalOrphanIdentity,
   journaledOrphanPolicy,
@@ -259,6 +261,15 @@ export async function provisionCreateUpdateNode(
       abandoned?.operation === 'CREATE' && /^[-A-Za-z0-9+/=]{1,128}$/.test(abandoned.requestToken)
         ? { requestToken: abandoned.requestToken, abandonedAt: Date.now() }
         : undefined;
+    // At the deadline the provider still waits, and its marks come after this record.
+    if (deadlineFiredFor(provisionError, logicalId)) {
+      const run = engine.replacementRun;
+      run.cutOffAtDeadline.add(logicalId);
+      // The automatic rollback waits for the call itself.
+      if (!run.ranAcceptedWrite(logicalId) && engine.options.noRollback === true) {
+        await settledWithin(run.unansweredRequests.get(logicalId), REQUEST_ANSWER_WAIT_MS);
+      }
+    }
     const failedOp: FailedOperation = {
       logicalId,
       changeType: change.changeType as 'CREATE' | 'UPDATE',

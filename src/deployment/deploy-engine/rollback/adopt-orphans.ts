@@ -142,6 +142,14 @@ export function redactOperationsForJournal<T extends CompletedOperation | Failed
         undefined,
         true
       );
+      if (next.cutOffMarks !== undefined) {
+        const { cutOffMarks, ...bare } = next;
+        const [marked] = redactOperationsForJournal<FailedOperation>(deps, [
+          { ...bare, previousState: { ...previous, ...cutOffMarks } },
+        ]);
+        const { unsettledItems } = marked!.previousState!;
+        next.cutOffMarks = { ...cutOffMarks, ...(unsettledItems && { unsettledItems }) };
+      }
       // As a save does: an earlier version may have left a secret in the snapshot.
       next.previousState = withDefinitionsMasked({ own: redacted })['own']!;
     }

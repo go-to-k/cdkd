@@ -4,6 +4,7 @@ import { redactOperationsForJournal } from '../../../src/deployment/deploy-engin
 import {
   replayRollback,
   type CompletedOperation,
+  type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
@@ -106,4 +107,34 @@ describe('a journaled snapshot that an earlier version saved in plain text', () 
       ...SNAPSHOT_ONLY,
     });
   });
+});
+
+it('journals a marked item name that a secret spells only as its reference (#9944)', () => {
+  const run = new DeployEngine(
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+    { dryRun: false },
+    'us-east-1'
+  );
+  const name = 'item-name-from-a-secret';
+  const deps = run.rollbackDeps();
+  deps.secretsRun().perResourceSecrets.set('R', new Map([[name, REF]]));
+  const cutOffMarks = { unsettledProperties: ['Tags'], unsettledItems: { Tags: [name] } };
+  const [op] = redactOperationsForJournal(deps, [
+    {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: TYPE,
+      physicalId: 'E1',
+      previousState: record({}, {}),
+      cutOffMarks,
+      properties: {},
+      oldResourceRetained: false,
+    } as unknown as CompletedOperation,
+  ]);
+  expect(JSON.stringify(op)).not.toContain(name);
+  expect((op as unknown as FailedOperation).cutOffMarks!.unsettledProperties).toEqual(['Tags']);
 });

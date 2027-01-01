@@ -118,6 +118,58 @@ export class ReplacementRunState {
   /** In-place updates AWS accepted a write of; dropped once the update succeeds or is reverted. */
   readonly acceptedWrites = new Set<string>();
 
+  /**
+   * Updates that reached AWS, read only when a force-quit or the resource deadline cuts them off:
+   * Cloud Control leaves marks when it fails on its own, and a custom resource's handler answers
+   * only when it is done.
+   */
+  readonly sentIfCutOff = new Set<string>();
+
+  /** Updates the resource deadline ended while their provider went on. */
+  readonly cutOffAtDeadline = new Set<string>();
+
+  /** Read when the journal is written: an answer after the deadline can still add or take back. */
+  ranAcceptedWrite(logicalId: string): boolean {
+    return (
+      this.acceptedWrites.has(logicalId) ||
+      (this.cutOffAtDeadline.has(logicalId) && this.sentIfCutOff.has(logicalId))
+    );
+  }
+
+  /** The marks are dropped here, and the record comes only after more reads. */
+  noteUpdateReturned(
+    logicalId: string,
+    result: Pick<ResourceUpdateResult, 'sentNothing' | 'wasReplaced'>
+  ): void {
+    if (result.wasReplaced) this.acceptedWrites.delete(logicalId);
+    else if (result.sentNothing !== true) this.acceptedWrites.add(logicalId);
+  }
+
+  /** Timed-out updates whose record came later: the state may be saved without it. */
+  readonly recordedAfterDeadline = new Set<string>();
+
+  noteUpdateRecorded(
+    logicalId: string,
+    result: Pick<ResourceUpdateResult, 'sentNothing' | 'wasReplaced'>
+  ): void {
+    const late = this.cutOffAtDeadline.has(logicalId);
+    this.forgetAcceptedWrite(logicalId);
+    if (result.sentNothing === true) return;
+    if (late) this.recordedAfterDeadline.add(logicalId);
+    // A force-quit right after this does not save the record, except for a new resource.
+    if (!result.wasReplaced) this.sentIfCutOff.add(logicalId);
+  }
+
+  /** AWS holds the recorded values again. */
+  forgetAcceptedWrite(logicalId: string): void {
+    this.acceptedWrites.delete(logicalId);
+    this.cutOffAtDeadline.delete(logicalId);
+    this.recordedAfterDeadline.delete(logicalId);
+  }
+
+  /** Settles, never rejects, once Cloud Control answered the request this update sent. */
+  readonly unansweredRequests = new Map<string, Promise<void>>();
+
   /** What an earlier deploy's failed update sent, for the resources this deploy sends again. */
   resentUpdates: ReadonlyMap<string, ResentUpdate> = new Map();
 

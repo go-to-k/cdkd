@@ -30,7 +30,7 @@ import { refusedDelivery, reportUnansweredCreate } from './failed-create-id.js';
 import { responseWait } from './response-wait.js';
 import { ResponseUrlRenewal } from './response-url-renewal.js';
 import { noteLambdaInvoked } from '../../lambda-late-log-delivery.js';
-import { noteAcceptedCall } from '../../../utils/accepted-writes.js';
+import { noteAcceptedCall, noteUnansweredCall } from '../../../utils/accepted-writes.js';
 import {
   deadlineAbortOption,
   deadlineWaiterConfig,
@@ -308,6 +308,7 @@ export async function publishToSns(
   topicArn: string,
   request: Record<string, unknown>
 ): Promise<void> {
+  noteUnansweredCall('PublishCommand');
   await this.snsClient.send(
     new PublishCommand({
       TopicArn: topicArn,
@@ -337,6 +338,7 @@ export async function invokeLambda(
       noteSentToEmulatorRuntime(request['LogicalResourceId']);
     }
   }
+  noteUnansweredCall('InvokeCommand');
   try {
     return await this.lambdaClient.send(
       new InvokeCommand({

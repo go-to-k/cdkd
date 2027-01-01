@@ -18,7 +18,10 @@ import { isAmbiguousCcHandlerErrorCode } from '../../deployment/retryable-errors
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import type { MaskerFn } from '../masked-retry-logger.js';
 import type { CcProtectionEntry } from '../cc-protection-properties.js';
+import { isInterruptedWaitError } from '../interrupt-watch.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
+import { runningOperationToken } from '../running-operation-token.js';
+import { type RunningOperationWaits, sendPastRunningOperation } from './running-operation.js';
 import { CloudControlOperationFailedError } from './shared.js';
 import { describePollFailure } from './poll-failure.js';
 import { isResourceDeadlineStop } from '../../deployment/resource-deadline.js';
@@ -28,19 +31,26 @@ function sendProtectionPatch(
   logicalId: string,
   physicalId: string,
   resourceType: string,
-  patch: JsonPatchOp[]
+  patch: JsonPatchOp[],
+  waits: RunningOperationWaits = { count: 0 }
 ): Promise<UpdateResourceCommandOutput> {
   return sendWithEmptyKeyRetry({
     patch,
     desired: {},
     resourceType,
     send: async (ops) => {
-      const response = await provider.cloudControlClient.send(
-        new UpdateResourceCommand({
-          TypeName: resourceType,
-          Identifier: physicalId,
-          PatchDocument: JSON.stringify(ops),
-        })
+      const response = await sendPastRunningOperation(
+        provider,
+        () =>
+          provider.cloudControlClient.send(
+            new UpdateResourceCommand({
+              TypeName: resourceType,
+              Identifier: physicalId,
+              PatchDocument: JSON.stringify(ops),
+            })
+          ),
+        { logicalId, resourceType, operation: 'UPDATE' },
+        waits
       );
       const token = response.ProgressEvent?.RequestToken;
       if (token) {
@@ -62,12 +72,22 @@ function sendProtectionPatch(
   });
 }
 
+/** The delete would meet the same operation, or hit what another caller made under the id. */
+function endsTheDelete(error: unknown, waits: RunningOperationWaits | undefined): boolean {
+  return (
+    waits?.stop !== undefined ||
+    isInterruptedWaitError(error) ||
+    runningOperationToken(error) !== undefined
+  );
+}
+
 export async function disableCcProtection(
   this: CloudControlProvider,
   logicalId: string,
   physicalId: string,
   resourceType: string,
-  entry: CcProtectionEntry
+  entry: CcProtectionEntry,
+  waits?: RunningOperationWaits
 ): Promise<boolean> {
   const protectionProperty = entry.property;
   this.logger.debug(
@@ -75,7 +95,14 @@ export async function disableCcProtection(
   );
   try {
     const patch = [{ op: 'add' as const, path: `/${protectionProperty}`, value: entry.offValue }];
-    const response = await sendProtectionPatch(this, logicalId, physicalId, resourceType, patch);
+    const response = await sendProtectionPatch(
+      this,
+      logicalId,
+      physicalId,
+      resourceType,
+      patch,
+      waits
+    );
     if (!response.ProgressEvent?.RequestToken) {
       this.logger.warn(
         `Could not disable ${protectionProperty} on ${logicalId}: no request token received; proceeding with delete`
@@ -85,6 +112,7 @@ export async function disableCcProtection(
     this.logger.debug(`Disabled ${protectionProperty} on ${logicalId}`);
     return true;
   } catch (error) {
+    if (endsTheDelete(error, waits)) throw error;
     // describePollFailure, not String(error): this catch must not throw, and String() throws on a
     // null-prototype object.
     const described = describePollFailure(error);
@@ -111,6 +139,10 @@ export async function disableCcProtection(
   }
 }
 
+/**
+ * `waited`: another operation ran first, so an earlier identity read is stale. `deleted`: that
+ * operation deleted the resource. `confirmIdentity` throws when the id now names another resource.
+ */
 export async function observeThenDisableCcProtection(
   this: CloudControlProvider,
   logicalId: string,
@@ -118,8 +150,25 @@ export async function observeThenDisableCcProtection(
   resourceType: string,
   entry: CcProtectionEntry,
   flip: ProtectionFlipRecord,
-  mask: MaskerFn | undefined
-): Promise<void> {
+  mask: MaskerFn | undefined,
+  confirmIdentity?: () => Promise<void>
+): Promise<'waited' | 'deleted' | undefined> {
+  const observe = async (): Promise<boolean> => {
+    const model = await this.getResourceState(resourceType, physicalId);
+    return model !== null && isDeepStrictEqual(model[entry.property], entry.onValue);
+  };
+  // The operation waited out may have turned the protection on since the first read.
+  let onAfterWait = false;
+  const offFromEarlierAttempt = flip.flippedOffByThisRun;
+  const waits: RunningOperationWaits = {
+    count: 0,
+    onEnded: async () => {
+      await confirmIdentity?.();
+      const model = await this.getResourceState(resourceType, physicalId).catch(() => null);
+      // Unread, it may be on, and a guard nobody turns back on is lost.
+      onAfterWait = model === null || isDeepStrictEqual(model[entry.property], entry.onValue);
+    },
+  };
   try {
     await observeThenDisableProtection({
       flip,
@@ -127,19 +176,20 @@ export async function observeThenDisableCcProtection(
       physicalId,
       mask,
       guardName: entry.property,
-      observe: async () => {
-        const model = await this.getResourceState(resourceType, physicalId);
-        return model !== null && isDeepStrictEqual(model[entry.property], entry.onValue);
-      },
+      observe,
       disable: async () => {
-        if (!(await this.disableCcProtection(logicalId, physicalId, resourceType, entry))) {
+        if (!(await this.disableCcProtection(logicalId, physicalId, resourceType, entry, waits))) {
           throw new Error(`the ${entry.property} flip-off did not land`);
         }
       },
     });
-  } catch {
+    if (waits.count > 0) flip.flippedOffByThisRun = offFromEarlierAttempt || onAfterWait;
+  } catch (error) {
+    if (waits.deleted === true) return 'deleted';
+    if (endsTheDelete(error, waits)) throw error;
     // The flip did not land; the delete proceeds.
   }
+  return waits.count > 0 ? 'waited' : undefined;
 }
 
 export async function reEnableCcProtection(
