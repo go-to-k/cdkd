@@ -52,6 +52,8 @@
                Only a typed miss confirms absence, including in the wait.
                An unreadable response fails closed. The model assumes the
                correct region and an authoritative DescribeFileSystems miss.
+     Unreadable A denied status read after a miss or an accepted delete
+               cannot prove the old copy survived for replacement rollback.
      Wait      the site's gone-wait; WaitFails is a wait that ran out, or a poll
                that failed for a reason `readsStatusAgain` does not read
                again; the destroy loop or a re-run retries the delete whole
@@ -122,7 +124,7 @@ Join ==
 
 \* AWS refused the call: the fixed rule, or the two pre-fix arms.
 Refused ==
-  IF Mode \in {"fixed", "fsx", "fsxPrefix"}
+  IF Mode \in {"fixed", "fsx", "fsxPrefix", "fsxReadPrefix"}
     THEN IF Join THEN phase' = "wait" /\ UNCHANGED result
          ELSE phase' = "done" /\ result' = "fail"
     ELSE IF Mode = "failPrefix"
@@ -146,7 +148,7 @@ Send ==
   /\ UNCHANGED retries
 
 Miss ==
-  /\ Mode \in {"fsx", "fsxPrefix"}
+  /\ Mode \in {"fsx", "fsxPrefix", "fsxReadPrefix"}
   /\ phase = "send" /\ res \in {"live", "busy", "deleting", "gone"}
   /\ IF Mode = "fsxPrefix" THEN phase' = "done" /\ result' = "absent"
                            ELSE phase' = "confirm" /\ UNCHANGED result
@@ -159,9 +161,10 @@ Confirm ==
   /\ UNCHANGED <<res, inflight, snap, retries>>
 
 Unreadable ==
-  /\ Mode \in {"fsx", "fsxPrefix"}
+  /\ Mode \in {"fsx", "fsxPrefix", "fsxReadPrefix"}
   /\ phase \in {"confirm", "wait"}
-  /\ phase' = "done" /\ result' = "fail"
+  /\ phase' = "done"
+  /\ result' = IF Mode = "fsxReadPrefix" THEN "kept" ELSE "fail"
   /\ UNCHANGED <<res, inflight, snap, retries>>
 
 WaitGone ==
@@ -186,7 +189,7 @@ TypeOK ==
   /\ inflight \in Ids \cup {"none", "nosnap"}
   /\ snap \in [Ids -> {"none", "creating", "available"}]
   /\ phase \in {"send", "confirm", "wait", "done"}
-  /\ result \in {"none", "ok", "fail", "absent"}
+  /\ result \in {"none", "ok", "fail", "absent", "kept"}
   /\ retries \in 0..MaxRetries
 
 \* A delete reported done under a snapshot request stands on cdkd's snapshot.
@@ -195,6 +198,8 @@ SnapshotBehindOk ==
 
 \* A retry never fails on the delete this run itself started.
 OwnRetryJoins == result = "fail" => inflight # "own"
+
+NoAdoptDuringDelete == result = "kept" => res \notin {"deleting", "gone"}
 
 GoneOnlyOnAbsence == result \in {"absent", "ok"} => res = "gone"
 

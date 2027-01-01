@@ -303,7 +303,8 @@ the model changed so that an invariant that held on main no longer does.
 | `delete-in-flight/P-prefix` | as P with `Mode = "skipPrefix"` (main before #7933: a refused pre-delete snapshot was skipped as "likely already deleting") | SnapshotBehindOk | **violated: #7933**, pre-fix witness |
 | `delete-in-flight/N` | `Kind = "plain"` (a type that takes no final snapshot: DocDB / Neptune instance, FSx, Cloud Map namespace, Lambda function, MicroVM image, web function endpoint), `Mode = "fixed"` (main) | OwnRetryJoins, WaitsOnADelete | holds (CI) — #8947 fixed |
 | `delete-in-flight/N-prefix` | as N with `Mode = "failPrefix"` (main before #8947: the refused second delete failed) | OwnRetryJoins | **violated: #8947**, pre-fix witness |
-| `delete-in-flight/F` | FSx confirms a delete miss by id and joins a deletion in progress | GoneOnlyOnAbsence, WaitsOnADelete | holds (CI) — #9951 fixed |
+| `delete-in-flight/F` | FSx confirms a delete miss by id and joins a deletion in progress | GoneOnlyOnAbsence, WaitsOnADelete, NoAdoptDuringDelete | holds (CI) — #9951 fixed |
+| `delete-in-flight/F-read-prefix` | A denied FSx poll misclassified a deleting copy as kept | NoAdoptDuringDelete | **violated: #9951**, pre-fix witness |
 | `delete-in-flight/F-prefix` | FSx treated a delete miss as proof of absence, even while creating | GoneOnlyOnAbsence | **violated: #9951**, pre-fix witness |
 | `delete-in-flight/N-message` | as N with `Mode = "skipPrefix"`: joining on the refusal without reading the status | WaitsOnADelete | violated: why the status is read first |
 | `dag/S5` | `PostFail = TRUE` (a node fails after `completedOperations.push` without setting `engine.interrupted`), `HaltOnFailure = TRUE` (main) | NoDispatchAfterFailure | holds (CI) — #7540 fixed: the executor stops dispatch at the first rejection it records |

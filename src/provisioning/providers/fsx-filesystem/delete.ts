@@ -8,6 +8,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markIfMisreadAsGone } from '../../already-deleted-message.js';
+import { markDeleteAccepted, markDeleteStarted } from '../../delete-started.js';
 import { markNotGone } from '../../not-gone.js';
 import { markNonRetryable, markRedactedCause } from '../../../deployment/retryable-errors.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
@@ -36,7 +37,7 @@ export async function deleteImpl(
         physicalId
       );
     } catch (error) {
-      throw markNotGone(error);
+      throw markDeleteStarted(markNotGone(error));
     }
   };
   const readStatus = async () => (await describeDeleteTarget(this, physicalId)).lifecycle;
@@ -91,10 +92,13 @@ export async function deleteImpl(
       status = await readStatus();
     } catch (readError) {
       if (!(readError instanceof FileSystemNotFound)) {
-        throw markNotGone(
-          failure(
-            readError,
-            `Cannot confirm deletion of FSx FileSystem ${logicalId}. Check DescribeFileSystems and retry`
+        // A denied status read cannot prove the old copy survived for rollback.
+        throw markDeleteStarted(
+          markNotGone(
+            failure(
+              readError,
+              `Cannot confirm deletion of FSx FileSystem ${logicalId}. Check DescribeFileSystems and retry`
+            )
           )
         );
       }
@@ -127,7 +131,7 @@ export async function deleteImpl(
     await this.waitForFileSystemDeleted(physicalId, logicalId, resourceType, context?.maskSecrets);
     if (context?.expectedRegion) await assertRegion();
   } catch (error) {
-    throw markNotGone(error);
+    throw markDeleteAccepted(markNotGone(error));
   }
 
   this.logger.debug(`Successfully deleted FSx FileSystem ${logicalId}`);
