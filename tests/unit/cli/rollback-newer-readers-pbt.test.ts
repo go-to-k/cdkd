@@ -1679,5 +1679,5 @@ describe('cdkd rollback: the newer-reader pre-flight and the attempt guard again
     expect(reach.holdChecks).toBeGreaterThan(before.holdChecks);
     expect(reach.retireChecks).toBeGreaterThan(before.retireChecks);
     expect(reach.unlandedWorlds).toBeGreaterThan(before.unlandedWorlds);
-  }, 3_600_000);
+  }, Math.max(3_600_000, RUNS * 2_000));
 });
