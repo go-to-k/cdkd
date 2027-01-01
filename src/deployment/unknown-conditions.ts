@@ -39,12 +39,14 @@ export function collectConditionTargets(value: unknown, names: Set<string>): voi
  */
 export function unknownConditionNames(
   template: CloudFormationTemplate,
-  unknownParameterNames: ReadonlySet<string>
+  unknownParameterNames: ReadonlySet<string>,
+  /** Conditions unknown for a reason of their own. */
+  unknownConditions: ReadonlySet<string> = new Set()
 ): Set<string> {
-  const unknown = new Set<string>();
+  const unknown = new Set(unknownConditions);
   const definitions = template.Conditions;
   if (!definitions || typeof definitions !== 'object') return unknown;
-  if (unknownParameterNames.size === 0) return unknown;
+  if (unknownParameterNames.size === 0 && unknown.size === 0) return unknown;
 
   // A fixpoint, not a memoized DFS: with reference cycles, a memo makes the answer depend on
   // declaration order.

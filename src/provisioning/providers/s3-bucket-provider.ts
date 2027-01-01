@@ -120,6 +120,7 @@ import {
   applyInventoryConfigurations,
   applyObjectLockConfiguration,
   applyReplicationConfiguration,
+  type ReplicationInput,
 } from './s3-bucket/apply-inventory-replication.js';
 import { applyConfiguration, applyOwnershipControls } from './s3-bucket/apply-configuration.js';
 import { applySubConfigDiffs } from './s3-bucket/apply-diffs.js';
@@ -497,9 +498,10 @@ export class S3BucketProvider implements ResourceProvider {
   applyReplicationConfiguration(
     bucketName: string,
     replConfig: Record<string, unknown>,
+    input: ReplicationInput,
     onUnusable?: (message: string) => void
   ): Promise<boolean> {
-    return applyReplicationConfiguration.call(this, bucketName, replConfig, onUnusable);
+    return applyReplicationConfiguration.call(this, bucketName, replConfig, input, onUnusable);
   }
   applyObjectLockConfiguration(
     bucketName: string,

@@ -57,6 +57,7 @@ export function ssmWritesOf(args: {
   readsUnknownSsm: Reads;
   readsUnknownRunValue: Reads;
   holdsSecret: (text: string) => boolean;
+  gated: ReadonlySet<string>;
 }): Pick<StackDiffResult, 'readsMoved' | 'ssmWrites'> {
   const { plannedMoves, readsUnknownSsm, readsUnknownRunValue } = args;
   // Asked again for every nested stack, and a failed read is not cached.
@@ -83,6 +84,7 @@ export function ssmWritesOf(args: {
         resolve: resolveOnce,
         readsUnknown: (value) => readsMoved(value) || readsUnknownRunValue(value),
         holdsSecret: args.holdsSecret,
+        gated: args.gated,
         mayWriteFrom: (rows) => templatesMayWriteSsm(() => [rows]),
       });
     },

@@ -1,21 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { PutBucketEncryptionCommand, PutBucketLoggingCommand } from '@aws-sdk/client-s3';
 
-/**
- * Two `AWS::S3::Bucket` nested structs whose EMPTY spelling (`{}`) cdkd
- * mishandled, each measured against CloudFormation (go-to-k/cdkd#7683):
- *
- * - go-to-k/cdkd#7774: `LoggingConfiguration.TargetObjectKeyFormat
- *   .PartitionedPrefix: {}` was dropped, so the bucket fell back to the FLAT
- *   log key format. CloudFormation forwards it and S3 reads it as the
- *   `EventTime` default; cdkd now forwards it by presence, like `SimplePrefix`.
- * - go-to-k/cdkd#7775: `BlockedEncryptionTypes: {}` (and `EncryptionType: []`)
- *   is refused by CloudFormation and by `PutBucketEncryption` ("must contain
- *   at least one encryption type"). cdkd left the member out, S3 kept the live
- *   block, and the deploy reported success. A template now refuses it before
- *   any AWS call; a state replay warns and leaves it out.
- */
-
 const { mockSend, childLogger } = vi.hoisted(() => ({
   mockSend: vi.fn(),
   childLogger: {
@@ -251,7 +236,7 @@ describe('BucketEncryption BlockedEncryptionTypes naming no type is refused (go-
     });
   });
 
-  it('a state-replay update records the live block the bucket kept', async () => {
+  it('a state-replay update warns about and records the reset from NONE to SSE-C', async () => {
     liveEncryption({ EncryptionType: ['SSE-C'] });
     const result = await provider.update(
       'B',
@@ -261,6 +246,7 @@ describe('BucketEncryption BlockedEncryptionTypes naming no type is refused (go-
       { BucketName: BUCKET, BucketEncryption: encryptionWith({ EncryptionType: ['NONE'] }) },
       { replayingState: true }
     );
+    expect(childLogger.warn).toHaveBeenCalledWith(expect.stringContaining('reset NONE to SSE-C'));
     expect(result.effectiveProperties?.['BucketEncryption']).toEqual(
       encryptionWith({ EncryptionType: ['SSE-C'] })
     );

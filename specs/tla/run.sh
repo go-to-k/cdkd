@@ -102,7 +102,7 @@ CI_CONFIGS="$CI_CONFIGS retained-copies/R-9444 retained-copies/R-9594"
 BUG_CONFIGS="$BUG_CONFIGS retained-copies/R-9444-prefix:RetainedNamed retained-copies/R-9444-order-prefix:RetainedNamed retained-copies/R-9594-prefix:RetainedNamed"
 # repoint-plan/CdkdRepointPlan.tla (#9562).
 CI_CONFIGS="$CI_CONFIGS repoint-plan/R"
-BUG_CONFIGS="$BUG_CONFIGS repoint-plan/R-prefix:PlanShowsEveryDelete repoint-plan/R-sweep-prefix:PlanShowsEveryDelete repoint-plan/R-pending-prefix:PlanShowsEveryDelete repoint-plan/R-carry-prefix:PlanShowsEveryDelete repoint-plan/R-failed-prefix:PlanShowsEveryDelete repoint-plan/R-revision-prefix:PlanShowsEveryDelete repoint-plan/R-additive-prefix:PlanShowsEveryDelete repoint-plan/R-reached-prefix:PlanShowsEveryDelete repoint-plan/R-failedreader-prefix:PlanShowsEveryDelete repoint-plan/R-held-prefix:PlanShowsEveryDelete repoint-plan/R-refusal-prefix:PlanShowsEveryRefusal repoint-plan/R-isolated-prefix:RunUnchanged repoint-plan/R-asks-prefix:RunUnchanged repoint-plan/R-registry-prefix:PlanShowsEveryRefusal repoint-plan/R-unplanned-prefix:PlanShowsEveryRefusal"
+BUG_CONFIGS="$BUG_CONFIGS repoint-plan/R-prefix:PlanShowsEveryDelete repoint-plan/R-sweep-prefix:PlanShowsEveryDelete repoint-plan/R-pending-prefix:PlanShowsEveryDelete repoint-plan/R-carry-prefix:PlanShowsEveryDelete repoint-plan/R-failed-prefix:PlanShowsEveryDelete repoint-plan/R-revision-prefix:PlanShowsEveryDelete repoint-plan/R-additive-prefix:PlanShowsEveryDelete repoint-plan/R-reached-prefix:PlanShowsEveryDelete repoint-plan/R-failedreader-prefix:PlanShowsEveryDelete repoint-plan/R-held-prefix:PlanShowsEveryDelete repoint-plan/R-refusal-prefix:PlanShowsEveryRefusal repoint-plan/R-isolated-prefix:RunUnchanged repoint-plan/R-asks-prefix:RunUnchanged repoint-plan/R-registry-prefix:PlanShowsEveryRefusal repoint-plan/R-unplanned-prefix:PlanShowsEveryRefusal repoint-plan/R-narrow-prefix:PlanExactOutsideReach repoint-plan/R-check-prefix:PlanShowsEveryDelete repoint-plan/R-self-prefix:PlanShowsEveryRefusal repoint-plan/R-copy-prefix:PlanShowsEveryRefusal repoint-plan/R-readercopy-prefix:PlanShowsEveryRefusal"
 # queued-reader-hold/CdkdQueuedReaderHold.tla (#9641).
 CI_CONFIGS="$CI_CONFIGS queued-reader-hold/Q queued-reader-hold/Q-registry"
 BUG_CONFIGS="$BUG_CONFIGS queued-reader-hold/Q-prefix:NoUnusedKept queued-reader-hold/Q-release-prefix:NoDeleteUnderReader queued-reader-hold/A-prefix:NoDeleteUnderReader"
@@ -723,7 +723,7 @@ mbt() {
 # checks the i-th model of CI_SPLIT_MODELS, and part n every other model, so
 # the parts cover CI_CONFIGS whatever is added to it. n must be one more than
 # the models listed, so a matrix that drops a part is refused, not left short.
-CI_SPLIT_MODELS="rollback-order lock"
+CI_SPLIT_MODELS="rollback-order lock repoint-plan"
 
 ci_configs() {
   local sel=${1:-} split i n entry model m hit

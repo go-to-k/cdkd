@@ -1477,6 +1477,7 @@
         "destroy-nested-cross-region",
         "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
+        "diff-unreadable-condition-parameter",
         "export-nested-stack",
         "generated-name-lifecycle",
         "import-migrate-cfn-drift",
@@ -1529,6 +1530,9 @@
           "literal"
         ],
         "diff-fail-on-destructive": [
+          "literal"
+        ],
+        "diff-unreadable-condition-parameter": [
           "literal"
         ],
         "export-nested-stack": [
@@ -10310,6 +10314,7 @@
         "conditions-and-if",
         "declared-default-in-place",
         "diff-prefix-migration",
+        "diff-unreadable-condition-parameter",
         "drift-revert",
         "drift-verbatim-readback",
         "failed-update-accepted-write",
@@ -10344,6 +10349,10 @@
           "l1"
         ],
         "diff-prefix-migration": [
+          "literal"
+        ],
+        "diff-unreadable-condition-parameter": [
+          "l1",
           "literal"
         ],
         "drift-revert": [
@@ -10611,6 +10620,7 @@
         "diff-intrinsic-target-change",
         "diff-prefix-migration",
         "diff-superseded-old-copy",
+        "diff-unreadable-condition-parameter",
         "dlm-lifecycle-policy",
         "docdb-neptune",
         "drift-cross-stack-writers",
@@ -10979,6 +10989,10 @@
         ],
         "diff-superseded-old-copy": [
           "l2"
+        ],
+        "diff-unreadable-condition-parameter": [
+          "l1",
+          "literal"
         ],
         "dlm-lifecycle-policy": [
           "l2",
@@ -15735,6 +15749,7 @@
         "diff-orphan-retained-removal",
         "diff-prefix-migration",
         "diff-superseded-old-copy",
+        "diff-unreadable-condition-parameter",
         "dlm-lifecycle-policy",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
@@ -16064,6 +16079,10 @@
         ],
         "diff-superseded-old-copy": [
           "l1"
+        ],
+        "diff-unreadable-condition-parameter": [
+          "l1",
+          "literal"
         ],
         "dlm-lifecycle-policy": [
           "l1"
@@ -16771,6 +16790,7 @@
         "destroy-targeted-region",
         "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
+        "diff-unreadable-condition-parameter",
         "docdb-neptune",
         "drift-cc-read-only-props",
         "drift-dependent-readers",
@@ -17084,6 +17104,10 @@
         "diff-fail-on-destructive": [
           "l1",
           "l2",
+          "literal"
+        ],
+        "diff-unreadable-condition-parameter": [
+          "l1",
           "literal"
         ],
         "docdb-neptune": [

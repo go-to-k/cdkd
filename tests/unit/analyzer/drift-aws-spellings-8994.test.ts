@@ -689,6 +689,31 @@ describe('the measured pairs', () => {
   });
 });
 
+describe('legacy S3 replication selectors', () => {
+  const type = 'AWS::S3::Bucket';
+  const rule = (scope: object) => ({
+    ReplicationConfiguration: { Rules: [{ Status: 'Disabled', ...scope }] },
+  });
+
+  it('accepts only the omitted prefix default alongside a generated rule ID', () => {
+    const filled = rule({ Id: 'generated', Prefix: '' });
+    expect(drift(type, rule({}), filled)).toEqual([]);
+    expect(drift(type, rule({}), rule({ Id: 'generated', Prefix: 'outside/' }))).not.toEqual([]);
+    expect(drift(type, rule({ Prefix: 'archive/' }), filled)).not.toEqual([]);
+    expect(drift(type, rule({ Id: 'declared' }), filled)).not.toEqual([]);
+    expect(drift(type, rule({}), rule({ Status: 'Enabled', Prefix: '' }))).not.toEqual([]);
+  });
+
+  it('detects the loss of an observed empty prefix even when the template omits it', () => {
+    const changes = calculateResourceDrift(rule({ Prefix: '' }), rule({}), {
+      resourceType: type,
+      unionWalkObjects: true,
+      declaredProperties: rule({}),
+    });
+    expect(changes).not.toEqual([]);
+  });
+});
+
 describe('a value AWS filled in that a baseline can also hold', () => {
   const encryption = (extra: object) => ({
     BucketEncryption: {

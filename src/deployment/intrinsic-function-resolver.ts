@@ -19,6 +19,7 @@ import {
 } from './intrinsic-resolver/held-references.js';
 import { getLogger } from '../utils/logger.js';
 import { displayIdent } from '../utils/display-safe.js';
+import { readSsmBatches, type SsmReads } from './intrinsic-resolver/ssm-batch-reads.js';
 import { removedSsmReason, type SsmWriteLookup } from './intrinsic-resolver/previewed-ssm.js';
 import { canonicalizeRegion, sameRegion } from '../utils/aws-partition.js';
 import { withSharedDrainBudget } from './drain-budget.js';
@@ -249,6 +250,14 @@ export class IntrinsicFunctionResolver {
     const client = this.clients.clientsForRegion(this.explicitRegion).ssm;
     const response = await client.send(new GetParameterCommand({ Name: parameterName }));
     return { value: response.Parameter?.Value ?? '', type: response.Parameter?.Type };
+  }
+
+  /** Reads many names at once; a name this run writes is left to `resolveSSMParameter`. */
+  async readSsmParameters(names: Iterable<string>): Promise<SsmReads> {
+    const live = [...names].filter((name) => this.previewedSsm?.(name, true) === undefined);
+    return live.length < 2
+      ? new Map()
+      : readSsmBatches(this.clients.clientsForRegion(this.explicitRegion).ssm, live);
   }
 
   /**

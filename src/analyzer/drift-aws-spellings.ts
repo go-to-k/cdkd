@@ -326,7 +326,7 @@ export const FILLED_ON_READ: Readonly<Record<string, readonly FilledOnRead[]>> =
       path: ['BucketEncryption', 'ServerSideEncryptionConfiguration', '*'],
       members: { BlockedEncryptionTypes: { EncryptionType: ['SSE-C'] } },
     },
-    { path: ['ReplicationConfiguration', 'Rules', '*'], members: { Id: ANY_VALUE } },
+    { path: ['ReplicationConfiguration', 'Rules', '*'], members: { Id: ANY_VALUE, Prefix: '' } },
   ],
   'AWS::SSM::Document': [{ path: ['Requires', '*'], members: { Version: ANY_VALUE }, by: 'Name' }],
   'AWS::S3Express::DirectoryBucket': [

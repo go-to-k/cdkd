@@ -18,6 +18,7 @@
      src/types/rollback-journal.ts
      src/cli/commands/rollback/replay.ts
      src/cli/commands/rollback/preview.ts
+     src/cli/commands/rollback/preview-child.ts
      src/deployment/nested-child-journal.ts
      src/deployment/deploy-engine/execute/rollback-step-save.ts
      src/cli/commands/rollback/superseded-segments.ts
@@ -271,7 +272,7 @@ PlannedHeld == IF PreviewMarksPlanned
                                 /\ ~segs[j].child THEN {RecId} ELSE {} : j \in 2..Len(segs)}
                  ELSE {}
 
-\* The plan of a nested child (preview.ts `previewNestedChildRevert`).
+\* The plan of a nested child (preview-child.ts `previewNestedChildRevert`).
 Preview ==
   /\ phase = "preview"
   /\ previewAct' = Act(1, IF PreviewLoadsNewer THEN EvNow(1) ELSE ev \cup segs[1].re,
