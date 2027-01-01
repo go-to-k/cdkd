@@ -51,9 +51,9 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { noteAcceptedCall, noteUnansweredCall } from '../../../src/utils/accepted-writes.js';
 
 /**
- * The class of go-to-k/cdkd#9326 and #9940: AWS accepted an update that then did not finish, and
- * cdkd kept nothing that says so, so the next deploy of the original template called it unchanged.
- * Every update route must be in ROWS, every way a run can end an update in ENDINGS.
+ * An update AWS accepted that then does not finish must leave a record, or the next deploy of the
+ * original template calls it unchanged. Every update route must be in ROWS, every way a run can end
+ * an update in ENDINGS.
  */
 const ENDINGS = [
   'fails',
@@ -72,12 +72,18 @@ let answerLate: (() => void) | undefined;
 let live: Record<string, unknown>;
 /** The SIGINT listeners there before the deploy. */
 let ownListeners: Set<unknown>;
+let interrupted: boolean;
+/** Numbers the Cloud Control requests, so a deploy left running cannot poll a later case's. */
+let requests = 0;
+
+const deployListeners = (): ((signal: 'SIGINT') => void)[] =>
+  process.listeners('SIGINT').filter((listener) => !ownListeners.has(listener));
 
 /** One Ctrl-C, as the deploy sees it. */
 function interrupt(): void {
-  const added = process.listeners('SIGINT').filter((listener) => !ownListeners.has(listener));
-  expect(added).not.toEqual([]);
-  for (const listener of added) listener('SIGINT');
+  const listeners = deployListeners();
+  interrupted = listeners.length > 0;
+  for (const listener of listeners) listener('SIGINT');
 }
 
 const SDK_TYPE = 'AWS::AppSync::Resolver';
@@ -108,6 +114,11 @@ function sdkProvider(command: string, answersWhenDone = false, marks = false) {
       return new Promise(() => undefined);
     }),
   });
+}
+
+interface SentCommand {
+  constructor: { name: string };
+  input: { PatchDocument?: string; RequestToken?: string };
 }
 
 type ProvisionedBy = NonNullable<ResourceState['provisionedBy']>;
@@ -142,12 +153,13 @@ const ROWS: { [P in ProvisionedBy]: Record<string, Route & { provisionedBy: P }>
       provisionedBy: 'cc-api',
       provider: (ending) => {
         let polls = 0;
-        ccSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+        const token = `update-${++requests}`;
+        ccSend.mockImplementation((cmd: SentCommand) => {
           const name = cmd.constructor.name;
           if (name === 'UpdateResourceCommand') {
             live = { Name: 'sent' };
             if (ending === 'force-quit before the answer') return new Promise(() => undefined);
-            const answer = { ProgressEvent: { RequestToken: 'tok' } };
+            const answer = { ProgressEvent: { RequestToken: token } };
             if (ending === 'times out, answered while the state is saved') {
               return new Promise((r) => (answerLate = () => r(answer)));
             }
@@ -156,6 +168,7 @@ const ROWS: { [P in ProvisionedBy]: Record<string, Route & { provisionedBy: P }>
               : Promise.resolve(answer);
           }
           if (name !== 'GetResourceRequestStatusCommand') return Promise.resolve({});
+          if (cmd.input.RequestToken !== token) return new Promise(() => undefined);
           if (ending === 'fails') {
             return Promise.resolve({
               ProgressEvent: {
@@ -204,29 +217,27 @@ const settledSdkProvider = {
 };
 
 function settledCloudControl(): CloudControlProvider {
-  ccSend.mockImplementation(
-    (cmd: { constructor: { name: string }; input: { PatchDocument?: string; RequestToken?: string } }) => {
-      switch (cmd.constructor.name) {
-        case 'UpdateResourceCommand':
-          for (const { path, value } of JSON.parse(cmd.input.PatchDocument!)) {
-            live[path.slice(1)] = value;
-          }
-          return Promise.resolve({ ProgressEvent: { RequestToken: 'undo' } });
-        case 'GetResourceRequestStatusCommand':
-          // The interrupted deploy still polls its own.
-          if (cmd.input.RequestToken !== 'undo') return new Promise(() => undefined);
-          return Promise.resolve({
-            ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: 'phys' },
-          });
-        case 'GetResourceCommand':
-          return Promise.resolve({
-            ResourceDescription: { Identifier: 'phys', Properties: JSON.stringify(live) },
-          });
-        default:
-          return Promise.resolve({});
-      }
+  ccSend.mockImplementation((cmd: SentCommand) => {
+    switch (cmd.constructor.name) {
+      case 'UpdateResourceCommand':
+        for (const { path, value } of JSON.parse(cmd.input.PatchDocument!)) {
+          live[path.slice(1)] = value;
+        }
+        return Promise.resolve({ ProgressEvent: { RequestToken: 'undo' } });
+      case 'GetResourceRequestStatusCommand':
+        // The interrupted deploy still polls its own.
+        if (cmd.input.RequestToken !== 'undo') return new Promise(() => undefined);
+        return Promise.resolve({
+          ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: 'phys' },
+        });
+      case 'GetResourceCommand':
+        return Promise.resolve({
+          ResourceDescription: { Identifier: 'phys', Properties: JSON.stringify(live) },
+        });
+      default:
+        return Promise.resolve({});
     }
-  );
+  });
   // The revert watches for a late apply for a minute: skip that wait, and move the clock with it.
   const provider = new CloudControlProvider();
   const realNow = Date.now.bind(Date);
@@ -308,6 +319,7 @@ async function endUpdate(
   const segments: RollbackJournalSegment[] = [];
   let ended = false;
   ownListeners = new Set(process.listeners('SIGINT'));
+  interrupted = false;
   const provider = route.provider(ending) as { update: (...args: unknown[]) => Promise<unknown> };
   const update = vi.spyOn(provider, 'update');
   const change = {
@@ -387,6 +399,8 @@ async function endUpdate(
     await deploying;
   }
   ended = true;
+  expect(interrupted).toBe(ending === 'Ctrl-C');
+  for (const listener of deployListeners()) process.removeListener('SIGINT', listener);
   return { state, segments, update };
 }
 
