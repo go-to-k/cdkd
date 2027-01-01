@@ -225,6 +225,33 @@ it.each(['OntapConfiguration', 'OpenZFSConfiguration'])(
         previousState: old, properties: properties([id]), provisionedBy: 'sdk' as const }],
     });
     const b = missed({ resourceType, properties: properties(['rtb-b']) });
+    const unread = await nextDeploy({
+      now, versions: [version('rtb-b', 2000)],
+      live: properties(['rtb-b', 'rtb-c']),
+    });
+    expect(unread.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-b'] });
+    const latest = await nextDeploy({
+      now: missed({ resourceType, properties: properties(['rtb-c']) }),
+      updated: properties(), savedAt: 60_000, versions: [],
+      live: properties(['rtb-b', 'rtb-c']), segments: [sent(prior, 'rtb-b', 1000)],
+    });
+    expect(latest.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-c'] });
+    const newestJournal = await nextDeploy({
+      now, savedAt: 60_000, live: properties(['rtb-b', 'rtb-c']),
+      versions: [version('rtb-b', 2000), at(prior)],
+      segments: [sent(b, 'rtb-c', 3000)],
+    });
+    expect(newestJournal.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-c'] });
+    const partial = await nextDeploy({
+      now, savedAt: 60_000, live: properties(['rtb-c', 'rtb-a']),
+      versions: [version('rtb-b', 4000), new Error('denied')],
+      segments: [sent(prior, 'rtb-b', 1000), {
+        ...operation('UPDATE', b), timestamp: 3000, operations: [],
+        failedOperations: [{ logicalId: ID, changeType: 'UPDATE', resourceType, physicalId: 'r-1',
+          previousState: b, attemptedProperties: properties(['rtb-c']), acceptedWrite: true }],
+      }],
+    });
+    expect(partial.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-c'] });
     const accepted = await nextDeploy({
       now, savedAt: 60_000, live: properties(['rtb-c', 'rtb-a']),
       versions: [version('rtb-b', 4000), version('rtb-b', 2000), at(prior)],

@@ -257,11 +257,11 @@ describe('FSx nested settings after omission', () => {
       expect(updates()).toEqual(saved.length ? [{ FileSystemId: physicalId, [key]: { RemoveRouteTableIds: saved } }] : []);
     });
 
-    it.each(['declared', 'omitted', 'retry', 'no baseline', 'journal', 'refresh', 'journal change', 'readded', 'first read', 'interrupted', 'never applied'])(
+    it.each(['declared', 'omitted', 'retry', 'no baseline', 'journal', 'refresh', 'journal change', 'never read', 'readded', 'first read', 'interrupted', 'never applied'])(
       'preserves an outside ' + key + ' route across a sibling edit ($0) and clear', async (mode) => {
         const retry = mode === 'retry' || mode === 'no baseline';
         const interrupted = mode === 'interrupted' || mode === 'never applied';
-        const moved = mode === 'journal change' || mode === 'readded' || interrupted;
+        const moved = mode === 'journal change' || mode === 'never read' || mode === 'readded' || interrupted;
         const journal = mode === 'journal' || mode === 'refresh' || moved;
         const managed = mode === 'interrupted' ? a : retry || moved ? b : a;
         const outside = mode === 'readded' ? a : 'rtb-cccc';
@@ -272,7 +272,7 @@ describe('FSx nested settings after omission', () => {
         const op = {
           logicalId: 'Fs', resourceType, physicalId, changeType: 'UPDATE', provisionedBy: 'sdk',
         };
-        const initial = record(props(), props([a]));
+        const initial = record(props(), mode === 'never read' ? undefined : props([a]));
         const segments = journal ? [
           ...(moved ? [{ timestamp: 1, operations: [{
             ...op, previousState: initial, properties: props([b]),
@@ -317,6 +317,27 @@ describe('FSx nested settings after omission', () => {
         expect(clear.thrown).toBeUndefined();
         expect(updates().slice(sends)).toEqual([{ FileSystemId: physicalId, [key]: { RemoveRouteTableIds: [managed] } }]);
         expect(clear.after.resources.Fs?.observedProperties?.[key]).toMatchObject({ ...time, RouteTableIds: [] });
+      }
+    );
+
+    it.each([[], [b]].map((desired) => ({ desired })))(
+      'applies an explicit $desired directly after a successful ' + key + ' omission with a missed capture',
+      async ({ desired }) => {
+        const prior = record(props([a]), props([a]));
+        const interrupted: ResourceState = { ...record(props()), observedCaptureMissed: true };
+        const edit = await deployOnce({
+          resources: { Fs: interrupted },
+          template: { Resources: { Fs: { Type: resourceType, Properties: props(desired) } } },
+          journalSegments: [{ timestamp: 1, operations: [{
+            logicalId: 'Fs', resourceType, physicalId, provisionedBy: 'sdk', changeType: 'UPDATE',
+            previousState: prior, properties: interrupted.properties,
+          }] }],
+          provider: provider(),
+        });
+        expect(edit.thrown).toBeUndefined();
+        expect(updates()).toEqual([{ FileSystemId: physicalId, [key]: {
+          RemoveRouteTableIds: [a], ...(desired.length && { AddRouteTableIds: desired }),
+        } }]);
       }
     );
 
@@ -570,15 +591,17 @@ describe('FSx nested settings after omission', () => {
             } as unknown as RollbackExecutorContext['providerRegistry'],
             recordEvent: vi.fn(),
           };
+          const resources = { Fs: mode === 'completed' ? record(attempted) : previousState };
           if (mode === 'completed')
-            await replayRollback([op], { Fs: record(attempted) }, 'stack', ctx);
+            await replayRollback([{ ...op, properties: attempted }], resources, 'stack', ctx);
           else
             await replayFailedOperations(
               [{ ...op, attemptedProperties: attempted }],
-              { Fs: record(properties(key, {})) },
+              resources,
               'stack',
               ctx
             );
+          return resources.Fs;
         };
         await revert(record(properties(key, {}), properties(key, snapshot)), attempted);
         expect(updates()).toEqual([
@@ -601,6 +624,21 @@ describe('FSx nested settings after omission', () => {
           expect(updates()).toEqual([]);
         }
         if (!audit) {
+          const empty = properties(key, { RouteTableIds: [] });
+          const omitted = properties(key, {});
+          send.mockImplementation(async (cmd) => {
+            if (cmd instanceof UpdateFileSystemCommand) return {};
+            if (!(cmd instanceof DescribeFileSystemsCommand)) throw new Error(cmd.constructor.name);
+            return { FileSystems: [{ FileSystemId: physicalId, Lifecycle: 'AVAILABLE',
+              ...properties(key, { RouteTableIds: [a] }) }] };
+          });
+          const restored = await revert(record(omitted, empty), attempted);
+          expect(updates()).toEqual([{ FileSystemId: physicalId, [key]: { RemoveRouteTableIds: [b] } }]);
+          expect(restored.observedProperties?.[key]).toMatchObject({ RouteTableIds: [] });
+          send.mockClear();
+          await provider().update('Fs', physicalId, resourceType, empty, omitted,
+            recordObservedContext(new Set(), restored));
+          expect(updates()).toEqual([]);
           for (const reading of [undefined, properties(key, observed)]) {
             for (const ids of [undefined, [], [a], [b], [a, b]]) {
               send.mockResolvedValueOnce({

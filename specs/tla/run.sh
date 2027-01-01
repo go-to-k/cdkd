@@ -200,6 +200,8 @@ observed-restore/Audit-prefix:RemovalKeepsLive
 observed-restore/RouteOmit-prefix:DeclaredIsApplied
 observed-restore/RouteOutside-prefix:RemovalKeepsLive
 observed-restore/RouteOlder-prefix:RemovalKeepsLive
+observed-restore/RouteHistory-prefix:RemovalKeepsLive
+observed-restore/RouteDirect-prefix:DeclaredIsApplied
 observed-restore/RoutePending-prefix:DeclaredIsApplied
 observed-restore/RouteRetry-prefix:DeclaredIsApplied
 observed-restore/AuditRetry-prefix:DeclaredIsApplied"

@@ -2,6 +2,7 @@ import { marksNoEchoLeaf, pick, stringLeavesOf, withChangedKeys } from './replay
 import { withoutRecreateMarkerTag } from './recreate-marker-tag.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 import { withTakenWriteNotes } from '../../provisioning/taken-write-notes.js';
+import { withSettledRoutes } from '../../provisioning/fsx-route-tables.js';
 import {
   withDeclaredTagsWhereNeverRead,
   settleUnreadKeysAtCapture,
@@ -417,6 +418,11 @@ export async function withRefreshedObservedBaseline(
           held = withLeftovers(held, reported, 'earlier');
           return withLeftovers(settled, reported, 'earlier');
         };
+  const routes =
+    inPlace &&
+    record.resourceType === 'AWS::FSx::FileSystem' &&
+    withSettledRoutes(restored, record, held);
+  if (routes) held = routes(held);
   const { baseline: baselineRead, kept } = await baselineAfterRevert({
     logicalId: refresh.op.logicalId,
     record,

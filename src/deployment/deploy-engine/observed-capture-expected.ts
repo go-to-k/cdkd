@@ -17,7 +17,11 @@ import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { keysReadDifferently, unsentKeys, withLeftOutKeys } from '../unsent-baseline.js';
 import type { TagSend } from '../../provisioning/tag-sends.js';
-import { type FsxRouteAttempts, withSettledRoutes } from '../../provisioning/fsx-route-tables.js';
+import {
+  type FsxRouteAttempts,
+  type RouteEvidence,
+  withSettledRoutes,
+} from '../../provisioning/fsx-route-tables.js';
 import { withoutUnreadAt } from '../../provisioning/unread-keys.js';
 import { changedTagKeys, withUnsentTags } from '../unsent-tags.js';
 import { changedMemberKeys, withSecretsResolved, withUnsentMembers } from '../unsent-members.js';
@@ -42,7 +46,8 @@ export async function installExpectedBaseline(
   journaled?: JournaledBaseline,
   tagSends?: readonly TagSend[],
   leftOut?: readonly string[],
-  routeAttempts?: FsxRouteAttempts
+  routeAttempts?: FsxRouteAttempts,
+  history?: RouteEvidence
 ): Promise<void> {
   let provider: ResourceProvider | undefined;
   try {
@@ -57,7 +62,7 @@ export async function installExpectedBaseline(
   const older = prior?.observedProperties === undefined ? journaled : undefined;
   const routes =
     target.resourceType === 'AWS::FSx::FileSystem' &&
-    withSettledRoutes(older?.record ?? prior, target, read, routeAttempts, older?.fsxHistory);
+    withSettledRoutes(older?.record ?? prior, target, read, routeAttempts, history);
   if (routes) read = routes(read);
   const readContext = buildReadCurrentStateContext({ resources: stateResources }, logicalId);
   const unsentSince = (since: ResourceState): Set<string> =>

@@ -25,7 +25,7 @@ import { markUnappliedSentKeys, unshownWithoutRead } from './observed-capture-un
 import { warnHeldRemovals } from './observed-capture-held-removals.js';
 import { installExpectedBaseline } from './observed-capture-expected.js';
 import { type JournaledBaseline, journaledBaselines } from './journaled-baseline.js';
-import { versionedBaselines } from './versioned-baseline.js';
+import { BaselineHistory, versionedBaselines } from './versioned-baseline.js';
 import { baselinesOnceDone, withKeysNotKnown } from './earlier-secrets.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import { SECRET_MASK } from '../secret-redaction.js';
@@ -161,12 +161,7 @@ export class ObservedCapture {
   readonly recapturedBaselines = new WeakMap<object, object>();
 
   private readonly deps: ObservedCaptureDeps;
-  /** The records whose earlier baseline only the journal of an unfinished deploy holds. */
-  private journaled: ReadonlyMap<string, JournaledBaseline> = new Map();
-  /** Those that need an earlier version of the state, over `journaled`. Never rejects. */
-  private versioned: Promise<ReadonlyMap<string, JournaledBaseline>> = Promise.resolve(new Map());
-  /** Tells `versioned` which reads the drain got: a deploy's own can answer where a refresh missed. */
-  private noteDrained: (read: ReadonlySet<string>) => void = () => undefined;
+  history = new BaselineHistory();
 
   private readonly rereads = new WeakMap<Promise<unknown>, Reread>();
 
@@ -268,7 +263,7 @@ export class ObservedCapture {
 
   /** Holds the baseline of a record an unfinished deploy left without one. */
   journaledRecordOf(logicalId: string): ResourceState | undefined {
-    return this.journaled.get(logicalId)?.record;
+    return this.history.journal?.found.get(logicalId)?.record;
   }
 
   async drainObservedCaptures(
@@ -292,12 +287,13 @@ export class ObservedCapture {
     // One the journal holds is read again below when this read missed.
     const answers = (id: string, task: Promise<unknown>, read: unknown): boolean =>
       read !== undefined ||
-      (this.journaled.has(id) && this.rereads.get(task)?.missed.value === true);
-    this.noteDrained(
+      (this.history.journal?.found.has(id) === true &&
+        this.rereads.get(task)?.missed.value === true);
+    this.history.noteDrained(
       new Set(entries.flatMap(([id, task], i) => (answers(id, task, resolved[i]) ? [id] : [])))
     );
     // An import or a custom resource can bring one in that no record or template shows.
-    const versioned = baselinesOnceDone(await this.versioned, this.deps.usedSecret);
+    const versioned = baselinesOnceDone(await this.history.versioned, this.deps.usedSecret);
     /** The record or journal entry whose baseline the read stored for `logicalId` is held to. */
     const earlierOf = (
       logicalId: string,
@@ -307,7 +303,10 @@ export class ObservedCapture {
       const prior =
         own?.task === task && own.own.inPlace === true ? previous[logicalId] : undefined;
       if (prior === undefined && refreshes.get(logicalId) !== task) return {};
-      return { prior, journaled: versioned.get(logicalId) ?? this.journaled.get(logicalId) };
+      return {
+        prior,
+        journaled: versioned.get(logicalId) ?? this.history.journal?.found.get(logicalId),
+      };
     };
     // After a success the earlier baseline is gone, and the next read would absorb what changed.
     await Promise.all(
@@ -417,7 +416,10 @@ export class ObservedCapture {
             journaled,
             sent?.tagSends,
             sent?.leftOut,
-            sent?.fsxRouteAttempts
+            sent?.fsxRouteAttempts,
+            this.history.journal?.fsxRoutes
+              ?.get(logicalId)
+              ?.previous(prior ?? target, older?.record)
           );
         } else {
           const read = settle ? await settle(carried) : carried;
@@ -488,11 +490,10 @@ export class ObservedCapture {
     earlierVersions?: () => AsyncIterable<unknown>,
     template?: CloudFormationTemplate
   ): void {
-    this.journaled = new Map();
-    this.versioned = Promise.resolve(new Map());
     const state = { ...recorded, resources: stateResources };
     const journal = journaledBaselines(state, journalSegments);
-    this.journaled = journal.found;
+    this.history = new BaselineHistory();
+    this.history.journal = journal;
     if (this.deps.options.captureObservedState !== true) return;
     if (this.deps.options.dryRun === true) return;
     let toRefresh = 0;
@@ -575,8 +576,7 @@ export class ObservedCapture {
 
     if (unfinished > 0 && earlierVersions !== undefined) {
       const refreshes = new Map(this.refreshTasks);
-      const drained = new Promise<ReadonlySet<string>>((resolve) => (this.noteDrained = resolve));
-      this.versioned = versionedBaselines(
+      this.history.versioned = versionedBaselines(
         state,
         journal,
         [
@@ -585,15 +585,7 @@ export class ObservedCapture {
           Object.values(template?.Parameters ?? {}).some(declaresNoEcho) && SECRET_MASK,
         ],
         earlierVersions,
-        // The drain does not wait for a refresh the deploy's own read replaced, so neither may this.
-        (ids) =>
-          new Promise((resolve) => {
-            const ifRead = (read: unknown): void => {
-              if (read !== undefined) resolve(true);
-            };
-            for (const id of ids) refreshes.get(id)?.then(ifRead, () => undefined);
-            void drained.then((read) => resolve(ids.some((id) => read.has(id))));
-          }),
+        this.history.anyRead(refreshes),
         (error) =>
           this.deps.logger.debug(
             safeMsg`The earlier versions of the state could not all be read (${describeAwsFailure(error).summary}): a drift baseline only they hold is read from AWS instead.`

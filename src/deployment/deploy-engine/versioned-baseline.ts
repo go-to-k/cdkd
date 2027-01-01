@@ -1,9 +1,5 @@
 import type { ResourceState, StackState } from '../../types/state.js';
-import {
-  type FsxRouteWrite,
-  routeHistory,
-  routeWrite,
-} from '../../provisioning/fsx-route-tables.js';
+import { FsxRouteHistory, routeIds } from '../../provisioning/fsx-route-tables.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { childStoredInParentTypes } from '../child-of-recreated-parent.js';
@@ -27,6 +23,63 @@ import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equalit
 import type { JournaledBaseline, JournalVerdicts } from './journaled-baseline.js';
 
 type Bag = Record<string, unknown>;
+
+export class BaselineHistory {
+  journal: JournalVerdicts | undefined;
+  versioned: Promise<ReadonlyMap<string, JournaledBaseline>> = Promise.resolve(new Map());
+  private versionCandidates: readonly string[] | undefined;
+  noteDrained: (read: ReadonlySet<string>) => void = () => undefined;
+
+  /** The drain never waits for a refresh replaced by a deploy's own read. */
+  anyRead(refreshes: ReadonlyMap<string, Promise<unknown>>) {
+    const drained = new Promise<ReadonlySet<string>>((resolve) => (this.noteDrained = resolve));
+    return (ids: readonly string[]) =>
+      new Promise<boolean>((resolve) => {
+        this.versionCandidates = ids;
+        const ifRead = (read: unknown): void => {
+          if (read !== undefined) resolve(true);
+        };
+        for (const id of ids) refreshes.get(id)?.then(ifRead, () => undefined);
+        void drained.then((read) => resolve(ids.some((id) => read.has(id))));
+      });
+  }
+
+  /** An interrupted omission can leave the declaration in history alone.
+   * Wait for the existing version walk only when this refresh unblocks it. */
+  async retainedFsxRoutes(
+    logicalId: string,
+    current: ResourceState,
+    desired: Record<string, unknown>,
+    refreshTasks: ReadonlyMap<string, Promise<unknown>>
+  ) {
+    const key = ['OntapConfiguration', 'OpenZFSConfiguration'].find(
+      (name) =>
+        routeIds(desired[name]) && !Object.hasOwn(current.properties?.[name] ?? {}, 'RouteTableIds')
+    );
+    if (
+      !key ||
+      current.provisionedBy !== 'sdk' ||
+      current.observedProperties ||
+      current.awsReadRecordedKeys ||
+      current.observedBaselineRefused
+    )
+      return undefined;
+    const history = this.journal?.fsxRoutes?.get(logicalId);
+    const journal = this.journal?.found.get(logicalId)?.record;
+    if (!history && !journal) return undefined;
+    const versioned =
+      this.versionCandidates?.includes(logicalId) &&
+      (await refreshTasks.get(logicalId)) !== undefined
+        ? (await this.versioned).get(logicalId)?.record
+        : undefined;
+    const earlier = versioned ?? journal;
+    const ids =
+      history?.previous(current, earlier)?.retained ??
+      routeIds(earlier?.properties?.[key]) ??
+      routeIds(earlier?.observedProperties?.[key]);
+    return ids && { [key]: { RouteTableIds: ids } };
+  }
+}
 
 const isBag = (value: unknown): value is Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -139,7 +192,6 @@ export async function versionedBaselines(
   if (!journal.complete) return found;
   const { stackInstanceId } = state;
   const pending = new Map<string, { now: ResourceState; proof: Proof | undefined; later: Bag[] }>();
-  let routes: Map<string, (FsxRouteWrite | undefined)[]> | undefined;
   let secretSeen = false;
   /** Of a journaled baseline: `later` once the walk found more. */
   const overtook = new Map<string, { now: ResourceState; later: Bag[] }>();
@@ -151,8 +203,9 @@ export async function versionedBaselines(
       const proof = proofFor(record, stackInstanceId);
       if (proof === undefined && !overtaken) continue;
       const sent = withKeysNotKnown(record.properties, unsettledPropertiesOf(record));
-      if (record.resourceType === 'AWS::FSx::FileSystem') {
-        (routes ??= new Map()).set(logicalId, [routeWrite(sent, state.lastModified ?? 0)]);
+      if (record.resourceType === 'AWS::FSx::FileSystem' && record.provisionedBy === 'sdk') {
+        const routes = (journal.fsxRoutes ??= new Map());
+        if (!routes.has(logicalId)) routes.set(logicalId, new FsxRouteHistory(record.physicalId));
       }
       pending.set(logicalId, {
         // The deploy goes on changing the records it loaded.
@@ -177,10 +230,12 @@ export async function versionedBaselines(
         } else if (lostItsBaseline(before)) {
           const props = withKeysNotKnown(before.properties, unsettledPropertiesOf(before));
           later.push(props);
-          routes
+          journal.fsxRoutes
             ?.get(logicalId)
-            ?.push(
-              routeWrite(props, typeof body['lastModified'] === 'number' ? body['lastModified'] : 0)
+            ?.note(
+              before.properties,
+              typeof body['lastModified'] === 'number' ? body['lastModified'] : 0,
+              'snapshot'
             );
           if (journal.found.has(logicalId)) {
             overtook.set(logicalId, { now, later });
@@ -193,13 +248,6 @@ export async function versionedBaselines(
             before.observedBaselineRefused !== true
           ) {
             const baseline = takenFrom(before, now, logicalId, body, later, secretSeen);
-            const versions = routes?.get(logicalId);
-            if (versions)
-              baseline.fsxHistory = routeHistory(
-                before,
-                versions,
-                journal.fsxWrites?.get(logicalId)
-              );
             found.set(logicalId, baseline);
           }
         }
@@ -215,9 +263,6 @@ export async function versionedBaselines(
     const all = [...journaled, ...later];
     const mayRepeat = mayRepeatFromJournal(record, now, all);
     const baseline: JournaledBaseline = { record, later: all, mayRepeat };
-    const versions = routes?.get(logicalId);
-    if (versions)
-      baseline.fsxHistory = routeHistory(record, versions, journal.fsxWrites?.get(logicalId));
     found.set(logicalId, baseline);
   }
   return found;

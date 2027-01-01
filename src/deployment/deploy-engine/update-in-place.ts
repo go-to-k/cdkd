@@ -395,6 +395,16 @@ export async function updateInPlace(
     provisionedBy: updateDecision.provisionedBy,
   });
   const tagSends: TagSend[] = [];
+  const retainedRoutes =
+    resourceType === 'AWS::FSx::FileSystem' &&
+    updateDecision.provisionedBy === 'sdk' &&
+    !currentResource.observedProperties &&
+    (await engine.observedCapture.history.retainedFsxRoutes(
+      logicalId,
+      currentResource,
+      updateProps,
+      engine.observedCapture.refreshTasks
+    ));
   try {
     result = await engine.withRetry(
       () => {
@@ -481,6 +491,7 @@ export async function updateInPlace(
               ...(accepted.noteRequest && { noteRequest: accepted.noteRequest }),
               ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
               ...recordObservedContext(unsettled, currentResource, resent?.keys),
+              ...(retainedRoutes && { currentRecordObservedProperties: retainedRoutes }),
               recordSecretProperties: secretPropertiesOf(currentResource.properties),
               ...removedReferentsContext(engine.stackRecordsView, currentResource),
               ...(unsettledItems.size > 0 && { unsettledItems }),

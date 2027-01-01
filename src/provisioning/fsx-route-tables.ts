@@ -21,44 +21,75 @@ export function readRouteIds(config: unknown): string[] | undefined {
 
 type Bag = Record<string, unknown>;
 
-export interface FsxRouteWrite {
+interface RouteEvent {
   at: number;
-  pending: boolean;
-  ids: string[];
+  kind: 'declaration' | 'attempt' | 'snapshot';
+  ids: string[] | undefined;
 }
 
-export function routeWrite(
-  bag: Bag | undefined,
-  at: number,
-  pending = false
-): FsxRouteWrite | undefined {
-  const ids = routeIds(bag?.['OntapConfiguration']) ?? routeIds(bag?.['OpenZFSConfiguration']);
-  return ids ? { at, pending, ids } : undefined;
+export interface RouteEvidence {
+  retained?: string[] | undefined;
+  pending: string[][];
 }
 
-/** Snapshot versions repeat the last successful declaration even after a later
- * attempt failed. Only its first appearance is evidence of a write. */
-export function routeHistory(
-  prior: ResourceState,
-  versions: readonly (FsxRouteWrite | undefined)[],
-  journal: readonly FsxRouteWrite[] = []
-): FsxRouteWrite[] {
-  const writes = [...journal];
-  let previous = routeWrite(prior.properties, 0);
-  for (let i = versions.length - 1; i >= 0; i--) {
-    const next = versions[i];
-    if (
-      next &&
-      !(
-        next.ids.length === previous?.ids.length &&
-        next.ids.every((id) => previous!.ids.includes(id))
-      )
-    ) {
-      writes.push(next);
-    }
-    previous = next;
+function declaration(bag: Bag | undefined): string[] | undefined {
+  return routeIds(bag?.['OntapConfiguration']) ?? routeIds(bag?.['OpenZFSConfiguration']);
+}
+
+/** Reuse only the same resource's journal and versions already visited by capture.
+ * An unchanged state save after a failed attempt is not a new declaration. */
+export class FsxRouteHistory {
+  private readonly events: RouteEvent[] = [];
+  private earliest: string[] | undefined;
+
+  private readonly physicalId: string;
+
+  constructor(physicalId: string) {
+    this.physicalId = physicalId;
   }
-  return writes.sort((a, b) => b.at - a.at);
+
+  note(bag: Bag | undefined, at: number, kind: RouteEvent['kind']): void {
+    this.events.push({ at, kind, ids: declaration(bag) });
+  }
+
+  before(record: ResourceState): void {
+    this.earliest = declaration(record.properties);
+  }
+
+  previous(current: ResourceState, baseline?: ResourceState): RouteEvidence | undefined {
+    if (current.physicalId !== this.physicalId || current.observedProperties) return undefined;
+    const held = baseline?.observedProperties;
+    const evidence: RouteEvidence = {
+      retained:
+        declaration(baseline?.properties) ??
+        readRouteIds(held?.['OntapConfiguration'] ?? held?.['OpenZFSConfiguration']) ??
+        this.earliest,
+      pending: [],
+    };
+    let declared = declaration(baseline?.properties) ?? this.earliest;
+    // At the same timestamp, the journal was visited newest first, failures before successes.
+    const events = this.events
+      .slice()
+      .reverse()
+      .sort((a, b) => a.at - b.at);
+    events.push({ at: Infinity, kind: 'snapshot', ids: declaration(current.properties) });
+    for (const { kind, ids } of events) {
+      if (kind === 'attempt') {
+        if (ids) evidence.pending.push(ids);
+        continue;
+      }
+      const repeated =
+        ids &&
+        declared &&
+        ids.length === declared.length &&
+        ids.every((id) => declared!.includes(id));
+      declared = ids;
+      if (!ids || (kind === 'snapshot' && repeated)) continue;
+      evidence.retained = ids;
+      evidence.pending = [];
+    }
+    return evidence;
+  }
 }
 
 /** An omitted list keeps its previous associations. Only an interrupted
@@ -68,7 +99,7 @@ export function withSettledRoutes(
   target: ResourceState,
   read: Record<string, unknown>,
   attempts?: FsxRouteAttempts,
-  history?: readonly FsxRouteWrite[]
+  history?: RouteEvidence
 ): ((bag: Bag) => Bag) | undefined {
   if (
     (prior && (prior.provisionedBy !== 'sdk' || prior.physicalId !== target.physicalId)) ||
@@ -86,17 +117,11 @@ export function withSettledRoutes(
   const ids = new Set(declared);
   if (!declared) {
     if (Object.hasOwn(target.properties?.[key] ?? {}, 'RouteTableIds')) return undefined;
-    let before =
-      routeIds(prior?.properties?.[key]) ?? readRouteIds(prior?.observedProperties?.[key]);
-    const pending = [...(attempts?.lists ?? [])];
-    // Newest first. A completed declaration supersedes all older associations.
-    for (const write of history ?? []) {
-      if (!write.pending) {
-        before = write.ids;
-        break;
-      }
-      pending.push(write.ids);
-    }
+    const before =
+      history?.retained ??
+      routeIds(prior?.properties?.[key]) ??
+      readRouteIds(prior?.observedProperties?.[key]);
+    const pending = [...(attempts?.lists ?? []), ...(history?.pending ?? [])];
     if (!before && !pending.length) return undefined;
     for (const id of before ?? []) ids.add(id);
     for (const list of pending) {

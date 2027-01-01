@@ -146,13 +146,23 @@ check_state() {
       ((.OntapConfiguration // .OpenZFSConfiguration) | {RouteTableIds,WeeklyMaintenanceStartTime})' <<<"${live}" >&2
     exit 1
   }
-  if [ -n "${4:-}" ]; then
-    echo "    both outside associations remain in AWS only"
-    return 0
-  fi
   # FSx tags associated route tables after EC2 creates them.
   local report rc=0
   report="$(node "${LOCAL_DIST}" drift "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" --json)" || rc=$?
+  if [ -n "${4:-}" ]; then
+    if [ "${rc}" -gt 1 ] || ! jq -e --arg outside "$4" '
+      length == 1 and (.[0].drifted |
+        [.[] | select(.type == "AWS::FSx::FileSystem")] |
+        (map(.logicalId) | sort) == ["Ontap", "OpenZFS"] and
+        all(.[]; .referencesUnresolved == false and
+          .changes == [{path: (.logicalId + "Configuration.RouteTableIds"), stateValue: [], awsValue: [$outside]}]))
+      ' <<<"${report}" >/dev/null; then
+      echo "FAIL: outside ${phase} routes not reported as drift (exit ${rc}): ${report}" >&2
+      exit 1
+    fi
+    echo "    both outside associations remain in AWS only and are reported as drift"
+    return 0
+  fi
   if [ "${rc}" -gt 1 ] || ! jq -e --arg stack "${STACK}" '
     length == 1 and (.[0] |
       .stack == $stack and
@@ -179,9 +189,11 @@ deploy_and_check() {
 
 rollback_and_check() {
   local out plain name
-  echo "==> ${STACK}: fail the dependent queue update and roll back to $1"
+  local -a options=(--yes)
+  if [ "$1" = interrupted ]; then options+=(--no-rollback); fi
+  echo "==> ${STACK}: fail the dependent queue update ($1)"
   if out="$(CDKD_TEST_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" --region "${REGION}" \
-    --state-bucket "${STATE_BUCKET}" --yes 2>&1)"; then
+    --state-bucket "${STATE_BUCKET}" "${options[@]}" 2>&1)"; then
     echo "FAIL: SQS accepted a one-second retention period: ${out}" >&2
     exit 1
   fi
@@ -193,11 +205,19 @@ rollback_and_check() {
   fi
   for name in Ontap OpenZFS; do
     if ! grep -qF "${name} (AWS::FSx::FileSystem) updated" <<<"${plain}" ||
-       ! grep -qE "Rollback: ${name} restored successfully$" <<<"${plain}"; then
+       { [ "$1" != interrupted ] && ! grep -qE "Rollback: ${name} restored successfully$" <<<"${plain}"; }; then
       echo "FAIL: missing update or successful rollback for ${name}: ${out}" >&2
       exit 1
     fi
   done
+  if [ "$1" = interrupted ]; then
+    aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
+      jq -e '.resources as $r | all("Ontap", "OpenZFS"; . as $name |
+        $r[$name] as $fs | $fs.observedCaptureMissed == true and
+        $fs.observedProperties == null and ($fs.properties[$name + "Configuration"] | has("RouteTableIds") | not))' >/dev/null ||
+      { echo "FAIL: expected two completed omissions without readback" >&2; exit 1; }
+    return 0
+  fi
   check_state "$@"
 }
 
@@ -259,6 +279,9 @@ deploy_and_check baseline RouteA 1:05:00
 CDKD_TEST_REMOVAL=true rollback_and_check baseline RouteA 1:05:00
 change_live_routes
 CDKD_TEST_REMOVAL=true rollback_and_check baseline RouteA 1:05:00
+CDKD_TEST_REMOVAL=true rollback_and_check interrupted
+CDKD_TEST_UPDATE=true deploy_and_check redeclare RouteB 2:06:00
+deploy_and_check baseline RouteA 1:05:00
 CDKD_TEST_REMOVAL=true deploy_and_check omit RouteA 2:06:00
 CDKD_TEST_UPDATE=true rollback_and_check omit RouteA 2:06:00
 # A clean rollback can journal the failed queue. Settle it before seeding a new interruption.
@@ -279,6 +302,7 @@ CDKD_TEST_UPDATE=true rollback_and_check omit '' 2:06:00
 
 # A was cleared. An operator now associates it without changing the template.
 change_live_routes "${ROUTE_A}"
+CDKD_TEST_UPDATE=true rollback_and_check omit '' 2:06:00 "${ROUTE_A}"
 CDKD_TEST_REMOVAL=true CDKD_TEST_UPDATE=sibling deploy_and_check omit '' 3:07:00 "${ROUTE_A}"
 CDKD_TEST_UPDATE=clear deploy_and_check clear '' 2:06:00 "${ROUTE_A}"
 change_live_routes

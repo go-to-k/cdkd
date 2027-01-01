@@ -627,6 +627,37 @@ FsxInit ==
       \/ /\ phase = "readded" /\ live = v
          /\ rec = Rec(None, None, FALSE)
          /\ seg = [NoSeg EXCEPT !.prev = Rec(None, v, FALSE)]
+      \/ /\ phase = "interrupted" /\ live = v
+         /\ rec = Rec(None, None, FALSE)
+         /\ \E held \in {v, Default} : seg = [NoSeg EXCEPT !.pre = held]
+
+\* The successful omission has no readback yet. The same retained list
+\* governs a direct clear, undo, and a refresh followed by clear.
+FsxInterrupted(fault) ==
+  \/ /\ phase = "interrupted"
+     /\ \/ /\ phase' = "clearAfterRead" /\ UNCHANGED <<ev, live>>
+           /\ rec' = Rec(None, IF fault = "history" THEN live ELSE seg.pre, FALSE)
+        \/ /\ phase' = "undoClear" /\ UNCHANGED rec
+           /\ live' = IF fault # "direct" /\ seg.pre = live THEN Default ELSE live
+           /\ ev' = [Ev("deploy") EXCEPT !.fwdDone = TRUE, !.before = live,
+                        !.mid = live', !.t = IF seg.pre = live THEN Default ELSE None]
+     /\ UNCHANGED <<seg, n, oob, drift, preAttempt>>
+  \/ /\ phase = "clearAfterRead" /\ phase' = "undoClear"
+     /\ live' = IF rec.obs = live THEN Default ELSE live
+     /\ ev' = [Ev("deploy") EXCEPT !.fwdDone = TRUE, !.before = live,
+                  !.mid = live', !.t = IF seg.pre = live THEN Default ELSE None]
+     /\ UNCHANGED <<rec, seg, n, oob, drift, preAttempt>>
+  \/ /\ phase = "undoClear" /\ phase' = "afterUndo"
+     /\ live' = IF seg.pre = Default THEN live ELSE seg.pre
+     /\ rec' = Rec(None, IF fault = "history" THEN live' ELSE seg.pre, FALSE)
+     /\ ev' = [Ev("rollback") EXCEPT !.rb = TRUE, !.before = ev.before,
+                                  !.after = live', !.rbFrom = live]
+     /\ UNCHANGED <<seg, n, oob, drift, preAttempt>>
+  \/ /\ phase = "afterUndo" /\ phase' = "idle"
+     /\ live' = IF rec.obs = live THEN Default ELSE live
+     /\ ev' = [Ev("deploy") EXCEPT !.fwdDone = TRUE, !.before = live,
+                  !.mid = live', !.t = IF seg.pre = live THEN Default ELSE None]
+     /\ UNCHANGED <<rec, seg, n, oob, drift, preAttempt>>
 
 \* Track just the outside route. A change to maintenance time sends no
 \* route delta. Clearing managed routes later must leave this one alone.
@@ -704,6 +735,7 @@ FsxNext(fault) ==
   \/ FsxPending(fault # "pending")
   \/ FsxOmission(fault = "omit")
   \/ FsxOutside(fault)
+  \/ FsxInterrupted(fault)
 
 FsxSpec == FsxInit /\ [][FsxNext("fixed")]_vars
 FsxRetryPrefixSpec == FsxInit /\ [][FsxNext("audit")]_vars
@@ -712,6 +744,8 @@ FsxPendingPrefixSpec == FsxInit /\ [][FsxNext("pending")]_vars
 FsxOmitPrefixSpec == FsxInit /\ [][FsxNext("omit")]_vars
 FsxOutsidePrefixSpec == FsxInit /\ [][FsxNext("outside")]_vars
 FsxOlderPrefixSpec == FsxInit /\ [][FsxNext("older")]_vars
+FsxHistoryPrefixSpec == FsxInit /\ [][FsxNext("history")]_vars
+FsxDirectPrefixSpec == FsxInit /\ [][FsxNext("direct")]_vars
 
 \* ------------------------------------------------- properties
 TypeOK ==

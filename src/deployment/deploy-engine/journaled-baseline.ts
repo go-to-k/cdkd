@@ -1,7 +1,7 @@
 import type { RollbackJournalSegment } from '../../types/rollback-journal.js';
 import { splitImportedOps } from '../../types/rollback-journal.js';
 import type { ResourceState, StackState } from '../../types/state.js';
-import { type FsxRouteWrite, routeWrite } from '../../provisioning/fsx-route-tables.js';
+import { FsxRouteHistory } from '../../provisioning/fsx-route-tables.js';
 import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
@@ -13,7 +13,6 @@ import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equalit
 const SAME_DEPLOY_SAVES_WITHIN_MS = 10_000;
 
 export interface JournaledBaseline {
-  fsxHistory?: readonly FsxRouteWrite[] | undefined;
   record: ResourceState;
   /** What the resource was sent or held after it: a key one of them changed is no longer its own. */
   later: readonly Record<string, unknown>[];
@@ -24,7 +23,7 @@ export interface JournaledBaseline {
 }
 
 export interface JournalVerdicts {
-  fsxWrites?: Map<string, FsxRouteWrite[]>;
+  fsxRoutes?: Map<string, FsxRouteHistory>;
   found: Map<string, JournaledBaseline>;
   /** Ids the journal decided, `found` or not: no other source may answer for them. */
   settled: ReadonlySet<string>;
@@ -50,12 +49,21 @@ export function journaledBaselines(
   const overtaken = new Set<string>();
   const newest = new Map<string, { sent: Record<string, unknown> | undefined; at: number }>();
   const verdicts: Omit<JournalVerdicts, 'complete'> = { found, settled, later: laterOf, overtaken };
-  const noteRoutes = (id: string, write: FsxRouteWrite | undefined): void => {
-    if (!write) return;
-    const history = (verdicts.fsxWrites ??= new Map<string, FsxRouteWrite[]>());
-    const entries = history.get(id);
-    if (entries) entries.push(write);
-    else history.set(id, [write]);
+  const historyOf = (id: string, physicalId: string | undefined): FsxRouteHistory | undefined => {
+    const current = Object.hasOwn(state.resources, id) ? state.resources[id] : undefined;
+    if (
+      !current ||
+      current.resourceType !== 'AWS::FSx::FileSystem' ||
+      current.provisionedBy !== 'sdk' ||
+      current.physicalId !== physicalId ||
+      current.observedProperties ||
+      current.observedBaselineRefused ||
+      current.awsReadRecordedKeys
+    )
+      return undefined;
+    const history = (verdicts.fsxRoutes ??= new Map());
+    if (!history.has(id)) history.set(id, new FsxRouteHistory(current.physicalId));
+    return history.get(id);
   };
   // `undefined`: there is no journal. `null`: it could not be read.
   if (!Array.isArray(segments)) return { ...verdicts, complete: segments === undefined };
@@ -94,7 +102,11 @@ export function journaledBaselines(
         settled.add(op.logicalId);
       } else if (!besideOld && !settled.has(op.logicalId)) {
         if (op.resourceType === 'AWS::FSx::FileSystem' && op.acceptedWrite === true) {
-          noteRoutes(op.logicalId, routeWrite(op.attemptedProperties, segment.timestamp, true));
+          historyOf(op.logicalId, op.physicalId)?.note(
+            op.attemptedProperties,
+            segment.timestamp,
+            'attempt'
+          );
         }
         noteLater(op.logicalId, op.attemptedProperties);
       }
@@ -105,8 +117,19 @@ export function journaledBaselines(
       const { logicalId, previousState: before } = op;
       if (settled.has(logicalId) || !Object.hasOwn(state.resources, logicalId)) continue;
       const record = state.resources[logicalId]!;
-      if (op.resourceType === 'AWS::FSx::FileSystem' && op.changeType === 'UPDATE') {
-        noteRoutes(logicalId, routeWrite(op.properties, segment.timestamp));
+      if (
+        op.resourceType === 'AWS::FSx::FileSystem' &&
+        op.changeType === 'UPDATE' &&
+        before?.physicalId === record.physicalId &&
+        before.resourceType === record.resourceType &&
+        before.provisionedBy === 'sdk' &&
+        !op.wasReplaced &&
+        !op.oldDeletedBeforeCreate &&
+        !before.observedBaselineRefused
+      ) {
+        const routes = historyOf(logicalId, op.physicalId);
+        routes?.note(op.properties, segment.timestamp, 'declaration');
+        routes?.before(before);
       }
       if (!newest.has(logicalId)) {
         newest.set(logicalId, { sent: op.properties, at: segment.timestamp });
@@ -137,7 +160,6 @@ export function journaledBaselines(
         const later = [record.properties ?? {}, ...(laterOf.get(logicalId) ?? [])];
         found.set(logicalId, {
           record: before,
-          ...(verdicts.fsxWrites && { fsxHistory: verdicts.fsxWrites.get(logicalId) }),
           later,
           mayRepeat: mayRepeatFromJournal(before, record, later),
         });
