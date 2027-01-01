@@ -6,14 +6,15 @@ import type { Construct } from 'constructs';
 
 /**
  * Phase 1 creates the broker. Phase 2 changes its configuration, logs and maintenance window, and
- * leaves the user alone. Phase 3 renames the user, which AWS refuses for RabbitMQ.
+ * leaves the user alone. Phase 3 renames the user, which AWS refuses for RabbitMQ. Phase 4
+ * changes the configuration and the logs, and then a parameter fails.
  */
 export class AmazonmqRabbitmqUpdateStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: cdk.StackProps) {
     super(scope, id, props);
     const phase = Number(process.env.RMQ_PHASE ?? '1');
     const name = `cdkd-rmq-${process.env.RMQ_SUFFIX ?? 'example'}`;
-    const updated = phase === 2 || phase === 4;
+    const updated = phase !== 1;
 
     const admin = new secretsmanager.Secret(this, 'Admin', {
       secretName: name,
@@ -47,7 +48,8 @@ export class AmazonmqRabbitmqUpdateStack extends cdk.Stack {
       },
       logs: { general: updated },
       maintenanceWindowStartTime: {
-        dayOfWeek: updated ? 'TUESDAY' : 'MONDAY',
+        // AWS takes at most 4 changes of the window until it has passed.
+        dayOfWeek: updated && phase !== 4 ? 'TUESDAY' : 'MONDAY',
         timeOfDay: '03:00',
         timeZone: 'UTC',
       },

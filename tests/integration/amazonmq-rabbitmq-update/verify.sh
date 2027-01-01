@@ -154,7 +154,7 @@ set -e
 echo "${OUT}"
 [ "${RC}" != "0" ] || { echo "FAIL: phase 4 succeeded, although its parameter is invalid" >&2; exit 1; }
 grep -qF 'Rollback failed' <<<"${OUT}" && { echo "FAIL: #9953: phase 4: the rollback failed" >&2; exit 1; }
-grep -qE 'Broker .*updated' <<<"${OUT}" || { echo "FAIL: phase 4 failed before the broker was updated" >&2; exit 1; }
+grep -qE 'Broker.*updated' <<<"${OUT}" || { echo "FAIL: phase 4 failed before the broker was updated" >&2; exit 1; }
 grep -qE 'Boom' <<<"${OUT}" || { echo "FAIL: phase 4 failed on something else than its parameter" >&2; exit 1; }
 assert_first "the rollback of phase 4"
 echo "    OK: a completed update is rolled back"
@@ -162,6 +162,10 @@ echo "    OK: a completed update is rolled back"
 echo "==> Drift (the maintenance window changed by hand)"
 aws mq update-broker --broker-id "${BROKER}" --region "${REGION}" \
   --maintenance-window-start-time DayOfWeek=FRIDAY,TimeOfDay=03:00,TimeZone=UTC >/dev/null
+for _ in $(seq 1 20); do
+  [ "$(broker_field MaintenanceWindowStartTime.DayOfWeek)" != "FRIDAY" ] || break
+  sleep 6
+done
 [ "$(broker_field MaintenanceWindowStartTime.DayOfWeek)" = "FRIDAY" ] || { echo "FAIL: AWS did not take the change made by hand" >&2; exit 1; }
 run 1 drift --revert --yes
 assert_first "drift --revert"
