@@ -86,9 +86,10 @@
    k; and the older segment's check may refuse from K's record alone
    (`staticRefusal`), which K's move may change (`kFlips`).  Without the
    narrowing (PlanNarrows off, #9598) every row after any move shows its
-   worst case and the check shows only a possible refusal; with it, a row no
-   move reaches is exact (PlanExactOutsideReach) and a refusal whose reader no
-   move reaches is definite (PlanDefiniteOutsideReach).  Narrowing too far
+   worst case and the check shows only a possible refusal; with it, where no
+   move may decide the check (MoveDecides) K's row is exact (PlanExactOutsideReach)
+   and the refusal is definite (PlanDefiniteOutsideReach); where one may, the
+   whole older segment is left to the run, as `moveDecides` leaves it.  Narrowing too far
    hides a delete: to the readers a move reaches directly, not its closure
    (PlanNarrowsDirect), or a definite refusal whose reader a move does reach
    (PlanNarrowsIgnoresCheck).  A revision X mints with no reader
@@ -169,17 +170,22 @@ Named(o, w, h) ==
          \/ rr = "J" /\ w = "failed" /\ PlanSweep /\ PlanFailedReaders }
 \* K is in the closure of what moves: it reads J, which a move reaches.
 KReach(o, k, c) == c /\ k = "custom" /\ "J" \in Reached(o)
-\* K's older row shows its worst case (a possible delete k).
-KRowWorst(o, k, c) ==
-  IF PlanNarrows THEN ~PlanNarrowsDirect /\ KReach(o, k, c) ELSE o # "none"
-\* The plan stops at the check's refusal: nothing it does not know decides it.
 \* What the narrowed plan still leaves to the run's check although no move reaches a reader.
 LeftToRun(o, nn) ==
   (PlanSelfUnproven /\ SelfUnproven(o) /\ ~nn) \/ (PlanKeptCopies /\ o = "bare-custom")
+\* A move may decide the older segment's check (mayDecideNewerCheck): the plan then leaves that
+\* whole segment to the run.
+MoveDecides(o, nn) == Reached(o) # {} \/ LeftToRun(o, nn)
+\* K's older row shows its worst case (a possible delete k).
+KRowWorst(o, k, c, nn) ==
+  IF PlanNarrows
+    THEN IF PlanNarrowsDirect THEN FALSE ELSE KReach(o, k, c) \/ MoveDecides(o, nn)
+    ELSE o # "none"
+\* The plan stops at the check's refusal: nothing it does not know decides it.
 Definite(o, k, c, sd, u, sr, nn) ==
   /\ sr /\ ~sd /\ ~u
   /\ IF PlanNarrows
-       THEN PlanNarrowsIgnoresCheck \/ (~KReach(o, k, c) /\ ~LeftToRun(o, nn))
+       THEN PlanNarrowsIgnoresCheck \/ ~MoveDecides(o, nn)
        ELSE o = "none"
 PlanShows(o, w, k, c, h, g, sd, u, sr, nn) ==
   {"n"} \cup (IF PlanAdditive THEN {"z"} ELSE {}) \cup
@@ -187,11 +193,11 @@ PlanShows(o, w, k, c, h, g, sd, u, sr, nn) ==
   (IF PlanActsOnGuess(g) \/ Definite(o, k, c, sd, u, sr, nn) THEN {} ELSE {"d"}) \cup
   (IF Definite(o, k, c, sd, u, sr, nn) THEN {"refused", "refused-definite"}
    ELSE IF (PlanRefusalWorstCase /\ o # "none" /\
-            (~PlanNarrows \/ Reached(o) # {} \/ LeftToRun(o, nn))) \/
+            (~PlanNarrows \/ MoveDecides(o, nn))) \/
           (PlanRegistryHolds /\ sd) \/
       (PlanUnplannedBinds /\ u) \/ sr
      THEN {"refused"} ELSE {}) \cup
-  (IF KRowWorst(o, k, c) /\ ~Definite(o, k, c, sd, u, sr, nn) THEN {"k"} ELSE {}) \cup
+  (IF KRowWorst(o, k, c, nn) /\ ~Definite(o, k, c, sd, u, sr, nn) THEN {"k"} ELSE {}) \cup
   { MovedId(r) : r \in Named(o, w, h) } \cup
   (IF "J" \in Named(o, w, h) /\ PlanReached
      THEN (IF k = "replacement" THEN {"n-J"} ELSE {}) \cup (IF c THEN {"moved-K"} ELSE {})
@@ -295,12 +301,11 @@ PlanShowsEveryDelete == deleted \subseteq planShown
 PlanShowsEveryRefusal == olderRefused => "refused" \in planShown
 \* RunUnchanged: the run decides as main does, whatever the plan computed.
 RunUnchanged == phase = "done" => (olderRefused = MainRefuses)
-\* PlanExactOutsideReach (#9639): a row no move reaches shows no worst case.
-PlanExactOutsideReach == ~KReach(origin, jKind, chain) => "k" \notin planShown
+\* PlanExactOutsideReach (#9639): where no move may decide the check, K's row shows no worst case.
+PlanExactOutsideReach == ~MoveDecides(origin, noNewer) => "k" \notin planShown
 \* PlanDefiniteOutsideReach: a refusal whose reader no move reaches is definite.
 PlanDefiniteOutsideReach ==
-  (staticRefusal /\ ~seeded /\ ~unplanned /\ ~KReach(origin, jKind, chain) /\
-   ~SelfUnproven(origin)) =>
+  (staticRefusal /\ ~seeded /\ ~unplanned /\ ~MoveDecides(origin, noNewer)) =>
     "refused-definite" \in planShown
 Finishes == <>(phase = "done")
 =============================================================================
