@@ -397,7 +397,7 @@ export class DagBuilder {
 
   private addPoolDefaultEdges(graph: GraphType, template: CloudFormationTemplate): number {
     let added = 0;
-    for (const { clientId, defaultId } of poolDefaultEdges(template, this.parser)) {
+    for (const { clientId, defaultId } of poolDefaultEdges(template)) {
       if (graph.hasEdge(clientId, defaultId)) continue;
       if (this.getAllDependents(graph, defaultId).has(clientId)) {
         this.logger.debug(

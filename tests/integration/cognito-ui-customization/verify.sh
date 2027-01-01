@@ -35,16 +35,16 @@ state() { aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - ; }
 cleanup() {
   echo "==> Cleanup"
   set +eu
-
+  local pool domain
+  # Only the pool this stack's state recorded: the domain name alone can be another run's.
+  pool="$(state 2>/dev/null | jq -r '[.resources[] | select(.resourceType == "AWS::Cognito::UserPool")][0].physicalId // ""' 2>/dev/null)"
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  local acct pool
-  acct="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)"
-  if [ -n "${acct}" ]; then
-    pool="$(aws cognito-idp describe-user-pool-domain --domain "cdkd-ui-custom-${acct}" --region "${REGION}" --query 'DomainDescription.UserPoolId' --output text 2>/dev/null)"
-    if [ -n "${pool}" ] && [ "${pool}" != "None" ]; then
-      aws cognito-idp delete-user-pool-domain --domain "cdkd-ui-custom-${acct}" --user-pool-id "${pool}" --region "${REGION}" >/dev/null 2>&1
-      aws cognito-idp delete-user-pool --user-pool-id "${pool}" --region "${REGION}" >/dev/null 2>&1
+  if [ -n "${pool}" ]; then
+    domain="$(aws cognito-idp describe-user-pool --user-pool-id "${pool}" --region "${REGION}" --query 'UserPool.Domain' --output text 2>/dev/null)"
+    if [ -n "${domain}" ] && [ "${domain}" != "None" ]; then
+      aws cognito-idp delete-user-pool-domain --domain "${domain}" --user-pool-id "${pool}" --region "${REGION}" >/dev/null 2>&1
     fi
+    aws cognito-idp delete-user-pool --user-pool-id "${pool}" --region "${REGION}" >/dev/null 2>&1
   fi
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
@@ -52,11 +52,12 @@ cleanup() {
   fi
   set -eu
 }
+
+[ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-[ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup

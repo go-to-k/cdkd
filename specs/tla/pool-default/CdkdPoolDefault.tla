@@ -10,8 +10,8 @@
      src/analyzer/dag-builder.ts
 
    Ordered: dag-builder.ts#addPoolDefaultEdges. An edge that would close a
-   cycle is skipped; that template is not modelled, and CloudFormation fails
-   it too. *)
+   cycle is skipped; no order of that template creates every attachment, and
+   it is not modelled. *)
 EXTENDS Naturals
 
 CONSTANTS Ordered, Clients

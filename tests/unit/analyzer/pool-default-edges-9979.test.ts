@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vite-plus/test';
+import { describe, it, expect, vi } from 'vite-plus/test';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
+import { buildDeleteGraph } from '../../../src/cli/commands/destroy-runner/under-lock-steps.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { StackState } from '../../../src/types/state.js';
 
 const UI = 'AWS::Cognito::UserPoolUICustomizationAttachment';
 const pool = { Type: 'AWS::Cognito::UserPool', Properties: {} };
@@ -23,7 +25,8 @@ describe('the pool-wide UI customization is created after the per-client ones', 
     ['Ref', { Ref: 'Pool' }, { Ref: 'Pool' }],
     ['GetAtt and Ref', { 'Fn::GetAtt': ['Pool', 'UserPoolId'] }, { Ref: 'Pool' }],
     ['literal pool ids', 'us-east-1_a', 'us-east-1_a'],
-    ['a parameter and a literal', { Ref: 'PoolParam' }, 'us-east-1_a'],
+    ['one parameter', { Ref: 'PoolParam' }, { Ref: 'PoolParam' }],
+    ['the string GetAtt form', { 'Fn::GetAtt': 'Pool.UserPoolId' }, { Ref: 'Pool' }],
   ])('%s', (_name, allPool, clientPool) => {
     const graph = build(
       {
@@ -41,14 +44,61 @@ describe('the pool-wide UI customization is created after the per-client ones', 
     expect(graph.hasEdge('Two', 'One')).toBe(false);
   });
 
-  it('leaves attachments of two pools of the template unordered', () => {
+  it.each([
+    ['two pools of the template', { Ref: 'Pool' }, { Ref: 'Other' }],
+    ['two literal pool ids', 'us-east-1_a', 'us-east-1_b'],
+    ['a pool chosen by a condition', { 'Fn::If': ['C', { Ref: 'Pool' }, 'x'] }, { Ref: 'Pool' }],
+    ['no pool', undefined, undefined],
+  ])('leaves attachments unordered: %s', (_name, allPool, clientPool) => {
     const graph = build({
       Pool: pool,
       Other: pool,
-      All: look({ Ref: 'Pool' }, 'ALL'),
-      One: look({ Ref: 'Other' }, 'c'),
+      All: look(allPool, 'ALL'),
+      One: look(clientPool, 'c'),
     });
     expect(graph.hasEdge('One', 'All')).toBe(false);
+  });
+
+  it('keeps an order that runs through another pool', () => {
+    const graph = build({
+      AllA: look('pool-a', 'ALL', UI, ['ClientB']),
+      AllB: look('pool-b', 'ALL', UI, ['ClientC']),
+      ClientB: look('pool-b', 'b'),
+      ClientC: look('pool-c', 'c'),
+    });
+    expect(graph.hasEdge('ClientB', 'AllB')).toBe(true);
+    expect(graph.hasEdge('ClientC', 'AllA')).toBe(false);
+  });
+
+  it("keeps another pool's resources deletable when a delete of the pool-wide one fails", () => {
+    const row = (resourceType: string, properties: unknown, dependencies: string[] = []) => ({
+      physicalId: 'x',
+      resourceType,
+      properties,
+      attributes: {},
+      dependencies,
+    });
+    const { dagBuilder, graph, blockingGraph } = buildDeleteGraph(
+      {
+        version: 1,
+        stackName: 'S',
+        outputs: {},
+        lastModified: 0,
+        resources: {
+          PoolA: row(pool.Type, {}),
+          PoolB: row(pool.Type, {}),
+          AllA: row(UI, { UserPoolId: 'pool-a', ClientId: 'ALL' }, ['PoolA']),
+          OneA: row(UI, { UserPoolId: 'pool-a', ClientId: 'a' }, ['PoolA']),
+          OneB: row(UI, { UserPoolId: 'pool-b', ClientId: 'b' }, ['PoolB']),
+        },
+      } as unknown as StackState,
+      { info: vi.fn(), debug: vi.fn() } as never
+    );
+    expect(graph.hasEdge('OneA', 'AllA')).toBe(true);
+    expect([...dagBuilder.getAllDependencies(blockingGraph, 'AllA')].sort()).toEqual([
+      'OneA',
+      'PoolA',
+    ]);
   });
 
   it('keeps the order the template declares', () => {

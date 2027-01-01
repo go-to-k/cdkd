@@ -2,7 +2,7 @@
  * go-to-k/cdkd#9979, over generated templates.
  *
  * NoRefusedClient (specs/tla/pool-default/CdkdPoolDefault.tla) -> a pool's ALL attachment comes
- * after every client attachment of that pool, unless one of them already waits for it.
+ * after every client attachment of that pool, unless no order satisfies both that and the template.
  */
 import { describe, it, expect } from 'vite-plus/test';
 import fc from 'fast-check';
@@ -55,6 +55,22 @@ const toTemplate = (nodes: Node[], order: number[]): CloudFormationTemplate => {
   return { Resources } as unknown as CloudFormationTemplate;
 };
 
+/** Whether the declared order and the wanted one can both hold, decided without the builder. */
+const satisfiable = (nodes: Node[]): boolean => {
+  const before = nodes.map((node, i) => {
+    const wanted = nodes.flatMap((other, j) =>
+      node.kind === 'all' && other.kind === 'client' && other.pool === node.pool ? [j] : []
+    );
+    return new Set([...node.after, ...wanted].filter((j) => j !== i));
+  });
+  const done = new Set<number>();
+  for (;;) {
+    const next = before.findIndex((deps, i) => !done.has(i) && [...deps].every((d) => done.has(d)));
+    if (next === -1) return done.size === nodes.length;
+    done.add(next);
+  }
+};
+
 const caseArb = nodesArb.chain((nodes) =>
   fc.record({
     nodes: fc.constant(nodes),
@@ -73,6 +89,7 @@ describe('the pool default edges over generated templates', () => {
         const builder = new DagBuilder({ quiet: true });
         // buildGraph throws on a cycle.
         const graph = builder.buildGraph(toTemplate(nodes, order));
+        const possible = satisfiable(nodes);
         const waitsFor = (from: number, on: number): boolean =>
           builder.getAllDependencies(graph, id(from)).has(id(on));
         nodes.forEach((all, a) => {
@@ -82,6 +99,7 @@ describe('the pool default edges over generated templates', () => {
             if (client.pool === all.pool) {
               const forward = waitsFor(a, c);
               expect(forward !== waitsFor(c, a)).toBe(true);
+              if (possible) expect(forward).toBe(true);
               reached[forward ? 'ordered' : 'skipped']++;
             } else {
               expect(graph.hasEdge(id(c), id(a))).toBe(all.after.includes(c));
