@@ -3899,6 +3899,7 @@
       "resourceType": "AWS::EC2::NetworkAcl",
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
+        "cross-stack-move-holder",
         "declared-default-in-place",
         "drift-no-snapshot-spellings",
         "ec2-route-targets",
@@ -3915,6 +3916,9 @@
         "cc-to-sdk-reroute-common-types-2": [
           "l1",
           "literal"
+        ],
+        "cross-stack-move-holder": [
+          "l1"
         ],
         "declared-default-in-place": [
           "l1"
@@ -3955,6 +3959,7 @@
     {
       "resourceType": "AWS::EC2::NetworkAclEntry",
       "integs": [
+        "cross-stack-move-holder",
         "declared-default-in-place",
         "drift-no-snapshot-spellings",
         "ec2-route-targets",
@@ -3965,6 +3970,9 @@
         "nested-stack-move-holder"
       ],
       "signals": {
+        "cross-stack-move-holder": [
+          "l1"
+        ],
         "declared-default-in-place": [
           "l1"
         ],
@@ -4599,6 +4607,7 @@
         "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "cross-stack-move-holder",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -4799,6 +4808,9 @@
         ],
         "creation-policy-cfn-init": [
           "l2"
+        ],
+        "cross-stack-move-holder": [
+          "l1"
         ],
         "db-cluster-major-upgrade": [
           "l2"
@@ -5190,6 +5202,7 @@
         "cc-update-read-back-defaults",
         "codebuild-project",
         "context-lookups",
+        "cross-stack-move-holder",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -5336,6 +5349,9 @@
         ],
         "context-lookups": [
           "l2"
+        ],
+        "cross-stack-move-holder": [
+          "l1"
         ],
         "db-cluster-major-upgrade": [
           "l2"
@@ -5728,6 +5744,7 @@
         "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "cross-stack-move-holder",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -5982,6 +5999,9 @@
         ],
         "creation-policy-cfn-init": [
           "l2"
+        ],
+        "cross-stack-move-holder": [
+          "l1"
         ],
         "db-cluster-major-upgrade": [
           "l2"
@@ -6494,6 +6514,7 @@
         "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "cross-stack-move-holder",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -6684,6 +6705,9 @@
         ],
         "creation-policy-cfn-init": [
           "l2"
+        ],
+        "cross-stack-move-holder": [
+          "l1"
         ],
         "db-cluster-major-upgrade": [
           "l2"
@@ -7087,6 +7111,7 @@
         "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "cross-stack-move-holder",
         "db-cluster-major-upgrade",
         "declared-default-in-place",
         "deletion-ordering-complex",
@@ -7376,6 +7401,9 @@
         ],
         "creation-policy-cfn-init": [
           "l2"
+        ],
+        "cross-stack-move-holder": [
+          "l1"
         ],
         "db-cluster-major-upgrade": [
           "l2"
@@ -10193,6 +10221,7 @@
       "resourceType": "AWS::IAM::Group",
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
+        "cross-stack-move-holder",
         "drift-verbatim-readback",
         "held-key-rename",
         "iam-access-key",
@@ -10212,6 +10241,9 @@
         "cc-to-sdk-reroute-common-types-2": [
           "l1",
           "literal"
+        ],
+        "cross-stack-move-holder": [
+          "l1"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -10664,6 +10696,7 @@
         "cross-backend-same-stack",
         "cross-backend-same-stack-migration",
         "cross-stack-export-in-use",
+        "cross-stack-move-holder",
         "cross-stack-replace-consumer-rollback",
         "custom-resource-payload-types",
         "datasync-location-role",
@@ -11010,6 +11043,9 @@
           "literal"
         ],
         "cross-stack-export-in-use": [
+          "l1"
+        ],
+        "cross-stack-move-holder": [
           "l1"
         ],
         "cross-stack-replace-consumer-rollback": [
@@ -11628,6 +11664,7 @@
         "cc-model-dependent-deletes",
         "cc-readback-omitted-removal",
         "cc-to-sdk-reroute-common-types-2",
+        "cross-stack-move-holder",
         "diff-prefix-migration",
         "drift-no-snapshot-spellings",
         "drift-revert-readback-placeholders",
@@ -11666,6 +11703,9 @@
         "cc-to-sdk-reroute-common-types-2": [
           "l1",
           "literal"
+        ],
+        "cross-stack-move-holder": [
+          "l1"
         ],
         "diff-prefix-migration": [
           "l2",
@@ -11739,6 +11779,7 @@
     {
       "resourceType": "AWS::IAM::UserToGroupAddition",
       "integs": [
+        "cross-stack-move-holder",
         "drift-verbatim-readback",
         "held-key-rename",
         "iam-managed-policy",
@@ -11750,6 +11791,9 @@
         "nested-stack-move-holder"
       ],
       "signals": {
+        "cross-stack-move-holder": [
+          "l1"
+        ],
         "drift-verbatim-readback": [
           "l1",
           "literal"
@@ -12225,12 +12269,16 @@
     {
       "resourceType": "AWS::Lambda::EventInvokeConfig",
       "integs": [
+        "cross-stack-move-holder",
         "export",
         "held-key-rename",
         "lambda-destinations",
         "lambda-event-invoke-config-update"
       ],
       "signals": {
+        "cross-stack-move-holder": [
+          "l1"
+        ],
         "export": [
           "l1"
         ],
@@ -12339,6 +12387,7 @@
         "connect-instance",
         "cross-stack-early-delete-consumer",
         "cross-stack-export-in-use",
+        "cross-stack-move-holder",
         "cross-stack-replace-consumer-rollback",
         "custom-resource-failed-create",
         "custom-resource-getatt-data",
@@ -12606,6 +12655,9 @@
         ],
         "cross-stack-export-in-use": [
           "l2"
+        ],
+        "cross-stack-move-holder": [
+          "l1"
         ],
         "cross-stack-replace-consumer-rollback": [
           "l2",
@@ -15121,6 +15173,7 @@
       "integs": [
         "cc-failed-update-revert",
         "composite-stack",
+        "cross-stack-move-holder",
         "drift-sdk-unset-keys",
         "drift-sns-sibling-subscription",
         "export-common-shapes",
@@ -15151,6 +15204,9 @@
         ],
         "composite-stack": [
           "literal"
+        ],
+        "cross-stack-move-holder": [
+          "l1"
         ],
         "drift-sdk-unset-keys": [
           "l1"
@@ -15256,6 +15312,7 @@
         "create-only-resolved-move",
         "created-before-failure-revert",
         "cross-region-concurrent-stacks",
+        "cross-stack-move-holder",
         "custom-resource-response-wait",
         "deep-getatt-chains",
         "deployment-events",
@@ -15408,6 +15465,9 @@
         "cross-region-concurrent-stacks": [
           "l2",
           "literal"
+        ],
+        "cross-stack-move-holder": [
+          "l1"
         ],
         "custom-resource-response-wait": [
           "l2"
@@ -15702,6 +15762,7 @@
       "integs": [
         "codecommit",
         "cross-region-concurrent-stacks",
+        "cross-stack-move-holder",
         "drift-verbatim-readback",
         "export-common-shapes",
         "iam-propagation-stress",
@@ -15721,6 +15782,9 @@
         "cross-region-concurrent-stacks": [
           "l2",
           "literal"
+        ],
+        "cross-stack-move-holder": [
+          "l1"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -15801,6 +15865,7 @@
         "cross-region-concurrent-stacks",
         "cross-stack-early-delete-consumer",
         "cross-stack-export-in-use",
+        "cross-stack-move-holder",
         "cross-stack-replace-consumer-rollback",
         "cross-stack-secret-import",
         "data-pipeline",
@@ -16097,6 +16162,9 @@
         ],
         "cross-stack-export-in-use": [
           "l2"
+        ],
+        "cross-stack-move-holder": [
+          "l1"
         ],
         "cross-stack-replace-consumer-rollback": [
           "l1",
@@ -16685,6 +16753,7 @@
     {
       "resourceType": "AWS::SQS::QueuePolicy",
       "integs": [
+        "cross-stack-move-holder",
         "cross-stack-secret-import",
         "drift-verbatim-readback",
         "export-common-shapes",
@@ -16704,6 +16773,9 @@
         "sns-subscription-replay-policy"
       ],
       "signals": {
+        "cross-stack-move-holder": [
+          "l1"
+        ],
         "cross-stack-secret-import": [
           "l1"
         ],

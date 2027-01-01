@@ -67,6 +67,7 @@ import { rollbackFailedDeploy } from './execute/rollback-after-failure.js';
 import type { DeployRun } from './execute/run.js';
 import { pruneStoppedSiblingMembersBestEffort } from './observed-capture.js';
 import { refuseDeferredExportChanges } from './deploy-flow/plan-checks.js';
+import { getAppStackRecords } from '../app-stack-records.js';
 import { type ForceQuitFlushRegistrar, withForceQuitFlushScope } from '../force-quit-journal.js';
 import { forceQuitFlusher } from './execute/force-quit-flush.js';
 import { RemovalMarking } from './execute/removal-marker.js';
@@ -276,7 +277,12 @@ async function executeDeploymentBody(
       dropPendingObservedEntries(engine.observedCapture, logicalId, key, detached),
     stackName
   );
-  getNestedCleanupQueue()?.tree.views.set(stackName, engine.stackRecordsView);
+  const tree = getNestedCleanupQueue()?.tree;
+  tree?.views.set(stackName, engine.stackRecordsView);
+  tree?.rewound.delete(stackName);
+  if (tree !== undefined && engine.options.parentStackInfo === undefined) {
+    getAppStackRecords()?.started({ stackName, region: engine.stackRegion }, tree);
+  }
   engine.leftoverRun = new LeftoverRun(currentState);
   engine.replacementRun.deferredReplacedDeletes = new Map();
   engine.replacementRun.supersededHost = currentState;

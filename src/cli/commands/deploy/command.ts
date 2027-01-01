@@ -79,6 +79,11 @@ import type { DeployCommandOptions } from './types.js';
 import { refuseInvalidStackTags, resolveStackTagsOverride } from '../../options/stack-tags.js';
 import { prepareStateInfra, fetchCallerIdentity } from './prep.js';
 import { addStacksToWorkGraph, dryRunPredictsAutoCreatedStorage } from './work-graph.js';
+import {
+  AppStackRecords,
+  savedStackRefs,
+  withAppStackRecords,
+} from '../../../deployment/app-stack-records.js';
 import { deployStackInScope, type DeployStackContext } from './stack-deploy.js';
 import { checkPinCcApiOptions } from './pin-cc-api-checks.js';
 import { checkReplaceResourceOptions } from './replace-resource-checks.js';
@@ -516,12 +521,23 @@ export async function deployCommand(
         region: stackRegion,
         ...(options.profile && { profile: options.profile }),
       });
-      return runWithStackAwsClients(stackAwsClients, () =>
-        deployStackInScope(stackDeployContext, stackInfo, stackRegion, stackAwsClients)
+      return withAppStackRecords(appStackRecords, () =>
+        runWithStackAwsClients(stackAwsClients, () =>
+          deployStackInScope(stackDeployContext, stackInfo, stackRegion, stackAwsClients)
+        )
       );
     };
 
+    const appStackRecords = new AppStackRecords(async () => {
+      const ours = allStacks.filter((s) => s.account === undefined || s.account === accountId);
+      return savedStackRefs(
+        await preflightStateBackend.listStacks(),
+        new Set(ours.map((s) => s.stackName))
+      );
+    }, preflightStateBackend);
+
     const stackDeployContext: DeployStackContext = {
+      appStackRecords,
       providerClasses,
       logger,
       options,

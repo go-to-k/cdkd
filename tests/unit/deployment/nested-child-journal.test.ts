@@ -179,6 +179,7 @@ import {
   regeneratedSecretsSoFar,
   withRegeneratedSecrets,
 } from '../../../src/deployment/rollback-executor/regenerated-scope.js';
+import { NestedCleanupQueue, withNestedCleanupQueue } from '../../../src/deployment/nested-cleanup-scope.js';
 import { noteRetainedResource, noteTokenCreated } from '../../../src/provisioning/providers/create-token-ledger.js';
 
 replay.readNested = getCurrentNestedStackContext;
@@ -316,6 +317,15 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     await h.run('run-1');
 
     expect(replay.calls.map((c) => c.ops)).toEqual([['New1'], ['Old1']]);
+  });
+
+  it('shows the other stacks the records it works on, not those the deploy left (go-to-k/cdkd#9983)', async () => {
+    const queue = new NestedCleanupQueue();
+    const h = harness({ segments: [seg('run-1', ['Old1'])] });
+    await withNestedCleanupQueue(queue, () => h.run('run-1'));
+    const shown = [...queue.tree.rewound.get(CHILD)!()].map(([id]) => id).sort();
+    const last = h.stateBackend.saveState.mock.calls.at(-1)?.find((a: unknown) => typeof a === 'object' && a !== null && 'resources' in a) as { resources: object };
+    expect(shown).toEqual(Object.keys(last.resources).sort());
   });
 
   it("starts from the secrets the child's own journal says were regenerated (#9096)", async () => {
