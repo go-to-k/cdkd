@@ -59,6 +59,8 @@ function indexOwner(record: WriterRecord, live: Set<string>): void {
     const key = name.toLowerCase();
     if ((key === 'id' || key === typeName + 'id') && !inputs.has(value)) {
       live.add(injectiveKey('identity', typeName + 'id', value));
+      // MediaLive's Template.GroupId names the same service's TemplateGroup.Id.
+      live.add(injectiveKey('identity', type.toLowerCase() + 'id', value));
     }
     if (value.startsWith('arn:') && isOwnArnAttribute(type, name)) {
       if (!inputs.has(value)) live.add(injectiveKey(value));
@@ -85,6 +87,7 @@ function deletedIds(record: WriterRecord, live: ReadonlySet<string>): string[] {
     if (
       typeof value === 'string' &&
       (live.has(injectiveKey('identity', name.toLowerCase(), value)) ||
+        live.has(injectiveKey('identity', (type + name).toLowerCase(), value)) ||
         (!parts.includes(value) &&
           !(value.startsWith('arn:') && isOwnArnAttribute(type, name)) &&
           live.has(injectiveKey('attribute', name, value))))

@@ -86,19 +86,33 @@ it.each([
     attributes: qualified ? { GuardrailId: id, GuardrailArn: parentArn } : { Id: id, Arn: parentArn } };
   const physicalId = child === 'GuardrailVersion' ? id + '|1' : child === 'FlowVersion' ? parentArn + '|1'
     : child === 'FlowAlias' ? childArn + '|' + parentArn : childArn;
+  const version = child.endsWith('Version') ? { Version: '1' } : {};
+  const own = child.endsWith('Version') ? ['1', physicalId] : [physicalId];
   const target = { resourceType: `AWS::${service}::${child}`, physicalId,
-    properties: { [input]: parentArn }, attributes: { [type + 'Id']: id } };
+    properties: { [input]: parentArn }, attributes: { [type + 'Id']: id, ...version } };
   const row = { ...deleted, resourceType: target.resourceType };
   const source = report('S', { Target: target, Parent: parent }, [row]);
-  expect(deletedResourceIds([source])[0]!.ids).toEqual([physicalId]);
+  expect(deletedResourceIds([source])[0]!.ids).toEqual(own);
   const captured = { ...parent, observedProperties: { ...parent.attributes } };
-  expect(deletedResourceIds([report('S', { Target: target, Parent: captured }, [row])])[0]!.ids).toEqual([physicalId]);
+  expect(deletedResourceIds([report('S', { Target: target, Parent: captured }, [row])])[0]!.ids).toEqual(own);
   const both = report('S', source.state.resources, [row, { ...deleted, logicalId: 'Parent', resourceType: parent.resourceType }]);
   expect(deletedResourceIds([both])[0]!.ids).toContain(id);
   const echo = { ...captured, properties: { Copy: id } };
   expect(deletedResourceIds([report('S', { Target: target, Parent: echo }, [row])])[0]!.ids).toContain(id);
   const accepted = { ...parent, observedProperties: { ...parent.attributes, Copy: id } };
   expect(deletedResourceIds([report('S', { Target: target, Parent: accepted }, [row])])[0]!.ids).toContain(id);
+});
+
+it.each(['CloudWatchAlarmTemplate', 'EventBridgeRuleTemplate'])('recognizes the group of a MediaLive %s selected by name', child => {
+  const resourceType = 'AWS::MediaLive::' + child;
+  const target = { resourceType, physicalId: 'template', properties: { GroupIdentifier: 'group-name' },
+    attributes: { GroupId: 'group-id' } };
+  const group = { resourceType: resourceType + 'Group', physicalId: 'group', properties: { Name: 'group-name' },
+    attributes: { Id: 'group-id' }, observedProperties: { Id: 'group-id' } };
+  const ids = (parent: ResourceState) => deletedResourceIds([report('S', { Target: target, Parent: parent },
+    [{ ...deleted, resourceType }])])[0]!.ids;
+  expect(ids(group)).toEqual(['template']);
+  expect(ids({ ...group, resourceType: 'AWS::MediaLive::Channel' })).toContain('group-id');
 });
 
 it('a URL cannot shield a deleted function by forwarding its qualified ARN under the same key', () => {
