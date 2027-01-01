@@ -10447,6 +10447,7 @@
         "nested-stack-move-holder",
         "require-approval-broadening",
         "rollback-deferred-old-gone",
+        "rollback-stacked-updates",
         "ssm-generated-name-grant"
       ],
       "signals": {
@@ -10540,6 +10541,9 @@
         "rollback-deferred-old-gone": [
           "l2",
           "literal"
+        ],
+        "rollback-stacked-updates": [
+          "l1"
         ],
         "ssm-generated-name-grant": [
           "literal"
@@ -10755,6 +10759,7 @@
         "rollback-recreate-marker-types",
         "rollback-replay-cc-generated-name",
         "rollback-split-inline-policy-failed-reader",
+        "rollback-stacked-updates",
         "rollback-type-change-listed-reader",
         "rollback-type-change-same-id",
         "s3-cloudfront",
@@ -11443,6 +11448,9 @@
         "rollback-split-inline-policy-failed-reader": [
           "l2",
           "literal"
+        ],
+        "rollback-stacked-updates": [
+          "l1"
         ],
         "rollback-type-change-listed-reader": [
           "l1",

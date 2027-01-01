@@ -20,6 +20,10 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/rollback-executor/shared-name-neighbours.ts#readable#mentionsDynamicReference(value)': {
+    count: 1,
+    why: 'a reference only makes a recorded string unreadable, so it keys as any and names no id; the string is never printed, compared as a value or persisted (#9469)',
+  },
   'src/provisioning/providers/codebuild/drift.ts#withSecondaryAuthFromTemplate#mentionsMask(declaredAuth)': {
     count: 1,
     why: 'a mask or reference only stops the declared Auth from being copied or compared as a value; whether AWS or nothing stands there, no text is printed or proven public (#9920)',

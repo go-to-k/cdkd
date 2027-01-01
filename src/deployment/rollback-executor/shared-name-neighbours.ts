@@ -10,6 +10,7 @@ import { isReplacementOp } from './plan/classify.js';
 import type { CompletedOperation } from './types.js';
 import { recordSetKey } from '../../provisioning/providers/route53/record-set-key.js';
 import { isRedactedRecordedValue } from '../../provisioning/redacted-delete-address.js';
+import { mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
 
 type Op = {
   logicalId: string;
@@ -25,7 +26,7 @@ const ANY = '*';
 const readable = (value: unknown): string =>
   typeof value === 'string' &&
   value !== '' &&
-  !value.includes('{{resolve:') &&
+  !mentionsDynamicReference(value) &&
   !isRedactedRecordedValue(value)
     ? value
     : ANY;

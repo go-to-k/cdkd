@@ -249,7 +249,7 @@ describe('cdkd rollback: a held segment runs only its unheld part (#9469)', () =
     expect.soft(error?.message).toContain('Rollback held 2 operation(s)');
   });
 
-  it("--revert-failed: the failed schema's revert re-creates no resolver the run holds", async () => {
+  it("--revert-failed: the failed schema's revert is held with the resolver naming its API", async () => {
     const SCHEMA = 'AWS::AppSync::GraphQLSchema';
     const RESOLVER = 'AWS::AppSync::Resolver';
     const schema = (definition: string) => ({
@@ -299,8 +299,11 @@ describe('cdkd rollback: a held segment runs only its unheld part (#9469)', () =
       { Schema: schema('v2'), Old: resolver('after'), T: rec('t-new', ['Old']) }
     );
     await runError({ revertFailed: true });
-    expect(lines('warn')).toContainEqual(expect.stringMatching(/^ {2}HELD Old: /));
-    expect(provider.update.mock.calls.map((c) => c[0])).toEqual(['Schema']);
+    // The resolver's record names the schema's id (its API) by a literal: the revert that would drop
+    // its field waits with it, so neither is sent and no resolver is re-created.
+    expect(lines('warn')).toContainEqual(expect.stringMatching(/^ {2}HELD Old, Schema: /));
+    expect(provider.update.mock.calls.map((c) => c[0])).toEqual([]);
+    expect(provider.create).not.toHaveBeenCalled();
     expect(sentTo('Old')).toBe(false);
   });
 });
