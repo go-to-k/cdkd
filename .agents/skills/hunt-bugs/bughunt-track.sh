@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# One sentinel file per owner; run add/verify/clear in one working tree, or set
-# CDKD_BUGHUNT_OWNER, so they agree on the owner.
+# Run add/verify/clear in one tree or set CDKD_BUGHUNT_OWNER.
 
 set -euo pipefail
 
-# Sentinel dir sits at the main-tree root (via --git-common-dir) so this script and the gate hook
-# agree from any worktree.
+# Share sentinels with the gate across worktrees.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GIT_COMMON_DIR="$(git -C "${SCRIPT_DIR}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
 if [ -n "${GIT_COMMON_DIR}" ]; then
@@ -116,10 +114,10 @@ case "${cmd}" in
       else
         echo "ok: ${stack} state.json is gone"
       fi
-      # destroy leaves run-time Lambda log groups and a failed listing proves nothing; A/B stack
-      # functions carry only the stack name's first 25 chars.
-      scopes=("${stack}")
-      [ "${#stack}" -gt 25 ] && scopes+=("${stack:0:25}")
+      # Lambda names replace nested "~" with "-". A/B stacks use only the first 25 characters.
+      log_stack="${stack//\~/-}"
+      scopes=("${log_stack}")
+      [ "${#log_stack}" -gt 25 ] && scopes+=("${log_stack:0:25}")
       for scope in "${scopes[@]}"; do
         for prefix in "/aws/lambda/${scope}-" "/aws/lambda/capacity-provider/${scope}-"; do
           if ! left=$(aws logs describe-log-groups --region "${region}" --log-group-name-prefix "${prefix}" \
