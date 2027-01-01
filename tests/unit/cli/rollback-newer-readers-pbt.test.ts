@@ -145,7 +145,14 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
           const id = /^Rollback: (\S+) \(/.exec(message)?.[1];
           calls.unproved?.(revision, id ?? '');
           // By id over every entry the guard began with: admits queue, so no one call's list holds it.
-          const entry = (args.entries ?? []).find((e) => e.logicalId === id);
+          // The same id may have left several copies: the guard checks only the one its record names.
+          const record = id === undefined ? undefined : args.records[id];
+          const entry = (args.entries ?? []).find(
+            (e) =>
+              e.logicalId === id &&
+              e.physicalId === record?.physicalId &&
+              e.resourceType === record?.resourceType
+          );
           if (calls.fullRead() && !calls.dead() && entry !== undefined && landedOn(entry)) {
             calls.missed?.(revision, `cannot check ${id}`);
           }
