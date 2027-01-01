@@ -186,6 +186,28 @@ it('a second function with the same version number cannot authorize an alias rev
   expect(deletedReferenceRefusals([source], () => [], () => false).has(change)).toBe(true);
 });
 
+it('a version in an unselected stack cannot vouch for its deleted parent by copying its ID', () => {
+  let checked = 0;
+  for (const [resourceType, paths] of READ_ONLY_PATHS_SNAPSHOT) {
+    const childType = resourceType + 'Version';
+    const childPaths = READ_ONLY_PATHS_SNAPSHOT.get(childType);
+    if (!childPaths) continue;
+    for (const [key, ...rest] of paths) {
+      if (!key || rest.length || !/id$/i.test(key) || !childPaths.some(p => p.length === 1 && p[0] === key)) continue;
+      const id = 'abc123';
+      const parent = { resourceType, physicalId: 'arn:aws:example:us-east-1:example:parent/' + id,
+        attributes: { [key]: id }, properties: {} };
+      const child = { resourceType: childType, physicalId: id + '|1',
+        properties: { ParentIdentifier: parent.physicalId }, attributes: { [key]: id } };
+      const source = report('S', { Target: parent }, [{ ...deleted, resourceType }]);
+      source.crossStackWriters = { siblings: { child }, unreadableWriterStacks: [] };
+      expect(deletedResourceIds([source])[0]!.ids, resourceType + '.' + key).toContain(id);
+      checked++;
+    }
+  }
+  expect(checked).toBeGreaterThanOrEqual(11);
+});
+
 it('a URL cannot shield a deleted function by forwarding its qualified ARN under the same key', () => {
   const fn = 'arn:aws:lambda:us-east-1:example:function:orders';
   const target = { resourceType: 'AWS::Lambda::Function', physicalId: 'orders', properties: {}, attributes: { FunctionArn: fn } };

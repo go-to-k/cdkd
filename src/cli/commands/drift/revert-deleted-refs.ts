@@ -33,6 +33,13 @@ function stringLeaves(value: unknown, into: Set<string>): Set<string> {
 
 const isBareToken = (value: string): boolean => /^[A-Za-z]+$/.test(value) || /^[0-9]+$/.test(value);
 
+// A version can repeat its parent's GuardrailId or the shorter PolicyId of an AutomatedReasoningPolicy.
+function isOwnId(typeName: string, key: string): boolean {
+  return (
+    key === 'id' || key === 'uuid' || (key.endsWith('id') && typeName.endsWith(key.slice(0, -2)))
+  );
+}
+
 function indexOwner(record: WriterRecord, live: Set<string>): void {
   const type = record.resourceType;
   // Handlers choose both Data and PhysicalResourceId. Either can forward a lookup result.
@@ -57,6 +64,9 @@ function indexOwner(record: WriterRecord, live: Set<string>): void {
     if (typeof value !== 'string' || !value) continue;
     // Prompt.Id appears as PromptVersion.PromptId. Guardrail already uses GuardrailId.
     const key = name.toLowerCase();
+    if (isOwnId(typeName, key) && !inputs.has(value)) {
+      live.add(injectiveKey('identity', (type + name).toLowerCase(), value));
+    }
     if ((key === 'id' || key === typeName + 'id') && !inputs.has(value)) {
       live.add(injectiveKey('identity', typeName + 'id', value));
       // MediaLive's Template.GroupId names the same service's TemplateGroup.Id.
@@ -88,6 +98,7 @@ function isResourceRevision(name: string): boolean {
 
 function deletedIds(record: WriterRecord, live: ReadonlySet<string>): string[] {
   const type = record.resourceType;
+  const typeName = type.split('::').pop()!.toLowerCase();
   const ids = new Set<string>();
   // An instance can still record a released EIP's PublicIp, part of PublicIp|AllocationId.
   const parts =
@@ -99,6 +110,7 @@ function deletedIds(record: WriterRecord, live: ReadonlySet<string>): string[] {
       (live.has(injectiveKey('identity', name.toLowerCase(), value)) ||
         live.has(injectiveKey('identity', (type + name).toLowerCase(), value)) ||
         (!parts.includes(value) &&
+          !isOwnId(typeName, name.toLowerCase()) &&
           !(value.startsWith('arn:') && isOwnArnAttribute(type, name)) &&
           live.has(injectiveKey('attribute', name, value))))
     )
