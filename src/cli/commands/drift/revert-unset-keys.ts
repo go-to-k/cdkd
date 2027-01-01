@@ -330,14 +330,16 @@ export function withoutOtherMode(
   aws: Readonly<Record<string, unknown>>
 ): Record<string, unknown> {
   const declared = record.properties ?? {};
-  const baseline = record.observedProperties ?? declared;
-  const other = settingsOfAnotherMode(
-    resourceType,
-    baseline,
-    declared,
-    aws,
-    new Set(changes.map((change) => change.path.split('.', 1)[0]!))
-  ).filter((key) => !hasOwnKey(baseline, key));
+  const recorded = record.observedProperties ?? {};
+  // A snapshot can lack a declared key, which is then restored from the template.
+  const baseline = { ...declared, ...recorded };
+  const restored = new Set(changes.map((change) => change.path.split('.', 1)[0]!));
+  const otherThan = (bag: Record<string, unknown>): string[] =>
+    settingsOfAnotherMode(resourceType, bag, declared, aws, restored).filter(
+      (key) => !hasOwnKey(bag, key)
+    );
+  const byRecord = otherThan(recorded);
+  const other = byRecord.length > 0 ? byRecord : otherThan(baseline);
   if (other.length === 0) return overlay;
   return Object.fromEntries(Object.entries(overlay).filter(([key]) => !other.includes(key)));
 }

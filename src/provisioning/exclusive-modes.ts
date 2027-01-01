@@ -1,5 +1,6 @@
 /** Settings that exist only in one mode of a resource: AWS clears them when the mode changes. */
 import { defineOwnKey, hasOwnKey } from '../utils/own-keys.js';
+import { coerceCfnBoolean } from './config-shape.js';
 
 type Bag = Record<string, unknown>;
 type ReadonlyBag = Readonly<Bag>;
@@ -62,7 +63,7 @@ const MODE_RULES: Readonly<Record<string, ModeRule>> = {
     modeAt: {
       KmsMasterKeyId: (value) =>
         value === '' ? 'not-kms' : typeof value === 'string' ? 'kms' : undefined,
-      SqsManagedSseEnabled: (value) => (value === true ? 'not-kms' : undefined),
+      SqsManagedSseEnabled: (value) => (coerceCfnBoolean(value) ? 'not-kms' : undefined),
       KmsDataKeyReusePeriodSeconds: whenSet('kms'),
     },
     tuning: ['KmsDataKeyReusePeriodSeconds'],
@@ -155,8 +156,8 @@ export function withOneMode(
 ): Bag {
   const rule = ruleOf(resourceType);
   if (rule === undefined) return baseline;
-  const earlierMode = from?.earlier && modeOf(rule, from.earlier, declared);
   const unnamed = rule.unnamed?.(declared);
+  const earlierMode = from?.earlier && (modeOf(rule, from.earlier, declared) ?? unnamed);
   const mode =
     unnamed !== undefined && unnamed === earlierMode ? unnamed : modeOf(rule, baseline, declared);
   if (mode === undefined) return baseline;

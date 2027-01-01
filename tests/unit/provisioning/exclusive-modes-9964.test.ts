@@ -285,6 +285,48 @@ describe('a mode switched outside cdkd (#9964)', () => {
     expect(await sentByRevert(stored, KMS)).toEqual(PLAIN);
   });
 
+  it('keeps it reported from an older snapshot that left the empty key out', async () => {
+    const properties = { QueueName: 'q', SqsManagedSseEnabled: false };
+    const { KmsMasterKeyId: _unread, ...older } = PLAIN as Bag;
+    const stored = await deployed(recordOf('AWS::SQS::Queue', properties, older), KMS);
+    expect(stored.observedProperties).toEqual(older);
+    expect(await changesOf(stored, KMS)).not.toEqual([]);
+  });
+
+  it('reads a boolean an older record holds as text', () => {
+    const properties = { SqsManagedSseEnabled: 'true' };
+    const changes = [{ path: 'SqsManagedSseEnabled', stateValue: 'true', awsValue: false }];
+    const sent = withoutOtherMode(
+      'AWS::SQS::Queue',
+      { properties },
+      changes,
+      { ...KMS, ...properties },
+      KMS
+    );
+    expect(sent).toEqual({ ...SQS.common, ...properties });
+  });
+
+  it.each(ROWS)('$name: a snapshot without the declared keys sends one mode', async (row) => {
+    const snapshot = Object.fromEntries(
+      Object.entries(row.before).filter(([key]) => key in CASES[row.type]!.common)
+    );
+    const record = { properties: row.properties, observedProperties: snapshot };
+    const restored = { ...snapshot, ...row.properties };
+    const changes = Object.keys(row.properties)
+      .filter((key) => JSON.stringify((row.after as Bag)[key]) !== JSON.stringify((row.before as Bag)[key]))
+      .map((path) => ({ path, stateValue: (row.before as Bag)[path], awsValue: (row.after as Bag)[path] }));
+    const overlay = buildRevertNewProperties(changes, restored, row.after);
+    const sent = withoutOtherMode(row.type, record, changes, overlay, row.after);
+    const idle: Bag = {
+      ProvisionedThroughput: { ReadCapacityUnits: 0, WriteCapacityUnits: 0 },
+      SqsManagedSseEnabled: false,
+      KmsMasterKeyId: '',
+    };
+    for (const [key, value] of Object.entries(sent)) {
+      expect([(row.before as Bag)[key], idle[key]]).toContainEqual(value);
+    }
+  });
+
   it('keeps KMS taken with --accept on that queue', async () => {
     const properties = { QueueName: 'q', SqsManagedSseEnabled: false };
     const accepted = recordOf('AWS::SQS::Queue', properties, KMS);
