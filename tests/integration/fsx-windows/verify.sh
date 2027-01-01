@@ -653,7 +653,7 @@ env -u CDKD_TEST_UPDATE -u CDKD_TEST_DEPLOYTYPE_CHANGE -u FSX_AD_ID node "${LOCA
 
 if response="$(aws sqs get-queue-url --queue-name "${STACK}-fail" --region "${REGION}" 2>&1)" ||
    ! grep -qE 'QueueDoesNotExist|NonExistentQueue' <<<"${response}"; then
-  echo "FAIL: could not confirm removal of the dependent queue: ${response}" >&2
+  echo "FAIL: could not confirm removal of the dependent queue" >&2
   exit 1
 fi
 

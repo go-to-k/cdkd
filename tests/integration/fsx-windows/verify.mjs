@@ -77,7 +77,11 @@ if (action === 'directory') {
     for (let i = 0; ; i++) {
       const fs = await read();
       const audit = fs.WindowsConfiguration.AuditLogConfiguration;
-      if (fs.Lifecycle === 'AVAILABLE' && audit.FileAccessAuditLogLevel === 'FAILURE_ONLY' &&
+      const updating = fs.AdministrativeActions?.some(action =>
+        action.AdministrativeActionType === 'FILE_SYSTEM_UPDATE' &&
+        ['PENDING', 'IN_PROGRESS'].includes(action.Status)
+      );
+      if (!updating && fs.Lifecycle === 'AVAILABLE' && audit.FileAccessAuditLogLevel === 'FAILURE_ONLY' &&
           audit.FileShareAccessAuditLogLevel === 'SUCCESS_AND_FAILURE' &&
           [destination, `${destination}:log-stream:audit_${id}`].includes(audit.AuditLogDestination)) break;
       assert(i < 120 && fs.Lifecycle !== 'FAILED', 'Fixture audit destination did not become active');
