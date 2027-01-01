@@ -11,6 +11,7 @@ import type {
   SupersededResourceRecord,
 } from '../../types/state.js';
 import type { Logger } from '../../types/config.js';
+import type { HeldWhy } from './segment-holds.js';
 import type { SurvivorIdentityRead } from '../../types/resource.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import { type PreDeleteSnapshotClients } from '../../provisioning/final-snapshot.js';
@@ -355,6 +356,8 @@ export interface RollbackReplayResult {
   failures: number;
   /** The held set the run closed over its own replay order: a superset of the one it was given. */
   heldForNewer?: ReadonlySet<string>;
+  /** Why the run's own closure held each op it added to `heldForNewer`. */
+  heldForNewerWhy?: ReadonlyMap<string, HeldWhy>;
   /** Replacements whose record stays on the new copy: `failed` retried on a re-run, `left` kept. */
   unrestoredReplacements?: ReadonlyMap<string, 'failed' | 'left'>;
   warnings: number;

@@ -827,7 +827,12 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                         }),
                       })
                   );
-                  segmentHeld = widenedHolds(segmentHeld, replayResult.heldForNewer, logger);
+                  segmentHeld = widenedHolds(
+                    segmentHeld,
+                    replayResult.heldForNewer,
+                    logger,
+                    replayResult.heldForNewerWhy
+                  );
                   warnOfFailedReadersBehind(
                     failedForGuard.filter(
                       (op) => !deferredReaders.includes(op) && !lateRecreates.includes(op)

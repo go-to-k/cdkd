@@ -261,7 +261,7 @@ describe('heldOrder inline policies (#9469)', () => {
     const ops = ['A', 'B', 'C', 'D'].map((logicalId) => ({ logicalId }));
     const order = heldOrder(
       new Set(['A']),
-      { sharesName: new Map([['B', ['C']], ['C', ['B']]]) },
+      { sharesName: new Map([['B', new Map([['C', 'slot' as const]])], ['C', new Map([['B', 'slot' as const]])]]) },
       [ops as unknown as CompletedOperation[], {}]
     );
     order.onEdge('A', 'B');

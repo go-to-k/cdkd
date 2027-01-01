@@ -8,7 +8,7 @@
   something a held operation's record names. Where it cannot tell, it holds the
   operation. It rolls back the rest of the segment, keeps
   the segment in the journal, replays no older segment, and exits 2. The output
-  names the held operations on a `HELD` line, and so does the rollback plan,
+  names the held operations on a `HELD` line, with the reason each is held, and so does the rollback plan,
   which also names the older segments as not run. Run `cdkd deploy` to converge
   the stack, or run `cdkd rollback` again once nothing the newer deploy wrote
   reads the held operations. A nested stack's own rollback still refuses the

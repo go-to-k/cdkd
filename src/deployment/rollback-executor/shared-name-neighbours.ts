@@ -305,6 +305,22 @@ function idsOf(op: Op, current: ResourceState | undefined, all: boolean): string
   });
 }
 
+/** Each recorded resource's logical ids by `[type, id]`, an id its physical id or a string attribute. */
+function recordIdsByType(
+  stateResources: Readonly<Record<string, ResourceState>>
+): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const [logicalId, r] of Object.entries(stateResources)) {
+    if (r === null || typeof r !== 'object') continue;
+    for (const id of [r.physicalId, ...Object.values(r.attributes ?? {})]) {
+      if (typeof id !== 'string' || readable(id) === ANY) continue;
+      const key = JSON.stringify([r.resourceType, id.toLowerCase()]);
+      out.set(key, (out.get(key) ?? new Set()).add(logicalId));
+    }
+  }
+  return out;
+}
+
 /** An op's own ids (physical id, `Arn`), each under the type of the record that holds it. */
 function typedOwnIds(op: Op, current: ResourceState | undefined): Array<[string, string]> {
   const out: Array<[string, unknown]> = [
@@ -319,6 +335,24 @@ function typedOwnIds(op: Op, current: ResourceState | undefined): Array<[string,
 }
 
 /**
+ * What a neighbour is to an op: a writer of one object (`slot`), the same resource (`twin`), a
+ * parent whose delete may take it or a child it may take, the function it names or an op naming
+ * its function, an op an unreadable value of its own may name or one whose unreadable value may
+ * name it, or an op its record names or one whose record names it.
+ */
+export type ShareHow =
+  | 'slot'
+  | 'twin'
+  | 'parent'
+  | 'child'
+  | 'function'
+  | 'names-function'
+  | 'may-name'
+  | 'unreadable'
+  | 'named'
+  | 'names';
+
+/**
  * For each op, the other ops whose records (current, old or attempted) may name one AWS-side object
  * written in place: an inline policy on a principal, a Route 53 record set, a queue's, topic's or
  * bucket's policy, a subnet's ACL or route table, a managed policy attachment, any object of another
@@ -328,7 +362,7 @@ function typedOwnIds(op: Op, current: ResourceState | undefined): Array<[string,
 export function sharedNameNeighbours(
   ops: readonly Op[],
   stateResources: Readonly<Record<string, ResourceState>>
-): Map<string, string[]> {
+): Map<string, Map<string, ShareHow>> {
   const keysOf = new Map<string, string[][]>();
   const byId = new Map<string, Set<string>>();
   const byOwnId = new Map<string, Set<string>>();
@@ -339,6 +373,9 @@ export function sharedNameNeighbours(
   const lambdaNames = new Map<string, Set<string>>();
   const ownIds = new Map<string, Set<string>>();
   const typeOf = new Map<string, string | undefined>();
+  const childRecords = new Map<string, Array<[string, Record<string, unknown> | undefined]>>();
+  const idsLower = new Map<string, Set<string>>();
+  const unnamedCreate = new Set<string>();
   for (const op of ops) {
     const current = Object.hasOwn(stateResources, op.logicalId)
       ? stateResources[op.logicalId]
@@ -382,11 +419,40 @@ export function sharedNameNeighbours(
     for (const r of [current?.properties, op.previousState?.properties, op.attemptedProperties])
       literals(r, found);
     named.set(op.logicalId, found);
+    childRecords.set(op.logicalId, [
+      ...(childRecords.get(op.logicalId) ?? []),
+      ...(current === undefined
+        ? []
+        : [[current.resourceType, current.properties] as [string, Record<string, unknown>]]),
+      ...(op.previousState === undefined
+        ? []
+        : [
+            [op.previousState.resourceType, op.previousState.properties] as [
+              string,
+              Record<string, unknown>,
+            ],
+          ]),
+      ...(op.attemptedProperties === undefined || op.resourceType === undefined
+        ? []
+        : [[op.resourceType, op.attemptedProperties] as [string, Record<string, unknown>]]),
+    ]);
+    idsLower.set(
+      op.logicalId,
+      new Set([
+        ...(idsLower.get(op.logicalId) ?? []),
+        ...idsOf(op, current, true).map((i) => i.toLowerCase()),
+      ])
+    );
+    if (
+      op.changeType === 'CREATE' &&
+      (typeof op.physicalId !== 'string' || readable(op.physicalId) === ANY)
+    )
+      unnamedCreate.add(op.logicalId);
     const own = idsOf(op, current, false);
     ownIds.set(op.logicalId, new Set([...(ownIds.get(op.logicalId) ?? []), ...own]));
     typeOf.set(op.logicalId, op.resourceType ?? current?.resourceType);
   }
-  const out = new Map<string, Set<string>>();
+  const out = new Map<string, Map<string, ShareHow>>();
   // A record's own id names another record of its type only when both hold that exact id: a copy,
   // which the twin rule links unless the type's id is not whole.
   const sameRecordedName = (a: string, b: string, value: string): boolean =>
@@ -394,15 +460,43 @@ export function sharedNameNeighbours(
     [...(ownIds.get(a) ?? [])].some(
       (id) => id.toLowerCase() === value && (ownIds.get(b)?.has(id) ?? false)
     );
-  const link = (a: string, b: string): void => {
+  // `toB` is what b is to a, `toA` what a is to b; the first rule linking a pair names it.
+  const link = (a: string, b: string, toB: ShareHow, toA: ShareHow): void => {
     if (a === b) return;
-    out.set(a, (out.get(a) ?? new Set()).add(b));
-    out.set(b, (out.get(b) ?? new Set()).add(a));
+    const fromA = out.get(a) ?? new Map<string, ShareHow>();
+    const fromB = out.get(b) ?? new Map<string, ShareHow>();
+    if (!fromA.has(b)) fromA.set(b, toB);
+    if (!fromB.has(a)) fromB.set(a, toA);
+    out.set(a, fromA).set(b, fromB);
   };
-  for (const [a, ka] of keysOf) for (const [b, kb] of keysOf) if (collide(ka, kb)) link(a, b);
-  for (const twins of byOwnId.values()) for (const a of twins) for (const b of twins) link(a, b);
+  for (const [a, ka] of keysOf)
+    for (const [b, kb] of keysOf) if (collide(ka, kb)) link(a, b, 'slot', 'slot');
+  for (const twins of byOwnId.values())
+    for (const a of twins) for (const b of twins) link(a, b, 'twin', 'twin');
+  const parentIds = recordIdsByType(stateResources);
+  // A child whose every record names, by a whole id, another recorded parent names none of b's copies.
+  const namesOtherParent = (a: string, b: string, type: string): boolean => {
+    if (unnamedCreate.has(b)) return false;
+    const values: string[] = [];
+    for (const [childType, props] of childRecords.get(a) ?? [])
+      for (const { property, parentTypes } of parentNamingProperties(childType)) {
+        if (!parentTypes.includes(type)) continue;
+        const value = props?.[property];
+        if (typeof value !== 'string' || readable(value) === ANY) return false;
+        values.push(value.toLowerCase());
+      }
+    return (
+      values.length > 0 &&
+      values.every(
+        (v) =>
+          !(idsLower.get(b)?.has(v) ?? false) &&
+          [...(parentIds.get(JSON.stringify([type, v])) ?? [])].some((id) => id !== b)
+      )
+    );
+  };
   for (const [a, types] of childTypes)
-    for (const [b, type] of parentType) if (childOfType(types, type)) link(a, b);
+    for (const [b, type] of parentType)
+      if (childOfType(types, type) && !namesOtherParent(a, b, type)) link(a, b, 'parent', 'child');
   // A value naming a function, by any address form or qualifier, reads what that function's op writes.
   const fnNamed = new Map(
     [...named].map(([a, found]) => [
@@ -411,13 +505,15 @@ export function sharedNameNeighbours(
     ])
   );
   for (const [a, fns] of fnNamed)
-    for (const [b, names] of lambdaNames) if ([...names].some((n) => fns.has(n))) link(a, b);
+    for (const [b, names] of lambdaNames)
+      if ([...names].some((n) => fns.has(n))) link(a, b, 'function', 'names-function');
   for (const [a, found] of named) {
     // An unreadable value may name any resource: whatever acts may write or take what it names.
-    if (found.has(OPAQUE)) for (const b of acting) link(a, b);
+    if (found.has(OPAQUE)) for (const b of acting) link(a, b, 'may-name', 'unreadable');
     for (const value of found)
       for (const b of byId.get(value) ?? [])
-        if (!sameRecordedName(a, b, value) && !recordedEdge(a, b, stateResources)) link(a, b);
+        if (!sameRecordedName(a, b, value) && !recordedEdge(a, b, stateResources))
+          link(a, b, 'named', 'names');
   }
-  return new Map([...out].map(([id, set]) => [id, [...set]]));
+  return out;
 }

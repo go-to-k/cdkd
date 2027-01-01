@@ -291,6 +291,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
         const may = {
           hits: wide.hits,
           held: new Set([...wide.held].filter((id) => !heldHere.has(id))),
+          ...(wide.why !== undefined && { why: wide.why }),
         };
         // What a newer row decided at run time keeps may read more than the plan's view shows.
         if (may.held.size > 0)

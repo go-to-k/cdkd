@@ -790,6 +790,65 @@ describe('segmentHolds shared names (#9469)', () => {
     const topic = record('AWS::SNS::Topic', {}, 'arn:aws:sns:us-east-1:123456789012:t');
     expect(heldWith(role, topic, created('X', 'AWS::SNS::Topic', 'arn:aws:sns:us-east-1:123456789012:t'))).toEqual(['W', 'X']);
   });
+  it('holds a parent delete for a held child unless the child names another recorded parent by a whole id', () => {
+    const arn = (name: string) => `arn:aws:sns:us-east-1:123456789012:${name}`;
+    const topic = (name: string) => record('AWS::SNS::Topic', { TopicName: name }, arn(name));
+    const sub = (topicArn: unknown) => record('AWS::SNS::Subscription', { TopicArn: topicArn, Protocol: 'sqs', Endpoint: 'arn:aws:sqs:us-east-1:123456789012:q' }, 'sub-1');
+    const renamed: CompletedOperation = { logicalId: 'X', changeType: 'UPDATE', resourceType: 'AWS::SNS::Topic', provisionedBy: 'sdk', physicalId: arn('t-b'), previousState: topic('t-a') };
+    const run = (w: ResourceState, op: CompletedOperation = renamed, others: Record<string, ResourceState> = { Hub: topic('hub') }, x: ResourceState | undefined = topic('t-b')) =>
+      holds([created('W', w.resourceType, w.physicalId), op], { W: w, ...(x ? { X: x } : {}), T: rec('t', ['W']), ...others }, ['T']);
+    expect(heldOf(run(sub(arn('hub'))))).toEqual(['W']);
+    expect(heldOf(run(sub(arn('HUB'))))).toEqual(['W']);
+    // It names the renamed topic's new or old copy, an id no record holds, or a value none can read.
+    expect(heldOf(run(sub(arn('t-b'))))).toEqual(['W', 'X']);
+    expect(heldOf(run(sub(arn('t-a'))))).toEqual(['W', 'X']);
+    expect(heldOf(run(sub(arn('elsewhere'))))).toEqual(['W', 'X']);
+    expect(heldOf(run(sub('***')))).toEqual(['W', 'X']);
+    expect(heldOf(run(sub(undefined)))).toEqual(['W', 'X']);
+    // The other parent must be recorded, and of the parent type.
+    expect(heldOf(run(sub(arn('hub')), renamed, {}))).toEqual(['W', 'X']);
+    // A parent recorded under another id that one of the renamed topic's copies also holds is that copy.
+    expect(heldOf(run(sub(arn('t-a')), renamed, { Dup: topic('t-a') }))).toEqual(['W', 'X']);
+    expect(heldOf(run(sub(arn('hub')), renamed, { Hub: { ...topic('hub'), resourceType: 'AWS::SQS::Queue' } }))).toEqual(['W', 'X']);
+    // Every record of the child counts: an old one naming the renamed topic holds it.
+    const subUpdate: CompletedOperation = { logicalId: 'W', changeType: 'UPDATE', resourceType: 'AWS::SNS::Subscription', provisionedBy: 'sdk', physicalId: 'sub-1', previousState: sub(arn('t-a')) };
+    const w = sub(arn('hub'));
+    const viaOld = holds([subUpdate, renamed], { W: w, X: topic('t-b'), Hub: topic('hub'), T: rec('t', ['W']) }, ['T']);
+    expect(heldOf(viaOld)).toEqual(['W', 'X']);
+    // A parent CREATE with no id may have been given the recorded parent's id.
+    const unnamed: CompletedOperation = { logicalId: 'X', changeType: 'CREATE', resourceType: 'AWS::SNS::Topic', provisionedBy: 'sdk', attemptedProperties: { TopicName: 'hub' } } as never;
+    expect(heldOf(run(sub(arn('hub')), unnamed, { Hub: topic('hub') }, undefined))).toEqual(['W', 'X']);
+    expect(run(sub(arn('elsewhere'))).why?.get('X')).toEqual({ kind: 'parent', from: 'W' });
+  });
+
+  it('records the rule that held each op the closure added, for the HELD line', () => {
+    const order = holds([update('A'), update('C', ['A'])], { A: rec('a'), C: rec('c'), T: rec('t', ['A']) }, ['T']);
+    expect(order.why?.get('C')).toEqual({ kind: 'after', from: 'A' });
+    expect(order.why?.has('A')).toBe(false);
+    const reads = holds([update('A'), update('B')], { A: rec('a', ['B']), B: rec('b'), T: rec('t', ['A']) }, ['T']);
+    expect(reads.why?.get('B')).toEqual({ kind: 'reads', from: 'A' });
+    const late = { logicalId: 'F', changeType: 'UPDATE', resourceType: TYPE, physicalId: 'f' } as FailedOperation;
+    const failed = holds([update('A')], { A: rec('a'), T: rec('t', ['A']) }, ['T'], { failedOperations: [late], laterFailed: ['F'] });
+    expect(failed.why?.get('F')).toEqual({ kind: 'failed', from: '' });
+    const why = (w: ResourceState, x: ResourceState | undefined, op: CompletedOperation) =>
+      holds([created('W', w.resourceType, w.physicalId), op], { W: w, ...(x ? { X: x } : {}), T: rec('t', ['W']) }, ['T']).why?.get('X');
+    expect(why(policy('P', ['r']), policy('P', ['r']), created('X', POLICY, 'P'))).toEqual({ kind: 'slot', from: 'W' });
+    const account = (id: string) => record('AWS::ApiGateway::Account', { CloudWatchRoleArn: id }, 'acct');
+    expect(why(account('r1'), account('r2'), created('X', 'AWS::ApiGateway::Account', 'acct'))).toEqual({ kind: 'slot', from: 'W' });
+    const topicArn = 'arn:aws:sns:us-east-1:123456789012:t';
+    expect(why(record('AWS::SSM::Parameter', { Value: topicArn }, 'p'), record('AWS::SNS::Topic', {}, topicArn), created('X', 'AWS::SNS::Topic', topicArn))).toEqual({ kind: 'named', from: 'W' });
+    expect(why(record('AWS::SNS::Topic', {}, topicArn), record('AWS::SSM::Parameter', { Value: topicArn }, 'p'), created('X', 'AWS::SSM::Parameter', 'p'))).toEqual({ kind: 'names', from: 'W' });
+    expect(why(record('AWS::SSM::Parameter', { Value: '***' }, 'p'), record('AWS::SNS::Topic', {}, topicArn), created('X', 'AWS::SNS::Topic', topicArn))).toEqual({ kind: 'may-name', from: 'W' });
+    expect(why(record('AWS::SNS::Topic', {}, topicArn), record('AWS::SSM::Parameter', { Value: '***' }, 'p'), created('X', 'AWS::SSM::Parameter', 'p'))).toEqual({ kind: 'unreadable', from: 'W' });
+    expect(why(record('AWS::SNS::Subscription', { TopicArn: 'arn:x' }, 's'), record('AWS::SNS::Topic', {}, topicArn), created('X', 'AWS::SNS::Topic', topicArn))).toEqual({ kind: 'parent', from: 'W' });
+    expect(why(record('AWS::SNS::Topic', {}, topicArn), record('AWS::SNS::Subscription', { TopicArn: 'arn:x' }, 's'), created('X', 'AWS::SNS::Subscription', 's'))).toEqual({ kind: 'child', from: 'W' });
+    const config = record('AWS::Lambda::EventInvokeConfig', { FunctionName: 'worker', Qualifier: '$LATEST' }, 'cfg');
+    expect(why(config, record('AWS::Lambda::Function', {}, 'worker'), created('X', 'AWS::Lambda::Function', 'worker'))).toEqual({ kind: 'function', from: 'W' });
+    expect(why(record('AWS::Lambda::Function', {}, 'worker'), config, created('X', 'AWS::Lambda::EventInvokeConfig', 'cfg'))).toEqual({ kind: 'names-function', from: 'W' });
+    const twin = record('AWS::Logs::LogGroup', { RetentionInDays: 1 }, 'g');
+    expect(why(twin, { ...twin, properties: { RetentionInDays: 3 } }, created('X', 'AWS::Logs::LogGroup', 'g'))).toEqual({ kind: 'twin', from: 'W' });
+  });
+
   it("holds a managed policy's revert when a held role names a policy by an unreadable value", () => {
     const role = record('AWS::IAM::Role', { ManagedPolicyArns: ['{{resolve:ssm:/policy-arn}}'] }, 'r');
     const arn = 'arn:aws:iam::123456789012:policy/p';

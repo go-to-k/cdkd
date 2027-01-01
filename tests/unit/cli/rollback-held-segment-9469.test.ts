@@ -240,7 +240,7 @@ describe('cdkd rollback: a held segment runs only its unheld part (#9469)', () =
     const error = await runError();
     expect(lines('warn')).toContainEqual(expect.stringMatching(/^ {2}HELD A: /));
     // Soft: each gate that reads the closed set fails on its own.
-    expect.soft(lines('warn')).toContain("  Also HELD W: the rollback's order puts them after an operation it holds");
+    expect.soft(lines('warn')).toContain('  Also HELD W: A reads W');
     expect(sentTo('W')).toBe(false);
     expect(live.has('w-new')).toBe(true);
     expect(provider.delete.mock.calls.map((c) => String(c[1]))).toEqual(['b-new']);

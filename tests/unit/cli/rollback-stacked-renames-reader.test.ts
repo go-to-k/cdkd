@@ -434,7 +434,8 @@ describe('cdkd rollback over two failed renames of a queue and its subscription'
     // Under a retain policy Sub's own revert keeps no copy it reads: only Queue is held.
     const heldIds = opts.retainedOld === true ? ['Queue'] : ['Queue', 'Sub'];
     expect(held()).toEqual([
-      `  HELD ${heldIds.join(', ')}: left as the newer deploy left them, because Sub, which a newer deploy wrote and its rollback left in state, reads Queue`,
+      `  HELD ${heldIds.join(', ')}: left as the newer deploy left them, because Sub, which a newer deploy wrote and its rollback left in state, reads Queue` +
+        (heldIds.includes('Sub') ? ". Sub comes after Queue in this rollback's order" : ''),
     ]);
     expectHeldUntouched(w, journal, box.saved, heldIds, sent);
     expect(journal.segments.map((s) => s.timestamp)).toContain(1);

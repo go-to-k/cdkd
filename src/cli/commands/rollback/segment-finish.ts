@@ -10,6 +10,7 @@ import {
 } from '../../../deployment/rollback-executor/newer-readers-preflight.js';
 import {
   segmentHolds,
+  type HeldWhy,
   type SegmentHolds,
 } from '../../../deployment/rollback-executor/segment-holds.js';
 import { isNestedRecordName } from '../../../state/nested-stack-name.js';
@@ -86,11 +87,56 @@ const readerText = (hit: NewerReaderHit): string =>
     ? safeMsg`${shownLogicalId(hit.reader)}, which a newer deploy wrote and its rollback left in state, reads ${shownLogicalId(hit.target)}`
     : safeMsg`the copy of ${shownLogicalId(hit.reader)} at ${displayPhysicalId(hit.copy.resourceType, hit.copy.physicalId)}, which a newer segment's rollback left in AWS and cdkd no longer manages, reads ${shownLogicalId(hit.target)}`;
 
+/** Why the closure held `id`: what `why.from` is to it, one sentence with no `; `. */
+function closureText(id: string, why: HeldWhy): string {
+  const y = shownLogicalId(id);
+  const x = shownLogicalId(why.from);
+  switch (why.kind) {
+    case 'reads':
+      return safeMsg`${x} reads ${y}`;
+    case 'after':
+      return safeMsg`${y} comes after ${x} in this rollback's order`;
+    case 'failed':
+      return safeMsg`${y} is a failed operation replayed after the held completed ones`;
+    case 'slot':
+      return safeMsg`${y} and ${x} write one object in place`;
+    case 'twin':
+      return safeMsg`${y} is the same resource as ${x}`;
+    case 'parent':
+      return safeMsg`${y}'s delete may take ${x}, a child of its type`;
+    case 'child':
+      return safeMsg`${y} may be a child that ${x}'s delete takes`;
+    case 'function':
+      return safeMsg`${x} names the function ${y} writes`;
+    case 'names-function':
+      return safeMsg`${y} names the function ${x} writes`;
+    case 'may-name':
+      return safeMsg`${x}'s record holds a value cdkd cannot read, which may name ${y}`;
+    case 'unreadable':
+      return safeMsg`${y}'s record holds a value cdkd cannot read, which may name ${x}`;
+    case 'named':
+      return safeMsg`${x}'s record names ${y}`;
+    case 'names':
+      return safeMsg`${y}'s record names ${x}`;
+  }
+}
+
+/** Each held op a hit does not name, and why: the sentences after the hits' reason. */
+function closureReasons(holds: SegmentHolds, ids: readonly string[]): string {
+  const texts = ids.flatMap((id) => {
+    const why = holds.why?.get(id);
+    return why === undefined ? [] : [closureText(id, why)];
+  });
+  return texts.join('. ');
+}
+
 /** The held ops and why, as the plan and the run both print it. */
 export function heldLine(holds: SegmentHolds): string {
-  const ids = [...holds.held].sort().map(shownLogicalId).join(', ');
+  const held = [...holds.held].sort();
+  const ids = held.map(shownLogicalId).join(', ');
   const why = [...new Set(holds.hits.map(readerText))].join('; ');
-  return `HELD ${ids}: left as the newer deploy left them, because ${why}`;
+  const more = closureReasons(holds, held);
+  return `HELD ${ids}: left as the newer deploy left them, because ${why}${more === '' ? '' : `. ${more}`}`;
 }
 
 /** What ends a run that finished a segment with ops held: exit 2, and the way out. */
@@ -141,14 +187,22 @@ export function ranPart<T extends { operations: readonly { logicalId: string }[]
 export function widenedHolds(
   holds: SegmentHolds | undefined,
   closed: ReadonlySet<string> | undefined,
-  logger: { warn(message: string): void }
+  logger: { warn(message: string): void },
+  why: ReadonlyMap<string, HeldWhy> = new Map()
 ): SegmentHolds | undefined {
   if (holds === undefined || closed === undefined) return holds;
   const added = [...closed].filter((id) => !holds.held.has(id)).sort();
   if (added.length === 0) return holds;
   const ids = added.map(shownLogicalId).join(', ');
+  const reasons = closureReasons({ ...holds, why }, added);
   logger.warn(
-    safeMsg`  Also HELD ${asIsMessage(ids)}: the rollback's order puts them after an operation it holds`
+    reasons === ''
+      ? safeMsg`  Also HELD ${asIsMessage(ids)}: the rollback's order puts them after an operation it holds`
+      : safeMsg`  Also HELD ${asIsMessage(ids)}: ${asIsMessage(reasons)}`
   );
-  return { ...holds, held: new Set([...holds.held, ...added]) };
+  return {
+    ...holds,
+    held: new Set([...holds.held, ...added]),
+    why: new Map([...(holds.why ?? []), ...why]),
+  };
 }

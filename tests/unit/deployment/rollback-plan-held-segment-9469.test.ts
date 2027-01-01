@@ -100,6 +100,35 @@ describe('the plan past a sure hold (#9469)', () => {
     expect(lines.some((line) => /^ {2}- \S+ +A \(/.test(line))).toBe(false);
   });
 
+  it('names why the closure holds each op, on the sure line and the possible line', async () => {
+    // D's and C's reverts write old records reading A and B: each runs after the op it reads.
+    const after = (logicalId: string, id: string, reads: string): CompletedOperation =>
+      ({ ...inPlace(logicalId, id), previousState: topic(id, 'old', [reads]) }) as CompletedOperation;
+    const journal: Journal = {
+      segments: [
+        {
+          ops: [inPlace('A', 'a-1'), inPlace('B', 'b-1'), after('D', 'd-1', 'A'), after('C', 'c-1', 'B')],
+          extra: { supersededLogicalIds: ['T', 'U'] },
+        },
+      ],
+      state: {
+        A: topic('a-1', 'new'),
+        B: topic('b-1', 'new'),
+        C: topic('c-1', 'new'),
+        D: topic('d-1', 'new'),
+        T: topic('t-1', 'new', ['A']),
+        U: { ...topic('u-1', 'new', ['B']), unsettledProperties: ['Tag'] },
+      },
+    };
+    const lines = (await planText(journal)).split('\n');
+    expect(lines.filter((line) => /^ {4}HELD /.test(line))).toEqual([
+      "    HELD A, D: left as the newer deploy left them, because T, which a newer deploy wrote and its rollback left in state, reads A. D comes after A in this rollback's order",
+    ]);
+    expect(lines.filter((line) => line.startsWith('    May be HELD at run time: '))).toEqual([
+      expect.stringMatching(/^ {4}May be HELD at run time: B, C: left as the newer deploy left them, because .*U, which a newer deploy wrote and its rollback left in state, reads B\. C comes after B in this rollback's order/),
+    ]);
+  });
+
   it('shows an op naming the held op’s inline policy on the sure HELD line', async () => {
     const policy = (id: string, tag: string, roles: string[]): ResourceState => ({
       physicalId: id,
