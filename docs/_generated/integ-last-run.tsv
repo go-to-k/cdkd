@@ -245,9 +245,6 @@ drift-nested-unset-members	2027-01-01T01:14:33Z	PASS	601	verify.sh	PR 9923 at ec
 drift-no-snapshot-spellings	2027-01-01T01:29:36Z	PASS	1523	verify.sh	PR 9923 at ec76251772: rc ok, orph clean
 drift-older-release-baseline	2027-01-01T01:16:16Z	PASS	496	verify.sh	PR 9923 at ec76251772: rc ok, orph clean
 drift-revert	2027-01-01T01:46:05Z	PASS	1133	verify.sh	PR 9923 at ec76251772: rc ok, orph clean
-drift-nested-unset-members	2026-12-30T06:05:31Z	PASS	544	verify.sh	PR #9769 (#9756, #9764); rc=0, orph clean
-drift-no-snapshot-spellings	2026-12-28T13:48:45Z	PASS	1622	verify.sh	issue 9600; rc ok, orph clean
-drift-revert	2026-12-31T17:22:17Z	PASS	717	verify.sh	#9906 at bdf069d4f6: rc ok, orph clean
 drift-revert-arrays	2026-12-31T02:35:29Z	PASS	331	verify.sh	rc ok, orph clean (#9858), us-east-1
 drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph clean
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -680,16 +677,6 @@ rollback-deletion-policy-snapshot	2027-01-01T00:04:33Z	PASS	406	verify.sh	#9906 
 rollback-explicit-name-rewrite	2026-12-31T17:59:46Z	PASS	221	verify.sh	#9906 at bdf069d4f6: rc ok, orph clean
 rollback-failure-injection	2026-12-31T17:35:59Z	PASS	421	verify.sh	#9906 at bdf069d4f6: rc ok, orph clean
 rollback-inplace-revert-order	2027-01-01T00:20:35Z	PASS	235	verify.sh	PR 9598 at e02a7e7c6f: rc ok, orph clean
-rollback-invalid-refusal	2026-12-31T12:18:29Z	PASS	676	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
-rollback-launch-template-version	2026-12-31T12:24:20Z	PASS	342	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
-rollback-leftover-settings	2026-12-31T14:00:44Z	PASS	721	verify.sh	PR 9841 at 318135f482: rc ok, orph clean
-rollback-lost-copy-settle	2026-12-31T12:32:41Z	PASS	156	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
-rollback-masked-user-data	2026-12-31T13:50:14Z	PASS	86	verify.sh	PR 9841 at 318135f482: rc ok, orph clean
-rollback-minted-id-survivor	2026-12-31T12:33:39Z	PASS	56	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
-rollback-nested-cross-region-secret	2026-12-31T12:18:23Z	PASS	443	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
-rollback-observed-baseline-refresh	2027-01-01T01:17:07Z	PASS	757	verify.sh	PR 9923 at ec76251772: rc ok, orph clean
-rollback-orphan-reader-keep	2026-12-31T12:33:19Z	PASS	93	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
-rollback-recreate-marker-types	2026-12-31T12:31:55Z	PASS	245	verify.sh	PR 9841 at 1d4310c418: rc ok, orph clean
 rollback-invalid-refusal	2027-01-01T00:09:01Z	PASS	722	verify.sh	#9906 at 39de18f7a7: rc ok, orph clean
 rollback-launch-template-version	2027-01-01T00:15:31Z	PASS	386	verify.sh	#9906 at 39de18f7a7: rc ok, orph clean
 rollback-leftover-settings	2026-12-31T23:56:58Z	PASS	861	verify.sh	#9906 at 39de18f7a7: rc ok, orph clean
@@ -697,7 +684,7 @@ rollback-lost-copy-settle	2027-01-01T00:18:38Z	PASS	165	verify.sh	#9906 at 39de1
 rollback-masked-user-data	2027-01-01T00:25:00Z	PASS	80	verify.sh	#9906 at 39de18f7a7: rc ok, orph clean
 rollback-minted-id-survivor	2026-12-31T18:03:05Z	PASS	65	verify.sh	#9906 at bdf069d4f6: rc ok, orph clean
 rollback-nested-cross-region-secret	2026-12-31T17:41:30Z	PASS	482	verify.sh	#9906 at bdf069d4f6: rc ok, orph clean
-rollback-observed-baseline-refresh	2026-12-31T17:26:20Z	PASS	567	verify.sh	#9906 at bdf069d4f6: rc ok, orph clean
+rollback-observed-baseline-refresh	2027-01-01T01:17:07Z	PASS	757	verify.sh	PR 9923 at ec76251772: rc ok, orph clean
 rollback-orphan-reader-keep	2027-01-01T00:58:27Z	PASS	105	verify.sh	#9906 at 39de18f7a7: rc ok, orph clean
 rollback-recreate-marker-types	2026-12-31T17:58:12Z	PASS	255	verify.sh	#9906 at bdf069d4f6: rc ok, orph clean
 rollback-recreated-connection-readers	2027-01-01T00:20:35Z	PASS	206	verify.sh	PR 9598 at e02a7e7c6f: rc ok, orph clean
