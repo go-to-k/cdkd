@@ -34,6 +34,7 @@ import { withoutEfsAddedResource } from '../../../provisioning/settle-after-own-
 import { withoutServiceAddedEntries } from '../../../provisioning/cc-service-added-entries.js';
 import { alignDeclaredElbv2Attributes } from '../../../provisioning/elbv2-attributes-patch.js';
 import { isCapturedEmpty, unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
+import { getReadOnlyPropertyPathsWithoutLookup } from '../../../provisioning/read-only-properties.js';
 import { neverReadKeysMissingFrom } from '../../../provisioning/never-read-properties.js';
 import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.js';
 import { withoutClearedNestedMembers } from './revert-nested-unset.js';
@@ -407,7 +408,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     comparedBaseline,
     resource.properties ?? {}
   );
-  return calculateResourceDrift(comparedBaseline, comparedAws, {
+  const changes = calculateResourceDrift(comparedBaseline, comparedAws, {
     ignorePaths: extraIgnorePaths.length ? [...ignorePaths, ...extraIgnorePaths] : ignorePaths,
     unionWalkObjects: useObserved,
     sentScalarTypes: withReferenceScalars(
@@ -421,6 +422,17 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     declaredProperties: resource.properties ?? {},
     ownArns: ownArnsOf(resource),
   });
+  // Cloud Control captured the read-only properties an SDK provider does not read.
+  if (readOnlyPathsLookup || !changes.some((change) => change.awsValue === undefined)) {
+    return changes;
+  }
+  const readOnly = readOnlyUncomparedDriftPaths(
+    await getReadOnlyPropertyPathsWithoutLookup(resource.resourceType),
+    resource.properties
+  );
+  return changes.filter(
+    (change) => change.awsValue !== undefined || !readOnly.includes(change.path)
+  );
 }
 
 /** Never every recorded ARN: an attribute can name another account's resource. */

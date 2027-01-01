@@ -6,7 +6,6 @@ import {
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import {
   settleUnreadKeysAtCapture,
-  unreadAtCaptureOf,
   putDeclaredTagsWhereNeverRead,
 } from '../../../provisioning/unread-keys.js';
 import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
@@ -69,10 +68,7 @@ import {
   type ResourceProvider,
 } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
-import {
-  type ExpectedBaseline,
-  baselineHoldingExpected,
-} from '../../../deployment/expected-baseline.js';
+import { baselineHoldingExpected } from '../../../deployment/expected-baseline.js';
 import { isWithinVersion } from '../../../deployment/unsent-baseline.js';
 import { warnUncompared } from '../../../deployment/deploy-engine/observed-capture-expected.js';
 import { formatStackRefSafe } from './refs.js';
@@ -544,33 +540,19 @@ async function keepingDeclaredDrift(
 ): Promise<Record<string, unknown>> {
   const declared = resource.properties ?? {};
   const prior = resource.observedProperties;
-  const unread = new Set(unreadAtCaptureOf(resource));
   // AWS moves an engine within the version the template names on its own.
   const keys = Object.keys(declared).filter(
     (key) => key !== 'EngineVersion' || !isWithinVersion(read[key], declared[key])
   );
-  const seed = (
-    bag: Record<string, unknown>,
-    seeded: string[],
-    against: 'drift-baseline' | 'template'
-  ): Promise<ExpectedBaseline> =>
-    baselineHoldingExpected({
-      logicalId,
-      record: resource,
-      read: bag,
-      provider,
-      readContext,
-      against,
-      keys: new Set(
-        keys.filter((key) => (against === 'template') === (prior === undefined || unread.has(key)))
-      ),
-    }).then((next) => ({ ...next, seeded: [...seeded, ...next.seeded].sort() }));
-  // A key the earlier read failed on has no recorded value to keep; one --accept removed does.
-  let expected = await seed(read, [], 'template');
-  if (prior !== undefined) {
-    const kept = await seed(expected.baseline, expected.seeded, 'drift-baseline');
-    expected = { ...kept, compared: kept.compared && expected.compared };
-  }
+  const expected = await baselineHoldingExpected({
+    logicalId,
+    record: resource,
+    read,
+    provider,
+    readContext,
+    against: prior === undefined ? 'template' : 'drift-baseline',
+    keys: new Set(keys),
+  });
   if (expected.seeded.length > 0) {
     logger.debug(
       safeMsg`${displayIdent(logicalId)}: AWS differs from the record at ${displayIdent(expected.seeded.join(', '))}; the drift baseline keeps the recorded value there, so 'cdkd drift' reports it.`

@@ -2,6 +2,12 @@
  * A baseline taken from a fresh read must keep every difference drift would report, else drift
  * compares AWS with itself.
  */
+import { withOwnTagsOnly } from './own-tags.js';
+import { isPlainRecord, inAwsType, valueAt, setLeaf, deleteLeaf, setOwn } from './bag-leaves.js';
+import {
+  declaredKeysHeldByTemplate,
+  olderBaselineCompleted,
+} from '../provisioning/uncaptured-keys.js';
 import { subVariableNode } from '../utils/json-text-mark.js';
 import { withoutEfsAddedResource } from '../provisioning/settle-after-own-write.js';
 import { computeDriftChanges } from '../cli/commands/drift/compare-changes.js';
@@ -38,6 +44,8 @@ import { isDeepStrictEqual } from 'node:util';
 
 export { tagMap };
 
+export { setOwn };
+
 const TAGS = 'Tags';
 
 type UnseededReason = 'secret' | 'secret-beside' | 'tags-shape' | 'unresolved';
@@ -67,6 +75,8 @@ export interface ExpectedBaselineArgs {
   sentFrom?: readonly Record<string, unknown>[] | undefined;
   /** Later ones, some maybe refused: only for a member AWS chooses at each write. */
   sentSince?: readonly Record<string, unknown>[] | undefined;
+  /** The record has a baseline without its tags: only the template can explain a tag AWS holds. */
+  ownTagsOnly?: boolean | undefined;
   /** Of `keys`, the ones to compare with the template only. */
   byTemplate?: ((key: string) => boolean) | undefined;
   /** Asked last, about what is really stored: a seeded key no longer holds what AWS added. */
@@ -78,8 +88,9 @@ export type SettleBaseline = (
 ) => Promise<Record<string, unknown>>;
 
 export async function baselineHoldingExpected(
-  args: ExpectedBaselineArgs
+  given: ExpectedBaselineArgs
 ): Promise<ExpectedBaseline> {
+  const args = withOlderBaselineCompleted(given);
   const expected = await expectedBaselineOf(args);
   const { record, unsent, readContext } = args;
   const prior = args.against === 'template' ? undefined : record.observedProperties;
@@ -100,6 +111,20 @@ export async function baselineHoldingExpected(
   return { ...expected, baseline: await args.settle(expected.baseline) };
 }
 
+function withOlderBaselineCompleted(args: ExpectedBaselineArgs): ExpectedBaselineArgs {
+  const { provider, record, unsent } = args;
+  if (!provider?.completeOlderBaseline) return args;
+  const complete = (bag: Bag): Bag =>
+    olderBaselineCompleted(provider, record.resourceType, bag, record.properties);
+  return {
+    ...args,
+    ...(record.observedProperties && {
+      record: { ...record, observedProperties: complete(record.observedProperties) },
+    }),
+    ...(unsent && { unsent: complete(unsent) }),
+  };
+}
+
 async function expectedBaselineOf(args: ExpectedBaselineArgs): Promise<ExpectedBaseline> {
   if (args.keys !== undefined && args.keys.size === 0) {
     return { baseline: args.read, seeded: [], unseeded: [], compared: true };
@@ -108,11 +133,39 @@ async function expectedBaselineOf(args: ExpectedBaselineArgs): Promise<ExpectedB
   try {
     const { provider, unsent } = args;
     return unsent === undefined
-      ? await seedExpected({ ...args, provider })
+      ? await seedByRecord({ ...args, provider })
       : await keepUnsent({ ...args, provider, unsent });
   } catch {
     return uncompared(args);
   }
+}
+
+/** The template decides at a declared key the record's own baseline does not know. */
+async function seedByRecord(
+  args: ExpectedBaselineArgs & { provider: ResourceProvider }
+): Promise<ExpectedBaseline> {
+  const byTemplate =
+    args.against === 'template'
+      ? []
+      : declaredKeysHeldByTemplate(args.record, args.read).filter(
+          (key) => args.keys?.has(key) !== false
+        );
+  if (byTemplate.length === 0) return seedExpected(args);
+  const first = await seedExpected({
+    ...args,
+    against: 'template',
+    keys: new Set(byTemplate),
+    ownTagsOnly: true,
+  });
+  const rest = await seedExpected({ ...args, read: first.baseline }, new Set(byTemplate));
+  const memberSeeded = [...(first.memberSeeded ?? []), ...(rest.memberSeeded ?? [])].sort();
+  return {
+    baseline: rest.baseline,
+    seeded: [...first.seeded, ...rest.seeded].sort(),
+    ...(memberSeeded.length > 0 && { memberSeeded }),
+    unseeded: [...first.unseeded, ...rest.unseeded],
+    compared: true,
+  };
 }
 
 function uncompared({ read, unsent, keys }: ExpectedBaselineArgs): ExpectedBaseline {
@@ -134,7 +187,8 @@ function uncompared({ read, unsent, keys }: ExpectedBaselineArgs): ExpectedBasel
 }
 
 export async function seedExpected(
-  args: ExpectedBaselineArgs & { provider: ResourceProvider }
+  args: ExpectedBaselineArgs & { provider: ResourceProvider },
+  except: ReadonlySet<string> = new Set()
 ): Promise<ExpectedBaseline> {
   const { record } = args;
   const prior = args.against === 'template' ? undefined : record.observedProperties;
@@ -149,6 +203,7 @@ export async function seedExpected(
   const expected = prior ?? declared;
   const changes = await compare(args, expected, prior === undefined);
   const byKey = groupByKey(changes, args.keys, expected, read);
+  for (const key of except) byKey.delete(key);
   if (byKey.size > 0 && args.proof !== undefined && prior === undefined) {
     const proof = aligned(args.proof);
     const claim = declaredFor(proof);
@@ -192,7 +247,9 @@ export async function seedExpected(
     } else {
       if (key === 'EngineVersion' && isWithinVersion(read[key], declared[key])) continue;
       if (!hasOwnKey(read, key) && !readsKeyWhenSet(args.provider, record, key, read)) continue;
-      const outcome = seedKey(baseline, read, declared, key, keyChanges, record.resourceType);
+      const held =
+        args.ownTagsOnly === true && key === TAGS ? withOwnTagsOnly(read, declared) : read;
+      const outcome = seedKey(baseline, held, declared, key, keyChanges, record.resourceType);
       if (outcome === 'tags-shape') unseeded.push({ key, reason: 'tags-shape' });
       if (outcome !== 'wrote') continue;
       const { differs, standsIn } = keepReadAtIntrinsics(baseline, read, declared, key, record);
@@ -200,6 +257,14 @@ export async function seedExpected(
       if (!differs) continue;
     }
     seeded.add(key);
+  }
+  // The template comparison does not walk a tag map's undeclared keys.
+  if (args.ownTagsOnly === true && isPlainRecord(read[TAGS]) && args.keys?.has(TAGS) === true) {
+    const own = withOwnTagsOnly(baseline, declared);
+    if (own !== baseline) {
+      setOwn(baseline, TAGS, own[TAGS]);
+      seeded.add(TAGS);
+    }
   }
   return {
     baseline: seeded.size > 0 ? baseline : read,
@@ -668,7 +733,7 @@ export function seedKey(
     }
     const tags = expectedTagsOverLive(knownTagsOf(declared[TAGS], tagMap(held)), held);
     if (tags === undefined) return 'tags-shape';
-    if (isDeepStrictEqual(tags, held)) return 'same';
+    if (isDeepStrictEqual(tags, held) && isDeepStrictEqual(tags, baseline[TAGS])) return 'same';
     setOwn(baseline, TAGS, tags);
     return 'wrote';
   }
@@ -862,86 +927,6 @@ function expectedOverLive(expected: unknown, live: unknown): unknown {
     });
   }
   return inAwsType(expected, live);
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function inAwsType(expected: unknown, aws: unknown): unknown {
-  if (typeof expected === 'string') {
-    if (typeof aws === 'number' && expected.trim() !== '' && Number.isFinite(Number(expected))) {
-      return Number(expected);
-    }
-    if (typeof aws === 'boolean' && /^(?:true|false)$/i.test(expected)) {
-      return /^true$/i.test(expected);
-    }
-  }
-  if (typeof aws === 'string' && (typeof expected === 'number' || typeof expected === 'boolean')) {
-    return String(expected);
-  }
-  return structuredClone(expected);
-}
-
-function valueAt(bag: unknown, segments: readonly (string | number)[]): unknown {
-  let node = bag;
-  for (const seg of segments) {
-    if (node === null || typeof node !== 'object') return undefined;
-    if (!Object.hasOwn(node, seg)) return undefined;
-    node = (node as Record<string | number, unknown>)[seg];
-  }
-  return node;
-}
-
-function setLeaf(
-  bag: Record<string, unknown>,
-  segments: readonly (string | number)[],
-  value: unknown
-): boolean {
-  if (segments.length === 0) return false;
-  let node: unknown = bag;
-  for (let i = 0; i < segments.length - 1; i++) {
-    const seg = segments[i]!;
-    if (!isContainerFor(node, seg)) return false;
-    const container = node as Record<string | number, unknown>;
-    let child = Object.hasOwn(container, seg) ? container[seg] : undefined;
-    if (child === undefined) {
-      child = typeof segments[i + 1] === 'number' ? [] : {};
-      setOwn(container, seg, child);
-    }
-    node = child;
-  }
-  const last = segments[segments.length - 1]!;
-  if (!isContainerFor(node, last)) return false;
-  setOwn(node as Record<string | number, unknown>, last, value);
-  return true;
-}
-
-function deleteLeaf(bag: Record<string, unknown>, segments: readonly (string | number)[]): boolean {
-  const parent = valueAt(bag, segments.slice(0, -1));
-  const last = segments[segments.length - 1];
-  if (typeof last !== 'string' || parent === null || typeof parent !== 'object') return false;
-  if (Array.isArray(parent)) return false;
-  delete (parent as Record<string, unknown>)[last];
-  return true;
-}
-
-function isContainerFor(node: unknown, seg: string | number): boolean {
-  if (node === null || typeof node !== 'object') return false;
-  return Array.isArray(node) === (typeof seg === 'number');
-}
-
-export function setOwn(
-  target: Record<string | number, unknown>,
-  key: string | number,
-  value: unknown
-): void {
-  Object.defineProperty(target, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
 }
 
 /** Without the tags whose value only AWS knows. One AWS lacks was removed outside cdkd. */

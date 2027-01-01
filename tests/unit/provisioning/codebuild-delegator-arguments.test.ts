@@ -74,7 +74,7 @@ describe('CodeBuildProvider delegators hand every argument to the moved body', (
         )
     );
     expect(Object.getOwnPropertyNames(CodeBuildProvider.prototype).length).toBe(
-      own.length + 11
+      own.length + 12
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

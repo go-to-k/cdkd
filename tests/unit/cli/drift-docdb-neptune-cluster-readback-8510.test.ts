@@ -374,7 +374,7 @@ describe('AWS::DocDB::DBCluster members the reads return (go-to-k/cdkd#8510)', (
     }
   });
 
-  it('a baseline captured before the read mapped them reports none of them (until the next capture)', async () => {
+  it('a baseline captured before the read mapped them is compared with the template there', async () => {
     (live.cluster['MasterUserSecret'] as Record<string, unknown>)['KmsKeyId'] = OTHER_KEY_ARN;
     mockGetState.mockResolvedValue(
       docdb(
@@ -386,7 +386,10 @@ describe('AWS::DocDB::DBCluster members the reads return (go-to-k/cdkd#8510)', (
         { observedProperties: LEGACY_OBSERVED }
       )
     );
-    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([
+      'AvailabilityZones',
+      'MasterUserSecretKmsKeyId',
+    ]);
   });
 
   it('a revert of a secret key moved out of band is refused before any write', async () => {
@@ -606,18 +609,19 @@ describe('AWS::Neptune::DBCluster AvailabilityZones (go-to-k/cdkd#8510)', () => 
   });
 
   it('a declared zone the cluster does not hold is drift', async () => {
-    mockGetState.mockResolvedValue(
-      stack(NEPTUNE, { AvailabilityZones: ['us-east-1a', 'us-east-1d'] })
-    );
-    expect(driftedPaths(await runDrift(['--json']))).toEqual(['AvailabilityZones']);
+    for (const extra of [{}, { observedProperties: LEGACY_OBSERVED }]) {
+      mockGetState.mockResolvedValue(
+        stack(NEPTUNE, { AvailabilityZones: ['us-east-1a', 'us-east-1d'] }, extra)
+      );
+      expect(driftedPaths(await runDrift(['--json']))).toEqual(['AvailabilityZones']);
+    }
   });
 
-  it("undeclared zones, a point-in-time restore's zones and a legacy baseline are not drift", async () => {
+  it("undeclared zones and a point-in-time restore's zones are not drift", async () => {
     for (const [properties, extra] of [
       [{}, {}],
       [{}, { observedProperties: { ...LEGACY_OBSERVED, AvailabilityZones: MEASURED_ZONES } }],
       [{ SourceDBClusterIdentifier: 'src-1', AvailabilityZones: ['us-east-1d'] }, {}],
-      [{ AvailabilityZones: ['us-east-1d'] }, { observedProperties: LEGACY_OBSERVED }],
     ] as const) {
       mockGetState.mockResolvedValue(stack(NEPTUNE, properties, extra));
       expect(driftedPaths(await runDrift(['--json']))).toEqual([]);

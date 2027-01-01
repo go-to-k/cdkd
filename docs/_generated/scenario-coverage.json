@@ -1683,6 +1683,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-older-release-baseline",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-revert",
       "annotated": true,
       "scenarios": [
@@ -5949,6 +5954,7 @@
     "drift-mirrored-values",
     "drift-nested-unset-members",
     "drift-no-snapshot-spellings",
+    "drift-older-release-baseline",
     "drift-revert-autoscaling",
     "drift-revert-batch-fargate",
     "drift-revert-cc-sg-rule-direction",

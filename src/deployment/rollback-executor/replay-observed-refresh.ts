@@ -1,3 +1,4 @@
+import { marksNoEchoLeaf, pick, stringLeavesOf, withChangedKeys } from './replay-observed-bags.js';
 import { withoutRecreateMarkerTag } from './recreate-marker-tag.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 import { withTakenWriteNotes } from '../../provisioning/taken-write-notes.js';
@@ -50,6 +51,7 @@ import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import { listedAsKept, withKeptSiblings } from '../outside-members.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import { baselineHoldingExpected } from '../expected-baseline.js';
+import { olderBaselineCompleted } from '../../provisioning/uncaptured-keys.js';
 import { withoutDroppedTags } from '../dropped-tags.js';
 import { keepRecordedIdentity } from '../recorded-identity-attributes.js';
 import { keptUndeclaredKeys, unsentKeys } from '../unsent-baseline.js';
@@ -108,6 +110,7 @@ export interface ObservedBaselineRefresh {
     readonly resourceType: string;
     readonly properties?: Record<string, unknown> | undefined;
     readonly attemptedProperties?: Record<string, unknown> | undefined;
+    readonly previousState?: ResourceState | undefined;
   };
   /** What the revert undid, where that is not every key the failed update attempted. */
   sent?:
@@ -867,10 +870,20 @@ async function withNewestSnapshot(
     });
     if (seeded.length === 0) return record;
   }
-  const observed = { ...before };
+  const observed = {
+    ...(before &&
+      olderBaselineCompleted(refresh.provider, record.resourceType, before, record.properties)),
+  };
   for (const key of leftAlone) {
     // A block the revert keeps for Cloud Control was not declared before: no read model is copied.
-    if (before !== undefined && !Object.hasOwn(before, key) && !undeclared.includes(key)) continue;
+    if (
+      before !== undefined &&
+      !Object.hasOwn(before, key) &&
+      !undeclared.includes(key) &&
+      !Object.hasOwn(refresh.op.previousState?.properties ?? {}, key)
+    ) {
+      continue;
+    }
     // The record lists masked positions by path, so a key with one stays as the journal has it.
     if (maskedLeafCoordinatesOf([before?.[key], now[key]]).length > 0) continue;
     if (Object.hasOwn(now, key)) observed[key] = now[key];
@@ -913,29 +926,6 @@ const forwardRecordOf = ({
   op,
 }: Pick<ObservedBaselineRefresh, 'stateResources' | 'op'>): ResourceState | undefined =>
   Object.hasOwn(stateResources, op.logicalId) ? stateResources[op.logicalId] : undefined;
-
-/** `bag` with each key that differs between `before` and `after` as `after` has it. */
-function withChangedKeys(
-  bag: Record<string, unknown>,
-  before: Record<string, unknown>,
-  after: Record<string, unknown>
-): Record<string, unknown> {
-  const changed = Object.keys(before).filter((key) => before[key] !== after[key]);
-  if (changed.length === 0) return bag;
-  const kept = Object.entries(bag).filter(([key]) => !changed.includes(key));
-  const taken = Object.entries(after).filter(([key]) => changed.includes(key));
-  return Object.fromEntries([...kept, ...taken]);
-}
-
-const stringLeavesOf = (value: unknown): string[] =>
-  typeof value === 'string'
-    ? [value]
-    : typeof value === 'object' && value !== null
-      ? Object.values(value).flatMap(stringLeavesOf)
-      : [];
-
-const pick = (bag: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> =>
-  Object.fromEntries(keys.flatMap((key) => (Object.hasOwn(bag, key) ? [[key, bag[key]]] : [])));
 
 function unread(
   record: ResourceState,
@@ -991,9 +981,4 @@ function forwardGenerationsOf(
     out.push({ properties: refresh.op.attemptedProperties });
   }
   return out;
-}
-
-/** An empty `noEchoLeaves` array marks nothing; a malformed value still counts as marked. */
-function marksNoEchoLeaf(field: unknown): boolean {
-  return field !== undefined && !(Array.isArray(field) && field.length === 0);
 }

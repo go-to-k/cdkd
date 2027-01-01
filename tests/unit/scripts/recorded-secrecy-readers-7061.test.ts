@@ -922,6 +922,10 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/provisioning/uncaptured-keys.ts#keysProviderCompletes#mentionsMask(properties?.[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9920: a hit only sends the key to the template comparison, which masks it as for any record; it prints no value',
+  },
   'src/deployment/deploy-engine/reverted-nested-runs.ts#holdsOnlyReverted#holdsMaskLeaf(row.properties?.[name])': {
     count: 1,
     why: 'over-asks: a nested stack left out for it is named by a warning on every deploy',
