@@ -151,13 +151,15 @@ vi.mock('../../../src/cli/commands/rollback/segment-finish.js', async (importOri
     },
   };
 });
+/** The top-level stack's run: its context names `S`, a nested child's names the child. */
+const topLevel = (): boolean => (hooks.stackOf?.()?.parentStackName ?? 'S') === 'S';
 vi.mock('../../../src/deployment/rollback-executor/segment-holds.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/rollback-executor/segment-holds.js')>();
   return {
     ...actual,
     // Only the top level's: a nested child's refusal stays on in the free run, as in the held one.
     segmentHolds: (...args: Parameters<typeof actual.segmentHolds>) =>
-      hooks.noHolds && !hooks.inPlan && hooks.stackOf?.() === undefined
+      hooks.noHolds && !hooks.inPlan && topLevel()
         ? { hits: [], held: new Set<string>() }
         : actual.segmentHolds(...args),
     heldOrder: (...args: Parameters<typeof actual.heldOrder>) => {
@@ -166,7 +168,7 @@ vi.mock('../../../src/deployment/rollback-executor/segment-holds.js', async (imp
         ...order,
         held: () => {
           const held = order.held();
-          if (!hooks.inPlan && hooks.stackOf?.() === undefined) {
+          if (!hooks.inPlan && topLevel()) {
             for (const id of held ?? []) if (id !== '\u0000none') hooks.ranHeld.add(id);
           }
           return held;
@@ -350,10 +352,7 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
     readerHits: hooks.readerHits,
     heldAt: hooks.heldAt,
     ranHeld: [...hooks.ranHeld].sort(),
-    recordedAfter: [
-      ...Object.entries(states['S']?.resources ?? {}).map(([id, r]) => `${id}:${r.physicalId}`),
-      ...(states['S']?.supersededResources ?? []).map((e) => `${e.logicalId}:${e.state.physicalId}`),
-    ],
+    listedAfter: (states['S']?.supersededResources ?? []).map((e) => `${e.logicalId}:${e.state.physicalId}`),
   };
 }
 
@@ -675,19 +674,50 @@ async function heldRunWider(s: Scenario, held: Outcome): Promise<string[]> {
   ];
   for (const c of left(on(held), on(pre))) found.push(`held-op-acted ${c}`);
   // Every other op of the held segment acts as in the free run: the hold drops nothing it need not.
-  // A delete it leaves to a resource or copy its record still holds is deferred, not dropped.
+  // Deferred, not dropped: a copy the record lists or the kept segment leaves live, and a created
+  // resource the run keeps because a held failed op, unreverted or its copy untracked, uses it.
   const ranHeld = new Set([...heldIds, ...(held.ranHeld ?? [])]);
   const heldSegment = before[at]!;
+  const heldFailed = new Set(
+    (heldSegment.failedOperations ?? []).map((op) => op.logicalId).filter((id) => ranHeld.has(id))
+  );
+  const deferred = new Set([
+    ...(held.listedAfter ?? []),
+    ...(after[at]!.leftLiveCopies ?? []).map((c) => `${c.logicalId}:${c.physicalId}`),
+    ...held.errors.flatMap((line) => {
+      const m =
+        /keeping created (\S+) \((\S+)\): (.+?), whose (?:copy this rollback leaves in AWS without tracking it|failed update this rollback has not reverted)/.exec(
+          line
+        );
+      return m && m[3]!.split(', ').every((id) => heldFailed.has(id)) ? [`${m[1]}:${m[2]}`] : [];
+    }),
+  ]);
   const unheld = new Set(
     [...heldSegment.operations, ...(heldSegment.failedOperations ?? [])]
       .map((op) => op.logicalId)
       .filter((id) => !ranHeld.has(id))
   );
+  // A created resource's own op, or an update its record already matches, sends no update: one it
+  // is sent re-points it to what a held op reads back, which the hold leaves as it is.
+  const record = s.states['S']?.resources ?? {};
+  const repointOnly = new Set(
+    heldSegment.operations
+      .filter(
+        (op) =>
+          op.changeType === 'CREATE' ||
+          (op.changeType === 'UPDATE' &&
+            JSON.stringify(op.previousState?.properties) === JSON.stringify(record[op.logicalId]?.properties))
+      )
+      .map((op) => op.logicalId)
+      .filter((id) => (record[id]?.dependencies ?? []).some((dep) => ranHeld.has(dep)))
+  );
   const onUnheld = (o: Outcome) => [
     ...o.deleted
-      .filter((d) => unheld.has(d.slice(0, d.indexOf(':'))) && !(held.recordedAfter ?? []).includes(d))
+      .filter((d) => unheld.has(d.slice(0, d.indexOf(':'))) && !deferred.has(d))
       .map((d) => `DELETE ${d}`),
-    ...o.calls.filter((c) => unheld.has(c.split(' ')[1]!)),
+    ...o.calls.filter(
+      (c) => unheld.has(c.split(' ')[1]!) && !(c.startsWith('UPDATE ') && repointOnly.has(c.split(' ')[1]!))
+    ),
   ];
   if (onUnheld(free).length > 0) stats.holdRan++;
   for (const c of left(onUnheld(free), onUnheld(held))) found.push(`held-run-narrower ${c}`);
@@ -824,7 +854,11 @@ async function findings(s: Scenario): Promise<string[]> {
     .map((r) => r.split('|') as [string, string, string, string])
     .filter(([, , code]) => code === 'HELD');
   for (const [stack, runId, , detail] of holds) {
-    for (const id of /^held=([^;]*)/.exec(detail)![1]!.split(',')) {
+    const preflight = /^held=([^;]*)/.exec(detail)![1]!.split(',');
+    // The run's own closure: every id it left unstepped is a hold the plan must name too.
+    const ran = stack === 'S' ? (printed.ranHeld ?? []) : [];
+    for (const id of ran) if (!preflight.includes(id)) found.push(`run-widened-hold ${id} at ${stack}/${runId}`);
+    for (const id of new Set([...preflight, ...ran])) {
       if (planLeavesStackToRun(printed.plan, id)) continue;
       if (!planNamesHold(printed.plan, { stack, runId, id })) found.push(`unplanned-hold ${id} at ${stack}/${runId}`);
     }
@@ -949,6 +983,33 @@ const DEPTH = Number(process.env['ORACLE_DEPTH'] ?? 2);
 const OUT = process.env['ORACLE_OUT'];
 /** Fail only on findings whose class matches: shrinks one class's counterexample. */
 const CLASS = new RegExp(process.env['ORACLE_CLASS'] ?? '');
+
+describe('a held segment runs its unheld ops as a run finding no reader does (#9469)', () => {
+  it('deletes a created resource of the held segment that reads nothing held', async () => {
+    // R, a newer record, reads X, whose replacement is held; B, created beside it, reads nothing.
+    const s = build({
+      stack: {
+        nSeg: 3,
+        x: { seg: 0, mode: 'delete-first', recreateOld: false },
+        r: { target: 'X', custom: true, place: 'created-other', seg: 0, moves: 'created', accepted: false },
+        ru: { seg: 1 },
+        b: { seg: 0, dep: 'none' },
+        held: false,
+        rows: [null, null, null],
+      },
+      revertFailed: false,
+      sharedRun: false,
+    });
+    const held = await runCommand(s, true);
+    expect(held.refused.filter((r) => r.includes('|HELD|'))).toEqual([expect.stringMatching(/^S\|r1\|HELD\|held=X;/)]);
+    const created = s.journals['S']!.segments[0]!.operations.find((op) => op.logicalId === 'B')!;
+    expect(created.changeType).toBe('CREATE');
+    expect(held.deleted).toContain(`B:${created.physicalId}`);
+    // The run's own closed set, as the oracle reads it, is the preflight's here.
+    expect(held.ranHeld).toEqual(['X']);
+    expect(await heldRunWider(s, held)).toEqual([]);
+  });
+});
 
 describe('the rollback plan names every delete and refusal its run makes (#9562)', () => {
   it(

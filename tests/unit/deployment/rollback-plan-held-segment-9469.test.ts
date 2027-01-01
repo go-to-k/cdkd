@@ -34,15 +34,21 @@ const heldSegment = (failed: FailedOperation[], state: Record<string, ResourceSt
 
 describe('the plan past a sure hold (#9469)', () => {
   it('labels an unrechecked mismatched failed create as decided at run time', async () => {
+    // Its id came from the create's error, so main's plan would ask AWS whether x-1 is X's record.
     const x = {
       logicalId: 'X',
       changeType: 'CREATE',
       resourceType: 'AWS::SNS::Topic',
       physicalId: 'x-1',
+      physicalIdRecoveredFromError: true,
     } as unknown as FailedOperation;
     const shown = await planText(heldSegment([x], { X: topic('x-2', 'new') }));
     expect(shown).toMatch(/^ {4}HELD A: /m);
-    expect(shown).toMatch(/decided at run time\) X \(/);
+    const lines = shown.split('\n');
+    const label = lines.findIndex((line) => /^ {2}- \(decided at run time\) X \(/.test(line));
+    expect(label).toBeGreaterThan(-1);
+    // What the plan knows of the row stays shown below the label.
+    expect(lines[label + 1]).toMatch(/^ {2}- \S+ +X \(AWS::SNS::Topic\)/);
   });
 
   it("says an unheld failed nested-stack row's child is not previewed", async () => {

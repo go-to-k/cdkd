@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import { readAtKeyRegion } from '../_state-read-double.js';
+import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 
 const logger = vi.hoisted(() => {
   const l: Record<string, unknown> = {};
@@ -59,6 +60,19 @@ vi.mock('../../../src/provisioning/nested-stack-context.js', () => ({
   withNestedStackContext: (_ctx: unknown, fn: () => unknown) => fn(),
 }));
 
+/** Narrows the preflight's held set, as a preflight that misses a run-time edge would. */
+const narrowHolds = vi.hoisted(() => ({ drop: [] as string[] }));
+vi.mock('../../../src/deployment/rollback-executor/segment-holds.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/deployment/rollback-executor/segment-holds.js')>();
+  return {
+    ...actual,
+    segmentHolds: (...args: Parameters<typeof actual.segmentHolds>) => {
+      const holds = actual.segmentHolds(...args);
+      return { ...holds, held: new Set([...holds.held].filter((id) => !narrowHolds.drop.includes(id))) };
+    },
+  };
+});
+
 const setupMock = vi.fn();
 vi.mock('../../../src/cli/commands/state.js', async () => {
   const actual = await vi.importActual<typeof import('../../../src/cli/commands/state.js')>(
@@ -103,12 +117,15 @@ const segment: RollbackJournalSegment = {
 
 let live: Set<string>;
 
-function install() {
+function install(
+  seg: RollbackJournalSegment = segment,
+  resources: Record<string, unknown> = { A: rec('a-new'), B: rec('b-new'), T: rec('t-new', ['A']) }
+) {
   const record = {
     version: 15,
     stackName: STACK,
     region: REGION,
-    resources: { A: rec('a-new'), B: rec('b-new'), T: rec('t-new', ['A']) },
+    resources,
     outputs: {},
     lastModified: 1,
   } as unknown as StackState;
@@ -123,7 +140,7 @@ function install() {
     getState: vi.fn().mockResolvedValue(readAtKeyRegion(record, REGION)),
     addRollbackJournalEvidence: vi.fn(async () => undefined),
     loadRollbackJournal: vi.fn(async (name: string) =>
-      name === STACK ? { journalVersion: 1, stackName: STACK, region: REGION, segments: [segment] } : null
+      name === STACK ? { journalVersion: 1, stackName: STACK, region: REGION, segments: [seg] } : null
     ),
     dropRollbackJournalSegments: vi.fn().mockResolvedValue(1),
     saveState: vi.fn(async (..._args: unknown[]) => 'etag-2'),
@@ -151,8 +168,8 @@ function install() {
   return backend;
 }
 
-const runError = async (): Promise<Error | undefined> =>
-  rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as unknown as Parameters<
+const runError = async (extra: Record<string, unknown> = {}): Promise<Error | undefined> =>
+  rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION, ...extra } as unknown as Parameters<
     typeof rollbackCommand
   >[1]).then(
     () => undefined,
@@ -168,6 +185,7 @@ const sentTo = (id: string): boolean =>
 describe('cdkd rollback: a held segment runs only its unheld part (#9469)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    narrowHolds.drop = [];
     live = new Set(['a-new', 'a-old', 'b-new', 't-new']);
     provider.delete.mockImplementation(async (_l: string, physicalId: string) => {
       live.delete(physicalId);
@@ -197,5 +215,92 @@ describe('cdkd rollback: a held segment runs only its unheld part (#9469)', () =
     expect(lines('info')).toContain('Rolling back 1 completed operation(s)...');
     expect(lines('info')).not.toContain('Rolling back 2 completed operation(s)...');
     expect(finalize.mock.calls).toEqual([['FAILED']]);
+  });
+
+  it('carries the ids the run closes past the preflight into the warning, the stop and retained.json', async () => {
+    // A, which stays on its new copy, reads W: the run holds W too, past a preflight that did not.
+    const w = {
+      logicalId: 'W',
+      changeType: 'UPDATE',
+      resourceType: TYPE,
+      provisionedBy: 'sdk',
+      physicalId: 'w-new',
+      previousState: { ...rec('w-old'), updateReplacePolicy: 'Retain' },
+      oldResourceRetained: true,
+    } as const;
+    live.add('w-new');
+    live.add('w-old');
+    narrowHolds.drop = ['W'];
+    const backend = install({ ...segment, operations: [...segment.operations, w] }, {
+      A: rec('a-new', ['W']),
+      B: rec('b-new'),
+      W: rec('w-new'),
+      T: rec('t-new', ['A']),
+    });
+    const error = await runError();
+    expect(lines('warn')).toContainEqual(expect.stringMatching(/^ {2}HELD A: /));
+    // Soft: each gate that reads the closed set fails on its own.
+    expect.soft(lines('warn')).toContain("  Also HELD W: the rollback's order puts them after an operation it holds");
+    expect(sentTo('W')).toBe(false);
+    expect(live.has('w-new')).toBe(true);
+    expect(provider.delete.mock.calls.map((c) => String(c[1]))).toEqual(['b-new']);
+    expect.soft(backend.saveRetainedResources).not.toHaveBeenCalled();
+    expect.soft(lines('info')).toContain('Rolling back 1 completed operation(s)...');
+    expect.soft(error?.message).toContain('Rollback held 2 operation(s)');
+  });
+
+  it("--revert-failed: the failed schema's revert re-creates no resolver the run holds", async () => {
+    const SCHEMA = 'AWS::AppSync::GraphQLSchema';
+    const RESOLVER = 'AWS::AppSync::Resolver';
+    const schema = (definition: string) => ({
+      ...rec('api1'),
+      resourceType: SCHEMA,
+      properties: { ApiId: 'api1', Definition: definition },
+    });
+    const resolver = (code: string) => ({
+      ...rec('api1|Query|old'),
+      resourceType: RESOLVER,
+      properties: { ApiId: 'api1', TypeName: 'Query', FieldName: 'old', Code: code },
+    });
+    // AWS deleted the resolver with its field; T, a newer record, reads it, so its op is held.
+    provider.readCurrentState.mockImplementation(async (physicalId: string, _id: string, type: string) =>
+      type === RESOLVER && physicalId === 'api1|Query|old' ? RESOURCE_NOT_FOUND : {}
+    );
+    provider.update.mockImplementation(async (_id: string, physicalId: string) => ({ physicalId, wasReplaced: false }));
+    provider.create.mockImplementation(async () => ({ physicalId: 'api1|Query|old', attributes: {} }));
+    install(
+      {
+        timestamp: 1,
+        reason: 'no-rollback-failure',
+        initialDeploy: false,
+        operations: [
+          {
+            logicalId: 'Old',
+            changeType: 'UPDATE',
+            resourceType: RESOLVER,
+            provisionedBy: 'sdk',
+            physicalId: 'api1|Query|old',
+            previousState: resolver('before'),
+          },
+        ],
+        failedOperations: [
+          {
+            logicalId: 'Schema',
+            changeType: 'UPDATE',
+            resourceType: SCHEMA,
+            provisionedBy: 'sdk',
+            physicalId: 'api1',
+            previousState: schema('v1'),
+            attemptedProperties: { ApiId: 'api1', Definition: 'v2' },
+          },
+        ],
+        supersededLogicalIds: ['T'],
+      } as RollbackJournalSegment,
+      { Schema: schema('v2'), Old: resolver('after'), T: rec('t-new', ['Old']) }
+    );
+    await runError({ revertFailed: true });
+    expect(lines('warn')).toContainEqual(expect.stringMatching(/^ {2}HELD Old: /));
+    expect(provider.update.mock.calls.map((c) => c[0])).toEqual(['Schema']);
+    expect(sentTo('Old')).toBe(false);
   });
 });

@@ -76,8 +76,8 @@ export interface Outcome {
   heldAt?: string;
   /** The ids the top-level run left unstepped, closed over its own order (`heldOrder`). */
   ranHeld?: string[];
-  /** `<logicalId>:<physicalId>` of each resource and listed copy the top-level record holds after the run. */
-  recordedAfter?: string[];
+  /** `<logicalId>:<physicalId>` of each copy the top-level record lists after the run. */
+  listedAfter?: string[];
 }
 
 const clone = <T>(v: T): T => structuredClone(v);

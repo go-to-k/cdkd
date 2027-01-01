@@ -37,6 +37,13 @@ describe('heldOrder (#9469)', () => {
     order.onEdge('Y', 'Z');
     expect([...order.held()!].sort()).toEqual(['A', 'B', 'C']);
   });
+  it('holds an acting op a held op\'s current record reads, with no order edge between them', () => {
+    const ops = ['A', 'B', 'C'].map((logicalId) => ({ logicalId }));
+    const state = { A: rec('a', ['C', 'B'], 'after'), B: rec('b', [], 'after'), C: rec('c', [], 'after') };
+    // B sends no call, so A staying on its new copy asks nothing of it.
+    const order = heldOrder(new Set(['A']), new Set(['C']), ops, state);
+    expect([...order.held()!].sort()).toEqual(['A', 'C']);
+  });
 });
 
 const TYPE = 'AWS::SNS::Topic';
@@ -86,5 +93,35 @@ describe('replayRollback heldForNewer (#9469)', () => {
     expect(state.A.properties).toEqual({ DisplayName: 'after' });
     expect(state.C.properties).toEqual({ DisplayName: 'after' });
     expect(state.B.properties).toEqual({ DisplayName: 'before' });
+  });
+  it('holds an acting op the held op\'s current record reads, though no order edge reaches it', async () => {
+    const reverted: string[] = [];
+    const provider = {
+      update: vi.fn((_logicalId: string, physicalId: string) => {
+        reverted.push(physicalId);
+        return Promise.resolve({ physicalId, wasReplaced: false });
+      }),
+      readCurrentState: vi.fn().mockResolvedValue({ DisplayName: 'after' }),
+    };
+    const ctx = {
+      region: 'us-east-1',
+      logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+      recordEvent: vi.fn(),
+    } as unknown as RollbackExecutorContext;
+    // A's current record reads C; neither old record reads the other, so the order has no edge.
+    const state = {
+      A: rec('a', ['C'], 'after'),
+      B: rec('b', [], 'after'),
+      C: rec('c', [], 'after'),
+    };
+    const ops = [update('A'), update('B'), update('C')];
+    const result = await replayRollback(ops, state, 'S', ctx, {
+      heldForNewer: new Set(['A']),
+      heldActing: new Set(['A', 'B', 'C']),
+    });
+    expect(reverted).toEqual(['b']);
+    expect(state.C.properties).toEqual({ DisplayName: 'after' });
+    expect([...(result.heldForNewer ?? [])].sort()).toEqual(['A', 'C']);
   });
 });
