@@ -283,7 +283,7 @@ const FS_ID = 'fs-0123456789abcdef0';
  * the delete classifiers read as "already deleted"; the mark keeps the record
  * (only the typed not-found means gone).
  */
-const deleteCases: Array<Case & { prime: (rejection: unknown) => void }> = [
+const deleteCases: Array<Case & { prime: (rejection: unknown) => void; acceptedDelete?: boolean }> = [
   {
     wrap: 'Failed to delete SSM parameter P',
     logicalId: 'P',
@@ -311,6 +311,7 @@ const deleteCases: Array<Case & { prime: (rejection: unknown) => void }> = [
   },
   {
     wrap: `Failed to poll FSx FileSystem ${FS_ID} deletion`,
+    acceptedDelete: true,
     logicalId: 'F',
     run: () => new FSxFileSystemProvider(poll).delete('F', FS_ID, FSX, undefined, ctx),
     prime: (r) => route({ DescribeFileSystemsCommand: r }),
@@ -345,13 +346,13 @@ describe('a delete wrap naming a foreign NotFound is marked not gone (#2319)', (
     expect(isDeleteStarted(failure)).toBe(true);
   });
 
-  it.each(deleteCases)('$wrap: a failure that is not a NotFound is not marked', async (c) => {
+  it.each(deleteCases)('$wrap: a denial is marked only after the delete was accepted', async (c) => {
     c.prime(denied());
 
     const failure = await caught(c.run());
 
     expect(failure.message).toBe(`${c.wrap}: AccessDenied. ${VERBOSE_POINTER}`);
-    expect(isMarkedNotGone(failure)).toBe(false);
+    expect(isMarkedNotGone(failure)).toBe(c.acceptedDelete === true);
   });
 });
 

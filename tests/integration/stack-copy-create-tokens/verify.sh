@@ -434,7 +434,7 @@ cat "${DEPLOY_LOG}"
 if [ "${DESTROY_RC}" -ne 0 ]; then
   # An entry with no type may be an FSx one, and FSx does not say which create made a file system.
   if grep -q "AWS::FSx::FileSystem .* was created about when its create was sent" "${DEPLOY_LOG}"; then
-    echo "FAIL: another run's FSx file system in this account and Region, created meanwhile, holds the untyped entry (not issue #9145); run this fixture again without it" >&2
+    echo "FAIL: an FSx file system in the creation time window holds the untyped entry. The window includes a 24-hour clock margin. Re-run in a Region with no other FSx file systems (#9145)" >&2
     exit 1
   fi
   echo "FAIL: the destroy exited ${DESTROY_RC} with an old ledger entry of a file system AWS no longer has (issue #9145 NOT closed)" >&2

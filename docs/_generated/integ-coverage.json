@@ -1769,6 +1769,7 @@
         "deep-getatt-chains",
         "drift-cc-unset-keys",
         "drift-nested-unset-members",
+        "drift-revert-exclusive-modes",
         "drift-sdk-unset-keys",
         "ecs-service-update-props",
         "full-stack-demo",
@@ -1800,6 +1801,10 @@
         ],
         "drift-nested-unset-members": [
           "l1"
+        ],
+        "drift-revert-exclusive-modes": [
+          "l1",
+          "literal"
         ],
         "drift-sdk-unset-keys": [
           "l1"
@@ -2339,6 +2344,7 @@
         "destroy-force-quit-inflight",
         "drift-revert",
         "drift-revert-autoscaling",
+        "drift-revert-exclusive-modes",
         "drift-revert-readback-placeholders",
         "drift-unapplied-update",
         "drift-unread-properties",
@@ -2413,6 +2419,10 @@
           "l2"
         ],
         "drift-revert-autoscaling": [
+          "l2",
+          "literal"
+        ],
+        "drift-revert-exclusive-modes": [
           "l2",
           "literal"
         ],
@@ -2741,6 +2751,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -2952,6 +2963,9 @@
           "l2"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -3347,6 +3361,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -3548,6 +3563,9 @@
           "l2"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -4004,6 +4022,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -4202,6 +4221,9 @@
           "l2"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -4577,6 +4599,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -4783,6 +4806,9 @@
           "l2"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -5703,6 +5729,7 @@
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -5965,6 +5992,9 @@
           "l1"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -6464,6 +6494,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -6660,6 +6691,9 @@
           "l2"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -7056,6 +7090,7 @@
         "destroy-network-gaps",
         "diagnose-failed-deploy",
         "diff-cross-stack-ssm",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -7360,6 +7395,9 @@
         "diff-cross-stack-ssm": [
           "l1",
           "literal"
+        ],
+        "dms-replication-instance-resize": [
+          "l2"
         ],
         "docdb-fix-forward-orphan": [
           "l2"
@@ -7944,6 +7982,7 @@
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -8153,6 +8192,9 @@
           "literal"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -9761,6 +9803,7 @@
         "declared-default-in-place",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
+        "drift-revert-exclusive-modes",
         "ecs-schedule-targets",
         "eventbridge",
         "eventbridge-api-destination",
@@ -9794,6 +9837,10 @@
         ],
         "drift-revert-arrays": [
           "l1"
+        ],
+        "drift-revert-exclusive-modes": [
+          "l1",
+          "literal"
         ],
         "ecs-schedule-targets": [
           "l2"
@@ -10622,11 +10669,13 @@
         "diff-superseded-old-copy",
         "diff-unreadable-condition-parameter",
         "dlm-lifecycle-policy",
+        "dms-replication-instance-resize",
         "docdb-neptune",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert",
+        "drift-revert-exclusive-modes",
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
         "drift-revert-untouched-list-entries",
@@ -10998,6 +11047,9 @@
           "l2",
           "literal"
         ],
+        "dms-replication-instance-resize": [
+          "l2"
+        ],
         "docdb-neptune": [
           "l2"
         ],
@@ -11012,6 +11064,10 @@
         ],
         "drift-revert": [
           "l2"
+        ],
+        "drift-revert-exclusive-modes": [
+          "l1",
+          "literal"
         ],
         "drift-revert-firehose": [
           "l2"
@@ -11957,6 +12013,7 @@
         "create-only-resolved-move",
         "destroy-force-quit-inflight",
         "destroy-nested-cross-region",
+        "drift-revert-exclusive-modes",
         "drift-revert-firehose",
         "dynamodb-globaltable-replica-settings",
         "dynamodb-ondemand",
@@ -11996,6 +12053,10 @@
           "l2"
         ],
         "destroy-nested-cross-region": [
+          "l2",
+          "literal"
+        ],
+        "drift-revert-exclusive-modes": [
           "l2",
           "literal"
         ],
@@ -15756,6 +15817,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-create-only",
+        "drift-revert-exclusive-modes",
         "drift-revert-readback-placeholders",
         "drift-s3-fresh-bucket-baseline",
         "drift-sdk-unset-keys",
@@ -16101,6 +16163,10 @@
         ],
         "drift-revert-create-only": [
           "l1"
+        ],
+        "drift-revert-exclusive-modes": [
+          "l2",
+          "literal"
         ],
         "drift-revert-readback-placeholders": [
           "l2"
@@ -16744,6 +16810,7 @@
       "resourceType": "AWS::SSM::Parameter",
       "integs": [
         "agentcore-gateway-role-propagation",
+        "amazonmq-rabbitmq-update",
         "apigw-deployment-stage-update",
         "appconfig",
         "batch-jobdefinition-ref",
@@ -16791,6 +16858,7 @@
         "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
         "diff-unreadable-condition-parameter",
+        "dms-replication-instance-resize",
         "docdb-neptune",
         "drift-cc-read-only-props",
         "drift-dependent-readers",
@@ -16863,6 +16931,7 @@
         "opensearch-domain-getatt",
         "orphan-getatt-takeover",
         "output-never-resolved-diff",
+        "output-preview",
         "outputs-only-export",
         "parameter-held-reference",
         "pcs-cluster-serial-create",
@@ -16947,6 +17016,9 @@
       ],
       "signals": {
         "agentcore-gateway-role-propagation": [
+          "l1"
+        ],
+        "amazonmq-rabbitmq-update": [
           "l1"
         ],
         "apigw-deployment-stage-update": [
@@ -17109,6 +17181,9 @@
         "diff-unreadable-condition-parameter": [
           "l1",
           "literal"
+        ],
+        "dms-replication-instance-resize": [
+          "l1"
         ],
         "docdb-neptune": [
           "l2"
@@ -17354,6 +17429,9 @@
         ],
         "output-never-resolved-diff": [
           "l2",
+          "literal"
+        ],
+        "output-preview": [
           "literal"
         ],
         "outputs-only-export": [
@@ -17667,6 +17745,7 @@
     {
       "resourceType": "AWS::SecretsManager::Secret",
       "integs": [
+        "amazonmq-rabbitmq-update",
         "apigw-stage-props",
         "cc-datasync-object-storage-subdirectory",
         "cc-final-snapshot-handlers",
@@ -17724,6 +17803,9 @@
         "servicediscovery"
       ],
       "signals": {
+        "amazonmq-rabbitmq-update": [
+          "l2"
+        ],
         "apigw-stage-props": [
           "l1",
           "literal"

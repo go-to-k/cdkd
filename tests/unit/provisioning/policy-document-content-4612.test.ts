@@ -92,7 +92,7 @@ describe('policyContentKey boundaries (go-to-k/cdkd#6854)', () => {
     ['a Federated "*" is not anyone', { Principal: { Federated: '*' } }, { Principal: '*' }],
     ['Action case is kept', { Action: 'SQS:SendMessage' }, { Action: 'sqs:SendMessage' }],
     ['Effect is compared', { Effect: 'Allow', Action: 'a' }, { Effect: 'Deny', Action: 'a' }],
-    ['principal list order is kept', { Principal: { AWS: ['111111111111', '222222222222'] } }, { Principal: { AWS: ['222222222222', '111111111111'] } }],
+    ['Action list order is kept', { Action: ['a:B', 'a:C'] }, { Action: ['a:C', 'a:B'] }],
   ])('does NOT fold %s, with or without a partition', (_what, a, b) => {
     expect(key(a)).not.toBe(key(b));
     expect(key(a, 'aws')).not.toBe(key(b, 'aws'));

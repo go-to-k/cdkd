@@ -1,3 +1,4 @@
+import { FileSystemNotFound } from '@aws-sdk/client-fsx';
 import { describe, expect, it } from 'vite-plus/test';
 import {
   ACCOUNT,
@@ -1602,8 +1603,9 @@ export function describeFsxExtras(): void {
   describe('AWS::FSx::FileSystem delete', () => {
     const deleteWire = async (properties: Bag): Promise<string> => {
       armFs();
-      // An empty DescribeFileSystems answer is "gone", so the wait returns at once.
-      setOutputOverrides({ DescribeFileSystemsCommand: () => ({ FileSystems: [] }) });
+      setOutputOverrides({ DescribeFileSystemsCommand: () => {
+        throw new FileSystemNotFound({ message: 'gone', $metadata: {} });
+      } });
       const outcome = await record(() =>
         new FSxFileSystemProvider({ pollIntervalMs: 0 }).delete('L', FS_ID, TYPE, properties)
       );

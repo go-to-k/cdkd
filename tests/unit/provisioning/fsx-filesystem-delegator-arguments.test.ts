@@ -67,7 +67,7 @@ vi.mock('../../../src/provisioning/providers/fsx-filesystem/root-volume.js', () 
   spied('../../../src/provisioning/providers/fsx-filesystem/root-volume.js')
 );
 
-import { DeleteFileSystemCommand, DescribeFileSystemsCommand } from '@aws-sdk/client-fsx';
+import { DeleteFileSystemCommand, DescribeFileSystemsCommand, FileSystemNotFound } from '@aws-sdk/client-fsx';
 import { FSxFileSystemProvider } from '../../../src/provisioning/providers/fsx-filesystem-provider.js';
 import * as core from '../../../src/provisioning/providers/fsx-filesystem/core.js';
 import * as create from '../../../src/provisioning/providers/fsx-filesystem/create.js';
@@ -216,7 +216,9 @@ describe('FSxFileSystemProvider moved bodies send the SDK command the delegator 
 
   it('delete deletes the file system the physical id names, with its recorded OpenZFS options', async () => {
     mockSend.mockImplementation(async (command: unknown) => {
-      if (command instanceof DescribeFileSystemsCommand) return { FileSystems: [] };
+      if (command instanceof DescribeFileSystemsCommand) {
+        throw new FileSystemNotFound({ message: 'gone', $metadata: {} });
+      }
       return {};
     });
     await new FSxFileSystemProvider({ pollIntervalMs: 1 }).delete('MyFs', FS_ID, RESOURCE_TYPE, {

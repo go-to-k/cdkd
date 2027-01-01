@@ -118,6 +118,7 @@ export async function updateInPlace(
   {
     changedProperties,
     noEchoOnlyChangedProperties,
+    changedAsWritten,
     conditions,
     counts,
     currentProps,
@@ -142,6 +143,7 @@ export async function updateInPlace(
   }: {
     changedProperties: ReadonlySet<string>;
     noEchoOnlyChangedProperties?: ReadonlySet<string>;
+    changedAsWritten?: ReadonlySet<string>;
     conditions: Record<string, boolean> | undefined;
     counts: ProvisionCounts | undefined;
     currentProps: Record<string, unknown>;
@@ -475,7 +477,14 @@ export async function updateInPlace(
               }),
               ...removal.context,
               changedProperties: changedForProvider,
-              ...noEchoUpdateContext(engine, logicalId, noEchoOnlyForProvider, changedForProvider),
+              ...noEchoUpdateContext(
+                engine,
+                logicalId,
+                noEchoOnlyForProvider,
+                changedForProvider,
+                changedAsWritten
+              ),
+              ...(changedAsWritten !== undefined && { changedAsWritten }),
               ...sinks,
               ...(accepted.noteRequest && { noteRequest: accepted.noteRequest }),
               ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),

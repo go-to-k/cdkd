@@ -173,7 +173,6 @@ export async function provisionUpdate(
     desiredForSkipCheckAsWritten,
     allowedForRecord,
     createOnlyEvidence,
-    witness,
     currentPropsAsWritten,
     witnessMigrates,
     otherFreshAt,
@@ -961,6 +960,7 @@ export async function provisionUpdate(
   }
 
   return finishUpdate(engine, {
+    ...compared,
     logicalId,
     change,
     stateResources,
@@ -980,13 +980,6 @@ export async function provisionUpdate(
     resolvedProps,
     lostChild,
     lostWithParent,
-    desiredForSkipCheckAsWritten,
-    witness,
-    currentPropsAsWritten,
-    otherFreshAt,
-    pendingParameterLeaves,
-    unsettledNames,
-    movedAsWritten,
     confirmedPaths,
     macChangedPaths,
     propertyDrivenReplacement,

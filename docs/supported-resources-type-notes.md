@@ -179,8 +179,11 @@ cannot manage it, so cdkd's SDK provider is the only path for it.
   the saved template declared both audit levels. An imported value or a
   failed attempt alone leaves auditing unchanged.
 - **Create and delete.** cdkd waits until the file system is `AVAILABLE`, and
-  on delete until it is gone. The timeout for one resource of this type is
-  one hour.
+  on delete until it is gone. If `DeleteFileSystem` reports the file system
+  missing, cdkd checks its id with `DescribeFileSystems`. It waits for an
+  ongoing deletion and reports an error if the file system is still live or
+  the check cannot confirm its status. Check the file system in FSx and retry
+  the deletion. The default timeout for one resource of this type is one hour.
 - **Drift.** `cdkd drift` compares the configuration blocks of all four
   variants. It cannot compare two values that AWS never returns:
   `WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.Password` and

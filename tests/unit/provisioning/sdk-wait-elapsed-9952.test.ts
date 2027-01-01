@@ -1,4 +1,4 @@
-import { AssociateFileSystemAliasesCommand } from '@aws-sdk/client-fsx';
+import { AssociateFileSystemAliasesCommand, FileSystemNotFound } from '@aws-sdk/client-fsx';
 import { LambdaClient } from '@aws-sdk/client-lambda';
 import { putProvisionedConcurrency, waitForVersionSettled } from '../../../src/provisioning/providers/lambda-emulator-qualified.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -36,9 +36,10 @@ const waits = [
     resourceType: fsxType,
     wait: (isReady: () => boolean) => {
       const provider = new FSxFileSystemProvider(options);
-      vi.spyOn(provider, 'describeForPoll').mockImplementation(async () =>
-        isReady() ? undefined : { Lifecycle: 'DELETING' }
-      );
+      vi.spyOn(provider.getClient(), 'send').mockImplementation(async () => {
+        if (isReady()) throw new FileSystemNotFound({ message: 'File system does not exist.', $metadata: {} });
+        return { FileSystems: [{ FileSystemId: 'fs-test', Lifecycle: 'DELETING' }] };
+      });
       return provider.waitForFileSystemDeleted('fs-test', 'FileSystem', fsxType);
     },
   },

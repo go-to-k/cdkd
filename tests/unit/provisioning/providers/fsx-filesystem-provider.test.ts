@@ -1160,17 +1160,17 @@ describe('FSxFileSystemProvider delete', () => {
     expect(callsOf(DescribeFileSystemsCommand).length).toBeGreaterThanOrEqual(2);
   });
 
-  it('treats an empty Describe response as deleted', async () => {
+  it('refuses an empty Describe response during deletion', async () => {
     routeSend({
       DeleteFileSystemCommand: {},
       DescribeFileSystemsCommand: { FileSystems: [] },
     });
 
-    await expect(newProvider().delete('MyFs', FS_ID, RESOURCE_TYPE)).resolves.toBeUndefined();
+    await expect(newProvider().delete('MyFs', FS_ID, RESOURCE_TYPE)).rejects.toThrow(/DescribeFileSystems/);
   });
 
   it('is idempotent when the file system is already gone (region matches)', async () => {
-    routeSend({ DeleteFileSystemCommand: notFound() });
+    routeSend({ DeleteFileSystemCommand: notFound(), DescribeFileSystemsCommand: notFound() });
 
     await expect(
       newProvider().delete('MyFs', FS_ID, RESOURCE_TYPE, undefined, {
