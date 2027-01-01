@@ -7,6 +7,7 @@ import {
   ResourceInUseException,
   ResourceNotFoundException,
 } from '@aws-sdk/client-firehose';
+import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 const { mockSend } = vi.hoisted(() => ({ mockSend: vi.fn() }));
@@ -159,6 +160,23 @@ describe('a Firehose call AWS refuses while the stream is busy (#9924)', () => {
       expect(outcome).toBeInstanceOf(Error);
       expect(count(verb)).toBe(1);
     });
+  });
+
+  // Property twin of specs/tla/busy-call/CdkdBusyCall.tla (BusyNeverFails).
+  it('property: a switch that ends never fails the call, also when another one follows', async () => {
+    const ms = (max: number) => fc.integer({ min: 0, max });
+    await fc.assert(
+      fc.asyncProperty(fc.constantFrom(...CALLS), ms(120_000), ms(5_000), ms(60_000), ms(120_000), async (row, first, behind, gap, second) => {
+        sent = [];
+        exists = true;
+        lag = behind;
+        const start = Date.now();
+        busyUntil = start + first;
+        setTimeout(() => (busyUntil = Math.max(busyUntil, Date.now() + second)), first + gap);
+        expect(await settle(row[2])).toBe('ok');
+      }),
+      { numRuns: 60 }
+    );
   });
 
   it('takes a stream that vanished during the wait as deleted', async () => {
