@@ -255,3 +255,16 @@ describe('the deferred failed-op pass (#9469)', () => {
     expect(tally).not.toHaveBeenCalled();
   });
 });
+
+describe('heldOrder inline policies (#9469)', () => {
+  it('holds an op sharing an inline policy with one the run itself holds through an edge', () => {
+    const ops = ['A', 'B', 'C', 'D'].map((logicalId) => ({ logicalId }));
+    const order = heldOrder(
+      new Set(['A']),
+      { sharesName: new Map([['B', ['C']], ['C', ['B']]]) },
+      [ops as unknown as CompletedOperation[], {}]
+    );
+    order.onEdge('A', 'B');
+    expect([...order.held()!].sort()).toEqual(['A', 'B', 'C']);
+  });
+});

@@ -41,6 +41,46 @@ function recordInlinePolicyKeys(record: ResourceState | undefined): string[] {
   return keys;
 }
 
+const meets = (a: string, b: string): boolean => a === ANY || b === ANY || a === b;
+
+function collide(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  for (const ka of a) {
+    const [kindA, pA, nA] = JSON.parse(ka) as [string, string, string];
+    for (const kb of b) {
+      const [kindB, pB, nB] = JSON.parse(kb) as [string, string, string];
+      if (kindA === kindB && meets(pA, pB) && meets(nA, nB)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * For each op, the other ops whose current or old record may name the same inline policy on the
+ * same principal: replaying one while the other stays overwrites or deletes the policy it holds.
+ */
+export function inlinePolicyNeighbours(
+  ops: readonly { logicalId: string; previousState?: ResourceState | undefined }[],
+  stateResources: Readonly<Record<string, ResourceState>>
+): Map<string, string[]> {
+  const keysOf = new Map<string, Set<string>>();
+  for (const op of ops) {
+    const current = Object.hasOwn(stateResources, op.logicalId)
+      ? stateResources[op.logicalId]
+      : undefined;
+    const keys = [...recordInlinePolicyKeys(current), ...recordInlinePolicyKeys(op.previousState)];
+    if (keys.length === 0) continue;
+    const set = keysOf.get(op.logicalId) ?? new Set<string>();
+    for (const k of keys) set.add(k);
+    keysOf.set(op.logicalId, set);
+  }
+  const neighbours = new Map<string, string[]>();
+  const entries = [...keysOf];
+  for (const [a, ka] of entries)
+    for (const [b, kb] of entries)
+      if (a !== b && collide(ka, kb)) neighbours.set(a, [...(neighbours.get(a) ?? []), b]);
+  return neighbours;
+}
+
 /**
  * Move standalone ops after writers still holding their name, else Cloud Control refuses the
  * re-create.
@@ -64,17 +104,6 @@ export function orderInlinePolicyReversals<
     if (keys.length > 0) keysOf.set(op, new Set(keys));
   }
   if (keysOf.size < 2) return [...replay];
-  const meets = (a: string, b: string): boolean => a === ANY || b === ANY || a === b;
-  const collide = (a: Set<string>, b: Set<string>): boolean => {
-    for (const ka of a) {
-      const [kindA, pA, nA] = JSON.parse(ka) as [string, string, string];
-      for (const kb of b) {
-        const [kindB, pB, nB] = JSON.parse(kb) as [string, string, string];
-        if (kindA === kindB && meets(pA, pB) && meets(nA, nB)) return true;
-      }
-    }
-    return false;
-  };
   const dependsOn = (a: T, b: T): boolean =>
     [current(a), a.previousState].some(
       (r) => Array.isArray(r?.dependencies) && r.dependencies.includes(b.logicalId)

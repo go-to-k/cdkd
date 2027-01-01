@@ -204,3 +204,73 @@ describe('segmentHolds closure edges (#9469)', () => {
     expect(heldOf(idle)).toEqual(['A']);
   });
 });
+
+describe('segmentHolds inline policies (#9469)', () => {
+  const POLICY = 'AWS::IAM::Policy';
+  const policy = (name: string, roles: string[], physicalId = `${name}-id`): ResourceState => ({
+    physicalId,
+    resourceType: POLICY,
+    properties: { PolicyName: name, Roles: roles, PolicyDocument: { Version: '2012-10-17', Statement: [] } },
+    attributes: {},
+    dependencies: [],
+    provisionedBy: 'sdk',
+  });
+  const policyOp = (
+    logicalId: string,
+    changeType: 'CREATE' | 'DELETE',
+    previousState?: ResourceState
+  ): CompletedOperation => ({
+    logicalId,
+    changeType,
+    resourceType: POLICY,
+    provisionedBy: 'sdk',
+    physicalId: previousState?.physicalId ?? `${logicalId}-id`,
+    ...(previousState ? { previousState } : {}),
+  });
+
+  it('holds the delete of an old policy naming the held policy’s name on its role: its revert would overwrite it', () => {
+    const state = { W: policy('P', ['r'], 'W-id'), T: rec('t', ['W']) };
+    const ops = [policyOp('W', 'CREATE'), policyOp('X', 'DELETE', policy('P', ['r'], 'X-id'))];
+    expect(heldOf(holds(ops, state, ['T']))).toEqual(['W', 'X']);
+  });
+
+  it('holds a created policy naming the held policy’s name on its role: its delete would remove it', () => {
+    const state = { W: policy('P', ['r'], 'W-id'), X: policy('P', ['r'], 'X-id'), T: rec('t', ['W']) };
+    const ops = [policyOp('W', 'CREATE'), policyOp('X', 'CREATE')];
+    expect(heldOf(holds(ops, state, ['T']))).toEqual(['W', 'X']);
+  });
+
+  it('runs a policy naming another name, or the same name on another role', () => {
+    const state = {
+      W: policy('P', ['r'], 'W-id'),
+      X: policy('Q', ['r'], 'X-id'),
+      Y: policy('P', ['s'], 'Y-id'),
+      T: rec('t', ['W']),
+    };
+    const ops = [policyOp('W', 'CREATE'), policyOp('X', 'CREATE'), policyOp('Y', 'CREATE')];
+    expect(heldOf(holds(ops, state, ['T']))).toEqual(['W']);
+  });
+
+  it('holds an op naming the held record set: its revert would write over it', () => {
+    const rs = (name: string, id: string): ResourceState => ({
+      physicalId: id,
+      resourceType: 'AWS::Route53::RecordSet',
+      properties: { HostedZoneId: 'Z1', Name: name, Type: 'A', TTL: '60', ResourceRecords: ['1.1.1.1'] },
+      attributes: {},
+      dependencies: [],
+      provisionedBy: 'sdk',
+    });
+    const op = (logicalId: string, changeType: 'CREATE' | 'DELETE', previousState?: ResourceState) =>
+      ({
+        logicalId,
+        changeType,
+        resourceType: 'AWS::Route53::RecordSet',
+        provisionedBy: 'sdk',
+        physicalId: previousState?.physicalId ?? `${logicalId}-id`,
+        ...(previousState ? { previousState } : {}),
+      }) as CompletedOperation;
+    const state = { W: rs('a.example.com', 'W-id'), T: rec('t', ['W']) };
+    const ops = [op('W', 'CREATE'), op('X', 'DELETE', rs('A.example.com.', 'X-id')), op('Y', 'DELETE', rs('b.example.com', 'Y-id'))];
+    expect(heldOf(holds(ops, state, ['T']))).toEqual(['W', 'X']);
+  });
+});

@@ -1,6 +1,7 @@
 import type { CompletedOperation, FailedOperation, RollbackExecutorContext } from './types.js';
 import type { ReplayMoves } from './plan/classify.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { sharedNameNeighbours } from './shared-name-neighbours.js';
 import {
   newerReaderHits,
   type NewerReaderArgs,
@@ -21,6 +22,8 @@ export interface SegmentHolds {
   readonly laterFailed?: readonly string[];
   /** Completed ops refusing their replacement's routing or taking `--orphan`: held by no read. */
   readonly inert?: ReadonlySet<string>;
+  /** The ops whose records may name an AWS-side object another op's record names (`sharedNameNeighbours`). */
+  readonly sharesName?: ReadonlyMap<string, readonly string[]>;
 }
 
 /**
@@ -40,6 +43,10 @@ export function segmentHolds(
   const opIds = new Set([...completedIds, ...args.failedOperations.map((op) => op.logicalId)]);
   const after = new Map<string, Set<string>>();
   const view = replayRunView(args.moves, () => []);
+  const sharesName = sharedNameNeighbours(
+    [...args.operations, ...args.failedOperations],
+    stateResources
+  );
   // The failed pass restores a failed update's old record first: the run orders by what it reads too.
   const ordered = { ...stateResources };
   for (const op of args.failedOperations) {
@@ -78,9 +85,10 @@ export function segmentHolds(
     inert,
     acting,
     after,
+    sharesName,
   });
   for (const id of closed) held.add(id);
-  return { hits, held, acting, inert, laterFailed: args.laterFailed };
+  return { hits, held, acting, inert, laterFailed: args.laterFailed, sharesName };
 }
 
 const depsOfIn =
@@ -90,7 +98,8 @@ const depsOfIn =
 
 /**
  * The one fixpoint the preflight and the run share: a held op's acting reads, every op an order
- * edge puts after a held one, and, once a completed op is held, every later failed op.
+ * edge puts after a held one, every op naming an object it names, and, once a completed
+ * op is held, every later failed op.
  */
 function closeHeld(
   seeds: Iterable<string>,
@@ -103,6 +112,7 @@ function closeHeld(
     inert: ReadonlySet<string>;
     acting: ReadonlySet<string>;
     after: ReadonlyMap<string, ReadonlySet<string>>;
+    sharesName?: ReadonlyMap<string, readonly string[]> | undefined;
   }
 ): Set<string> {
   const held = new Set<string>();
@@ -126,6 +136,8 @@ function closeHeld(
           hold(dep);
       }
       for (const then of c.after.get(id) ?? []) hold(then);
+      // What it names stays as its record holds it: no other op may put or delete it.
+      for (const other of c.sharesName?.get(id) ?? []) hold(other);
     }
     if (![...held].some((id) => c.completedIds.has(id))) break;
     const before = held.size;
@@ -141,7 +153,7 @@ function closeHeld(
  */
 export function heldOrder(
   held: ReadonlySet<string> | undefined,
-  run: Pick<SegmentHolds, 'acting' | 'laterFailed' | 'inert'> = {},
+  run: Pick<SegmentHolds, 'acting' | 'laterFailed' | 'inert' | 'sharesName'> = {},
   step: readonly [
     operations: readonly CompletedOperation[],
     stateResources: NewerReaderArgs['stateResources'],
@@ -177,6 +189,7 @@ export function heldOrder(
         inert: run.inert ?? new Set(),
         acting: run.acting ?? new Set(),
         after,
+        sharesName: run.sharesName,
       });
       return new Set([...held, ...closed]);
     },
