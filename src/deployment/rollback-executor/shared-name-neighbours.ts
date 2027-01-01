@@ -11,6 +11,7 @@ import type { CompletedOperation } from './types.js';
 import { recordSetKey } from '../../provisioning/providers/route53/record-set-key.js';
 import { isRedactedRecordedValue } from '../../provisioning/redacted-delete-address.js';
 import { mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
+import { TREE_SHARED_TYPES } from '../shared-id-types.js';
 
 type Op = {
   logicalId: string;
@@ -49,10 +50,23 @@ function zoneOf(props: Record<string, unknown>): string {
   return id === ANY ? ANY : id.replace(/^\/?hostedzone\//, '');
 }
 
+/** Shared types keyed by the object they write; every other shared type keys as `[type, ANY]`. */
+export const SLOT_ROW_TYPES: ReadonlySet<string> = new Set([
+  'AWS::IAM::Policy',
+  'AWS::Route53::RecordSet',
+  'AWS::Route53::RecordSetGroup',
+  'AWS::SQS::QueuePolicy',
+  'AWS::SNS::TopicPolicy',
+  'AWS::EC2::SubnetNetworkAclAssociation',
+  'AWS::EC2::SubnetRouteTableAssociation',
+]);
+
 /** The AWS-side objects, other than inline policies, a record writes in place, one slot each. */
 function slotKeys(record: ResourceState | undefined): string[][] {
   if (record === undefined || record === null || typeof record !== 'object') return [];
   const props = record.properties ?? {};
+  if (TREE_SHARED_TYPES.has(record.resourceType) && !SLOT_ROW_TYPES.has(record.resourceType))
+    return [[record.resourceType, ANY]];
   switch (record.resourceType) {
     case 'AWS::Route53::RecordSet':
       return [['r53', zoneOf(props), recordSetKey(props) ?? ANY]];
@@ -143,7 +157,7 @@ function opKeys(op: Op, stateResources: Readonly<Record<string, ResourceState>>)
   const type = op.resourceType ?? current?.resourceType ?? '';
   const kind = principalKindOf(type);
   const parent = PARENT_SLOTS[type];
-  if ((kind !== undefined || parent !== undefined) && replayDeletes(op, current)) {
+  if (cascadeDeletes(op, current)) {
     const named = [op.physicalId, current?.physicalId].filter(
       (id): id is string => typeof id === 'string' && id !== ''
     );
@@ -161,6 +175,15 @@ function opKeys(op: Op, stateResources: Readonly<Record<string, ResourceState>>)
     }
   }
   return keys;
+}
+
+/** Whether the op's replay deletes a principal or a parent, which takes what is written on it. */
+function cascadeDeletes(op: Op, current: ResourceState | undefined): boolean {
+  const type = op.resourceType ?? current?.resourceType ?? '';
+  return (
+    (principalKindOf(type) !== undefined || PARENT_SLOTS[type] !== undefined) &&
+    replayDeletes(op, current)
+  );
 }
 
 /** Whether the op's replay deletes its resource: a CREATE it takes back, or a replacement. */
@@ -182,13 +205,15 @@ const collide = (a: readonly string[][], b: readonly string[][]): boolean =>
 
 /**
  * Every readable string a record holds in its properties, however deep, case-folded for every id
- * (IAM names ignore case; elsewhere it over-holds). A value matches an id only whole.
+ * (IAM names ignore case; elsewhere it over-holds). A value matches an id only whole; a masked or
+ * referenced one may be any id, and adds `ANY`.
  */
 function literals(value: unknown, out: Set<string>, depth = 0): void {
   if (typeof value === 'string') {
-    if (readable(value) !== ANY) out.add(value.toLowerCase());
-  } else if (depth < 32 && value !== null && typeof value === 'object') {
-    for (const v of Object.values(value)) literals(v, out, depth + 1);
+    if (value !== '') out.add(readable(value) === ANY ? ANY : value.toLowerCase());
+  } else if (value !== null && typeof value === 'object') {
+    if (depth >= 32) out.add(ANY);
+    else for (const v of Object.values(value)) literals(v, out, depth + 1);
   }
 }
 
@@ -221,8 +246,9 @@ function idsOf(op: Op, current: ResourceState | undefined, all: boolean): string
 /**
  * For each op, the other ops whose records (current, old or attempted) may name one AWS-side object
  * written in place: an inline policy on a principal, a Route 53 record set, a queue's, topic's or
- * bucket's policy, a subnet's ACL or route table, a managed policy attachment. An op whose record
- * names another's resource by a literal id (no recorded dependency) is one too, both ways.
+ * bucket's policy, a subnet's ACL or route table, a managed policy attachment, any object of another
+ * shared type; an op of the same type and id; an op whose record names another's resource by a
+ * literal id (no recorded dependency), both ways, or by an unreadable one, a principal or parent.
  */
 export function sharedNameNeighbours(
   ops: readonly Op[],
@@ -230,7 +256,9 @@ export function sharedNameNeighbours(
 ): Map<string, string[]> {
   const keysOf = new Map<string, string[][]>();
   const byId = new Map<string, Set<string>>();
+  const byOwnId = new Map<string, Set<string>>();
   const named = new Map<string, Set<string>>();
+  const cascading = new Set<string>();
   const ownIds = new Map<string, Set<string>>();
   const typeOf = new Map<string, string | undefined>();
   for (const op of ops) {
@@ -239,22 +267,32 @@ export function sharedNameNeighbours(
       : undefined;
     const keys = opKeys(op, stateResources);
     if (keys.length > 0) keysOf.set(op.logicalId, [...(keysOf.get(op.logicalId) ?? []), ...keys]);
+    if (cascadeDeletes(op, current)) cascading.add(op.logicalId);
     // A completed CREATE whose record is gone sends nothing: no one reads what it would touch.
     const acts =
       op.changeType !== 'CREATE' || current !== undefined || op.attemptedProperties !== undefined;
-    const own = idsOf(op, current, false);
-    if (acts)
+    if (acts) {
       for (const id of idsOf(op, current, true).map((i) => i.toLowerCase()))
         byId.set(id, (byId.get(id) ?? new Set()).add(op.logicalId));
+      // Records of one type under one id write one object; a row type's id may not be whole.
+      const type = op.resourceType ?? current?.resourceType ?? '';
+      if (!SLOT_ROW_TYPES.has(type))
+        for (const id of idsOf(op, current, false)) {
+          const key = JSON.stringify([type, id]);
+          byOwnId.set(key, (byOwnId.get(key) ?? new Set()).add(op.logicalId));
+        }
+    }
     const found = named.get(op.logicalId) ?? new Set<string>();
     for (const r of [current?.properties, op.previousState?.properties, op.attemptedProperties])
       literals(r, found);
     named.set(op.logicalId, found);
+    const own = idsOf(op, current, false);
     ownIds.set(op.logicalId, new Set([...(ownIds.get(op.logicalId) ?? []), ...own]));
     typeOf.set(op.logicalId, op.resourceType ?? current?.resourceType);
   }
   const out = new Map<string, Set<string>>();
-  // A record's own id names another record of its type only when both hold that exact id: a copy.
+  // A record's own id names another record of its type only when both hold that exact id: a copy,
+  // which the twin rule links unless the type's id is not whole.
   const sameRecordedName = (a: string, b: string, value: string): boolean =>
     typeOf.get(a) === typeOf.get(b) &&
     [...(ownIds.get(a) ?? [])].some(
@@ -266,12 +304,13 @@ export function sharedNameNeighbours(
     out.set(b, (out.get(b) ?? new Set()).add(a));
   };
   for (const [a, ka] of keysOf) for (const [b, kb] of keysOf) if (collide(ka, kb)) link(a, b);
-  for (const [a, found] of named)
+  for (const twins of byOwnId.values()) for (const a of twins) for (const b of twins) link(a, b);
+  for (const [a, found] of named) {
+    // An unreadable value may name any principal or parent, whose delete takes what it writes.
+    if (found.has(ANY)) for (const b of cascading) link(a, b);
     for (const value of found)
-      for (const b of byId.get(value) ?? []) {
-        // A record's own name names another record of its type only as a copy of the same name.
-        if (sameRecordedName(a, b, value)) continue;
-        if (!recordedEdge(a, b, stateResources)) link(a, b);
-      }
+      for (const b of byId.get(value) ?? [])
+        if (!sameRecordedName(a, b, value) && !recordedEdge(a, b, stateResources)) link(a, b);
+  }
   return new Map([...out].map(([id, set]) => [id, [...set]]));
 }

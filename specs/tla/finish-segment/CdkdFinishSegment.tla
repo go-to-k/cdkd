@@ -63,7 +63,9 @@
 
    Shared names (`shares`, with SharedNames): two ops whose records name one
    AWS-side object written in place (an inline policy on a principal, a
-   Route 53 record set; shared-name-neighbours.ts#sharedNameNeighbours).  An
+   Route 53 record set, one type and id, any op of an unkeyed shared type, a
+   principal or parent an unreadable value may name;
+   shared-name-neighbours.ts#sharedNameNeighbours).  An
    op that acts writes over what the other's record holds, so the closure
    holds both (segment-holds.ts#closeHeld, `sharesName`).
 

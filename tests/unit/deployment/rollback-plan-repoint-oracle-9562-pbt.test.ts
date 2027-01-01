@@ -511,7 +511,7 @@ function callDiff(plan: readonly string[], main: readonly string[]): string[] {
 const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
 
 /** Survey-mode counts: how many scenarios reached each outcome. */
-const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0, holding: 0, holdOlder: 0, holdBeyond: 0, holdFailed: 0, holdRan: 0, noReader: 0 };
+const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0, holding: 0, holdOlder: 0, holdBeyond: 0, holdFailed: 0, holdRan: 0, holdTwin: 0, noReader: 0 };
 
 /**
  * A newer segment's step may move what this reader's record depends on: a replaced or custom
@@ -880,6 +880,20 @@ async function findings(s: Scenario): Promise<string[]> {
       if (h === undefined || !h.sure || h.ids === 'all') return;
       for (const id of h.ids) if (!preflight.includes(id) && !ran.includes(id)) found.push(`unheld-sure-hold ${id} at ${stack}/${runId}`);
     });
+    // An op of a held op's type and id writes the held op's object: the run holds it too.
+    const inRun = (s.journals[stack]?.segments ?? []).filter((g) => g.runId === runId);
+    if (inRun.length === 1) {
+      const ops = [...inRun[0]!.operations, ...(inRun[0]!.failedOperations ?? [])];
+      const heldNow = new Set([...preflight, ...ran]);
+      const twinOf = (a: (typeof ops)[number], b: (typeof ops)[number]) =>
+        a.logicalId !== b.logicalId && a.resourceType === b.resourceType && a.physicalId !== undefined && a.physicalId === b.physicalId;
+      for (const a of ops)
+        for (const b of ops)
+          if (heldNow.has(a.logicalId) && twinOf(a, b)) {
+            stats.holdTwin++;
+            if (!heldNow.has(b.logicalId)) found.push(`unheld-twin ${b.logicalId} of ${a.logicalId} at ${stack}/${runId}`);
+          }
+    }
   }
   if (holds.length > 0) {
     stats.holding++;
@@ -1059,7 +1073,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         writeFileSync(OUT, JSON.stringify({ stats, classes: Object.fromEntries(classes) }, null, 1));
         return;
       }
-      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0, holding: 0, holdOlder: 0, holdBeyond: 0, holdFailed: 0, holdRan: 0, noReader: 0 });
+      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0, holding: 0, holdOlder: 0, holdBeyond: 0, holdFailed: 0, holdRan: 0, holdTwin: 0, noReader: 0 });
       await fc.assert(
         fc.asyncProperty(topSpec(DEPTH), async (spec) => {
           const s = build(spec);
@@ -1098,6 +1112,8 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
       expect(stats.noReader).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.46));
       // Held runs whose free run acts on an op of the held segment the hold leaves (seed 9562: 0.026).
       expect(stats.holdRan).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.013));
+      // Held ops with an op of their type and id beside them (seed 9562: 0.010, counted per pair).
+      expect(stats.holdTwin).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.004));
     },
     600_000
   );

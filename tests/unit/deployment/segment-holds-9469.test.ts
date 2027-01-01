@@ -5,6 +5,8 @@
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { segmentHolds } from '../../../src/deployment/rollback-executor/segment-holds.js';
+import { SLOT_ROW_TYPES } from '../../../src/deployment/rollback-executor/shared-name-neighbours.js';
+import { TREE_SHARED_TYPES } from '../../../src/deployment/shared-id-types.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import type {
   CompletedOperation,
@@ -451,9 +453,9 @@ describe('segmentHolds shared names (#9469)', () => {
     const user = (id: string) => record('AWS::IAM::User', {}, id);
     expect(heldWith(member, user('u1'), created('X', 'AWS::IAM::User', 'u1'))).toEqual(['W', 'X']);
     expect(heldWith(member, user('u2'), created('X', 'AWS::IAM::User', 'u2'))).toEqual(['W']);
-    // A masked value names nothing.
+    // A masked value may name any topic: the topic's delete would take the subscription.
     const masked = record('AWS::SNS::Subscription', { TopicArn: '***', Protocol: 'sqs' }, 'sub-1');
-    expect(heldWith(masked, record('AWS::SNS::Topic', {}, '***'), created('X', 'AWS::SNS::Topic', '***'))).toEqual(['W']);
+    expect(heldWith(masked, record('AWS::SNS::Topic', {}, topicArn), created('X', 'AWS::SNS::Topic', topicArn))).toEqual(['W', 'X']);
   });
 
   it('links a literal naming a resource of another type under its own id, in any case', () => {
@@ -532,6 +534,110 @@ describe('segmentHolds shared names (#9469)', () => {
     expect(heldWith(alarm, queue('other'), created('X', 'AWS::SQS::Queue', 'https://sqs.example/other'))).toEqual(['W']);
     const numbered = record('AWS::CloudWatch::Alarm', { Dimensions: [{ Name: 'QueueName', Value: '123' }] }, 'a1');
     expect(heldWith(numbered, queue('123'), created('X', 'AWS::SQS::Queue', 'https://sqs.example/123'))).toEqual(['W', 'X']);
+  });
+  it('holds a record of a shared type beside any other of its type, unless its row keys the object', () => {
+    const rows: Record<string, { w: Record<string, unknown>; same: Record<string, unknown>; other: Record<string, unknown> }> = {
+      'AWS::IAM::Policy': {
+        w: { PolicyName: 'P', Roles: ['r'], PolicyDocument: doc },
+        same: { PolicyName: 'P', Roles: ['r'], PolicyDocument: doc },
+        other: { PolicyName: 'Q', Roles: ['r'], PolicyDocument: doc },
+      },
+      'AWS::Route53::RecordSet': {
+        w: { HostedZoneId: 'Z1', Name: 'a.example.com', Type: 'A' },
+        same: { HostedZoneId: 'Z1', Name: 'a.example.com', Type: 'A' },
+        other: { HostedZoneId: 'Z1', Name: 'b.example.com', Type: 'A' },
+      },
+      'AWS::Route53::RecordSetGroup': {
+        w: { HostedZoneId: 'Z1', RecordSets: [{ Name: 'a.example.com', Type: 'A' }] },
+        same: { HostedZoneId: 'Z1', RecordSets: [{ Name: 'a.example.com', Type: 'A' }] },
+        other: { HostedZoneId: 'Z1', RecordSets: [{ Name: 'b.example.com', Type: 'A' }] },
+      },
+      'AWS::SQS::QueuePolicy': {
+        w: { Queues: ['https://sqs.example/a'] },
+        same: { Queues: ['https://sqs.example/a'] },
+        other: { Queues: ['https://sqs.example/b'] },
+      },
+      'AWS::SNS::TopicPolicy': {
+        w: { Topics: ['arn:aws:sns:us-east-1:123456789012:a'] },
+        same: { Topics: ['arn:aws:sns:us-east-1:123456789012:a'] },
+        other: { Topics: ['arn:aws:sns:us-east-1:123456789012:b'] },
+      },
+      'AWS::EC2::SubnetNetworkAclAssociation': {
+        w: { SubnetId: 'subnet-1', NetworkAclId: 'acl-1' },
+        same: { SubnetId: 'subnet-1', NetworkAclId: 'acl-2' },
+        other: { SubnetId: 'subnet-2', NetworkAclId: 'acl-1' },
+      },
+      'AWS::EC2::SubnetRouteTableAssociation': {
+        w: { SubnetId: 'subnet-1', RouteTableId: 'rtb-1' },
+        same: { SubnetId: 'subnet-1', RouteTableId: 'rtb-2' },
+        other: { SubnetId: 'subnet-2', RouteTableId: 'rtb-1' },
+      },
+    };
+    expect([...SLOT_ROW_TYPES].sort()).toEqual(Object.keys(rows).sort());
+    const idOf = (type: string, props: Record<string, unknown>, fallback: string) =>
+      type === 'AWS::IAM::Policy' ? (props['PolicyName'] as string) : fallback;
+    let defaulted = 0;
+    for (const type of TREE_SHARED_TYPES) {
+      const row = rows[type];
+      if (row === undefined) {
+        defaulted++;
+        const x = record(type, { Other: 'x-only' }, 'x-id');
+        expect(heldWith(record(type, { Mine: 'w-only' }, 'w-id'), x, created('X', type, 'x-id')), type).toEqual(['W', 'X']);
+        continue;
+      }
+      const w = record(type, row.w, idOf(type, row.w, 'w-id'));
+      for (const [props, want] of [[row.same, ['W', 'X']], [row.other, ['W']]] as const) {
+        const id = idOf(type, props, 'x-id');
+        expect(heldWith(w, record(type, props, id), created('X', type, id)), type).toEqual(want);
+      }
+    }
+    expect(defaulted).toBeGreaterThan(10);
+    // A type outside the set, under another id, is not held for its type.
+    const logs = (id: string) => record('AWS::Logs::LogGroup', {}, id);
+    expect(heldWith(logs('w-id'), logs('x-id'), created('X', 'AWS::Logs::LogGroup', 'x-id'))).toEqual(['W']);
+  });
+
+  it('holds a record of the same type and id: two records write one object', () => {
+    const account = (role: string) => record('AWS::ApiGateway::Account', { CloudWatchRoleArn: `arn:aws:iam::123456789012:role/${role}` }, 'ApiGatewayAccount');
+    const acctA: CompletedOperation = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::ApiGateway::Account',
+      provisionedBy: 'sdk',
+      physicalId: 'ApiGatewayAccount',
+      previousState: account('old'),
+    };
+    expect(heldWith(account('b'), account('a'), acctA)).toEqual(['W', 'X']);
+    const subArn = 'arn:aws:sns:us-east-1:123456789012:t:5f1c';
+    const sub = (endpoint: string) => record('AWS::SNS::Subscription', { Endpoint: endpoint, Protocol: 'sqs' }, subArn);
+    expect(heldWith(sub('q1'), sub('q2'), created('X', 'AWS::SNS::Subscription', subArn))).toEqual(['W', 'X']);
+    const logs = (id: string, days: number) => record('AWS::Logs::LogGroup', { RetentionInDays: days }, id);
+    expect(heldWith(logs('g', 1), logs('g', 7), created('X', 'AWS::Logs::LogGroup', 'g'))).toEqual(['W', 'X']);
+    expect(heldWith(logs('g', 1), logs('G', 7), created('X', 'AWS::Logs::LogGroup', 'G'))).toEqual(['W']);
+  });
+
+  it('holds the delete of any principal or parent a held record names by an unreadable value', () => {
+    const fn = (value: unknown) => record('AWS::Lambda::Function', { Environment: { Variables: { TARGET: value } } }, 'f');
+    const queue = record('AWS::SQS::Queue', {}, 'https://sqs.example/q');
+    const role = record('AWS::IAM::Role', {}, 'r');
+    const group = record('AWS::Logs::LogGroup', { RetentionInDays: 1 }, 'lg');
+    const logUpdate: CompletedOperation = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::Logs::LogGroup',
+      provisionedBy: 'sdk',
+      physicalId: 'lg',
+      previousState: { ...group, properties: { RetentionInDays: 7 } },
+    };
+    for (const value of ['***', '{{resolve:ssm:/target}}']) {
+      expect(heldWith(fn(value), queue, created('X', 'AWS::SQS::Queue', queue.physicalId)), value).toEqual(['W', 'X']);
+      expect(heldWith(fn(value), role, created('X', 'AWS::IAM::Role', 'r')), value).toEqual(['W', 'X']);
+      expect(heldWith(fn(value), group, logUpdate), value).toEqual(['W']);
+    }
+    expect(heldWith(fn('https://sqs.example/other'), queue, created('X', 'AWS::SQS::Queue', queue.physicalId))).toEqual(['W']);
+    let deep: unknown = 'https://sqs.example/other';
+    for (let i = 0; i < 40; i++) deep = { v: deep };
+    expect(heldWith(fn(deep), queue, created('X', 'AWS::SQS::Queue', queue.physicalId))).toEqual(['W', 'X']);
   });
 });
 
