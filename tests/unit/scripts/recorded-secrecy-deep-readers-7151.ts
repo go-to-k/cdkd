@@ -20,6 +20,18 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/provisioning/providers/codebuild/drift.ts#withSecondaryAuthFromTemplate#mentionsMask(declaredAuth)': {
+    count: 1,
+    why: 'a mask or reference only stops the declared Auth from being copied or compared as a value; whether AWS or nothing stands there, no text is printed or proven public (#9920)',
+  },
+  "src/provisioning/providers/codebuild/drift.ts#withSecondaryAuthFromTemplate#mentionsMask(declaredAuth['Type'])": {
+    count: 1,
+    why: 'a mask or reference only stops the declared Auth from being copied or compared as a value; whether AWS or nothing stands there, no text is printed or proven public (#9920)',
+  },
+  'src/provisioning/providers/codebuild/drift.ts#holdsDynamicReference#mentionsDynamicReference(value)': {
+    count: 1,
+    why: 'a mask or reference only stops the declared Auth from being copied or compared as a value; whether AWS or nothing stands there, no text is printed or proven public (#9920)',
+  },
   'src/deployment/rollback-executor/masked-values-left.ts#replacedByPlainValue#holdsMaskLeaf(value)': {
     count: 1,
     why: 'the leaf a deploy sent where the record before it held a NoEcho mask: a literal *** only loses the mark that sends it again',

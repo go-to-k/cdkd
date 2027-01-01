@@ -71,6 +71,8 @@ const DECISIONS: Readonly<Record<string, string>> = {
     'a sibling record handed to a read, never saved (go-to-k/cdkd#9645)',
   'src/deployment/cross-stack-writers.ts':
     'a record of another stack handed to a read, never saved (go-to-k/cdkd#9645)',
+  'src/deployment/expected-baseline.ts':
+    'a copy for the drift comparator, never saved; only members of a held key are added (go-to-k/cdkd#9920)',
   'src/deployment/unsent-baseline.ts': 'a copy for the drift comparator, never saved (go-to-k/cdkd#8969)',
   'src/deployment/unsent-members.ts': 'a copy for the drift comparator, never saved (go-to-k/cdkd#9714)',
   'src/deployment/rollback-executor/prior-baseline.ts':
