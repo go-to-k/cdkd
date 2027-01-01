@@ -22,6 +22,11 @@ vi.mock('@aws-sdk/client-firehose', async (importOriginal) => ({
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { DESTINATION_KEYS } from '../../../src/provisioning/providers/firehose/core.js';
 import { SETTLE_RESENDS } from '../../../src/provisioning/providers/firehose/shared.js';
+import {
+  beginCommandInterruptScope,
+  endCommandInterruptScope,
+  isInterruptedWaitError,
+} from '../../../src/provisioning/interrupt-watch.js';
 import { FirehoseProvider } from '../../../src/provisioning/providers/firehose-provider.js';
 
 const TYPE = 'AWS::KinesisFirehose::DeliveryStream';
@@ -36,6 +41,8 @@ let exists: boolean;
 let sent: string[];
 let neverFree: boolean;
 let refusal: Error | undefined;
+/** Runs inside a read that finds the stream settled. */
+let onSettledRead: () => Promise<void>;
 
 const count = (verb: string): number => sent.filter((v) => v === verb).length;
 
@@ -48,6 +55,7 @@ beforeEach(() => {
   sent = [];
   neverFree = false;
   refusal = undefined;
+  onSettledRead = () => Promise.resolve();
   mockSend.mockImplementation(
     async (command: {
       constructor: { name: string };
@@ -59,6 +67,7 @@ beforeEach(() => {
       const busy = Date.now() < busyUntil;
       const reads = Date.now() < busyUntil - lag;
       if (verb === 'DescribeDeliveryStream') {
+        if (!reads && count(verb) > 0 && sent.some((v) => /^(UpdateDestination|DeleteD)/.test(v))) await onSettledRead();
         return {
           DeliveryStreamDescription: {
             DeliveryStreamStatus: reads && busyWith === 'CREATING' ? 'CREATING' : 'ACTIVE',
@@ -144,6 +153,35 @@ describe('a Firehose call AWS refuses while the stream is busy (#9924)', () => {
       busyUntil = Date.now() + 62_000;
       refusal = new InvalidArgumentException({ message: 'any wording', ...meta });
       expect(String(await settle(call))).toContain('InvalidArgumentException');
+      expect(count(verb)).toBe(1);
+    });
+
+    it('is not sent again after Ctrl-C during the last read of the wait', async () => {
+      const ignore = (): void => undefined;
+      process.on('SIGINT', ignore);
+      beginCommandInterruptScope();
+      try {
+        busyUntil = Date.now() + 12_000;
+        onSettledRead = async () => void process.emit('SIGINT');
+        expect(isInterruptedWaitError(await settle(call))).toBe(true);
+        expect(count(verb)).toBe(1);
+      } finally {
+        endCommandInterruptScope();
+        process.off('SIGINT', ignore);
+      }
+    });
+
+    it('is not sent again once a slow read passes the resource timeout', async () => {
+      busyUntil = Date.now() + 12_000;
+      onSettledRead = () => new Promise((resolve) => setTimeout(resolve, 60_000));
+      await settle(() =>
+        withResourceDeadline(call, {
+          warnAfterMs: 20_000,
+          timeoutMs: 30_000,
+          onTimeout: () => new Error('timeout'),
+        })
+      );
+      await vi.advanceTimersByTimeAsync(300_000);
       expect(count(verb)).toBe(1);
     });
 

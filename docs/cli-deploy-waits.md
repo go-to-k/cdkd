@@ -348,8 +348,8 @@ is running is sent again too, in every mode. For example, AppConfig runs one
 deployment per environment at a time, so the second of two
 `AWS::AppConfig::Deployment` resources in one environment is refused until the
 first ends. cdkd says so, waits 4, 8, 17, 35 and 69 seconds between its tries,
-as CloudFormation does, and then fails. A create whose failure names a resource
-is not sent again.
+as CloudFormation does, and then fails. A create that named a
+resource before it failed is not sent again by this rule.
 
 Firehose refuses to update or delete a delivery stream while its server-side
 encryption switches, or while the stream is being created. cdkd waits in every

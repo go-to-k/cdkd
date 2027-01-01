@@ -9,6 +9,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   }),
 }));
 
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
 import {
@@ -68,6 +69,10 @@ describe('a create refused while another operation runs (#9927)', () => {
       'the engine retries itself',
       failed('ResourceConflict', 'CREATE', undefined, 'This resource was modified concurrently. Please retry your request.'),
     ],
+    [
+      'says the name is taken, which a re-create retries itself',
+      failed('ResourceConflict', 'CREATE', undefined, 'Resource of this name already exists.'),
+    ],
   ])('is sent once when the failure %s', async (_, error) => {
     const attempt = vi.fn().mockRejectedValue(error);
     await expect(resendOnConflict(attempt, options)).rejects.toBe(error);
@@ -96,6 +101,46 @@ describe('a create refused while another operation runs (#9927)', () => {
     expect(attempt).toHaveBeenCalledTimes(sends);
   });
 
+  it('stops waiting as soon as the deploy fails', async () => {
+    let waits = 0;
+    const stopping = { ...scope(false), stoppedBy: () => (waits >= 2 ? ('sibling-failure' as const) : undefined) };
+    const refusal = failed('ResourceConflict');
+    const attempt = vi.fn().mockRejectedValue(refusal);
+    await expect(
+      withDeferredReadinessScope(stopping, () =>
+        resendOnConflict(attempt, {
+          ...options,
+          sleep: () => {
+            waits++;
+            return Promise.resolve();
+          },
+        })
+      )
+    ).rejects.toBe(refusal);
+    expect(waits).toBe(2);
+    expect(attempt).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [18_000, 1],
+    [30_000, 2],
+  ])('with %i ms left, is sent again only with room to record the request', async (timeoutMs, sends) => {
+    vi.useFakeTimers();
+    try {
+      const attempt = vi.fn().mockRejectedValueOnce(failed('ResourceConflict')).mockResolvedValue('ok');
+      const run = withResourceDeadline(() => resendOnConflict(attempt, options), {
+        warnAfterMs: timeoutMs / 2,
+        timeoutMs,
+        onTimeout: () => new Error('timeout'),
+      }).catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      await run;
+      expect(attempt).toHaveBeenCalledTimes(sends);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('the provider sends the create again with a new token, and records the resource', async () => {
     const tokens: unknown[] = [];
     const statuses = [
@@ -117,5 +162,27 @@ describe('a create refused while another operation runs (#9927)', () => {
     const created = await provider.create('Roll', TYPE, { ApplicationId: 'a', EnvironmentId: 'e' });
     expect(created.physicalId).toBe('a|e|2');
     expect(new Set(tokens).size).toBe(2);
+  });
+
+  it('the provider sends the create once when an event named a resource before it failed', async () => {
+    let creates = 0;
+    const statuses = [
+      { OperationStatus: 'IN_PROGRESS', Identifier: 'a|e|1' },
+      { OperationStatus: 'FAILED', ErrorCode: 'ResourceConflict', StatusMessage: REFUSAL },
+    ];
+    send.mockImplementation((cmd: { constructor: { name: string } }) => {
+      if (cmd.constructor.name === 'CreateResourceCommand') {
+        creates++;
+        return Promise.resolve({ ProgressEvent: { RequestToken: 't' } });
+      }
+      if (cmd.constructor.name === 'GetResourceRequestStatusCommand') {
+        return Promise.resolve({ ProgressEvent: statuses.shift() ?? { OperationStatus: 'SUCCESS', Identifier: 'a|e|2' } });
+      }
+      return Promise.resolve({});
+    });
+    const provider = new CloudControlProvider();
+    vi.spyOn(provider, 'sleep').mockResolvedValue(undefined);
+    await expect(provider.create('Roll', TYPE, { ApplicationId: 'a' })).rejects.toThrow('must finish');
+    expect(creates).toBe(1);
   });
 });

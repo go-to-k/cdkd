@@ -31,6 +31,13 @@ import {
 import { sdkWaitPolls } from '../../resource-timeout-registry.js';
 import { waitReads } from '../../status-read-again.js';
 
+function isSettled(
+  enc: DeliveryStreamEncryptionConfiguration | undefined,
+  streamStatus: string | undefined
+): boolean {
+  return streamStatus !== 'CREATING' && enc?.Status !== 'ENABLING' && enc?.Status !== 'DISABLING';
+}
+
 /**
  * Skip Start/Stop when the state already matches: AWS rejects a redundant call, including Stop
  * after ENABLING_FAILED.
@@ -46,7 +53,7 @@ export async function applyEncryptionUpdate(
 ): Promise<void> {
   const settled = await this.waitForEncryption(logicalId, physicalId, resourceType, mask, {
     what: 'settle',
-    done: (enc) => enc?.Status !== 'ENABLING' && enc?.Status !== 'DISABLING',
+    done: isSettled,
   });
   if (desired.kind === 'absent') {
     if (settled?.Status !== 'ENABLED' && settled?.Status !== 'DISABLING_FAILED') return;
@@ -166,15 +173,21 @@ export async function sendWhenSettled(
       this.logger.debug(
         safeMsg`Firehose delivery stream ${logicalId} is busy; sending the call again once it settles`
       );
-      // A read can lag behind the refusal.
-      await sleepWithinDeadline(
-        Math.max(0, Math.min(ENCRYPTION_POLL_INTERVAL_MS, enclosingDeadlineRemainingMs()))
-      );
-      await this.waitForEncryption(logicalId, physicalId, resourceType, mask, {
-        what: 'settle',
-        done: (enc, streamStatus) =>
-          streamStatus !== 'CREATING' && enc?.Status !== 'ENABLING' && enc?.Status !== 'DISABLING',
-      });
+      const watch = startInterruptWatch(`Firehose ${logicalId} encryption settle`);
+      try {
+        // A read can lag behind the refusal.
+        await sleepWithinDeadline(
+          Math.max(0, Math.min(ENCRYPTION_POLL_INTERVAL_MS, enclosingDeadlineRemainingMs()))
+        );
+        await this.waitForEncryption(logicalId, physicalId, resourceType, mask, {
+          what: 'settle',
+          done: isSettled,
+        });
+        // The wait returns on a settled read without asking again.
+        if (watch.isInterrupted()) throw watch.onInterrupted();
+      } finally {
+        watch.dispose();
+      }
     }
   }
 }

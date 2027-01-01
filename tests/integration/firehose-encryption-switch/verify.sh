@@ -67,10 +67,10 @@ cleanup() {
         --region "${REGION}" --yes || echo "WARN: state destroy failed" >&2
       # `cdkd state destroy` already deleted it on a run that got that far.
       if [ -n "${STREAM:-}" ]; then
-        local _i
+        local _i _out
         for _i in $(seq 1 30); do
-          aws firehose describe-delivery-stream --delivery-stream-name "${STREAM}" --region "${REGION}" >/dev/null 2>&1 || break
-          aws firehose delete-delivery-stream --delivery-stream-name "${STREAM}" --region "${REGION}" 2>/dev/null && break
+          _out="$(aws firehose delete-delivery-stream --delivery-stream-name "${STREAM}" --region "${REGION}" 2>&1)" && break
+          [[ "${_out}" == *ResourceNotFoundException* ]] && break
           sleep 5
         done
       fi

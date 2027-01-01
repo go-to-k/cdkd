@@ -1,3 +1,4 @@
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { noteTagSend } from '../../tag-sends.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { FirehoseProvider } from '../firehose-provider.js';
@@ -485,6 +486,7 @@ export async function applyExtendedS3DestinationUpdate(
       physicalId
     );
   }
+  throwIfDeadlineExpired();
   await this.getClient().send(
     new UpdateDestinationCommand({
       DeliveryStreamName: physicalId,
@@ -519,6 +521,7 @@ export async function applyS3DestinationUpdate(
       physicalId
     );
   }
+  throwIfDeadlineExpired();
   await this.getClient().send(
     new UpdateDestinationCommand({
       DeliveryStreamName: physicalId,
