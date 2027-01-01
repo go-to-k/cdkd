@@ -458,6 +458,33 @@ describe('a deploy with unchanged resources compares the outputs it would publis
     expect(messages).toContain('could not be resolved');
   });
 
+  it('keeps full counts when the only new literal name is refused anyway', async () => {
+    const { messages } = await run(true, {
+      outputs: { Source: token, Local: 'a', Keep: 'a', Refused: 'r' }, exportNames: ['Keep'],
+    }, {
+      Resources: {},
+      Parameters: { Pin: { Type: 'String', NoEcho: true } },
+      Outputs: {
+        Source: { Value: token },
+        Local: { Value: 'b', Export: { Name: 'Keep' } },
+        Refused: { Value: 'r', Export: { Name: 'x-hunter22' } },
+      },
+    }, { parameters: { Pin: 'hunter22' } });
+    expect(messages).toContain('No resource changes. Output keys (including export aliases): 0 added, 2 changed, 0 removed');
+    expect(messages).not.toContain('could not be resolved');
+  });
+
+  it('counts an ended self-export although an unresolved output asks for that name', async () => {
+    const { messages } = await run(true, { outputs: { Local: 'a' }, exportNames: ['Local'] }, {
+      Resources: {},
+      Outputs: {
+        Local: { Value: 'a' },
+        Pending: { Value: { 'Fn::GetAtt': ['Missing', 'Arn'] }, Export: { Name: 'Local' } },
+      },
+    });
+    expect(messages).toContain('0 added, 0 changed, 0 removed. Exports: 0 added, 1 removed');
+  });
+
   it.each([token, '***'])('does not count a value leaving %s beside an unresolved output', async (stored) => {
     const { messages } = await run(true, { outputs: { Local: stored, Plain: 'a' }, exportNames: [] }, {
       Resources: {},

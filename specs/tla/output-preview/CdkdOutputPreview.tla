@@ -130,7 +130,8 @@ Ends ==
                ELSE {{}} \cup {{n} : n \in {"Alias", "Fresh", "Item", "Prior"}
                                    \cup (IF sibling = "removed" THEN {"Other"} ELSE {})}
       end(n, edited, refused) ==
-        Delta({"Item"} \cup n, n, edited)
+        \* Other was recorded, so an alias taking its key adds none.
+        (Delta({"Item"} \cup n, n, edited) \ {<<"added", "Other">>})
           \cup (IF (sibling = "exported" /\ refused) \/ (sibling = "removed" /\ "Other" \in n)
                  THEN {} ELSE Other)
   IN {end(n, edited, refused) \ ({"added", "changed"} \X {"Item"}) :

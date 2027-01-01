@@ -304,14 +304,30 @@ export async function resolveOutputs(
       });
     }
 
+    // Refuse names holding secrets (bag keys are never redacted) or colliding with a PUBLISHED
+    // output name.
+    const judgedNames = resolvedNames.map((entry) => {
+      const noEchoParameters = exportNameNoEchoParameters(entry.nameSource, noEchoSources);
+      const exposure =
+        noEchoParameters.length > 0
+          ? undefined
+          : exportNameSecretExposure(
+              entry.exportName,
+              entry.nameSecrets,
+              context.recordedSecretValues,
+              noEchoSeed
+            );
+      return { ...entry, noEchoParameters, exposure };
+    });
     // A real pass can refuse a name containing a secret resolved by any sibling.
     const namesUncertain =
       preview !== undefined &&
       (Object.values(outputs).some((value) => value === undefined) ||
         (previewKeptSecret &&
-          resolvedNames.some(
-            ({ outputKey, exportName, nameSource }) =>
+          judgedNames.some(
+            ({ outputKey, exportName, nameSource, exposure }) =>
               typeof nameSource === 'string' &&
+              !exposure &&
               !Object.hasOwn(storedOutputs ?? {}, exportName) &&
               !isExportAliasCollision(exportName, outputKey, publishedOutputNames)
           )));
@@ -320,21 +336,10 @@ export async function resolveOutputs(
       exportName,
       value,
       outputValue,
-      nameSource,
       nameSecrets,
-    } of resolvedNames) {
-      // Refuse names holding secrets (bag keys are never redacted) or colliding with a PUBLISHED
-      // output name.
-      const noEchoParameters = exportNameNoEchoParameters(nameSource, noEchoSources);
-      const exposure =
-        noEchoParameters.length > 0
-          ? undefined
-          : exportNameSecretExposure(
-              exportName,
-              nameSecrets,
-              context.recordedSecretValues,
-              noEchoSeed
-            );
+      noEchoParameters,
+      exposure,
+    } of judgedNames) {
       if (noEchoParameters.length > 0) {
         deps.logger.warn(
           noEchoParameterExportNameWarning(outputKey, noEchoParameters, outputsPassSecrets)
