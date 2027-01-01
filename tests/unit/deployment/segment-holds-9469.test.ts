@@ -779,6 +779,10 @@ describe('segmentHolds shared names (#9469)', () => {
     expect(heldWith(user, addition('g', '{{resolve:ssm:/members}}'), x)).toEqual(['W', 'X']);
     expect(heldWith(user, addition('h', ['alice']), x)).toEqual(['W']);
     expect(heldWith(user, addition('g', ['bob']), x)).toEqual(['W']);
+    // A value that is not a list may be any member or group, whatever its text reads.
+    expect(heldWith(user, addition('g', 'bob'), x)).toEqual(['W', 'X']);
+    const listless = record('AWS::IAM::User', { Groups: 'h' }, 'alice');
+    expect(heldWith(listless, addition('g', ['alice']), x)).toEqual(['W', 'X']);
   });
   it('does not hold a completed create whose record is gone for a held unreadable value', () => {
     const role = record('AWS::IAM::Role', { Description: '***' }, 'r');
