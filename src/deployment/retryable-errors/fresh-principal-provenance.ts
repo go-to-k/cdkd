@@ -333,7 +333,14 @@ const MALFORMED_INPUT_CODES: ReadonlySet<string> = new Set([
   'InvalidDocumentContent',
 ]);
 
-/** AWS refused the request's own shape, which no propagation changes. */
+// S3 reads are strongly consistent, so an object that is not there does not appear by waiting.
+// `NoSuchBucket` and `AccessDenied` are left out: a new bucket or policy can still settle.
+const MISSING_S3_OBJECT_CODES: ReadonlySet<string> = new Set(['NoSuchKey', 'NoSuchVersion']);
+// A service that read the object itself (Lambda, for code) relays S3's answer in its message.
+const RELAYED_S3_OBJECT_REFUSAL =
+  /\bS3 Error Code: (?:NoSuchKey|NoSuchVersion|InvalidArgument|PermanentRedirect)\b/;
+
+/** AWS refused what the request itself says or names, which no propagation changes. */
 export function isRequestShapeRefusal(error: unknown): boolean {
   let current: unknown = error;
   for (
@@ -342,10 +349,16 @@ export function isRequestShapeRefusal(error: unknown): boolean {
     depth++
   ) {
     const { name, message } = current as { name?: unknown; message?: unknown };
-    if (typeof name === 'string' && MALFORMED_INPUT_CODES.has(name)) return true;
+    if (
+      typeof name === 'string' &&
+      (MALFORMED_INPUT_CODES.has(name) || MISSING_S3_OBJECT_CODES.has(name))
+    ) {
+      return true;
+    }
     if (
       typeof message === 'string' &&
       (MODEL_SCHEMA_REFUSAL.test(message) ||
+        RELAYED_S3_OBJECT_REFUSAL.test(message) ||
         (REQUEST_SHAPE_HEADER.test(message) && REQUEST_SHAPE_CONSTRAINT.test(message)))
     ) {
       return true;

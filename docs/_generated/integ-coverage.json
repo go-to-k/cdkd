@@ -12390,6 +12390,7 @@
         "stack-lock-renewal",
         "stage-assets",
         "stepfunctions",
+        "stepfunctions-s3-definition",
         "stepfunctions-sync-managed-rule",
         "tags-propagation",
         "update-replace",
@@ -13043,6 +13044,9 @@
           "l2"
         ],
         "stepfunctions": [
+          "l2"
+        ],
+        "stepfunctions-s3-definition": [
           "l2"
         ],
         "stepfunctions-sync-managed-rule": [
