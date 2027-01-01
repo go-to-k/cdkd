@@ -39,6 +39,7 @@ import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { updateSgRuleDescription } from './sg-rule-description.js';
 import { refuseRevertRevokingSiblingRules, sgRuleDiffKey } from './sg-revert-guard.js';
 import { declaredMaxRules } from './sg-max-rules.js';
+import { isGoneAnswer } from './gone-answer.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
@@ -404,7 +405,7 @@ export async function deleteSecurityGroup(
     } catch (error) {
       // A journaled orphan counts as gone only on EC2's own not-found code.
       if (
-        this.isNotFoundError(error) &&
+        isGoneAnswer(error, resourceType, physicalId) &&
         (context?.failedCreateOrphan !== true ||
           isNamedError(error, SECURITY_GROUP_NOT_FOUND_NAMES))
       ) {

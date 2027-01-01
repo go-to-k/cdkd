@@ -1,4 +1,6 @@
 import type { NeptuneProvider } from '../neptune-provider.js';
+import { joinUnlessDatabaseGone } from '../../confirm-delete-miss.js';
+import { rethrowDeleteStarted } from '../../delete-started.js';
 import {
   CreateDBInstanceCommand,
   DeleteDBInstanceCommand,
@@ -333,7 +335,7 @@ export async function deleteDBInstanceOnce(
   context: DeleteContext | undefined,
   flip: ProtectionFlipRecord
 ): Promise<void> {
-  this.logger.debug(`Deleting Neptune DBInstance ${logicalId}: ${physicalId}`);
+  this.logger.debug(`Deleting Neptune DBInstance ${logicalId}`);
 
   try {
     if (context?.removeProtection === true) {
@@ -406,14 +408,32 @@ export async function deleteDBInstanceOnce(
         logger: this.logger,
         what: `Neptune DBInstance ${logicalId}`,
       }
-    );
+    ).catch(async (deleteError: unknown) => {
+      if (!isDbInstanceGone(deleteError)) throw deleteError;
+      await joinUnlessDatabaseGone(
+        this,
+        deleteError,
+        {
+          logicalId,
+          physicalId,
+          resourceType,
+          noun: 'Neptune DBInstance',
+          deleteCall: 'DeleteDBInstance',
+          readCall: 'DescribeDBInstances',
+          readStatus: async () => (await this.describeDBInstance(physicalId))?.DBInstanceStatus,
+          isNotFound: isDbInstanceGone,
+        },
+        context
+      );
+      return 'joined' as const;
+    });
     // Latch a joined delete only once its wait confirms it, so a wrong join keeps the protection
     // restore.
     if (outcome === 'sent') flip.deleteAccepted = true;
 
     this.logger.debug(`Successfully initiated deletion of Neptune DBInstance ${logicalId}`);
 
-    await this.waitForInstanceDeleted(physicalId);
+    await this.waitForInstanceDeleted(logicalId, physicalId).catch(rethrowDeleteStarted);
     flip.deleteAccepted = true;
   } catch (error) {
     if (isDbInstanceGone(error)) {
@@ -424,7 +444,7 @@ export async function deleteDBInstanceOnce(
           safeMsg`  Neptune DB instance ${physicalId} (${logicalId}), which a failed deploy created, is already gone; nothing to delete`
         );
       } else {
-        this.logger.debug(`Neptune DBInstance ${physicalId} does not exist, skipping deletion`);
+        this.logger.debug(`Neptune DBInstance ${logicalId} does not exist, skipping deletion`);
       }
       return;
     }

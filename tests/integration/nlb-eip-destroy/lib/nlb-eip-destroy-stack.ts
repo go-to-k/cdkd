@@ -15,6 +15,11 @@ export class NlbEipDestroyStack extends cdk.Stack {
       natGateways: 0,
       subnetConfiguration: [{ name: 'public', subnetType: ec2.SubnetType.PUBLIC }],
     });
+    // CDKD_TEST_FREE_EIP leaves one address that nothing in the stack uses.
+    if (process.env.CDKD_TEST_FREE_EIP === 'true') {
+      new ec2.CfnEIP(this, 'FreeEip', { domain: 'vpc' });
+      return;
+    }
     // CDKD_TEST_REMOVE_NLB drops the load balancer and its addresses in one deploy.
     if (process.env.CDKD_TEST_REMOVE_NLB === 'true') return;
     const nlb = new elbv2.CfnLoadBalancer(this, 'Nlb', {

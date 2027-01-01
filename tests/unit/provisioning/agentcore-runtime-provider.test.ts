@@ -360,6 +360,55 @@ describe('AgentCoreRuntimeProvider', () => {
       expect(mockSend).toHaveBeenCalledTimes(2);
     });
 
+    // AWS answers the delete of a missing runtime with AccessDeniedException (go-to-k/cdkd#9978).
+    describe('a denied delete', () => {
+      const denied = () =>
+        Object.assign(new Error('not authorized to perform: DeleteAgentRuntime'), {
+          name: 'AccessDeniedException',
+        });
+      const missing = () => new ResourceNotFoundException({ $metadata: {}, message: 'not found' });
+      const remove = (context?: object) =>
+        provider.delete(
+          'MyRuntime',
+          'runtime-12345',
+          'AWS::BedrockAgentCore::Runtime',
+          undefined,
+          context as never
+        );
+
+      it('is done when a read finds the runtime gone', async () => {
+        mockSend
+          .mockRejectedValueOnce(missing())
+          .mockRejectedValueOnce(denied())
+          .mockRejectedValueOnce(missing());
+        await remove();
+        expect(mockSend.mock.calls.map(([c]) => c.constructor.name)).toEqual([
+          'GetAgentRuntimeCommand',
+          'DeleteAgentRuntimeCommand',
+          'GetAgentRuntimeCommand',
+        ]);
+      });
+
+      it('fails when the runtime is still there, or cannot be read', async () => {
+        for (const read of [{ agentRuntimeId: 'runtime-12345', status: 'READY' }, denied()]) {
+          mockSend.mockReset();
+          mockSend.mockResolvedValueOnce({ agentRuntimeId: 'runtime-12345', status: 'READY' });
+          mockSend.mockRejectedValueOnce(denied());
+          if (read instanceof Error) mockSend.mockRejectedValueOnce(read);
+          else mockSend.mockResolvedValueOnce(read);
+          await expect(remove()).rejects.toThrow('Failed to delete BedrockAgentCore Runtime MyRuntime');
+          expect(mockSend).toHaveBeenCalledTimes(3);
+        }
+      });
+
+      it('fails when the client reads another region', async () => {
+        mockSend.mockRejectedValueOnce(missing());
+        mockSend.mockRejectedValueOnce(denied());
+        mockSend.mockRejectedValueOnce(missing());
+        await expect(remove({ expectedRegion: 'ap-south-1' })).rejects.toThrow('ap-south-1');
+      });
+    });
+
     it('should throw ProvisioningError on unexpected failure', async () => {
       mockSend.mockResolvedValueOnce({ agentRuntimeId: 'runtime-12345', status: 'READY' });
       mockSend.mockRejectedValueOnce(new Error('Access Denied'));

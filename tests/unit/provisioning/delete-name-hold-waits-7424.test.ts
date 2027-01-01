@@ -95,7 +95,7 @@ describe('delete() waits until the name-holding resource is gone (#7424)', () =>
       'DeleteDBInstanceCommand',
       'AWS::DocDB::DBInstance'
     );
-    expect(wait).toHaveBeenCalledWith('res-1');
+    expect(wait).toHaveBeenCalledWith(expect.any(String), 'res-1');
   });
 
   it('Neptune DBInstance delete resolves only after waitForInstanceDeleted does', async () => {
@@ -105,7 +105,7 @@ describe('delete() waits until the name-holding resource is gone (#7424)', () =>
       'DeleteDBInstanceCommand',
       'AWS::Neptune::DBInstance'
     );
-    expect(wait).toHaveBeenCalledWith('res-1');
+    expect(wait).toHaveBeenCalledWith(expect.any(String), 'res-1');
   });
 
   it('AutoScalingGroup delete resolves only after waitForGroupDeleted does', async () => {

@@ -548,7 +548,8 @@ describe.each([
 
   it('names it once at info, since the settle then exits 0 with nothing deleted', async () => {
     mockSend.mockImplementation(async (cmd: unknown) => {
-      if (c.isDelete(cmd)) {
+      // The read that confirms the miss answers the same (go-to-k/cdkd#9955).
+      if (c.isDelete(cmd) || (cmd as object).constructor.name.startsWith('Describe')) {
         throw Object.assign(new Error('not found'), { name: c.fault });
       }
       throw new Error('unexpected command');

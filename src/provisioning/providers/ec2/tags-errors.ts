@@ -9,6 +9,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { planTagDiff, tagPlanWarning, type CfnTagEntry } from '../../tag-list.js';
 import { noteTagsNotSent } from '../../own-write-tags.js';
 import { type MaskerFn } from '../../masked-retry-logger.js';
+import { markIfMisreadAsGone } from '../../already-deleted-message.js';
 import { markNotGone } from '../../not-gone.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
@@ -268,8 +269,8 @@ export function warnFailureSentence(
 }
 
 /**
- * Marked not-gone: a class like KMSNotFoundException would read as already deleted. Test
- * isNotFoundError first.
+ * Marked not-gone when its code or its text would read as already deleted. Test isGoneAnswer
+ * first.
  */
 export function wrapDeleteError(
   this: EC2Provider,
@@ -277,7 +278,7 @@ export function wrapDeleteError(
   error: unknown,
   build: (text: string) => ProvisioningError
 ): ProvisioningError {
-  const thrown = this.wrapCaughtError(mask, error, build);
+  const thrown = markIfMisreadAsGone(this.wrapCaughtError(mask, error, build), error);
   return error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
 }
 

@@ -373,11 +373,12 @@ describe('RDSProvider', () => {
         // DeleteDBClusterCommand - not found (no protection flip without removeProtection).
         const notFoundError = new Error('DBCluster not found');
         (notFoundError as { name: string }).name = 'DBClusterNotFoundFault';
-        mockSend.mockRejectedValueOnce(notFoundError);
+        // The delete, then the read that confirms it.
+        mockSend.mockRejectedValueOnce(notFoundError).mockRejectedValueOnce(notFoundError);
 
         await provider.delete('MyCluster', 'my-cluster', 'AWS::RDS::DBCluster');
 
-        expect(mockSend).toHaveBeenCalledTimes(1);
+        expect(mockSend).toHaveBeenCalledTimes(2);
       });
 
       it('should throw ProvisioningError on unexpected failure', async () => {
@@ -955,11 +956,12 @@ describe('RDSProvider', () => {
         // DeleteDBInstanceCommand - not found (no protection flip without removeProtection)
         const notFoundError = new Error('DBInstance not found');
         (notFoundError as { name: string }).name = 'DBInstanceNotFoundFault';
-        mockSend.mockRejectedValueOnce(notFoundError);
+        // The delete, then the read that confirms it.
+        mockSend.mockRejectedValueOnce(notFoundError).mockRejectedValueOnce(notFoundError);
 
         await provider.delete('MyInstance', 'my-instance', 'AWS::RDS::DBInstance');
 
-        expect(mockSend).toHaveBeenCalledTimes(1);
+        expect(mockSend).toHaveBeenCalledTimes(2);
       });
 
       it('should throw ProvisioningError on unexpected failure', async () => {

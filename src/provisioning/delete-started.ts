@@ -18,6 +18,11 @@ export function markDeleteStarted<E>(error: E): E {
   return mark(error, DELETE_STARTED);
 }
 
+/** For the wait after a delete: a denied read there must not prove that the resource was kept. */
+export function rethrowDeleteStarted(error: unknown): never {
+  throw markDeleteStarted(error);
+}
+
 /** For a failure after AWS accepted the delete itself: that delete must not be sent again. */
 export function markDeleteAccepted<E>(error: E): E {
   return mark(markDeleteStarted(error), DELETE_ACCEPTED);

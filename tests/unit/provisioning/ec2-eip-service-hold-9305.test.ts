@@ -25,6 +25,7 @@ import {
   endCommandInterruptScope,
   isInterruptedWaitError,
 } from '../../../src/provisioning/interrupt-watch.js';
+import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 
 const ALLOC = 'eipalloc-0aaaaaaaaaaaaaaa1';
@@ -106,6 +107,26 @@ describe('EIP delete while a service still holds the address (#9305)', () => {
     const sent = drive(['AuthFailure'], [address]);
     await expect(remove()).rejects.toThrow(/AuthFailure/);
     expect(sent).toEqual(['release', 'describe']);
+  });
+
+  it.each([
+    ['still shows the association', HELD],
+    ['shows no association', {}],
+  ])('sends the release again when AWS says the interface is gone and %s (#9980)', async (_why, address) => {
+    const vanished = 'InvalidNetworkInterfaceID.NotFound';
+    const sent = drive(['AuthFailure', vanished, vanished, vanished, vanished, 'ok'], [HELD, address]);
+    await remove();
+    expect(sent.filter((call) => call === 'release')).toHaveLength(6);
+  });
+
+  it.each([
+    ['shows no association', {}],
+    ['still shows the association', HELD],
+  ])('keeps the record when the interface answer never ends and the address %s (#9980)', async (_, address) => {
+    drive(['InvalidNetworkInterfaceID.NotFound'], [address]);
+    const error = await remove().catch((e: unknown) => e);
+    expect(isMarkedNotGone(error)).toBe(true);
+    expect(clock - 1_000_000).toBe(300_000);
   });
 
   it('reads again after a throttled read', async () => {

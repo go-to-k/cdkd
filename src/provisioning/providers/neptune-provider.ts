@@ -742,8 +742,12 @@ export class NeptuneProvider implements ResourceProvider {
     return waitForInstanceAvailable.call(this, logicalId, dbInstanceIdentifier, maxWaitMs, signal);
   }
 
-  waitForInstanceDeleted(dbInstanceIdentifier: string, maxWaitMs?: number): Promise<void> {
-    return waitForInstanceDeleted.call(this, dbInstanceIdentifier, maxWaitMs);
+  waitForInstanceDeleted(
+    logicalId: string,
+    dbInstanceIdentifier: string,
+    maxWaitMs?: number
+  ): Promise<void> {
+    return waitForInstanceDeleted.call(this, logicalId, dbInstanceIdentifier, maxWaitMs);
   }
 
   sleep(ms: number): Promise<void> {

@@ -325,8 +325,35 @@ SECRET_ARNS="$(
 )"
 [ "$(wc -w <<<"${SECRET_ARNS}" | tr -d ' ')" -eq 3 ] || { echo "FAIL: expected 3 managed master-user secrets, read: ${SECRET_ARNS}" >&2; exit 1; }
 
+echo "==> Delete the DocumentDB instance and the Aurora cluster outside cdkd (go-to-k/cdkd#9955)"
+aws docdb delete-db-instance --region "${REGION}" --db-instance-identifier "${DOC_INSTANCE_ID}" >/dev/null
+aws rds delete-db-cluster --region "${REGION}" --db-cluster-identifier "${CL_ID}" --skip-final-snapshot >/dev/null
+wait_gone 1500 aws docdb describe-db-instances --region "${REGION}" --db-instance-identifier "${DOC_INSTANCE_ID}"
+wait_gone 1500 aws rds describe-db-clusters --region "${REGION}" --db-cluster-identifier "${CL_ID}"
+assert_gone "premise: DocumentDB instance ${DOC_INSTANCE_ID} still exists before the destroy" aws docdb describe-db-instances --region "${REGION}" --db-instance-identifier "${DOC_INSTANCE_ID}"
+assert_gone "premise: DB cluster ${CL_ID} still exists before the destroy" aws rds describe-db-clusters --region "${REGION}" --db-cluster-identifier "${CL_ID}"
+
 echo "==> Destroy"
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+DESTROY_LOG="$(mktemp)"
+if ! node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --verbose >"${DESTROY_LOG}" 2>&1; then
+  tail -60 "${DESTROY_LOG}" >&2
+  rm -f "${DESTROY_LOG}"
+  echo "FAIL: destroy failed" >&2
+  exit 1
+fi
+# The Aurora cluster's recorded identity is read before its delete, so that read already finds it gone.
+if ! grep -qF "DescribeDBInstances confirmed DocDB DBInstance DocInstance is absent" "${DESTROY_LOG}"; then
+  rm -f "${DESTROY_LOG}"
+  echo "FAIL: cdkd took DeleteDBInstance's not-found for DocInstance without reading it (go-to-k/cdkd#9955)" >&2
+  exit 1
+fi
+if grep -qF "confirmed RDS DBInstance Db is absent" "${DESTROY_LOG}"; then
+  rm -f "${DESTROY_LOG}"
+  echo "FAIL: cdkd read the live Db as already absent" >&2
+  exit 1
+fi
+rm -f "${DESTROY_LOG}"
+echo "    OK: cdkd confirmed the DocumentDB instance absent by a read"
 
 assert_gone "DB instance ${DB_ID} still exists after destroy" aws rds describe-db-instances --region "${REGION}" --db-instance-identifier "${DB_ID}"
 assert_gone "DB cluster ${CL_ID} still exists after destroy" aws rds describe-db-clusters --region "${REGION}" --db-cluster-identifier "${CL_ID}"
