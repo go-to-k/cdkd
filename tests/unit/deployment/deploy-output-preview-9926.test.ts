@@ -127,81 +127,119 @@ describe('dry-run export index', () => {
   });
 });
 
+type Bag = { outputs: Record<string, string>; names: string[] };
+
+function delta(before: Bag, after: Bag): Set<string> {
+  const rows = new Set<string>();
+  for (const key of Object.keys(after.outputs)) {
+    if (!(key in before.outputs)) rows.add(`added ${key}`);
+    else if (before.outputs[key] !== after.outputs[key]) rows.add(`changed ${key}`);
+  }
+  for (const key of Object.keys(before.outputs)) if (!(key in after.outputs)) rows.add(`removed ${key}`);
+  for (const name of after.names) if (!before.names.includes(name)) rows.add(`export+ ${name}`);
+  for (const name of before.names) if (!after.names.includes(name)) rows.add(`export- ${name}`);
+  return rows;
+}
+
+const tally = (rows: Iterable<string>) => {
+  const kinds = [...rows].map((row) => row.split(' ')[0]);
+  return ['added', 'changed', 'removed', 'export+', 'export-'].map((kind) => kinds.filter((k) => k === kind).length);
+};
+
 // Property twin of specs/tla/output-preview/CdkdOutputPreview.tla:
-// NoFalseClean (:108), NoSpeculation (:112) and KnownChanges (:115).
+// NoFalseClean, NoSpeculation and KnownChanges.
 describe('output preview properties', () => {
   const alias = 'OutputPreview-shared';
-  const sources = ['known', 'import', 'stackOutput', 'skippedName'] as const;
+  const sources = ['known', 'import', 'stackOutput', 'skippedName', 'pendingName', 'pendingBoth'] as const;
+  const siblings = ['same', 'added', 'changed', 'removed', 'exported', 'unexported', 'aliasChanged', 'exportedOwn', 'exportedStored', 'unexportedOwn'] as const;
   const scenarios = sources.flatMap((source) =>
     ['absent', 'same', 'renamed'].flatMap((prior) =>
       [alias, 'Fresh', 'New', 'none'].flatMap((wanted) =>
         [false, true].flatMap((different) =>
-          ['same', 'added', 'changed', 'removed'].map((sibling) => ({
-            source, prior, wanted, different, sibling,
-          }))
+          siblings.map((sibling) => ({ source, prior, wanted, different, sibling }))
         )
       )
     )
-  ).filter(({ source, wanted }) => source !== 'skippedName' || wanted !== 'none');
+  ).filter(({ source, wanted }) => wanted !== 'none' || !['skippedName', 'pendingName', 'pendingBoth'].includes(source));
 
   it.each(scenarios)('$source $prior → $wanted different=$different sibling=$sibling', async ({
     source, prior, wanted, different, sibling,
   }) => {
-    const previous: Record<string, string> = {};
+    const valueKnown = ['known', 'skippedName', 'pendingName'].includes(source);
+    const nameKnown = ['known', 'import', 'stackOutput'].includes(source);
+    const otherAlias = sibling === 'exportedOwn' || sibling === 'unexportedOwn' ? 'Other' : 'OtherAlias';
+    const before: Bag = { outputs: {}, names: [] };
     if (prior !== 'absent') {
-      previous[prior === 'same' ? 'New' : 'Old'] = different ? 'old' : 'ready';
-      previous[alias] = different ? 'old' : 'ready';
+      before.outputs[prior === 'same' ? 'New' : 'Old'] = different ? 'old' : 'ready';
+      before.outputs[alias] = different ? 'old' : 'ready';
+      before.names.push(alias);
     }
-    if (sibling !== 'added') previous.Other = 'other';
-    const value = source === 'import'
-      ? { 'Fn::ImportValue': 'Data' }
-      : source === 'stackOutput'
-        ? { 'Fn::GetStackOutput': { StackName: 'Producer', OutputName: 'Data' } }
-        : 'ready';
+    if (sibling !== 'added') before.outputs.Other = 'other';
+    if (['unexported', 'aliasChanged', 'unexportedOwn'].includes(sibling)) {
+      before.outputs[otherAlias] = 'other';
+      before.names.push(otherAlias);
+    }
+    if (sibling === 'exportedStored') before.outputs[otherAlias] = 'other';
+    const producerRead = { 'Fn::GetStackOutput': { StackName: 'Producer', OutputName: 'Data' } };
+    const value = source === 'import' ? { 'Fn::ImportValue': 'Data' } : valueKnown ? 'ready' : producerRead;
     const name = source === 'skippedName'
-      ? `{{resolve:secretsmanager:missing:SecretString:${wanted}}}`
-      : wanted === alias ? '${AWS::StackName}-shared' : wanted;
-    const other = sibling === 'changed' ? 'edited' : 'other';
+      ? { 'Fn::Sub': `{{resolve:secretsmanager:missing:SecretString:${wanted}}}` }
+      : nameKnown
+        ? { 'Fn::Sub': wanted === alias ? '${AWS::StackName}-shared' : wanted }
+        : { 'Fn::Join': ['', [producerRead, wanted]] };
+    const other = sibling === 'changed' || sibling === 'aliasChanged' ? 'edited' : 'other';
+    const otherExported = ['exported', 'aliasChanged', 'exportedOwn', 'exportedStored'].includes(sibling);
     const template: CloudFormationTemplate = {
       Resources: {},
       Outputs: {
         New: {
           Value: value,
-          ...(wanted !== 'none' && { Export: { Name: { 'Fn::Sub': name } as unknown as string } }),
+          ...(wanted !== 'none' && { Export: { Name: name as unknown as string } }),
         },
-        ...(sibling !== 'removed' && { Other: { Value: other } }),
+        ...(sibling !== 'removed' && {
+          Other: { Value: other, ...(otherExported && { Export: { Name: otherAlias } }) },
+        }),
       },
     };
     const { messages } = await run(true, {
-      outputs: previous,
-      exportNames: prior === 'absent' ? [] : [alias],
+      outputs: before.outputs,
+      exportNames: before.names,
       ...(source === 'skippedName' && { skippedOutputs: { New: skippedOutputDigest(template, 'New') } }),
     }, template, { inRunStacks: new Set([inRunStackKey('Producer', 'us-east-1')]) });
     const counts = /Output keys .*?: (\d+) added, (\d+) changed, (\d+) removed\. Exports: (\d+) added, (\d+) removed/.exec(messages);
     const shown = counts ? counts.slice(1).map(Number) : [0, 0, 0, 0, 0];
     expect(Boolean(counts)).toBe(messages.includes('Output keys'));
-    if (source !== 'known') {
-      expect(messages).not.toContain(unchanged);
-      expect(messages).toContain('could not be resolved');
-      expect(counts).toBeNull();
-      expect(messages).not.toContain('Exports:');
-      return;
-    }
 
-    const next: Record<string, string> = { New: 'ready' };
-    if (wanted !== 'none') next[wanted] = 'ready';
-    if (sibling !== 'removed') next.Other = other;
-    const expected = [
-      Object.keys(next).filter((key) => !(key in previous)).length,
-      Object.keys(next).filter((key) => key in previous && previous[key] !== next[key]).length,
-      Object.keys(previous).filter((key) => !(key in next)).length,
-      Number(wanted !== 'none' && (prior === 'absent' || wanted !== alias)),
-      Number(prior !== 'absent' && wanted !== alias),
-    ];
-    expect(messages).not.toContain('could not be resolved');
-    expect(messages.includes(unchanged)).toBe(expected.every((count) => count === 0));
-    expect(Boolean(counts)).toBe(expected.some((count) => count !== 0));
+    // Every bag the deploy can end with: an unknown name can be any name, and a secret that an
+    // unresolved output reads can make the deploy refuse an alias.
+    const values = valueKnown ? ['ready'] : ['ready', 'old', 'third'];
+    const names = !nameKnown
+      ? [alias, 'Fresh', 'New', 'Old', ...(sibling === 'removed' ? ['Other'] : []), ...(otherAlias === 'Other' ? [] : [otherAlias]), undefined]
+      : wanted === 'none' ? [undefined] : source === 'known' ? [wanted] : [wanted, undefined];
+    const refusals = otherExported && source !== 'known' ? [false, true] : [false];
+    const ends = values.flatMap((itemValue) => names.flatMap((itemName) => refusals.flatMap((refused) =>
+      [true, false].map((itemLast) => {
+        const end: Bag = { outputs: { New: itemValue }, names: [] };
+        const publish = (key: string, text: string) => { end.outputs[key] = text; end.names.push(key); };
+        if (sibling !== 'removed') end.outputs.Other = other;
+        if (itemName !== undefined && !itemLast) publish(itemName, itemValue);
+        if (otherExported && !refused) publish(otherAlias, other);
+        if (itemName !== undefined && itemLast) publish(itemName, itemValue);
+        return delta(before, end);
+      })
+    )));
+    // The unresolved output itself is never counted.
+    const certain = [...ends[0]!].filter((row) =>
+      ends.every((end) => end.has(row)) &&
+      (source === 'known' || !/^(added|changed) New$/.test(row))
+    );
+    const expected = tally(certain);
     expect(shown).toEqual(expected);
+    expect(Boolean(counts)).toBe(expected.some((count) => count !== 0));
+    expect(messages.includes('could not be resolved')).toBe(source !== 'known');
+    expect(messages.includes('Partial counts')).toBe(source !== 'known' && Boolean(counts));
+    expect(messages.includes(unchanged)).toBe(source === 'known' && counts === null);
+    expect(messages).not.toContain('edited');
   });
 });
 
@@ -255,12 +293,12 @@ describe('a deploy with unchanged resources compares the outputs it would publis
     expect(messages).not.toContain('10.122.1.0/24');
   });
 
-  it('withholds counts when one output fails even with strict GetAtt', async () => {
+  it('counts only the resolved output when another fails, even with strict GetAtt', async () => {
     const { messages } = await run(true, { outputs: { Old: 'carried' }, exportNames: [] }, {
       Resources: {},
       Outputs: { Old: { Value: { 'Fn::GetAtt': ['Missing', 'Arn'] } }, New: { Value: 'fresh' } },
     }, { strictGetAtt: true });
-    expect(messages).not.toContain('Output keys');
+    expect(messages).toContain('Partial counts, without the unresolved outputs. Output keys (including export aliases): 1 added, 0 changed, 0 removed.');
     expect(messages).toContain('could not be resolved');
     expect(messages).not.toContain('carried');
   });
@@ -350,7 +388,7 @@ describe('a deploy with unchanged resources compares the outputs it would publis
           const changed = await run(true, previous, {
             Resources: {}, Outputs: { ...outputs, Local: { Value: 'b' } },
           }, { inRunStacks });
-          expect(changed.messages).not.toContain('Output keys');
+          expect(changed.messages).toContain('0 added, 1 changed, 0 removed. Exports: 0 added, 0 removed');
           expect(changed.messages).toContain('could not be resolved');
         } else {
           expect(messages).toContain(unchanged);
@@ -403,8 +441,60 @@ describe('a deploy with unchanged resources compares the outputs it would publis
     const { messages } = await run(true, previous, {
       Resources: {}, Outputs: { New: { Value: 'b', Export: { Name: 'Unknown' } }, ...template.Outputs },
     });
-    expect(messages).not.toContain('Output keys');
+    expect(messages).toContain('1 added, 0 changed, 0 removed. Exports: 0 added, 0 removed');
     expect(messages).toContain('could not be resolved');
+  });
+
+  it('counts no export, of any spelling, that a sibling secret could refuse', async () => {
+    const { messages } = await run(true, { outputs: { Source: token, Local: 'a' }, exportNames: [] }, {
+      Resources: {},
+      Outputs: {
+        Source: { Value: token },
+        Local: { Value: 'b', Export: { Name: 'Literal' } },
+        Third: { Value: 'c', Export: { Name: { 'Fn::Sub': '${AWS::StackName}-shared' } as unknown as string } },
+      },
+    });
+    expect(messages).toContain('1 added, 1 changed, 0 removed. Exports: 0 added, 0 removed');
+    expect(messages).toContain('could not be resolved');
+  });
+
+  it('keeps full counts when the only new literal name is refused anyway', async () => {
+    const { messages } = await run(true, {
+      outputs: { Source: token, Local: 'a', Keep: 'a', Refused: 'r' }, exportNames: ['Keep'],
+    }, {
+      Resources: {},
+      Parameters: { Pin: { Type: 'String', NoEcho: true } },
+      Outputs: {
+        Source: { Value: token },
+        Local: { Value: 'b', Export: { Name: 'Keep' } },
+        Refused: { Value: 'r', Export: { Name: 'x-hunter22' } },
+      },
+    }, { parameters: { Pin: 'hunter22' } });
+    expect(messages).toContain('No resource changes. Output keys (including export aliases): 0 added, 2 changed, 0 removed');
+    expect(messages).not.toContain('could not be resolved');
+  });
+
+  it('counts an ended self-export although an unresolved output asks for that name', async () => {
+    const { messages } = await run(true, { outputs: { Local: 'a' }, exportNames: ['Local'] }, {
+      Resources: {},
+      Outputs: {
+        Local: { Value: 'a' },
+        Pending: { Value: { 'Fn::GetAtt': ['Missing', 'Arn'] }, Export: { Name: 'Local' } },
+      },
+    });
+    expect(messages).toContain('0 added, 0 changed, 0 removed. Exports: 0 added, 1 removed');
+  });
+
+  it.each([token, '***'])('does not count a value leaving %s beside an unresolved output', async (stored) => {
+    const { messages } = await run(true, { outputs: { Local: stored, Plain: 'a' }, exportNames: [] }, {
+      Resources: {},
+      Outputs: {
+        Local: { Value: 'admin' },
+        Plain: { Value: 'b' },
+        Pending: { Value: { 'Fn::GetAtt': ['Missing', 'Arn'] } },
+      },
+    });
+    expect(messages).toContain('0 added, 1 changed, 0 removed');
   });
 
   it('withholds counts for an uncertain old alias even beside a removal', async () => {

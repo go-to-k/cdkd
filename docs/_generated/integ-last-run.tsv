@@ -597,8 +597,8 @@ opensearch-domain-removal-replace	2026-12-20T07:44:12Z	PASS	3717	verify.sh	us-ea
 orphan-getatt-takeover	2026-12-25T04:07:40Z	PASS	192	verify.sh	PR 9271 at 253c9f7ef1: rc ok, orph clean
 orphan-replaced-resource	2026-12-28T06:56:03Z	PASS	276	verify.sh	PR 9546: rc ok, orph clean
 orphan-resource	2026-12-28T06:42:30Z	PASS	35	standard	PR 9546: rc ok, orph clean
-output-never-resolved-diff	2027-01-01T13:12:07Z	PASS	156	verify.sh	us-east-2, clean destroy with 0 errors and 0 orphans
-output-preview	2027-01-01T13:12:07Z	PASS	271	verify.sh	us-east-2, clean destroy with 0 errors and 0 orphans
+output-never-resolved-diff	2027-01-01T15:20:07Z	PASS	186	verify.sh	us-east-2, clean destroy with 0 errors and 0 orphans
+output-preview	2027-01-01T15:23:29Z	PASS	345	verify.sh	us-east-2, clean destroy with 0 errors and 0 orphans
 outputs-only-export	2027-01-01T13:12:07Z	PASS	116	verify.sh	eu-west-1, clean destroy with 0 errors and 0 orphans
 parameter-held-reference	2026-12-27T05:45:39Z	PASS	592	verify.sh	PR 9463 at 501da566c (rebased on #9456): rc ok, orph clean, us-west-2 own bucket
 parameters	2026-11-29T13:01:42Z	PASS	27	standard	rc ok, orph clean; #7208 full sweep

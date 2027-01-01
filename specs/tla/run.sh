@@ -167,9 +167,9 @@ BUG_CONFIGS="$BUG_CONFIGS lost-child-readers/L-prefix:ReaderOnLiveChild"
 # migrate-nested-outputs/CdkdMigrateNestedOutputs.tla (#9198).
 CI_CONFIGS="$CI_CONFIGS migrate-nested-outputs/M"
 BUG_CONFIGS="$BUG_CONFIGS migrate-nested-outputs/M-prefix:ExportsServed migrate-nested-outputs/M-root-prefix:ExportsServed"
-# output-preview/CdkdOutputPreview.tla (#9926).
+# output-preview/CdkdOutputPreview.tla (#9926, #9939).
 CI_CONFIGS="$CI_CONFIGS output-preview/P"
-BUG_CONFIGS="$BUG_CONFIGS output-preview/P-alias-prefix:NoSpeculation output-preview/P-name-prefix:NoSpeculation output-preview/P-sibling-prefix:NoSpeculation"
+BUG_CONFIGS="$BUG_CONFIGS output-preview/P-alias-prefix:NoSpeculation output-preview/P-name-prefix:NoSpeculation output-preview/P-sibling-prefix:ConfirmedShown"
 # lost-resolvers/CdkdLostResolvers.tla.
 CI_CONFIGS="$CI_CONFIGS lost-resolvers/LR"
 BUG_CONFIGS="$BUG_CONFIGS lost-resolvers/LR-prefix:ResolverBackOrNamed"
