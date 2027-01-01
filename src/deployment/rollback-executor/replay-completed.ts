@@ -158,7 +158,7 @@ export async function replayRollbackUnbound(
     /** Ops a newer record still reads (`segmentHolds`): never stepped, so still pending. */
     heldForNewer?: ReadonlySet<string>;
     /** The preflight's acting ops and later failed ops, which the run's closure holds as it does. */
-    heldRun?: Pick<SegmentHolds, 'acting' | 'laterFailed'> | undefined;
+    heldRun?: Pick<SegmentHolds, 'acting' | 'laterFailed' | 'inert'> | undefined;
     /** Every entry the run's saves list, loaded ones included, read live. */
     listedCopies?: () => readonly SupersededResourceRecord[];
     recordReversal?: RecordReversal | undefined;

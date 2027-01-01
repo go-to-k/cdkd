@@ -19,6 +19,8 @@ export interface SegmentHolds {
   readonly acting?: ReadonlySet<string>;
   /** The failed ops replayed after the completed ops, which a held completed op holds too. */
   readonly laterFailed?: readonly string[];
+  /** Completed ops that refuse or take `--orphan`: held by no read, so they still refuse or orphan. */
+  readonly inert?: ReadonlySet<string>;
 }
 
 /**
@@ -30,7 +32,7 @@ export interface SegmentHolds {
 export function segmentHolds(
   args: NewerReaderArgs & { readonly laterFailed: readonly string[] }
 ): SegmentHolds {
-  const { hits, acting } = newerReaderHits(args);
+  const { hits, acting, inert } = newerReaderHits(args);
   const held = new Set<string>();
   if (hits.length === 0) return { hits, held };
   const { stateResources } = args;
@@ -73,11 +75,12 @@ export function segmentHolds(
     laterFailed: args.laterFailed,
     depsOf: depsOfIn(stateResources),
     recorded: (id) => Object.hasOwn(stateResources, id),
+    inert,
     acting,
     after,
   });
   for (const id of closed) held.add(id);
-  return { hits, held, acting, laterFailed: args.laterFailed };
+  return { hits, held, acting, inert, laterFailed: args.laterFailed };
 }
 
 const depsOfIn =
@@ -97,6 +100,7 @@ function closeHeld(
     laterFailed: readonly string[];
     depsOf: (id: string) => string[];
     recorded: (id: string) => boolean;
+    inert: ReadonlySet<string>;
     acting: ReadonlySet<string>;
     after: ReadonlyMap<string, ReadonlySet<string>>;
   }
@@ -115,7 +119,10 @@ function closeHeld(
       // A held op stays on its new copy: what it reads stays too. Every completed op with a record
       // counts, as a step before its own may change the verdict it has now.
       for (const dep of c.depsOf(id)) {
-        if (dep !== id && (c.acting.has(dep) || (c.completedIds.has(dep) && c.recorded(dep))))
+        if (
+          dep !== id &&
+          (c.acting.has(dep) || (c.completedIds.has(dep) && c.recorded(dep) && !c.inert.has(dep)))
+        )
           hold(dep);
       }
       for (const then of c.after.get(id) ?? []) hold(then);
@@ -134,7 +141,7 @@ function closeHeld(
  */
 export function heldOrder(
   held: ReadonlySet<string> | undefined,
-  run: Pick<SegmentHolds, 'acting' | 'laterFailed'> = {},
+  run: Pick<SegmentHolds, 'acting' | 'laterFailed' | 'inert'> = {},
   step: readonly [
     operations: readonly CompletedOperation[],
     stateResources: NewerReaderArgs['stateResources'],
@@ -167,6 +174,7 @@ export function heldOrder(
         laterFailed,
         depsOf: depsOfIn(stateResources),
         recorded: (id) => Object.hasOwn(stateResources, id),
+        inert: run.inert ?? new Set(),
         acting: run.acting ?? new Set(),
         after,
       });

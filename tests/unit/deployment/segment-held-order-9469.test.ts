@@ -48,6 +48,15 @@ describe('heldOrder (#9469)', () => {
     ]);
     expect([...order.held()!].sort()).toEqual(['A', 'B', 'C']);
   });
+  it('leaves out the ops the preflight found refusing or orphaned, as the preflight does', () => {
+    const ops = ['A', 'B'].map((logicalId) => ({ logicalId }));
+    const state = { A: rec('a', ['B'], 'after'), B: rec('b', [], 'after') };
+    const order = heldOrder(new Set(['A']), { acting: new Set(), inert: new Set(['B']) }, [
+      ops as unknown as CompletedOperation[],
+      state,
+    ]);
+    expect([...order.held()!]).toEqual(['A']);
+  });
 });
 
 const TYPE = 'AWS::SNS::Topic';
@@ -195,13 +204,18 @@ describe('replayRollback heldForNewer (#9469)', () => {
       physicalId: 'b',
       properties: { DisplayName: 'after' },
     };
-    // F's attempt made a copy no record names, which reads B: only the run's closure holds F.
+    // F, a late delete-first replacement, made a copy no record names, which reads B. The preflight
+    // would hold F with A; here only the run's closure does, as when the run widens to a completed
+    // op the preflight held no failed op beside, so the second seeding alone keeps B.
     const failed = {
       logicalId: 'F',
-      changeType: 'CREATE',
+      changeType: 'UPDATE',
       resourceType: TYPE,
       provisionedBy: 'sdk',
       physicalId: 'f-new',
+      oldDeletedBeforeCreate: true,
+      previousState: rec('f-old', [], 'before'),
+      attemptedProperties: { DisplayName: 'after' },
       reads: ['B'],
     } as never;
     const state = { A: rec('a', [], 'after'), B: rec('b', [], 'after') };

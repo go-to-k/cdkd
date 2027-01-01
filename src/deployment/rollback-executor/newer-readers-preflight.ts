@@ -73,6 +73,12 @@ const ACT: Readonly<Record<RollbackActionKind | FailedOpActionKind, Act>> = {
   'skip-failed-type-change': 'none',
 };
 
+const INERT: ReadonlySet<RollbackActionKind | FailedOpActionKind> = new Set([
+  'orphan-flag',
+  'refuse-replacement-routing',
+  'refuse-stale-update',
+]);
+
 export interface NewerReaderHit {
   /** The record a newer segment's deploy wrote. */
   reader: string;
@@ -107,15 +113,20 @@ export function newerReaderHit(args: NewerReaderArgs): NewerReaderHit | undefine
   return newerReaderHits(args).hits[0];
 }
 
-/** Every hit, and which ids of this segment a record that stays may be sent a call on. */
+/**
+ * Every hit, which ids of this segment a record that stays may be sent a call on, and which
+ * completed ops refuse or take `--orphan`: a verdict no earlier step changes, and none sends a call.
+ */
 export function newerReaderHits(args: NewerReaderArgs): {
   hits: NewerReaderHit[];
   acting: ReadonlySet<string>;
+  inert: ReadonlySet<string>;
 } {
   const { stateResources } = args;
   const leftLive = args.leftLive ?? [];
   const hits: NewerReaderHit[] = [];
-  const none = { hits, acting: new Set<string>() };
+  const inert = new Set<string>();
+  const none = { hits, acting: new Set<string>(), inert };
   if (args.newerIds.size === 0 && leftLive.length === 0) return none;
   // Listed copies matter only when a step notes a re-created copy, which classifying never does.
   const view = replayRunView(args.moves, () => []);
@@ -151,6 +162,7 @@ export function newerReaderHits(args: NewerReaderArgs): {
   };
   for (const op of operations) {
     const verdict = verdictOf(op);
+    if (INERT.has(verdict)) inert.add(op.logicalId);
     note(op.logicalId, ACT[verdict], ACT[verdict] !== 'none' && verdict !== 'restore-policies');
   }
   // The failed-op pass takes no `--orphan` hold: its drop counts as a change, which none stops.
@@ -178,7 +190,7 @@ export function newerReaderHits(args: NewerReaderArgs): {
       });
     }
   }
-  const out = { hits, acting: new Set(acting.keys()) };
+  const out = { hits, acting: new Set(acting.keys()), inert };
   if (acting.size === 0 || args.newerIds.size === 0) return out;
   // `orphanReaders` keeps a copy from being dropped, never from a change: an `--orphan` reader is
   // left out only while every act on what it reads here is a drop the run holds.

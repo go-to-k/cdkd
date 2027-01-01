@@ -148,4 +148,46 @@ describe('segmentHolds closure edges (#9469)', () => {
     const h = holds([update('A'), update('B')], state, ['T']);
     expect(heldOf(h)).toEqual(['A']);
   });
+
+  it('holds every completed op with a record that a held record reads, whatever its verdict now', () => {
+    // B skips now (its record is as the segment leaves it), but a step before its own may change that.
+    const state = { A: rec('a', ['B']), B: rec('b', [], 'before'), T: rec('t', ['A']) };
+    const h = holds([update('A'), update('B')], state, ['T']);
+    expect(heldOf(h)).toEqual(['A', 'B']);
+  });
+  it('does not hold an op a held record reads that takes --orphan: the orphan still applies', () => {
+    const state = { A: rec('a', ['B']), B: rec('b'), T: rec('t', ['A']) };
+    const h = holds([update('A'), update('B')], state, ['T'], { orphanLogicalIds: new Set(['B']) });
+    expect(heldOf(h)).toEqual(['A']);
+    expect([...(h.inert ?? [])]).toEqual(['B']);
+  });
+  it('does not hold an op a held record reads that refuses: the refusal still fails the run', () => {
+    // B's record names a copy neither the deploy made nor replaced: a later deploy changed it.
+    const state = { A: rec('a', ['B']), B: rec('b-later'), T: rec('t', ['A']) };
+    const h = holds([update('A'), update('B')], state, ['T']);
+    expect(heldOf(h)).toEqual(['A']);
+    expect([...(h.inert ?? [])]).toEqual(['B']);
+  });
+  it('holds a failed op a held record reads only when the failed pass sends it a call', () => {
+    const failed = () =>
+      ({
+        logicalId: 'F',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        physicalId: 'f',
+        previousState: rec('f', [], 'before'),
+        attemptedProperties: { DisplayName: 'after' },
+        properties: { DisplayName: 'after' },
+      }) as unknown as FailedOperation;
+    const reads = { A: rec('a', ['F']), T: rec('t', ['A']) };
+    const sends = holds([update('A')], { ...reads, F: rec('f', [], 'after') }, ['T'], {
+      failedOperations: [failed()],
+    });
+    expect(heldOf(sends)).toEqual(['A', 'F']);
+    // F has no record left: the failed pass skips it and sends no call.
+    const idle = holds([update('A')], reads, ['T'], {
+      failedOperations: [failed()],
+    });
+    expect(heldOf(idle)).toEqual(['A']);
+  });
 });

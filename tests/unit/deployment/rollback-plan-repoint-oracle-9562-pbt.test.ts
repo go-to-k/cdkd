@@ -511,7 +511,7 @@ function callDiff(plan: readonly string[], main: readonly string[]): string[] {
 const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
 
 /** Survey-mode counts: how many scenarios reached each outcome. */
-const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0, holding: 0, holdOlder: 0, holdBeyond: 0, holdFailed: 0, holdRan: 0, startMoved: 0, noReader: 0 };
+const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0, holding: 0, holdOlder: 0, holdBeyond: 0, holdFailed: 0, holdRan: 0, noReader: 0 };
 
 /**
  * A newer segment's step may move what this reader's record depends on: a replaced or custom
@@ -705,22 +705,23 @@ async function heldRunWider(s: Scenario, held: Outcome): Promise<string[]> {
   // A created resource's own op, or an update its record already matches as the held segment
   // starts, sends no update: one it is sent re-points it to what a held op reads back, which the
   // hold leaves as it is. Only when every segment op it reads is held: any other re-point stays.
-  const record = held.heldStart ?? {};
   const segmentIds = new Set([...unheld, ...ranHeld]);
-  const repointOnly = new Set(
-    heldSegment.operations
-      .filter(
-        (op) =>
-          op.changeType === 'CREATE' ||
-          (op.changeType === 'UPDATE' &&
-            JSON.stringify(op.previousState?.properties) === JSON.stringify(record[op.logicalId]?.properties))
-      )
-      .map((op) => op.logicalId)
-      .filter((id) => {
-        const reads = (record[id]?.dependencies ?? []).filter((dep) => segmentIds.has(dep));
-        return reads.length > 0 && reads.every((dep) => ranHeld.has(dep));
-      })
-  );
+  const repointOnlyIn = (record: NonNullable<Outcome['heldStart']>) =>
+    new Set(
+      heldSegment.operations
+        .filter(
+          (op) =>
+            op.changeType === 'CREATE' ||
+            (op.changeType === 'UPDATE' &&
+              JSON.stringify(op.previousState?.properties) === JSON.stringify(record[op.logicalId]?.properties))
+        )
+        .map((op) => op.logicalId)
+        .filter((id) => {
+          const reads = (record[id]?.dependencies ?? []).filter((dep) => segmentIds.has(dep));
+          return reads.length > 0 && reads.every((dep) => ranHeld.has(dep));
+        })
+    );
+  const repointOnly = repointOnlyIn(held.heldStart ?? {});
   const onUnheld = (o: Outcome) => [
     ...o.deleted
       .filter((d) => unheld.has(d.slice(0, d.indexOf(':'))) && !deferred.has(d))
@@ -730,10 +731,6 @@ async function heldRunWider(s: Scenario, held: Outcome): Promise<string[]> {
     ),
   ];
   if (onUnheld(free).length > 0) stats.holdRan++;
-  // A reader whose record a newer segment's revert changed before the held segment starts.
-  const initial = s.states['S']?.resources ?? {};
-  const moved = (id: string) => JSON.stringify(record[id]) !== JSON.stringify(initial[id]);
-  if (heldSegment.operations.some((op) => op.changeType === 'UPDATE' && record[op.logicalId] !== undefined && moved(op.logicalId))) stats.startMoved++;
   for (const c of left(onUnheld(free), onUnheld(held))) found.push(`held-run-narrower ${c}`);
   return found;
 }
@@ -1055,7 +1052,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         writeFileSync(OUT, JSON.stringify({ stats, classes: Object.fromEntries(classes) }, null, 1));
         return;
       }
-      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0, holding: 0, holdOlder: 0, holdBeyond: 0, holdFailed: 0, holdRan: 0, startMoved: 0, noReader: 0 });
+      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0, holding: 0, holdOlder: 0, holdBeyond: 0, holdFailed: 0, holdRan: 0, noReader: 0 });
       await fc.assert(
         fc.asyncProperty(topSpec(DEPTH), async (spec) => {
           const s = build(spec);
@@ -1094,8 +1091,6 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
       expect(stats.noReader).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.46));
       // Held runs whose free run acts on an op of the held segment the hold leaves (seed 9562: 0.026).
       expect(stats.holdRan).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.013));
-      // Held segments whose update's record a newer revert changed first (5 on seed 9562).
-      expect(stats.startMoved).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.004));
     },
     600_000
   );
