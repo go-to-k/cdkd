@@ -47,7 +47,11 @@ import {
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { sdkRevertFillPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
 import { createOnlyRevertRefusal } from './revert-create-only.js';
-import { narrowSdkRouteRevert, unsetKeyRevertRefusal } from './revert-unset-keys.js';
+import {
+  narrowSdkRouteRevert,
+  unsetKeyRevertRefusal,
+  withoutOtherMode,
+} from './revert-unset-keys.js';
 import { elbv2AttributeKeys } from '../../../provisioning/elbv2-attributes-patch.js';
 import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
 import {
@@ -521,6 +525,15 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     );
     if (provisionedBy === 'sdk' && outcome.resourceType === 'AWS::EC2::Route') {
       overlaid = narrowSdkRouteRevert(
+        stateResource,
+        outcome.changes,
+        overlaid,
+        outcome.awsProperties
+      );
+    }
+    if (provisionedBy === 'sdk') {
+      overlaid = withoutOtherMode(
+        outcome.resourceType,
         stateResource,
         outcome.changes,
         overlaid,

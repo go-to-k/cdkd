@@ -255,7 +255,7 @@ export async function refuseUnsafePlan(
     );
   }
   crossStackReads ??= await findCrossStackReads();
-  // A dry run resolves no outputs, so it cannot tell whether the deploy produces the value.
+  // A dry run publishes no outputs, so another stack cannot rely on a freshly produced value.
   const undecided =
     engine.options.dryRun && engine.options.onOutputsPlanned === undefined
       ? crossStackReads.filter(

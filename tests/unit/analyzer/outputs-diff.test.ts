@@ -1099,7 +1099,9 @@ describe('anti-drift fence vs resolveOutputs (issue #1921)', () => {
   it('deploy routes a failure through the merge and persists the MERGED bag (source spelling)', () => {
     expect(source).toContain('mergeNoChangeOutputs({');
     expect(source).toMatch(/merge\.kind === 'merged'\s*\?\s*merge\.outputs\s*:\s*persistedOutputs/);
-    expect(source).toMatch(/const outputsChanged = !outputMapsEqual\(persistedOutputs, outputsToPersist\);/);
+    expect(source).toContain('const settled = settleOutputsMerge(');
+    expect(source).toContain('compare(settled.outputsToPersist, settled.exportNamesToPersist)');
+    expect(source).toMatch(/const compare = \(bag:.*?outputsChanged: !outputMapsEqual\(persistedOutputs, bag\)/s);
     expect(source).not.toMatch(/!resolutionFailed && !outputMapsEqual\(/);
   });
 });

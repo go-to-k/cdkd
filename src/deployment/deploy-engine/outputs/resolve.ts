@@ -6,7 +6,11 @@ import {
 } from '../../secret-redaction/recorded-secrecy.js';
 import { sameAroundPadding } from '../../padded-comparison.js';
 import { isDeepStrictEqual } from 'node:util';
-import type { ResolverContext } from '../../intrinsic-resolver/context.js';
+import {
+  keepsSecretReferenceToken,
+  type ResolverContext,
+} from '../../intrinsic-resolver/context.js';
+import { containsSecretReferenceText } from '../../../analyzer/outputs-diff/values.js';
 import { withLogMuted } from '../../../utils/log-mute.js';
 import { collectSkippedOutputs } from '../../../analyzer/skipped-outputs.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -57,7 +61,8 @@ export async function resolveOutputs(
   parameterValues?: Record<string, unknown>,
   conditions?: Record<string, boolean>,
   /** What the outputs held before; every caller passes it, so an output can keep its version. */
-  storedOutputs?: Record<string, unknown>
+  storedOutputs?: Record<string, unknown>,
+  previewSkipped?: ReadonlySet<string>
 ): Promise<Record<string, unknown>> {
   // Reset before the early return. Do not reset skippedOutputs here: deploy() does, and a second
   // reset masks it.
@@ -132,6 +137,7 @@ export async function resolveOutputs(
   const publishedOutputNames = collectPublishedOutputNames(template.Outputs, conditions);
 
   const versionSources = heldVersionSources(resources);
+  let previewKeptSecret = false;
   let outputsPassCompleted = false;
   try {
     // All values, then all export names, then aliases: deciding earlier makes secret refusal
@@ -145,11 +151,13 @@ export async function resolveOutputs(
         continue;
       }
       const ownReads: RedactedAttributeRead[] = [];
+      const skippedReferences = previewSkipped && new Set<string>();
       const provenanceSink: RecordedSecretValues = new Map();
       run.outputProvenanceSinks.set(outputKey, provenanceSink);
       try {
         const asResolved = await deps.resolver.resolve(output.Value, {
           ...context,
+          ...(skippedReferences && { skippedSecretReferences: skippedReferences }),
           redactedAttributeReads: ownReads,
           servesHeldOutputs: true,
           provenanceSink,
@@ -167,6 +175,14 @@ export async function resolveOutputs(
           (value) => deps.resolver.resolve(value, { ...context, servesHeldOutputs: true })
         );
         refuseMaskedOutputReads(outputKey, ownReads);
+        if (previewSkipped && (skippedReferences?.size || containsSecretReferenceText(resolved))) {
+          previewKeptSecret = true;
+          // The selected branch still needs a lookup whose last attempt failed.
+          if (previewSkipped.has(outputKey)) {
+            outputs[outputKey] = undefined;
+            continue;
+          }
+        }
         if (ownReads.length > 0) run.maskReadOutputs.add(outputKey);
         // Under --strict-getatt an undefined result fails like a throw; non-retryable so an output
         // key like AlreadyExists is not misread as transient.
@@ -234,6 +250,7 @@ export async function resolveOutputs(
         : new Map<string, string>();
       // The name needs its own reads bag too: pushers dedupe.
       const nameReads: RedactedAttributeRead[] = [];
+      const skippedNames = previewSkipped && new Set<string>();
       let exportName: unknown;
       try {
         exportName =
@@ -241,6 +258,7 @@ export async function resolveOutputs(
             ? output.Export.Name
             : await deps.resolver.resolve(output.Export.Name, {
                 ...context,
+                ...(skippedNames && { skippedSecretReferences: skippedNames }),
                 recordedSecretValues: nameSecrets,
                 redactedAttributeReads: nameReads,
                 servesHeldOutputs: true,
@@ -257,7 +275,18 @@ export async function resolveOutputs(
         );
         continue;
       }
-      if (typeof exportName !== 'string') continue;
+      if (typeof exportName !== 'string') {
+        if (previewSkipped) outputs[outputKey] = undefined;
+        continue;
+      }
+      if (
+        previewSkipped &&
+        typeof output.Export.Name !== 'string' &&
+        (skippedNames?.size || keepsSecretReferenceToken(exportName))
+      ) {
+        outputs[outputKey] = undefined;
+        continue;
+      }
       resolvedNames.push({
         outputKey,
         exportName,
@@ -304,6 +333,13 @@ export async function resolveOutputs(
         );
       } else if (isExportAliasCollision(exportName, outputKey, publishedOutputNames)) {
         deps.logger.warn(exportAliasCollisionWarning(outputKey, exportName, outputsPassSecrets));
+      } else if (
+        previewKeptSecret &&
+        typeof nameSource === 'string' &&
+        !Object.hasOwn(storedOutputs ?? {}, exportName)
+      ) {
+        // A real pass can refuse a literal name containing a secret resolved by any sibling.
+        outputs[outputKey] = undefined;
       } else {
         outputs[exportName] = value;
         resolvedTexts[exportName] = resolvedTexts[outputKey];

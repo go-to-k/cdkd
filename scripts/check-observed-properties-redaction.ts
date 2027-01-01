@@ -210,6 +210,13 @@ export const EXEMPTIONS: readonly Exemption[] = [
       'none; what is left was judged at the site that wrote it',
   },
   {
+    file: 'src/provisioning/exclusive-modes.ts',
+    fn: 'withOneModeRecorded',
+    count: 1,
+    reason:
+      'drift drops members of a stored snapshot on load, or sets a constant mode default; it copies no AWS read',
+  },
+  {
     file: 'src/provisioning/cloud-control/versioned-read-members.ts',
     fn: 'withCurrentVersionSnapshot',
     count: 1,
@@ -508,6 +515,13 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     count: 1,
     kind: 'stored-rewrite',
     reason: 'an API Gateway Method baseline stored in the SDK shape takes CloudFormation\'s names and response lists (#8690)',
+  },
+  {
+    file: 'src/provisioning/exclusive-modes.ts',
+    fn: 'withOneModeRecorded',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'a stored snapshot without the settings of a mode its template does not name',
   },
   {
     file: 'src/provisioning/cloud-control/versioned-read-members.ts',
