@@ -27,7 +27,8 @@
         older segment, which the run reaches with the moves carried over, or
         a failed op of X's segment (replayed, skipped or left as-is), which the
         sweep re-points like a reader outside the journal;
-     U  outside the journal.
+     U  outside the journal, custom or plain (`uKind`).
+   With `where = "none"` there is no J: only U reads o.
    X's move is a completed reversal's, a failed op's re-create (whose readers
    the completed pass sweeps first, `movedUpstreams`), or an in-place revert
    minting a new revision (`origin`), which moves only pending journaled
@@ -89,10 +90,10 @@
    worst case and the check shows only a possible refusal; with it, where no
    move may decide the check (MoveDecides) K's row is exact (PlanExactOutsideReach)
    and the refusal is definite (PlanDefiniteOutsideReach); where one may, the
-   whole older segment is left to the run, as `moveDecides` leaves it.  Readers a replacement
-   reaches may all lie outside what the check reads (`outside`: journal-free,
-   neither newer ids nor the older segment's ops); only then is the older
-   segment exact.  K reads a custom J, whose reach always decides the check, so
+   whole older segment is left to the run, as `moveDecides` leaves it.  A move decides the
+   check through a journaled reader it reaches (a newer id or an older op) or
+   a custom reader's kept copy; a move whose only reader is a plain U outside
+   the journal leaves the older segment exact.  K reads a custom J, whose reach always decides the check, so
    the segment rule covers K's closure.  Narrowing too far hides a delete: a
    definite refusal whose reader a move does reach (PlanNarrowsIgnoresCheck).  A revision X mints with no reader
    (`bare-revision`) moves nothing, yet leaves X's own record unproven, so X
@@ -131,26 +132,27 @@ Readers == {"J", "U"}
 MovedId(r) == IF r = "J" THEN "moved-J" ELSE "moved-U"
 Origins == {"completed", "failed", "revision", "bare-revision", "bare-custom", "none"}
 \* The readers a move reaches: the sweep runs only after a reversal or a re-create.
-Reached(o) == CASE o = "revision" -> {"J"} [] o \in {"none", "bare-revision", "bare-custom"} -> {}
-                [] OTHER -> Readers
+Reached(o, w) ==
+  (CASE o = "revision" -> {"J"} [] o \in {"none", "bare-revision", "bare-custom"} -> {}
+        [] OTHER -> Readers) \ (IF w = "none" THEN {"J"} ELSE {})
 
 VARIABLES origin, where, jKind, chain, held, refusalReal, guess, mainStops, newId, phase,
   repointed, moved, deleted, planShown, olderRefused, gate, seeded, unplanned,
-  staticRefusal, kFlips, kDeletes, selfReads, copyReads, noNewer, outside
+  staticRefusal, kFlips, kDeletes, selfReads, copyReads, noNewer, uKind
 
 vars == <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, newId, phase,
   repointed, moved, deleted, planShown, olderRefused, gate, seeded, unplanned,
-  staticRefusal, kFlips, kDeletes, selfReads, copyReads, noNewer, outside>>
+  staticRefusal, kFlips, kDeletes, selfReads, copyReads, noNewer, uKind>>
 \* What the run's steps never change: the plan's inputs and the answers it cannot know.
 fixed == <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, gate, seeded,
-  unplanned, staticRefusal, kFlips, kDeletes, selfReads, copyReads, noNewer, outside>>
+  unplanned, staticRefusal, kFlips, kDeletes, selfReads, copyReads, noNewer, uKind>>
 
 \* A revision X mints leaves X's own record unproven, so X stays a newer resource.
 SelfUnproven(o) == o \in {"revision", "bare-revision", "bare-custom"}
 \* The run's own refusal of the older segment, as main's run decides it: a moved reader, Z kept by
 \* the delete registry, or a newer child segment the parent never replays.
 MainRefuses ==
-  (refusalReal /\ ~outside /\ newId = "fresh" /\ "J" \in repointed) \/ gate \/ unplanned \/
+  (refusalReal /\ newId = "fresh" /\ "J" \in repointed) \/ gate \/ unplanned \/
   (staticRefusal /\ ~("K" \in moved /\ kFlips)) \/
   (selfReads /\ ~noNewer /\ SelfUnproven(origin) /\ newId = "fresh") \/
   (copyReads /\ origin = "bare-custom" /\ newId = "fresh")
@@ -176,7 +178,10 @@ LeftToRun(o, nn) ==
   (PlanSelfUnproven /\ SelfUnproven(o) /\ ~nn) \/ (PlanKeptCopies /\ o = "bare-custom")
 \* A move may decide the older segment's check (mayDecideNewerCheck): the plan then leaves that
 \* whole segment to the run.
-MoveDecides(o, nn) == (Reached(o) # {} /\ ~outside) \/ LeftToRun(o, nn)
+MoveDecides(o, nn) ==
+  \/ "J" \in Reached(o, where)
+  \/ "U" \in Reached(o, where) /\ uKind = "custom"
+  \/ LeftToRun(o, nn)
 \* K's older row shows its worst case (a possible delete k).
 \* #9598 widened after any move, and after a revision or custom op when newer ids remain.
 KRowWorst(o, nn) ==
@@ -205,15 +210,14 @@ PlanShows(o, w, k, c, h, g, sd, u, sr, nn) ==
 
 Init ==
   /\ origin \in Origins
-  /\ where \in {"pending", "before", "older", "failed"}
+  /\ where \in {"pending", "before", "older", "failed", "none"}
   /\ jKind \in {"custom", "replacement"}
   /\ chain \in BOOLEAN
   /\ held \in BOOLEAN /\ refusalReal \in BOOLEAN /\ guess \in BOOLEAN /\ mainStops \in BOOLEAN
   /\ seeded \in BOOLEAN /\ gate \in (IF seeded THEN BOOLEAN ELSE {FALSE}) /\ unplanned \in BOOLEAN
   /\ staticRefusal \in BOOLEAN /\ kFlips \in BOOLEAN /\ kDeletes \in BOOLEAN
   /\ selfReads \in BOOLEAN /\ copyReads \in BOOLEAN /\ noNewer \in BOOLEAN
-  /\ outside \in (IF jKind = "replacement" /\ origin \in {"completed", "failed"}
-                  THEN BOOLEAN ELSE {FALSE})
+  /\ uKind \in {"custom", "plain"}
   /\ olderRefused = FALSE
   /\ newId = "unset"
   /\ phase = "reversal"
@@ -242,7 +246,7 @@ Reverse ==
 Repoint(r) ==
   /\ phase = "readers"
   /\ newId = "fresh"
-  /\ r \in Reached(origin)
+  /\ r \in Reached(origin, where)
   /\ r \notin repointed
   /\ repointed' = repointed \cup {r}
   /\ IF r = "J" /\ jKind = "replacement" /\ where \notin {"before", "failed"}
@@ -263,7 +267,7 @@ RepointK ==
 \* After the segment (and the older one): the moved-id cleanup deletes each id moved off.
 Cleanup ==
   /\ phase = "readers"
-  /\ newId = "fresh" => Reached(origin) \subseteq repointed
+  /\ newId = "fresh" => Reached(origin, where) \subseteq repointed
   /\ (chain /\ jKind = "custom" /\ "J" \in repointed) => "K" \in repointed
   \* Then the older segment: refused by the check (as main, or from what the plan marked), else
   \* its delete d is sent.
@@ -286,13 +290,13 @@ Spec == Init /\ [][Next]_vars /\ WF_vars(Reverse) /\ WF_vars(Cleanup) /\ WF_vars
 
 TypeOK ==
   /\ origin \in Origins
-  /\ where \in {"pending", "before", "older", "failed"}
+  /\ where \in {"pending", "before", "older", "failed", "none"}
   /\ jKind \in {"custom", "replacement"} /\ chain \in BOOLEAN
   /\ held \in BOOLEAN /\ refusalReal \in BOOLEAN /\ guess \in BOOLEAN /\ olderRefused \in BOOLEAN
   /\ mainStops \in BOOLEAN /\ gate \in BOOLEAN /\ seeded \in BOOLEAN /\ unplanned \in BOOLEAN
   /\ staticRefusal \in BOOLEAN /\ kFlips \in BOOLEAN /\ kDeletes \in BOOLEAN
   /\ selfReads \in BOOLEAN /\ copyReads \in BOOLEAN /\ noNewer \in BOOLEAN
-  /\ outside \in BOOLEAN
+  /\ uKind \in {"custom", "plain"}
   /\ newId \in {"unset", "o", "fresh"}
   /\ phase \in {"reversal", "readers", "done"}
   /\ repointed \subseteq Readers \cup {"K"} /\ moved \subseteq repointed
