@@ -366,10 +366,10 @@ firehose-throttled-create	2026-12-31T06:50:42Z	PASS	155	verify.sh	PR 9892 at b46
 force-delete-options	2026-12-19T18:34:26Z	PASS	295	verify.sh	rc ok, orph clean (#8675 5679dd72a)
 foreign-holder-creates	2026-12-13T14:49:59Z	PASS	315	verify.sh	us-west-2; #8236 PR #8239
 frauddetector-detector	2026-12-30T15:17:26Z	PASS	331	verify.sh	PR 9801 at 60f36acf0d: rc ok, orph clean
-fsx-lustre	2026-12-25T22:55:59Z	PASS	2728	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=own, orph clean
-fsx-ontap	2026-11-28T23:09:48Z	PASS	1444	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
-fsx-openzfs	2026-12-31T07:17:11Z	PASS	1744	verify.sh	PR 9892 at b4684aad53; rc ok, orph clean
-fsx-windows	2026-11-29T15:01:50Z	PASS	4840	verify.sh	rc ok, orph clean; #7208 full sweep
+fsx-lustre	2027-01-01T15:47:18Z	PASS	2866	verify.sh	PR #9961, us-east-2, own state bucket purged, rc=0, destroy errors=0, orphans=0
+fsx-ontap	2027-01-01T15:22:28Z	PASS	1417	verify.sh	us-west-2, PR #9961 at 813a16ba99, own bucket, rc=0, 0 orphans
+fsx-openzfs	2027-01-01T15:27:39Z	PASS	1729	verify.sh	us-west-2, PR #9961 at 813a16ba99, own bucket, rc=0, 0 orphans
+fsx-windows	2027-01-01T16:22:05Z	PASS	5031	verify.sh	us-west-2, PR #9961 at 813a16ba99, own bucket, rc=0, 0 orphans
 full-stack-demo	2026-11-29T13:00:44Z	PASS	41	standard	rc ok, orph clean; #7208 full sweep
 gamelift-game-server-group	2026-12-31T06:34:45Z	PASS	301	verify.sh	PR 9892 at da8d061aa7; rc ok, orph clean
 gamelift-realtime-fleet-ports	2026-12-23T17:03:40Z	PASS	1310	verify.sh	PR 9012
@@ -793,7 +793,7 @@ ssm-document-replace	2026-12-31T06:33:01Z	PASS	275	verify.sh	PR 9892 at da8d061a
 ssm-generated-name-grant	2026-12-04T19:47:19Z	PASS	150	verify.sh	rc ok, orph clean (PR #7696)
 ssm-secure-dynamic-ref	2026-11-29T20:15:47Z	PASS	185	verify.sh	#7330 2e217ae71 rc ok, orph clean
 ssm-typed-parameter-not-found	2027-01-01T08:50:13Z	PASS	532	verify.sh	PR #9954 at 220814f493, us-east-1: rc ok, orph clean
-stack-copy-create-tokens	2026-12-24T17:49:11Z	PASS	1863	verify.sh	us-east-1, own bucket, PR #9156, Phase 5c red with the fix reverted; rc ok, orph clean
+stack-copy-create-tokens	2027-01-01T16:29:15Z	PASS	1934	verify.sh	PR #9961, us-east-1, own state bucket purged, rc=0, destroy errors=0, orphans=0
 stack-id-uuid	2026-11-29T12:51:56Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 stack-lock-renewal	2026-12-23T14:25:31Z	PASS	271	verify.sh	#9026 us-east-1; rc 0, orph clean
 stage-assets	2026-12-24T02:05:15Z	PASS	160	verify.sh	#9072 us-east-1; rc 0, orph clean
