@@ -9,6 +9,7 @@ import {
   stampOwnUpdateMarks,
   syncOwnUpdateMarks,
 } from '../../../src/deployment/deploy-engine/execute/own-update-marks.js';
+import { ReplacementRunState } from '../../../src/deployment/deploy-engine/replacement/run-state.js';
 import { rewriteRollbackJournalFailedOperations } from '../../../src/state/s3-state-backend/rollback-journal.js';
 import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
 import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
@@ -20,10 +21,16 @@ const op = (logicalId: string, changeType: FailedOperation['changeType']): Faile
   resourceType: 'AWS::ApiGateway::Method',
 });
 
+const runState = (accepted: string[] = []): ReplacementRunState => {
+  const run = new ReplacementRunState();
+  for (const id of accepted) run.acceptedWrites.add(id);
+  return run;
+};
+
 const marks = (entries: Record<string, string[]>, accepted: string[] = []) =>
   ({
     unsettledMarks: new Map(Object.entries(entries).map(([id, names]) => [id, new Set(names)])),
-    replacementRun: { acceptedWrites: new Set(accepted) },
+    replacementRun: runState(accepted),
   }) as unknown as Parameters<typeof stampOwnUpdateMarks>[0];
 
 describe('stampOwnUpdateMarks', () => {
@@ -68,6 +75,41 @@ describe('an update AWS accepted a write of, with no mark of its own (go-to-k/cd
     expect(create).toEqual(op('C', 'CREATE'));
     expect(syncOwnUpdateMarks(marks({}), [accepted])).toEqual([accepted]);
     expect(accepted).toEqual(op('A', 'UPDATE'));
+  });
+});
+
+describe('an update the resource deadline cut off (go-to-k/cdkd#9944)', () => {
+  const stamped = (act: (run: ReplacementRunState) => void): FailedOperation => {
+    const run = runState();
+    act(run);
+    const failed = op('A', 'UPDATE');
+    stampOwnUpdateMarks(
+      { unsettledMarks: new Map(), replacementRun: run } as unknown as Parameters<
+        typeof stampOwnUpdateMarks
+      >[0],
+      [failed]
+    );
+    return failed;
+  };
+
+  it.each<[string, (run: ReplacementRunState) => void, true | undefined]>([
+    ['says so once AWS answered after the deadline', (run) => {
+      run.cutOffAtDeadline.add('A');
+      run.sentIfCutOff.add('A');
+    }, true],
+    ['says nothing once AWS refused after the deadline', (run) => {
+      run.sentIfCutOff.add('A');
+      run.cutOffAtDeadline.add('A');
+      run.sentIfCutOff.delete('A');
+    }, undefined],
+    ['says nothing of an update that failed on its own', (run) => void run.sentIfCutOff.add('A'), undefined],
+    ['says nothing once it was reverted', (run) => {
+      run.sentIfCutOff.add('A');
+      run.cutOffAtDeadline.add('A');
+      run.forgetAcceptedWrite('A');
+    }, undefined],
+  ])('%s', (_what, act, accepted) => {
+    expect(stamped(act).acceptedWrite).toBe(accepted);
   });
 });
 

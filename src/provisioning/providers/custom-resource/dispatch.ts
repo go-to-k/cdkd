@@ -308,6 +308,7 @@ export async function publishToSns(
   topicArn: string,
   request: Record<string, unknown>
 ): Promise<void> {
+  noteUnansweredCall('PublishCommand');
   await this.snsClient.send(
     new PublishCommand({
       TopicArn: topicArn,

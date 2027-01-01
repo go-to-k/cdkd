@@ -280,6 +280,7 @@ describe('journaledFailedOperations (go-to-k/cdkd#7528)', () => {
         replacementRun: {
           sentCustomRequests: new Map(),
           acceptedWrites: new Set<string>(),
+          ranAcceptedWrite: () => false,
           updateAttemptFields: () => ({}),
           sentIfCutOff: new Set(),
           oldDeletedBeforeCreate: new Set(),
@@ -436,6 +437,7 @@ describe('forceQuitFlusher, an op settling during the write, in isolation (go-to
         replacementRun: {
           sentCustomRequests: new Map(),
           acceptedWrites: new Set<string>(),
+          ranAcceptedWrite: () => false,
           updateAttemptFields: () => ({}),
           sentIfCutOff: new Set(),
           oldDeletedBeforeCreate: new Set(),

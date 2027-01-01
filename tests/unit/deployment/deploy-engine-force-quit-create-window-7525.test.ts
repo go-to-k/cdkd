@@ -322,6 +322,7 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
         replacementRun: {
           sentCustomRequests: new Map(),
           acceptedWrites: new Set<string>(),
+          ranAcceptedWrite: () => false,
           updateAttemptFields: () => ({}),
           sentIfCutOff: new Set(),
           oldDeletedBeforeCreate: new Set(),

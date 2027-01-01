@@ -287,7 +287,7 @@ export async function rollbackFailedDeploy(
         acceptedWrite: (logicalId) => ranAcceptedWrite(engine, logicalId),
         onReverted: (logicalId, settled) => {
           dropUnsettledMarks(engine, logicalId, settled);
-          engine.replacementRun.acceptedWrites.delete(logicalId);
+          engine.replacementRun.forgetAcceptedWrite(logicalId);
         },
       },
       autoRollbackJournaled,

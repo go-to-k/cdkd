@@ -263,13 +263,12 @@ export async function provisionCreateUpdateNode(
         : undefined;
     // At the deadline the provider still waits, and its marks come after this record.
     if (deadlineFiredFor(provisionError, logicalId)) {
-      const { unansweredRequests, sentIfCutOff, acceptedWrites } = engine.replacementRun;
-      const noted = sentIfCutOff.has(logicalId) || acceptedWrites.has(logicalId);
+      const run = engine.replacementRun;
+      run.cutOffAtDeadline.add(logicalId);
       // The automatic rollback waits for the call itself.
-      if (!noted && engine.options.noRollback === true) {
-        await settledWithin(unansweredRequests.get(logicalId), REQUEST_ANSWER_WAIT_MS);
+      if (!run.ranAcceptedWrite(logicalId) && engine.options.noRollback === true) {
+        await settledWithin(run.unansweredRequests.get(logicalId), REQUEST_ANSWER_WAIT_MS);
       }
-      if (sentIfCutOff.has(logicalId)) acceptedWrites.add(logicalId);
     }
     const failedOp: FailedOperation = {
       logicalId,

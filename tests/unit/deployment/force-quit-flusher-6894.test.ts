@@ -34,6 +34,7 @@ function fakeRun(parentStackInfo?: unknown): DeployRun {
       attemptedResolvedProps: new Map(),
       replacementRun: {
         acceptedWrites: new Set(),
+        ranAcceptedWrite: () => false,
         sentIfCutOff: new Set(),
         oldDeletedBeforeCreate: new Set(),
         sentCustomRequests: new Map(),

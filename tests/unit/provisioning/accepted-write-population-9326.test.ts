@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, it, expect } from 'vite-plus/test';
 import { acceptedWriteNoter } from '../../../src/deployment/deploy-engine/update-in-place/unsettled-marks.js';
 import { isCustomResourceType } from '../../../src/provisioning/custom-resource-secure-references.js';
-import { invokeLambda } from '../../../src/provisioning/providers/custom-resource/dispatch.js';
+import { invokeLambda, publishToSns } from '../../../src/provisioning/providers/custom-resource/dispatch.js';
 import { isWriteCommand, withAcceptedWrites } from '../../../src/utils/accepted-writes.js';
 import { loadProviderRegistries } from '../_provider-registries.js';
 
@@ -176,17 +176,20 @@ describe("a custom resource's handler answers only when it is done (go-to-k/cdkd
     expect(replacementRun.sentIfCutOff.size).toBe(0);
   });
 
-  it('says so before the invocation is sent', async () => {
+  it.each([
+    ['InvokeCommand', 'lambdaClient', invokeLambda],
+    ['PublishCommand', 'snsClient', publishToSns],
+  ] as const)('says so before %s is sent', async (command, client, send) => {
     const order: string[] = [];
     await withAcceptedWrites(
       (name, _error, unanswered) => void order.push(`${name} ${String(unanswered)}`),
       () =>
-        invokeLambda.call(
-          { lambdaClient: { send: () => Promise.resolve(order.push('sent')) } } as never,
+        (send as typeof publishToSns).call(
+          { [client]: { send: () => Promise.resolve(order.push('sent')) } } as never,
           'arn:aws:lambda:us-east-1:123456789012:function:f',
           {}
         )
     );
-    expect(order).toEqual(['InvokeCommand true', 'sent']);
+    expect(order).toEqual([`${command} true`, 'sent']);
   });
 });

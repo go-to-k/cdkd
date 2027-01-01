@@ -125,6 +125,23 @@ export class ReplacementRunState {
    */
   readonly sentIfCutOff = new Set<string>();
 
+  /** Updates the resource deadline ended while their provider went on. */
+  readonly cutOffAtDeadline = new Set<string>();
+
+  /** Read when the journal is written: an answer after the deadline can still add or take back. */
+  ranAcceptedWrite(logicalId: string): boolean {
+    return (
+      this.acceptedWrites.has(logicalId) ||
+      (this.cutOffAtDeadline.has(logicalId) && this.sentIfCutOff.has(logicalId))
+    );
+  }
+
+  /** The record now says what AWS holds. */
+  forgetAcceptedWrite(logicalId: string): void {
+    this.acceptedWrites.delete(logicalId);
+    this.cutOffAtDeadline.delete(logicalId);
+  }
+
   /** Settles, never rejects, once AWS answered a write of this update. */
   readonly unansweredRequests = new Map<string, Promise<void>>();
 
