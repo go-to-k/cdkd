@@ -166,6 +166,7 @@ interface Run {
   updated: string[];
   changed: Record<string, string[] | undefined>;
   noEchoOnly: Record<string, string[] | undefined>;
+  changedAsWritten: Record<string, string[] | undefined>;
   saved: StackState | undefined;
 }
 
@@ -187,6 +188,7 @@ async function deploy(opts: {
   const levels = opts.levels ?? [['R']];
   const changed: Record<string, string[] | undefined> = {};
   const noEchoOnly: Record<string, string[] | undefined> = {};
+  const changedAsWritten: Record<string, string[] | undefined> = {};
   const updated: string[] = [];
   let saved: StackState | undefined;
   const provider = {
@@ -204,6 +206,8 @@ async function deploy(opts: {
         changed[id] = context?.changedProperties && [...context.changedProperties].sort();
         noEchoOnly[id] =
           context?.noEchoOnlyChangedProperties && [...context.noEchoOnlyChangedProperties].sort();
+        changedAsWritten[id] =
+          context?.changedAsWritten && [...context.changedAsWritten].sort();
         for (const key of opts.keep ?? []) context?.keptNoEchoOnlyProperty?.(key);
         if (opts.updateUnsupported === true) {
           throw Object.assign(new Error('no update handler'), { name: 'UnsupportedActionException' });
@@ -261,7 +265,7 @@ async function deploy(opts: {
   await engine.deploy('s', opts.template).catch((e: unknown) => {
     thrown = e;
   });
-  return { thrown, updated, changed, noEchoOnly, saved };
+  return { thrown, updated, changed, noEchoOnly, changedAsWritten, saved };
 }
 
 const stateOf = (resources: Record<string, ResourceState>): StackState =>
@@ -318,6 +322,7 @@ describe('NoEcho value MACs on the UPDATE arm (go-to-k/cdkd#6146)', () => {
     expect(run.updated).toEqual(['R']);
     expect(run.changed['R']).toEqual(['Value']);
     expect(run.noEchoOnly['R']).toEqual([]);
+    expect(run.changedAsWritten['R']).toEqual(['Value']);
     expect(run.saved?.resources['R']?.noEchoValueMacs).toEqual({ Value: { Token: macOf(NEW) } });
     expect(logs.some((l) => l.includes('changed since the last deploy'))).toBe(true);
     // The proven change replaces the "cannot tell" re-send line (both polarities:
@@ -344,6 +349,7 @@ describe('NoEcho value MACs on the UPDATE arm (go-to-k/cdkd#6146)', () => {
     expect(first.updated).toEqual(['R']);
     expect(logs.some((l) => l.includes('re-sending Value, fed by a NoEcho parameter'))).toBe(true);
     expect(first.noEchoOnly['R']).toEqual(['Value']);
+    expect(first.changedAsWritten['R']).toEqual([]);
     expect(first.saved?.resources['R']?.noEchoValueMacs).toEqual({ Value: { Token: macOf(OLD) } });
     const second = await deploy({ state: first.saved!, template: template(OLD) });
     expect(second.thrown).toBeUndefined();
@@ -465,6 +471,24 @@ describe('NoEcho value MACs on the UPDATE arm (go-to-k/cdkd#6146)', () => {
     expect(next.thrown).toBeUndefined();
     expect(next.updated).toEqual(['R']);
     expect(next.changed['R']).toContain('Value');
+    // go-to-k/cdkd#9953: left unsent while unsettled, the value gets no MAC.
+    const unsettled = { ...record(), unsettledProperties: ['Value'] };
+    const unsent = await deploy({
+      state: stateOf({ R: unsettled }),
+      template: template(OLD),
+      keep: ['Value'],
+      readBack: { Type: 'String' },
+    });
+    expect(unsent.thrown).toBeUndefined();
+    expect(unsent.updated).toEqual(['R']);
+    expect(unsent.saved?.resources['R']?.noEchoValueMacs?.['Value']).toBeUndefined();
+  });
+
+  it('a literal in place of the parameter is a change of the template (go-to-k/cdkd#9953)', async () => {
+    const t = template(OLD);
+    (t.Resources['R']!.Properties as Record<string, unknown>)['Value'] = 'literal-9953';
+    const run = await deploy({ state: stateOf({ R: record({ Token: macOf(OLD) }) }), template: t });
+    expect(run.changedAsWritten['R']).toEqual(['Value']);
   });
 
   it('another parameter whose GenerateMac failed leaves a property reading only Token its verdict', async () => {

@@ -1,5 +1,10 @@
 import { movedToHint, type MovedTo } from '../../../analyzer/refactor-hints.js';
-import { formatChangeCounts, orphanedLogicalIds } from '../../../analyzer/destructive-changes.js';
+import {
+  describeDestructiveImpact,
+  formatChangeCounts,
+  orphanedLogicalIds,
+} from '../../../analyzer/destructive-changes.js';
+import { dependsOnUndecidedCondition } from '../../../analyzer/undecided-gates.js';
 import { stripForDisplay } from '../../../utils/regexp.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { ResourceChange } from '../../../types/state.js';
@@ -251,7 +256,7 @@ export function renderChangeLines(
           );
         } else if (change.nestedChildOutsideRead === true) {
           logFn(
-            '      - [nested stack deployed again: a value it reads from outside the stack may have changed]'
+            '      - [nested stack deployed again: a value it reads from outside the stack may have changed, or an earlier cdkd published a Number parameter in another spelling]'
           );
         } else if (change.nestedChildMaskedRead === true) {
           logFn(
@@ -413,6 +418,25 @@ export function renderDiffTree(
                 `${displayLogicalId(change.logicalId)} (${displaySafe(change.resourceType)})`
             )
             .join(', ')
+      );
+    }
+    const undecided = node.destructiveChanges.filter(dependsOnUndecidedCondition);
+    if (undecided.length > 0) {
+      logFn(
+        `${undecided.length} resource(s) this diff cannot decide, because their condition reads a value only the deploy knows: ` +
+          undecided
+            .map(
+              (change) =>
+                `${displayLogicalId(change.logicalId)} (${displaySafe(change.resourceType)}) ${describeDestructiveImpact(change.impact)}`
+            )
+            .join(', ')
+      );
+    }
+    const undecidedOutputs = node.undecidedOutputs ?? [];
+    if (undecidedOutputs.length > 0) {
+      logFn(
+        `${undecidedOutputs.length} output(s) the deploy may add, change or remove, because they depend on a value only the deploy knows: ` +
+          undecidedOutputs.map((name) => displayLogicalId(name)).join(', ')
       );
     }
     const unreadableTotal = unreadableCount(node);

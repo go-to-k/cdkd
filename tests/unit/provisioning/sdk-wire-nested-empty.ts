@@ -57,6 +57,8 @@ export const NESTED_EMPTY_SENDS: Readonly<Record<string, Readonly<Record<string,
     'TargetParameters.InputTemplate UpdatePipeCommand TargetParameters.InputTemplate': '#9760',
   },
   'AWS::S3::Bucket': {
+    'ReplicationConfiguration.Rules.0.Prefix PutBucketReplicationCommand ReplicationConfiguration.Rules.*.Prefix':
+      '#9937',
     // `Filter: {Prefix: ''}` is S3's every-key scope; S3 holds it and reads it back.
     'LifecycleConfiguration.Rules.0.Prefix PutBucketLifecycleConfigurationCommand LifecycleConfiguration.Rules.*.Filter.Prefix':
       '#9760',

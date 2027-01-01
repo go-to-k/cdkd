@@ -330,6 +330,8 @@ describe('DeployEngine - provider calls carry a working secret masker (issue #19
       'beforeOldDelete',
       // go-to-k/cdkd#8949: the engine's export check before a replacement inside the call.
       'beforeReplace',
+      // go-to-k/cdkd#9953: what the template changed, where the provider sees only a mask.
+      'changedAsWritten',
       'changedProperties',
       'expectedRegion',
       // go-to-k/cdkd#6146: the engine's sink for a NoEcho-only key left unsent.

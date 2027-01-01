@@ -48,7 +48,12 @@ export const resolvingInto =
     {
       numbersAsBound,
       onMaskServed,
-    }: { numbersAsBound?: true; onMaskServed?: () => string | undefined } = {}
+      publishes,
+    }: {
+      numbersAsBound?: true;
+      onMaskServed?: () => string | undefined;
+      publishes?: true;
+    } = {}
   ) =>
   async (value: unknown): Promise<unknown> => {
     const context: ResolverContext = {
@@ -57,6 +62,7 @@ export const resolvingInto =
       ...(redactedAttributeReads && { redactedAttributeReads }),
       ...(printingSecrets && { printingSecrets }),
       ...(onMaskServed && { onMaskServed }),
+      ...(publishes && { publishes }),
       ...(crossStackReads && { crossStackReads }),
       secretNameNeedles: secretNameNeedles(),
       resources: records ?? resources(),
@@ -85,10 +91,13 @@ export const resolvingInto =
     }
   };
 
-/** The same resolution, telling its caller when a cross-stack read answers the mask. */
+/** The same resolution of an output, telling its caller when a cross-stack read answers the mask. */
 export const notingMasks =
   (into: ReturnType<typeof resolvingInto>, printingSecrets: RecordedSecretValues) =>
   (bag: RecordedSecretValues, onMaskServed?: () => string | undefined) => {
     const rest = [undefined, undefined, undefined, undefined, undefined] as const;
-    return into(bag, printingSecrets, ...rest, { ...(onMaskServed && { onMaskServed }) });
+    return into(bag, printingSecrets, ...rest, {
+      publishes: true,
+      ...(onMaskServed && { onMaskServed }),
+    });
   };

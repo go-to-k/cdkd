@@ -124,6 +124,13 @@ export function accountKey(value: unknown, partition?: string): unknown {
 
 const ANYONE = 'anyone:*';
 
+/** Services return the principals of a list in any order, which can change between two reads. */
+function inOneOrder(value: unknown): unknown {
+  return Array.isArray(value) && value.every((v) => typeof v === 'string')
+    ? [...value].sort()
+    : value;
+}
+
 function normalizePrincipal(principal: unknown, partition: string | undefined): unknown {
   if (principal === '*') return ANYONE;
   if (typeof principal === 'string') return `principal:${principal}`;
@@ -147,7 +154,7 @@ function normalizePrincipal(principal: unknown, partition: string | undefined): 
           ? raw.map((v) => accountKey(v, partition))
           : accountKey(raw, partition)
         : raw;
-    out[key] = unwrapSingle(value);
+    out[key] = unwrapSingle(inOneOrder(value));
   }
   return out;
 }

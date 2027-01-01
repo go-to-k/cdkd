@@ -164,7 +164,8 @@ export function parseSubConfigsForCreate(
 
   const replConfig = properties['ReplicationConfiguration'] as Record<string, unknown> | undefined;
   if (replConfig) {
-    plan.replication = parseReplicationConfiguration(replConfig, replayOnUnusable) ?? null;
+    plan.replication =
+      parseReplicationConfiguration(replConfig, 'template', replayOnUnusable) ?? null;
   }
   const objectLockConfig = properties['ObjectLockConfiguration'] as
     | Record<string, unknown>

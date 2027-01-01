@@ -455,6 +455,11 @@
       "scenarios": []
     },
     {
+      "name": "amazonmq-rabbitmq-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "api-cognito",
       "annotated": true,
       "scenarios": []
@@ -1218,6 +1223,11 @@
       "scenarios": []
     },
     {
+      "name": "cognito-ui-customization",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cognito-userpool-user-ref",
       "annotated": false,
       "scenarios": []
@@ -1606,8 +1616,18 @@
       "scenarios": []
     },
     {
+      "name": "diff-unreadable-condition-parameter",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "dlm-lifecycle-policy",
       "annotated": true,
+      "scenarios": []
+    },
+    {
+      "name": "dms-replication-instance-resize",
+      "annotated": false,
       "scenarios": []
     },
     {
@@ -1739,6 +1759,11 @@
     },
     {
       "name": "drift-revert-events-connection-basic",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "drift-revert-exclusive-modes",
       "annotated": false,
       "scenarios": []
     },
@@ -3632,6 +3657,11 @@
     {
       "name": "output-never-resolved-diff",
       "annotated": true,
+      "scenarios": []
+    },
+    {
+      "name": "output-preview",
+      "annotated": false,
       "scenarios": []
     },
     {
@@ -5793,6 +5823,7 @@
     "acm-certificate",
     "agentcore-gateway-role-propagation",
     "alb-listener-rule-update",
+    "amazonmq-rabbitmq-update",
     "api-gateway-retained-references",
     "apigatewayv2-update-removal",
     "apigw-deployment-stage-update",
@@ -5911,6 +5942,7 @@
     "cognito-lambda-triggers",
     "cognito-remove-protection-temp-password",
     "cognito-schema-rollback",
+    "cognito-ui-customization",
     "cognito-userpool-user-ref",
     "connect-campaigns",
     "connect-instance",
@@ -5952,6 +5984,8 @@
     "diff-orphan-retained-removal",
     "diff-prefix-migration",
     "diff-superseded-old-copy",
+    "diff-unreadable-condition-parameter",
+    "dms-replication-instance-resize",
     "docdb-fix-forward-orphan",
     "docdb-global-cluster",
     "docdb-restore",
@@ -5973,6 +6007,7 @@
     "drift-revert-cloudfront-dependents",
     "drift-revert-create-only",
     "drift-revert-events-connection-basic",
+    "drift-revert-exclusive-modes",
     "drift-revert-firehose",
     "drift-revert-nested-write-only",
     "drift-revert-readback-placeholders",
@@ -6200,6 +6235,7 @@
     "opensearch-domain-removal-replace",
     "orphan-getatt-takeover",
     "orphan-replaced-resource",
+    "output-preview",
     "parameter-held-reference",
     "partial-create-handback",
     "pcs-cluster-serial-create",

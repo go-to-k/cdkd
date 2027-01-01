@@ -52,6 +52,7 @@ import { type RevertProof, withRevertedVersions } from '../same-content-versions
 import { keepRecordedIdentity } from '../recorded-identity-attributes.js';
 import { safe } from './messages.js';
 import { withoutVersionAttestation } from '../reference-provenance-record.js';
+import { createOnlyByValueKeys } from '../../provisioning/write-only-refused-on-update.js';
 import { markReplacedByRevert } from '../../provisioning/undeclared-unset-recapture.js';
 
 /**
@@ -394,7 +395,8 @@ export function recordAfterRollbackUpdate(
           withLeftUnsettled([], result)
         ),
         leftUnsettledItemsOf(result)
-      )
+      ),
+      result?.wasReplaced === true
     )
   );
   const record = withRevertedVersions(recorded, result?.wasReplaced === true ? undefined : proof);
@@ -405,12 +407,18 @@ export function recordAfterRollbackUpdate(
 
 /**
  * A revert never sends the value `noEchoValueMacs` describe: drop them so the next deploy
- * re-sends.
+ * re-sends. Not for a key AWS takes only at create: it still holds that value.
  */
-function withoutNoEchoValueMacs(record: ResourceState): ResourceState {
+function withoutNoEchoValueMacs(record: ResourceState, replaced: boolean): ResourceState {
   if (record.noEchoValueMacs === undefined) return record;
-  const { noEchoValueMacs: _dropped, ...rest } = record;
-  return rest as ResourceState;
+  const { noEchoValueMacs, ...rest } = record;
+  const createOnly = replaced
+    ? []
+    : createOnlyByValueKeys(record.resourceType, record.properties ?? {});
+  const held = Object.entries(noEchoValueMacs).filter(([key]) => createOnly.includes(key));
+  return (
+    held.length > 0 ? { ...rest, noEchoValueMacs: Object.fromEntries(held) } : rest
+  ) as ResourceState;
 }
 
 function recordAfterRollbackUpdateUnsettled(

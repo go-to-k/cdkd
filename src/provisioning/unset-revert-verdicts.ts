@@ -55,6 +55,11 @@ const BY_OPERATION_9152: UnsetRevertVerdict = {
   evidence: '#9152',
   verdict: 'reset-by-operation',
 };
+const BY_OPERATION_9964: UnsetRevertVerdict = {
+  measuredOn: '2027-01-01',
+  evidence: '#9964',
+  verdict: 'reset-by-operation',
+};
 const M_9286 = { measuredOn: '2026-12-25', evidence: '#9286' } as const;
 const M_8878 = { measuredOn: '2026-12-22', evidence: '#8878' } as const;
 
@@ -238,8 +243,18 @@ export const UNSET_REVERT_VERDICTS: Readonly<
     ['AWS::SNS::Subscription', { FilterPolicy: BY_OPERATION }],
     ['AWS::Lambda::Function', { ReservedConcurrentExecutions: BY_OPERATION }],
     ['AWS::ECR::Repository', { LifecyclePolicy: BY_OPERATION }],
-    ['AWS::CloudWatch::Alarm', { DatapointsToAlarm: BY_OPERATION }],
-    ['AWS::Events::Rule', { Description: BY_OPERATION }],
+    [
+      'AWS::CloudWatch::Alarm',
+      { DatapointsToAlarm: BY_OPERATION, EvaluateLowSampleCountPercentile: BY_OPERATION_9964 },
+    ],
+    [
+      'AWS::Events::Rule',
+      {
+        Description: BY_OPERATION,
+        EventPattern: BY_OPERATION_9964,
+        ScheduleExpression: BY_OPERATION_9964,
+      },
+    ],
     ['AWS::EC2::SecurityGroup', { MaxRules: SG_MAX_RULES, Tags: BY_OPERATION }],
     ['AWS::IAM::User', { Tags: BY_OPERATION_8283 }],
     ['AWS::EC2::VPC', { Tags: BY_OPERATION_8283 }],

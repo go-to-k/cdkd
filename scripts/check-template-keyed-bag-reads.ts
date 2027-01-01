@@ -42,6 +42,7 @@ export const SCANNED_FILES: readonly string[] = [
   'src/deployment/intrinsic-resolver/stack-state.ts',
   'src/deployment/intrinsic-resolver/cdk-cross-account-ref.ts',
   'src/deployment/intrinsic-resolver/params-conditions.ts',
+  'src/deployment/intrinsic-resolver/ssm-batch-reads.ts',
   'src/deployment/intrinsic-resolver/parameter-secrets.ts',
   'src/deployment/intrinsic-resolver/refs.ts',
   'src/deployment/intrinsic-resolver/recorded-reference-routes.ts',

@@ -369,11 +369,14 @@ describe('correlated conditions take the verdicts the deploy computed (#4479)', 
   });
 });
 
-describe('a parameter resolved live from SSM is not trusted (#4479)', () => {
-  it('an SSM-typed parameter keeps FALSE even when its current value matches the record', async () => {
+describe('a parameter resolved live from SSM (#4479)', () => {
+  it.each([
+    ['off', 'NO_CHANGE'],
+    ['on', 'UPDATE'],
+  ])('reading %s beside a secret gives %s: the record holds the value it was made with', async (value, expected) => {
     const spy = vi
       .spyOn(IntrinsicFunctionResolver.prototype, 'resolveSSMParameter')
-      .mockResolvedValue({ value: 'off', type: 'String' });
+      .mockResolvedValue({ value, type: 'String' });
     try {
       const template: CloudFormationTemplate = {
         Parameters: {
@@ -388,7 +391,7 @@ describe('a parameter resolved live from SSM is not trusted (#4479)', () => {
       const record = recorded(template, { IsProd: true }, { Stage: STAGE_EXPR }, { Mode: 'off' });
       const result = await diff(st('S', { Size: ssm('big') }, {}, record), template);
       expect(spy).toHaveBeenCalled();
-      expect(changeType(result, 'Size')).toBe('UPDATE');
+      expect(changeType(result, 'Size')).toBe(expected);
     } finally {
       spy.mockRestore();
     }

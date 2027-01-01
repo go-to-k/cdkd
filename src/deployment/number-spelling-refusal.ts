@@ -3,10 +3,12 @@
  * (`1.5` for `1.50`). A replacement that only that spelling causes is refused, never made.
  */
 import type { ResourceChange } from '../types/state.js';
+import type { CloudFormationTemplate } from '../types/resource.js';
 import { CdkdError } from '../utils/error-handler.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { plainTextOf } from './padded-comparison.js';
+import { exportNameText } from './intrinsic-resolver/number-text.js';
 
 function textOf(value: unknown, map: (leaf: string) => string): string {
   return (
@@ -77,8 +79,8 @@ export function readsInputs(node: unknown, names: ReadonlySet<string>): boolean 
     ([key, value]) =>
       (key === 'Ref' && typeof value === 'string' && names.has(value)) ||
       (key === 'Fn::Sub' &&
-        [...(JSON.stringify(value) ?? '').matchAll(/\$\{([^}!]+)\}/g)].some(([, name]) =>
-          names.has(name!)
+        [...(JSON.stringify(value) ?? '').matchAll(/\$\{([^}!]+)\}/g)].some(
+          ([, name]) => names.has(name!) || name!.includes('.Outputs.')
         )) ||
       key === 'Fn::ImportValue' ||
       key === 'Fn::GetStackOutput' ||
@@ -90,6 +92,8 @@ export function readsInputs(node: unknown, names: ReadonlySet<string>): boolean 
 /** What a stack's refusal reads: the respellings, and the parameters that may carry them. */
 export interface NumberSpellings {
   readonly respellings: ReadonlyMap<string, string>;
+  /** Those of `respellings` no nested stack's output brings, where reading the rest costs files. */
+  readonly own?: ReadonlyMap<string, string>;
   readonly readers: ReadonlySet<string>;
 }
 
@@ -112,14 +116,14 @@ export function numberSpellingsOf(
 export function numberSpellingPaths(
   change: ResourceChange,
   properties: Readonly<Record<string, unknown>> | undefined,
-  { respellings, readers }: NumberSpellings
+  spellings: NumberSpellings
 ): string[] {
   return (change.propertyChanges ?? [])
     .filter(
       (row) =>
         row.requiresReplacement === true &&
-        readsInputs(properties?.[row.path.split('.')[0]!], readers) &&
-        differsOnlyInNumberText(row.oldValue, row.newValue, respellings)
+        readsInputs(properties?.[row.path.split('.')[0]!], spellings.readers) &&
+        differsOnlyInNumberText(row.oldValue, row.newValue, spellings.respellings)
     )
     .map((row) => row.path);
 }
@@ -127,14 +131,68 @@ export function numberSpellingPaths(
 export function numberSpellingRefusal(
   stackName: string,
   logicalId: string,
-  paths: readonly string[]
+  paths: readonly string[],
+  /** Decided while the deploy runs, so other resources may be updated already. */
+  { midDeploy = false }: { midDeploy?: boolean } = {}
 ): CdkdError {
   return new CdkdError(
     safeMsg`${stackName}: cdkd refuses to replace ${logicalId}: ${paths.join(', ')} differs from ` +
       'what an earlier cdkd sent only by how a Number parameter is spelled (it wrote 1.50 as 1.5 ' +
-      'and 007 as 7, where CloudFormation writes the text given). Nothing was changed. Give the ' +
+      'and 007 as 7, where CloudFormation writes the text given). ' +
+      (midDeploy ? 'This resource was not changed. ' : 'Nothing was changed. ') +
+      'Give the ' +
       'parameter in the form the resource holds (1.5, 7), or declare it String.',
     'NUMBER_SPELLING_REPLACEMENT'
+  );
+}
+
+/**
+ * Names the outputs an export refusal finds changed only because an earlier cdkd published a Number
+ * parameter as its number. Published as a number or as text built from one.
+ */
+export async function numberSpellingExportHint({
+  stackName,
+  outputs,
+  published,
+  refusedExports,
+  resolve,
+  spellings,
+}: {
+  stackName: string;
+  outputs: CloudFormationTemplate['Outputs'];
+  published: Readonly<Record<string, unknown>>;
+  refusedExports: ReadonlySet<string>;
+  resolve: (value: unknown) => Promise<unknown>;
+  spellings: NumberSpellings;
+}): Promise<string | undefined> {
+  if (spellings.respellings.size === 0) return undefined;
+  const respelled: string[] = [];
+  for (const [key, output] of Object.entries(outputs ?? {})) {
+    const name = (output as { Export?: { Name?: unknown } } | null)?.Export?.Name;
+    if (name === undefined || !readsInputs(output.Value, spellings.readers)) continue;
+    try {
+      const exportName = exportNameText(typeof name === 'string' ? name : await resolve(name));
+      if (typeof exportName !== 'string' || !refusedExports.has(exportName)) continue;
+      const recorded = Object.hasOwn(published, exportName) ? published[exportName] : undefined;
+      if (
+        differsOnlyInNumberText(
+          typeof recorded === 'number' ? String(recorded) : recorded,
+          await resolve(output.Value),
+          spellings.respellings
+        )
+      ) {
+        respelled.push(key);
+      }
+    } catch {
+      continue;
+    }
+  }
+  if (respelled.length === 0) return undefined;
+  return (
+    safeMsg`${stackName}: output ${respelled.join(', ')} differs from the published value only by how ` +
+    'a Number parameter is spelled: an earlier cdkd published 1.50 as 1.5 and 007 as 7, where ' +
+    'CloudFormation publishes the text given. To keep the published value, give the parameter in ' +
+    'that form (1.5, 7). To publish the text given, deploy the importing stacks together with this one.'
   );
 }
 
@@ -158,7 +216,6 @@ export function numberSpellingRefusals(
   resources: Readonly<Record<string, { Properties?: Record<string, unknown> } | undefined>>,
   spellings: NumberSpellings
 ): Array<readonly [string, string]> {
-  if (spellings.respellings.size === 0) return [];
   const refused: Array<readonly [string, string]> = [];
   for (const [logicalId, change] of changes) {
     if (change.changeType !== 'UPDATE') continue;
@@ -186,12 +243,17 @@ export function numberSpellingReplacementRefusal(
 
 const handedDown = new WeakMap<object, ReadonlyMap<string, string>>();
 
-/** Hands a nested stack, beside `bag`, the respellings of the texts its parent passes it. */
+/** Hands a nested stack, beside `bag`, the respellings of the texts `parameters` pass it. */
 export function passNumberRespellings(
   bag: RecordedSecretValues | object,
-  respellings: ReadonlyMap<string, string> | undefined
+  spellings: NumberSpellings,
+  parameters: unknown
 ): void {
-  if (respellings === undefined || respellings.size === 0) handedDown.delete(bag);
+  const passesOutput = JSON.stringify(parameters)?.includes('Outputs.') === true;
+  const respellings = passesOutput
+    ? spellings.respellings
+    : (spellings.own ?? spellings.respellings);
+  if (respellings.size === 0) handedDown.delete(bag);
   else handedDown.set(bag, respellings);
 }
 

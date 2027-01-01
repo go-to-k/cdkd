@@ -70,8 +70,12 @@ the SDK provider, built on the CDK L2 (`aws-fsx.LustreFileSystem`).
      `DeleteRolePolicy` / `DeleteRole` / `ListRoles` / `ListRoleTags` and
      `sts:AssumeRole` on the role, whose trust policy expires 2 hours after
      it is created.
-3. **Destroy** and assert the file system, VPC and log group are gone from AWS and
-   the cdkd state file is removed. A leftover FSx file system is never
+3. **Destroy** after deleting the fixture's tagged scratch file system
+   outside cdkd. Check that the scratch file system is gone and `PersistentFs`
+   is still available. The verbose destroy must confirm absence by the scratch
+   file system's exact ID with `DescribeFileSystems` and delete `PersistentFs`
+   normally (#9951). Check both IDs, the fixture tag, the log group and the
+   cdkd state file after destroy. A leftover FSx file system is never
    acceptable (per-hour billing) — the cleanup trap force-deletes any
    file system carrying the fixture's constant tag
    (`cdkd-integ=fsx-lustre`).

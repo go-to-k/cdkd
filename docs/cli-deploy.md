@@ -150,7 +150,7 @@ These six flags are explained on this page.
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--dry-run` | `false` | Show the changes without applying them. |
+| `--dry-run` | `false` | Preview resource changes or, when resources are unchanged, [output and export changes](stack-outputs.md#preview-output-changes). |
 | `--skip-assets` | `false` | Skip asset publishing. |
 | `--no-rollback` | rollback on | Leave a failed deploy in place and skip the automatic rollback. See [Roll Back a Failed Deploy](rollback.md). |
 | [`--allow-change <selector>`](cli-diff.md#allow-change) | `cdk.json` | Pre-approve matching changes for `--require-approval`. Repeatable. |

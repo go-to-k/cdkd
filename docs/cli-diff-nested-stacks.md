@@ -79,9 +79,11 @@ CloudFormation reads it again on every stack update. Such a read is a
 `{{resolve:ssm:...}}` reference without a version, an SSM-typed parameter with
 its own `Default` (CDK's `valueForStringParameter`), an `Fn::ImportValue` or an
 `Fn::GetStackOutput`. Its row is listed with `[nested stack deployed again: a
-value it reads from outside the stack may have changed]` only while the value
-differs from the one deployed. As in a top-level stack, a rotated secret is not
-a change by itself.
+value it reads from outside the stack may have changed, or an earlier cdkd
+published a Number parameter in another spelling]` only while the value differs
+from the one deployed. The second case runs the nested stack once, to publish
+an output as the text its `Number` parameter was given (`15.10`, not `15.1`).
+As in a top-level stack, a rotated secret is not a change by itself.
 
 Where such a value is used together with one a state record holds masked, such
 as `${NoEchoParameter}/{{resolve:ssm:/path}}` in one string, cdkd cannot tell
@@ -191,31 +193,35 @@ How each parameter `Type` is compared is in
 
 A template condition can depend on a parameter that holds a secret, directly
 or through another condition. The diff cannot evaluate such a condition,
-because it does not know the secret's value. The same applies to a condition
-over a template parameter the diff cannot bind. Every other condition is
-evaluated as usual.
+because it does not know the secret's value. Every other condition over values
+the diff knows is evaluated as usual.
 
 For a condition it cannot evaluate, the diff reuses the answer the last
 `cdkd deploy` recorded in the nested stack's state. It does so only while the
 condition, the conditions it names, and the inputs of its parameters are
 unchanged since that deploy.
 
-When there is no recorded answer it can reuse, the diff falls back to two
-rules:
+When a recorded answer exists but no longer matches, or the parent stack's
+deploy changes the value or the reference it passes, the condition is unknown.
+The diff then
+[shows and gates what it may change](cli-diff.md#conditions-the-diff-cannot-decide).
+
+When nothing was ever recorded and the parent passes the same reference as
+before, the diff falls back to two rules, and warns with the condition's name:
 
 - An `Fn::If` on the condition takes its false branch.
 - A resource gated on the condition is kept and compared. It is not removed.
 
 The fallback can be wrong in both directions. It can show a change the deploy
-will not make. It can also hide one: after a deploy where the condition was
-false, an edit that makes it true still shows as no change. When a recorded
-answer exists but no longer matches, the diff warns and names the condition.
+will not make, and it can hide one.
 
 There is no recorded answer the diff can reuse in these situations:
 
 - The condition or its inputs changed since the last deploy.
 - The state was written by an older cdkd, or by a deploy that failed.
-- The condition reads an SSM-typed parameter or a `NoEcho` parameter.
+- The condition reads a `NoEcho` parameter, or an SSM-typed parameter whose
+  key the parent supplies, other than its `Default`, or that the same run may
+  write.
 
 The complete list is in
 [cdkd diff internals](cli-diff-internals.md#when-a-recorded-condition-verdict-is-reused).

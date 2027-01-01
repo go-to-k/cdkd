@@ -17,7 +17,9 @@
      src/provisioning/providers/neptune/instance.ts
      src/provisioning/providers/docdb/instance.ts
      src/provisioning/providers/servicediscovery/namespace.ts
+     src/deployment/rollback-executor/replaced-survivor.ts
      src/provisioning/providers/fsx-filesystem/delete.ts
+     src/provisioning/providers/fsx-filesystem/lifecycle.ts
      src/provisioning/providers/lambda-function/delete.ts
      src/provisioning/providers/lambda-microvm-image-provider.ts
      src/provisioning/providers/lambda-web-function-endpoint-provider.ts
@@ -44,6 +46,18 @@
                `sendDeleteOrJoin` (plain): the status reads deleting, or the
                service says the resource is gone; any other status (busy with
                another change) fails with the refusal
+     Miss      FSx DeleteFileSystem can report FileSystemNotFound even on
+               a file system that still exists (ONTAP in CREATING, #9951).
+     Confirm   fsx-filesystem/delete.ts#deleteImpl checks the region, then queries that id.
+               lifecycle.ts#describeDeleteTarget requires an exact result.
+               Only a typed miss confirms absence, including in the wait.
+               An unreadable response fails closed. The model assumes the
+               correct region and an authoritative DescribeFileSystems miss.
+     Denied    Negative control for replacedDeleteFailureVerdict: refusing the
+               initial request on a live or busy copy leaves that copy kept.
+               Concurrent external deletion is outside this control.
+     Unreadable A denied status read after a miss or an accepted delete
+               cannot prove the old copy survived for replacement rollback.
      Wait      the site's gone-wait; WaitFails is a wait that ran out, or a poll
                that failed for a reason `readsStatusAgain` does not read
                again; the destroy loop or a re-run retries the delete whole
@@ -114,7 +128,7 @@ Join ==
 
 \* AWS refused the call: the fixed rule, or the two pre-fix arms.
 Refused ==
-  IF Mode = "fixed"
+  IF Mode \in {"fixed", "fsx", "fsxPrefix", "fsxReadPrefix"}
     THEN IF Join THEN phase' = "wait" /\ UNCHANGED result
          ELSE phase' = "done" /\ result' = "fail"
     ELSE IF Mode = "failPrefix"
@@ -137,6 +151,32 @@ Send ==
               ELSE phase' = "done" /\ result' = "absent" /\ UNCHANGED <<res, inflight, snap>>
   /\ UNCHANGED retries
 
+Miss ==
+  /\ Mode \in {"fsx", "fsxPrefix", "fsxReadPrefix"}
+  /\ phase = "send" /\ res \in {"live", "busy", "deleting", "gone"}
+  /\ IF Mode = "fsxPrefix" THEN phase' = "done" /\ result' = "absent"
+                           ELSE phase' = "confirm" /\ UNCHANGED result
+  /\ UNCHANGED <<res, inflight, snap, retries>>
+
+Confirm ==
+  /\ phase = "confirm"
+  /\ IF res = "gone" THEN phase' = "done" /\ result' = "absent"
+                     ELSE Refused
+  /\ UNCHANGED <<res, inflight, snap, retries>>
+
+Denied ==
+  /\ Mode \in {"fsx", "fsxPrefix", "fsxReadPrefix"}
+  /\ phase = "send" /\ res \in {"live", "busy"}
+  /\ phase' = "done" /\ result' = "kept"
+  /\ UNCHANGED <<res, inflight, snap, retries>>
+
+Unreadable ==
+  /\ Mode \in {"fsx", "fsxPrefix", "fsxReadPrefix"}
+  /\ phase \in {"confirm", "wait"}
+  /\ phase' = "done"
+  /\ result' = IF Mode = "fsxReadPrefix" THEN "kept" ELSE "fail"
+  /\ UNCHANGED <<res, inflight, snap, retries>>
+
 WaitGone ==
   /\ phase = "wait" /\ res = "gone"
   /\ phase' = "done" /\ result' = "ok"
@@ -150,6 +190,7 @@ WaitFails ==
 Next ==
   \/ \E i \in Ids : SnapDone(i)
   \/ DeleteDone \/ Settle \/ Send \/ WaitGone \/ WaitFails
+  \/ Miss \/ Confirm \/ Denied \/ Unreadable
 
 Spec == Init /\ [][Next]_vars
 
@@ -157,8 +198,8 @@ TypeOK ==
   /\ res \in {"live", "busy", "deleting", "gone"}
   /\ inflight \in Ids \cup {"none", "nosnap"}
   /\ snap \in [Ids -> {"none", "creating", "available"}]
-  /\ phase \in {"send", "wait", "done"}
-  /\ result \in {"none", "ok", "fail", "absent"}
+  /\ phase \in {"send", "confirm", "wait", "done"}
+  /\ result \in {"none", "ok", "fail", "absent", "kept"}
   /\ retries \in 0..MaxRetries
 
 \* A delete reported done under a snapshot request stands on cdkd's snapshot.
@@ -168,6 +209,9 @@ SnapshotBehindOk ==
 \* A retry never fails on the delete this run itself started.
 OwnRetryJoins == result = "fail" => inflight # "own"
 
-\* The refusal alone is no proof: cdkd never waits on a resource nobody deletes.
+NoAdoptDuringDelete == result = "kept" => res \notin {"deleting", "gone"}
+
+GoneOnlyOnAbsence == result \in {"absent", "ok"} => res = "gone"
+
 WaitsOnADelete == phase = "wait" => res \in {"deleting", "gone"}
 =============================================================================

@@ -19,6 +19,7 @@ import {
 } from './intrinsic-resolver/held-references.js';
 import { getLogger } from '../utils/logger.js';
 import { displayIdent } from '../utils/display-safe.js';
+import { readSsmBatches, type SsmReads } from './intrinsic-resolver/ssm-batch-reads.js';
 import { removedSsmReason, type SsmWriteLookup } from './intrinsic-resolver/previewed-ssm.js';
 import { canonicalizeRegion, sameRegion } from '../utils/aws-partition.js';
 import { withSharedDrainBudget } from './drain-budget.js';
@@ -71,6 +72,7 @@ import {
   resolveParameters as resolveTemplateParameters,
 } from './intrinsic-resolver/params-conditions.js';
 import { recordDroppedArrayElementsIn } from './intrinsic-resolver/parameter-secrets.js';
+import { givenNumberText } from './intrinsic-resolver/number-text.js';
 import { resolveRef } from './intrinsic-resolver/refs.js';
 import { ResolverClients } from './intrinsic-resolver/clients.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
@@ -251,6 +253,14 @@ export class IntrinsicFunctionResolver {
     return { value: response.Parameter?.Value ?? '', type: response.Parameter?.Type };
   }
 
+  /** Reads many names at once; a name this run writes is left to `resolveSSMParameter`. */
+  async readSsmParameters(names: Iterable<string>): Promise<SsmReads> {
+    const live = [...names].filter((name) => this.previewedSsm?.(name, true) === undefined);
+    return live.length < 2
+      ? new Map()
+      : readSsmBatches(this.clients.clientsForRegion(this.explicitRegion).ssm, live);
+  }
+
   /**
    * Coerce parameter value to the correct type based on parameter definition
    * @internal
@@ -260,7 +270,10 @@ export class IntrinsicFunctionResolver {
   }
 
   async resolve(value: unknown, context: ResolverContext): Promise<unknown> {
-    return await withSharedDrainBudget(() => this.resolveValue(value, context));
+    const resolved = await withSharedDrainBudget(() => this.resolveValue(value, context));
+    return context.publishes === true
+      ? (givenNumberText(context, value, resolved) ?? resolved)
+      : resolved;
   }
 
   /** @internal */

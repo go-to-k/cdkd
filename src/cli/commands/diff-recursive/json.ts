@@ -78,6 +78,7 @@ export interface DiffNodeJson {
   destructiveChanges: DestructiveChangeJson[];
   keptOldCopies?: Array<Omit<KeptOldCopy, 'stackName'>>;
   ownNameHolders?: string[];
+  undecidedOutputs?: string[];
   children: DiffNodeJson[];
 }
 
@@ -172,6 +173,8 @@ export function diffTreeToJson(node: DiffTreeNode): DiffNodeJson {
       node.ownNameHolders.length > 0 && {
         ownNameHolders: node.ownNameHolders,
       }),
+    ...(node.undecidedOutputs !== undefined &&
+      node.undecidedOutputs.length > 0 && { undecidedOutputs: [...node.undecidedOutputs] }),
     children: node.children.map(diffTreeToJson),
   };
 }

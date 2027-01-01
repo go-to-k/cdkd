@@ -552,21 +552,39 @@ the two are equal. The reused verdict then selects `Fn::If` branches and prunes
 exactly as an evaluated one does, so a swapped branch or an edited property is
 still reported.
 
-Without a matching record, an `Fn::If` on the condition resolves to its FALSE
-branch, and a resource gated on it is kept rather than pruned. That can show a
-change the deploy will not make, and it can also HIDE one: after a deploy that
-took FALSE, an edit that makes the condition TRUE still shows as no change.
-When a record exists but no longer matches, the diff warns and names the
-condition. There is no matching record when:
+Without a matching record the condition is **undecided** in these cases:
+
+- a parameter it reads could not be read or bound, such as an SSM-typed one
+  without `ssm:GetParameter`. An SSM-typed parameter whose key is itself a
+  secret's reference is not counted: no permission lets the diff read it;
+- a record exists but no longer matches (the diff also warns and names the
+  condition);
+- the parent's plan changes the value, or the reference, it passes for a
+  parameter the condition reads.
+
+Nothing is compared on a guess there: an `Fn::If` on the condition stays
+unresolved and shows as `(known after deploy)`, and the checks count
+[what either verdict would do](cli-diff.md#conditions-the-diff-cannot-decide).
+
+In every other case without a matching record, an `Fn::If` on the condition
+resolves to its FALSE branch, a resource gated on it is kept rather than
+pruned, and the diff warns. Counting such a condition as undecided would fail
+`--fail-on` on every run of an unchanged app, since for most of the cases below
+no deploy records a verdict. The same rule applies to a nested stack whose own
+deploy does not run; there the only warning is for a record that no longer
+matches. There is no matching record when:
 
 - the condition, a condition it names, or a parameter input changed since the
   last deploy;
 - the state was written by an older cdkd, or by a deploy that failed or was
   interrupted. A parent skips an unchanged nested stack, so a child an older
   cdkd deployed gains its record only on the next deploy that changes it;
-- a parameter in the condition is SSM-typed (`AWS::SSM::Parameter::Value<...>`):
-  the diff resolves its `Default` live, so the value is not one it can vouch
-  for, and a value the parent supplies is withheld the same way;
+- a parameter in the condition is SSM-typed (`AWS::SSM::Parameter::Value<...>`)
+  and the parent supplies a key other than its `Default`. Otherwise the diff
+  compares the value the parameter will hold with the one the record was made
+  from. For a parameter that the same run writes, that is the new value when
+  the stack is ordered after the write, and the value in AWS when nothing
+  orders the two;
 - a parameter in the condition could not be bound for the diff, or its value
   in the parent's nested-stack row is not one the diff can vouch for. Only
   literals, the parent's own trusted parameters and conditions, and parent

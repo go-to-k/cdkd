@@ -135,6 +135,12 @@ had before that deploy, so drift reports the setting. A rollback also keeps
 reporting a difference drift reported before it, at a property that neither the
 failed deploy nor the restored template declares.
 
+A mode switched outside cdkd, such as a DynamoDB table moved to on-demand
+billing, stays one difference after a deploy of another property: the snapshot
+keeps the settings of the mode your template names and takes none that exist only
+in the other mode. Snapshots an older version recorded with both are read the
+same way.
+
 AWS can apply an update after the deploy returns: a database's instance class,
 or any update under `--no-wait`. The snapshot holds the value the deploy or
 rollback sent, not the old one AWS still shows. Drift reports the difference

@@ -287,7 +287,7 @@ resource names another in the template. Three things create an edge:
 - a `Ref`,
 - an `Fn::GetAtt`.
 
-The graph also has three kinds of edge that the template does not state:
+The graph also has edges that the template does not state, such as these:
 
 - An IAM policy attached to a custom resource's handler role gets an edge to
   the custom resource. Without it, the handler could be invoked before the
@@ -301,6 +301,9 @@ The graph also has three kinds of edge that the template does not state:
 - A Lambda function in a VPC gets edges from its subnets and security groups.
   On delete the function then goes first, and its network interfaces have time
   to detach.
+- A Cognito UI customization for every client of a user pool (`ClientId: ALL`)
+  gets an edge from each customization of a single client. Once the pool-wide
+  one exists, Cognito refuses to create one for a client.
 
 ### The order resources run in
 

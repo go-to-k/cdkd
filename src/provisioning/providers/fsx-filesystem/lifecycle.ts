@@ -3,12 +3,13 @@ import type { FSxFileSystemProvider } from '../fsx-filesystem-provider.js';
 import {
   DescribeFileSystemsCommand,
   FileSystemNotFound,
+  FileSystemLifecycle,
   type FileSystem,
 } from '@aws-sdk/client-fsx';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import type { MaskerFn } from '../../masked-retry-logger.js';
-import { markNotGone } from '../../not-gone.js';
+import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
 import {
   FILE_SYSTEM_ID_PATTERN,
@@ -22,7 +23,7 @@ import {
   serverClockReading,
   withServerClock,
 } from '../server-clock.js';
-import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { deadlineRetrySleep, deadlineSleep } from '../../../deployment/resource-deadline.js';
 import { failedReadNote, type FailedReads, type OnInterrupt } from '../../status-read-again.js';
 
 export async function isSameResource(
@@ -266,6 +267,27 @@ export async function waitForUpdateActionComplete(
   );
 }
 
+export async function describeDeleteTarget(provider: FSxFileSystemProvider, fileSystemId: string) {
+  const response = await provider
+    .getClient()
+    .send(new DescribeFileSystemsCommand({ FileSystemIds: [fileSystemId] }));
+  const systems = response.FileSystems;
+  const fs = systems?.[0];
+  if (
+    !Array.isArray(systems) ||
+    systems.length !== 1 ||
+    response.NextToken !== undefined ||
+    fs?.FileSystemId !== fileSystemId ||
+    fs.Lifecycle === undefined ||
+    !Object.values(FileSystemLifecycle).includes(fs.Lifecycle)
+  ) {
+    throw new Error(
+      'DescribeFileSystems did not return exactly the requested file system and its lifecycle. Check its status in FSx and retry deletion.'
+    );
+  }
+  return { lifecycle: fs.Lifecycle, failure: fs.FailureDetails };
+}
+
 export async function waitForFileSystemDeleted(
   this: FSxFileSystemProvider,
   fileSystemId: string,
@@ -274,49 +296,42 @@ export async function waitForFileSystemDeleted(
   mask?: MaskerFn
 ): Promise<void> {
   const startTime = Date.now();
-  const transientState: FailedReads = { count: 0 };
+  const m = maskerOrIdentity(mask);
+  const shownId = m(fileSystemId);
 
   while (Date.now() - startTime < sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs)) {
-    let fs: FileSystem | undefined;
-    let sawResponse = true;
+    let fs;
     try {
-      fs = await this.describeForPoll(fileSystemId, transientState, 'finishes');
-      if (fs === undefined && transientState.count > 0) {
-        sawResponse = false;
-      }
+      fs = await describeDeleteTarget(this, fileSystemId);
     } catch (error) {
       if (error instanceof FileSystemNotFound) return;
-      const cause = error instanceof Error ? error : undefined;
-      const thrown = this.wrapCaughtError(
+      const failure = this.wrapCaughtError(
         mask,
         error,
         (text) =>
           new ProvisioningError(
-            `Failed to poll FSx FileSystem ${fileSystemId} deletion: ${text}`,
+            `Failed to poll FSx FileSystem ${shownId} deletion: ${m(text)}`,
             resourceType,
             logicalId,
             fileSystemId,
-            cause
+            error instanceof Error ? error : undefined
           )
       );
-      throw error instanceof Error && error.name.includes('NotFound')
-        ? markNotGone(thrown)
-        : thrown;
-    }
-
-    if (!fs && sawResponse) return;
-    if (!fs) {
-      await deadlineSleep(this.pollIntervalMs);
+      if (!isTransientFsxError(error)) throw failure;
+      this.logger.debug(
+        safeMsg`Transient DescribeFileSystems error while polling ${shownId} — retrying`
+      );
+      await deadlineRetrySleep(this.pollIntervalMs, failure);
       continue;
     }
 
-    if (fs.Lifecycle === 'FAILED') {
+    if (fs.lifecycle === 'FAILED') {
       throw this.wrapStatusReasonError(
         mask,
-        fs.FailureDetails?.Message,
+        fs.failure?.Message,
         (text, cause) =>
           new ProvisioningError(
-            `FSx FileSystem ${fileSystemId} entered lifecycle state FAILED during deletion: ${text}`,
+            `FSx FileSystem ${shownId} entered lifecycle state FAILED during deletion: ${text}`,
             resourceType,
             logicalId,
             fileSystemId,
@@ -326,13 +341,13 @@ export async function waitForFileSystemDeleted(
     }
 
     this.logger.debug(
-      `FSx FileSystem ${fileSystemId} state: ${fs.Lifecycle ?? 'unknown'}, waiting for deletion...`
+      safeMsg`FSx FileSystem ${shownId} state: ${m(fs.lifecycle)}, waiting for deletion...`
     );
     await deadlineSleep(this.pollIntervalMs);
   }
 
   throw new ProvisioningError(
-    `Timed out waiting for FSx FileSystem ${fileSystemId} deletion (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min) — verify and delete it manually to stop billing`,
+    `Timed out waiting for FSx FileSystem ${shownId} deletion (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min) — verify and delete it manually to stop billing`,
     resourceType,
     logicalId,
     fileSystemId

@@ -69,7 +69,7 @@ BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/R-prefix:ObserveBoundedCreate"
 CI_CONFIGS="$CI_CONFIGS cc-create-budget/X"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/RJ-prefix:KeepRequest"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/X-prefix:ObserveWithinExplicit cc-create-budget/G-prefix:KeepRequest cc-create-budget/B-prefix:RollbackFollowsCreate"
-CI_CONFIGS="$CI_CONFIGS delete-in-flight/A delete-in-flight/P delete-in-flight/N"
+CI_CONFIGS="$CI_CONFIGS delete-in-flight/A delete-in-flight/P delete-in-flight/N delete-in-flight/F"
 CI_CONFIGS="$CI_CONFIGS segments/S-7746"
 BUG_CONFIGS="$BUG_CONFIGS segments/S-7746-prefix:ReplayConverges segments/S-7746-persist-prefix:ReplayConverges segments/S-9446-save-prefix:ReplayConverges"
 # stale-update/CdkdStaleUpdate.tla (#9435).
@@ -109,7 +109,7 @@ BUG_CONFIGS="$BUG_CONFIGS repoint-plan/R-prefix:PlanShowsEveryDelete repoint-pla
 CI_CONFIGS="$CI_CONFIGS queued-reader-hold/Q queued-reader-hold/Q-registry"
 BUG_CONFIGS="$BUG_CONFIGS queued-reader-hold/Q-prefix:NoUnusedKept queued-reader-hold/Q-release-prefix:NoDeleteUnderReader queued-reader-hold/A-prefix:NoDeleteUnderReader"
 BUG_CONFIGS="$BUG_CONFIGS create-settle/S-prefix:NoPropagationFailureSurfaced create-settle/S-9884-prefix:NoThrottleFailsCreate"
-BUG_CONFIGS="$BUG_CONFIGS delete-in-flight/A-prefix:OwnRetryJoins delete-in-flight/P-prefix:SnapshotBehindOk delete-in-flight/N-prefix:OwnRetryJoins delete-in-flight/N-message:WaitsOnADelete"
+BUG_CONFIGS="$BUG_CONFIGS delete-in-flight/A-prefix:OwnRetryJoins delete-in-flight/P-prefix:SnapshotBehindOk delete-in-flight/N-prefix:OwnRetryJoins delete-in-flight/N-message:WaitsOnADelete delete-in-flight/F-prefix:GoneOnlyOnAbsence delete-in-flight/F-read-prefix:NoAdoptDuringDelete"
 CI_CONFIGS="$CI_CONFIGS esm-residue/E esm-residue/E-cc"
 BUG_CONFIGS="$BUG_CONFIGS esm-residue/E-prefix:NoSgFailure esm-residue/E-wait-prefix:NoSgFailure esm-residue/E-clean-prefix:NoStrandedEni esm-residue/E-late-foreign-prefix:NoStrandedEniAnywhere esm-residue/E-cc-prefix:NoStrandedEniAnywhere"
 CI_CONFIGS="$CI_CONFIGS global-table-capacity/C global-table-capacity/R global-table-capacity/I"
@@ -128,6 +128,9 @@ BUG_CONFIGS="$BUG_CONFIGS late-default/LD-prefix:NoPhantomDrift"
 # late-supplier/CdkdLateSupplier.tla (#9507).
 CI_CONFIGS="$CI_CONFIGS late-supplier/LS"
 BUG_CONFIGS="$BUG_CONFIGS late-supplier/LS-prefix:NoReadBeforeSupply"
+# pool-default/CdkdPoolDefault.tla (#9979).
+CI_CONFIGS="$CI_CONFIGS pool-default/PD"
+BUG_CONFIGS="$BUG_CONFIGS pool-default/PD-prefix:NoRefusedClient"
 # sibling-derived/CdkdSiblingDerived.tla (#9426).
 CI_CONFIGS="$CI_CONFIGS sibling-derived/SD"
 BUG_CONFIGS="$BUG_CONFIGS sibling-derived/SD-prefix:NoPhantomDrift"
@@ -167,6 +170,9 @@ BUG_CONFIGS="$BUG_CONFIGS lost-child-readers/L-prefix:ReaderOnLiveChild"
 # migrate-nested-outputs/CdkdMigrateNestedOutputs.tla (#9198).
 CI_CONFIGS="$CI_CONFIGS migrate-nested-outputs/M"
 BUG_CONFIGS="$BUG_CONFIGS migrate-nested-outputs/M-prefix:ExportsServed migrate-nested-outputs/M-root-prefix:ExportsServed"
+# output-preview/CdkdOutputPreview.tla (#9926, #9939).
+CI_CONFIGS="$CI_CONFIGS output-preview/P"
+BUG_CONFIGS="$BUG_CONFIGS output-preview/P-alias-prefix:NoSpeculation output-preview/P-name-prefix:NoSpeculation output-preview/P-sibling-prefix:ConfirmedShown"
 # lost-resolvers/CdkdLostResolvers.tla.
 CI_CONFIGS="$CI_CONFIGS lost-resolvers/LR"
 BUG_CONFIGS="$BUG_CONFIGS lost-resolvers/LR-prefix:ResolverBackOrNamed"
@@ -435,6 +441,7 @@ module_for() {
     reboot-busy) echo CdkdRebootBusy.tla ;;
     late-default) echo CdkdLateDefault.tla ;;
     late-supplier) echo CdkdLateSupplier.tla ;;
+    pool-default) echo CdkdPoolDefault.tla ;;
     sibling-derived) echo CdkdSiblingDerived.tla ;;
     late-fill) echo CdkdLateFill.tla ;;
     late-role-refusal) echo CdkdLateRoleRefusal.tla ;;
@@ -459,6 +466,7 @@ module_for() {
     lost-child-readers) echo CdkdLostChildReaders.tla ;;
     lost-resolvers) echo CdkdLostResolvers.tla ;;
     migrate-nested-outputs) echo CdkdMigrateNestedOutputs.tla ;;
+    output-preview) echo CdkdOutputPreview.tla ;;
     regenerated-secret) echo CdkdRegeneratedSecret.tla ;;
     band-recreate) echo CdkdBandRecreate.tla ;;
     gc-scan) echo CdkdGcScan.tla ;;

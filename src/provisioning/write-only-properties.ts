@@ -39,6 +39,7 @@ import { displaySafe, safeMsg } from '../utils/display-safe.js';
 import { maskCallerIdentity } from './cloud-control/caller-identity.js';
 import {
   WRITE_ONLY_KEYS_REFUSED_ON_UPDATE,
+  createOnlyByValueKeys,
   isWriteOnlyKeyRefusedOnUpdate,
 } from './write-only-refused-on-update.js';
 
@@ -423,6 +424,7 @@ export function writeOnlyKeysKeptWhenOmittedTable(): ReadonlyMap<
     readonly row: ReadonlySet<string>;
     readonly travelsWithEveryKey: ReadonlySet<string>;
     readonly everyKeyExcept: ReadonlyMap<string, ReadonlySet<string>>;
+    readonly needs: ReadonlyMap<string, readonly string[]>;
     readonly measuredBeside: ReadonlySet<string>;
     readonly measuredApart: ReadonlySet<string>;
   }
@@ -439,6 +441,9 @@ export function writeOnlyKeysKeptWhenOmittedTable(): ReadonlyMap<
           [...row].flatMap(([key, t]) =>
             Array.isArray(t) ? [] : [[key, new Set(exceptedSiblings(t))]]
           )
+        ),
+        needs: new Map(
+          [...row].flatMap(([key, t]) => (Array.isArray(t) ? [[key, t as string[]]] : []))
         ),
         measuredBeside: WRITE_ONLY_KEYS_MEASURED_BESIDE_OMITTED.get(type) ?? new Set<string>(),
         measuredApart: ROW_KEYS_MEASURED_APART.get(type) ?? new Set<string>(),
@@ -526,6 +531,9 @@ function keptWhenOmitted(
   if (keptWhateverChanged?.(properties) && keptWhateverChanged(previousProperties)) {
     for (const [key, travelsWith] of row) if (Array.isArray(travelsWith)) result.add(key);
   }
+  for (const key of createOnlyByValueKeys(resourceType, properties)) {
+    if (!siblingChanged(key)) result.add(key);
+  }
   return result;
 }
 
@@ -574,10 +582,14 @@ function keptByTravelRules(
 }
 
 /** Refused-on-update keys are never sent, so no write could attest the version AWS holds. */
-export function writeOnlyKeysKeptWhenOmittedCandidates(resourceType: string): ReadonlySet<string> {
+export function writeOnlyKeysKeptWhenOmittedCandidates(
+  resourceType: string,
+  properties: Readonly<Record<string, unknown>>
+): ReadonlySet<string> {
+  const createOnly = createOnlyByValueKeys(resourceType, properties);
   return new Set(
     [...(WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED.get(resourceType)?.keys() ?? [])].filter(
-      (key) => !isWriteOnlyKeyRefusedOnUpdate(resourceType, key)
+      (key) => !isWriteOnlyKeyRefusedOnUpdate(resourceType, key) && !createOnly.includes(key)
     )
   );
 }
