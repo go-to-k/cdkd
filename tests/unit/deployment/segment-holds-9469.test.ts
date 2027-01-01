@@ -413,7 +413,8 @@ describe('segmentHolds shared names (#9469)', () => {
       ...(deleteFirst && { oldDeletedBeforeCreate: true }),
     });
     expect(heldWith(w, roleRec, replaced(true))).toEqual(['W', 'X']);
-    expect(heldWith(w, roleRec, replaced(false))).toEqual(['W']);
+    // In place too: the masked list may name this role, whose revert may rewrite what it holds.
+    expect(heldWith(w, roleRec, replaced(false))).toEqual(['W', 'X']);
   });
 
   it('holds the CREATE of the queue, topic or bucket a held policy names, whose delete takes it', () => {
@@ -579,11 +580,6 @@ describe('segmentHolds shared names (#9469)', () => {
         same: { SubnetId: 'subnet-1', RouteTableId: 'rtb-2' },
         other: { SubnetId: 'subnet-2', RouteTableId: 'rtb-1' },
       },
-      'AWS::IAM::UserToGroupAddition': {
-        w: { GroupName: 'g', Users: ['alice'] },
-        same: { GroupName: 'G', Users: ['bob', 'Alice'] },
-        other: { GroupName: 'g', Users: ['bob'] },
-      },
     };
     expect([...SLOT_ROW_TYPES].sort()).toEqual(Object.keys(rows).sort());
     for (const type of SLOT_ROW_TYPES) expect(TREE_SHARED_TYPES.has(type), type).toBe(true);
@@ -640,7 +636,7 @@ describe('segmentHolds shared names (#9469)', () => {
     expect(heldWith(logs('g', 1), record('AWS::Logs::Destination', {}, 'd'), retyped)).toEqual(['W', 'X']);
   });
 
-  it('holds the delete of any principal or parent a held record names by an unreadable value', () => {
+  it('holds every acting op when a held record holds an unreadable value', () => {
     const fn = (value: unknown) => record('AWS::Lambda::Function', { Environment: { Variables: { TARGET: value } } }, 'f');
     const queue = record('AWS::SQS::Queue', {}, 'https://sqs.example/q');
     const role = record('AWS::IAM::Role', {}, 'r');
@@ -656,7 +652,8 @@ describe('segmentHolds shared names (#9469)', () => {
     for (const value of ['***', '{{resolve:ssm:/target}}']) {
       expect(heldWith(fn(value), queue, created('X', 'AWS::SQS::Queue', queue.physicalId)), value).toEqual(['W', 'X']);
       expect(heldWith(fn(value), role, created('X', 'AWS::IAM::Role', 'r')), value).toEqual(['W', 'X']);
-      expect(heldWith(fn(value), group, logUpdate), value).toEqual(['W']);
+      // It may name the log group too: an in-place revert of it is held as well.
+      expect(heldWith(fn(value), group, logUpdate), value).toEqual(['W', 'X']);
     }
     expect(heldWith(fn('https://sqs.example/other'), queue, created('X', 'AWS::SQS::Queue', queue.physicalId))).toEqual(['W']);
     // A bare `*` is a wildcard, not a hidden id.
@@ -735,6 +732,11 @@ describe('segmentHolds shared names (#9469)', () => {
       previousState: { ...alias, properties: { FunctionName: 'worker', Name: 'live', FunctionVersion: '1' } },
     };
     expect(heldWith(mapping2, { ...alias, properties: { FunctionName: 'worker', Name: 'live', FunctionVersion: '2' } }, aliasRevert)).toEqual(['W', 'X']);
+    const other = record('AWS::Lambda::EventSourceMapping', { FunctionName: 'other:live', EventSourceArn: 'arn:aws:sqs:us-east-1:123456789012:q' }, 'uuid-3');
+    expect(heldWith(other, { ...alias, properties: { FunctionName: 'worker', Name: 'live', FunctionVersion: '2' } }, aliasRevert)).toEqual(['W']);
+    // An unreadable function name may be this alias: its revert is held.
+    const hidden = record('AWS::Lambda::EventSourceMapping', { FunctionName: '{{resolve:ssm:/target}}', EventSourceArn: 'arn:aws:sqs:us-east-1:123456789012:q' }, 'uuid-4');
+    expect(heldWith(hidden, { ...alias, properties: { FunctionName: 'worker', Name: 'live', FunctionVersion: '2' } }, aliasRevert)).toEqual(['W', 'X']);
     // A failed function CREATE with no id answers to the name it asked for.
     const failedFn: CompletedOperation = { logicalId: 'X', changeType: 'CREATE', resourceType: 'AWS::Lambda::Function', provisionedBy: 'sdk', attemptedProperties: { FunctionName: 'worker', Runtime: 'nodejs22.x' } } as never;
     expect(heldWith(config('worker'), undefined, failedFn)).toEqual(['W', 'X']);
@@ -758,7 +760,17 @@ describe('segmentHolds shared names (#9469)', () => {
     expect(heldWith(addition(['{{resolve:ssm:/member}}']), user(['g']), revert())).toEqual(['W', 'X']);
     expect(heldWith(addition(['Alice']), user(['G']), revert())).toEqual(['W', 'X']);
     expect(heldWith(addition(['bob']), user(['G']), revert())).toEqual(['W']);
-    expect(heldWith(addition(['{{resolve:ssm:/member}}']), user(['H']), revert())).toEqual(['W']);
+    // An unreadable user may be this one whatever the group: any acting op is held with it.
+    expect(heldWith(addition(['{{resolve:ssm:/member}}']), user(['H']), revert())).toEqual(['W', 'X']);
+  });
+  it("holds a managed policy's revert when a held role names a policy by an unreadable value", () => {
+    const role = record('AWS::IAM::Role', { ManagedPolicyArns: ['{{resolve:ssm:/policy-arn}}'] }, 'r');
+    const arn = 'arn:aws:iam::123456789012:policy/p';
+    const policy = (v: string) => record('AWS::IAM::ManagedPolicy', { PolicyDocument: { Version: v, Statement: [] } }, arn);
+    const revert: CompletedOperation = { logicalId: 'X', changeType: 'UPDATE', resourceType: 'AWS::IAM::ManagedPolicy', provisionedBy: 'sdk', physicalId: arn, previousState: policy('2008-10-17') };
+    expect(heldWith(role, policy('2012-10-17'), revert)).toEqual(['W', 'X']);
+    const plain = record('AWS::IAM::Role', { ManagedPolicyArns: ['arn:aws:iam::123456789012:policy/other'] }, 'r');
+    expect(heldWith(plain, policy('2012-10-17'), revert)).toEqual(['W']);
   });
 });
 

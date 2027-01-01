@@ -66,7 +66,6 @@ export const SLOT_ROW_TYPES: ReadonlySet<string> = new Set([
   'AWS::SNS::TopicPolicy',
   'AWS::EC2::SubnetNetworkAclAssociation',
   'AWS::EC2::SubnetRouteTableAssociation',
-  'AWS::IAM::UserToGroupAddition',
 ]);
 
 /** The AWS-side objects, other than inline policies, a record writes in place, one slot each. */
@@ -121,33 +120,15 @@ function slotKeys(record: ResourceState | undefined): string[][] {
         return principals.map((p) => ['managed', kind, nameKey(p), arn]);
       });
     }
-    case 'AWS::IAM::UserToGroupAddition': {
-      const group = nameKey(props['GroupName']);
-      const users = props['Users'];
-      return Array.isArray(users)
-        ? users.map((u) => ['membership', group, nameKey(u)])
-        : [['membership', group, ANY]];
-    }
     default: {
       const kind = principalKindOf(record.resourceType);
       if (kind === undefined) return [];
       const principal = nameKey(record.physicalId);
       const arns = props['ManagedPolicyArns'];
-      const managed =
-        arns === undefined || arns === null
-          ? []
-          : Array.isArray(arns)
-            ? arns.map((a) => ['managed', kind, principal, readable(a)])
-            : [['managed', kind, principal, ANY]];
-      // A user's `Groups` writes the memberships a `UserToGroupAddition` writes too.
-      const groups = kind === 'user' ? props['Groups'] : undefined;
-      const memberships =
-        groups === undefined || groups === null
-          ? []
-          : Array.isArray(groups)
-            ? groups.map((g) => ['membership', nameKey(g), principal])
-            : [['membership', ANY, principal]];
-      return [...managed, ...memberships];
+      if (arns === undefined || arns === null) return [];
+      return Array.isArray(arns)
+        ? arns.map((a) => ['managed', kind, principal, readable(a)])
+        : [['managed', kind, principal, ANY]];
     }
   }
 }
@@ -333,7 +314,7 @@ export function sharedNameNeighbours(
   const byId = new Map<string, Set<string>>();
   const byOwnId = new Map<string, Set<string>>();
   const named = new Map<string, Set<string>>();
-  const cascading = new Set<string>();
+  const acting = new Set<string>();
   const childTypes = new Map<string, Array<string | undefined>>();
   const parentType = new Map<string, string>();
   const lambdaNames = new Map<string, Set<string>>();
@@ -345,11 +326,11 @@ export function sharedNameNeighbours(
       : undefined;
     const keys = opKeys(op, stateResources);
     if (keys.length > 0) keysOf.set(op.logicalId, [...(keysOf.get(op.logicalId) ?? []), ...keys]);
-    if (cascadeDeletes(op, current)) cascading.add(op.logicalId);
     // A completed CREATE whose record is gone sends nothing: no one reads what it would touch.
     const acts =
       op.changeType !== 'CREATE' || current !== undefined || op.attemptedProperties !== undefined;
     if (acts) {
+      acting.add(op.logicalId);
       for (const id of idsOf(op, current, true).map((i) => i.toLowerCase()))
         byId.set(id, (byId.get(id) ?? new Set()).add(op.logicalId));
       // Records of one type under one id write one object; a row type's id may not be whole.
@@ -413,8 +394,8 @@ export function sharedNameNeighbours(
   for (const [a, fns] of fnNamed)
     for (const [b, names] of lambdaNames) if ([...names].some((n) => fns.has(n))) link(a, b);
   for (const [a, found] of named) {
-    // An unreadable value may name any principal or parent, whose delete takes what it writes.
-    if (found.has(OPAQUE)) for (const b of cascading) link(a, b);
+    // An unreadable value may name any resource: whatever acts may write or take what it names.
+    if (found.has(OPAQUE)) for (const b of acting) link(a, b);
     for (const value of found)
       for (const b of byId.get(value) ?? [])
         if (!sameRecordedName(a, b, value) && !recordedEdge(a, b, stateResources)) link(a, b);
