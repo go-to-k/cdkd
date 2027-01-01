@@ -2,7 +2,11 @@
  * go-to-k/cdkd#9924: AWS refuses an update or a delete of a stream that is being created or whose
  * encryption switches, whoever started that.
  */
-import { ResourceInUseException, ResourceNotFoundException } from '@aws-sdk/client-firehose';
+import {
+  InvalidArgumentException,
+  ResourceInUseException,
+  ResourceNotFoundException,
+} from '@aws-sdk/client-firehose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 const { mockSend } = vi.hoisted(() => ({ mockSend: vi.fn() }));
@@ -30,6 +34,7 @@ let busyWith: (typeof SWITCHES)[number];
 let exists: boolean;
 let sent: string[];
 let neverFree: boolean;
+let refusal: Error | undefined;
 
 const count = (verb: string): number => sent.filter((v) => v === verb).length;
 
@@ -41,6 +46,7 @@ beforeEach(() => {
   exists = true;
   sent = [];
   neverFree = false;
+  refusal = undefined;
   mockSend.mockImplementation(
     async (command: {
       constructor: { name: string };
@@ -66,6 +72,7 @@ beforeEach(() => {
           },
         };
       }
+      if (refusal !== undefined) throw refusal;
       if (busy || neverFree) {
         throw new ResourceInUseException({ message: 'any wording', ...meta });
       }
@@ -130,6 +137,13 @@ describe('a Firehose call AWS refuses while the stream is busy (#9924)', () => {
       neverFree = true;
       expect(String(await settle(call))).toContain('ResourceInUseException');
       expect(count(verb)).toBe(SETTLE_RESENDS + 1);
+    });
+
+    it('fails at once on any other refusal, even while the stream switches', async () => {
+      busyUntil = Date.now() + 62_000;
+      refusal = new InvalidArgumentException({ message: 'any wording', ...meta });
+      expect(String(await settle(call))).toContain('InvalidArgumentException');
+      expect(count(verb)).toBe(1);
     });
 
     it('stops at the resource timeout, sending nothing after it', async () => {
