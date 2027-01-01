@@ -48,6 +48,7 @@ import {
 } from './common.js';
 import { markDeleteStarted } from '../../delete-started.js';
 import { inlineChildHolds, leftToInlineChild } from '../../inline-parent-holders.js';
+import { isAboutAnotherResource, isGoneAnswer } from './gone-answer.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { awaitDeferredResource } from '../../deferred-readiness.js';
 import {
@@ -199,7 +200,7 @@ export async function deleteInternetGateway(
     );
     this.logger.debug(`Successfully deleted InternetGateway ${logicalId}`);
   } catch (error) {
-    if (this.isNotFoundError(error)) {
+    if (isGoneAnswer(error, resourceType, physicalId)) {
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       this.logger.debug(`InternetGateway ${physicalId} does not exist, skipping deletion`);
@@ -617,7 +618,7 @@ export async function deleteEip(
     }
     this.logger.debug(`Successfully deleted EIP ${logicalId}`);
   } catch (error) {
-    if (!isMarkedNotGone(error) && this.isNotFoundError(error)) {
+    if (!isMarkedNotGone(error) && isGoneAnswer(error, resourceType, physicalId)) {
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       if (context?.failedCreateOrphan === true) {
@@ -662,27 +663,37 @@ async function releaseOnceLetGo(
   let announced = false;
   let refusedWhenFree = 0;
   let refusal: unknown;
+  let holderGoing: boolean;
   for (;;) {
     throwIfDeadlineExpired(refusal);
     try {
       await this.ec2Client.send(new ReleaseAddressCommand({ AllocationId: allocationId }));
       return;
     } catch (error) {
-      if (!isNamedError(error, EIP_SERVICE_HELD_NAMES)) throw error;
+      // The holder's interface can vanish before the address is free: the address is still there.
+      holderGoing = isAboutAnotherResource(error, 'AWS::EC2::EIP', allocationId ?? '');
+      if (!holderGoing && !isNamedError(error, EIP_SERVICE_HELD_NAMES)) throw error;
       refusal = error;
+      if (holderGoing) {
+        this.logger.debug(
+          safeMsg`EIP ${logicalId} (${allocationId}) release got another resource's not-found (${(error as Error).name}); sending it again`
+        );
+      }
     }
     const held = await heldByService.call(this, logicalId, allocationId);
     if (held.by === 'nothing cdkd can wait for') throw refusal;
     // EC2 can still refuse for a moment after it stops showing the association.
-    if (held.by === 'nobody' && ++refusedWhenFree > EIP_FREE_RETRIES) throw refusal;
+    if (held.by === 'nobody' && !holderGoing && ++refusedWhenFree > EIP_FREE_RETRIES) throw refusal;
     if (Date.now() >= deadline) {
-      if (held.by !== 'a service') throw markNonRetryable(refusal as Error);
+      if (held.by !== 'a service') throw markNotGone(markNonRetryable(refusal as Error));
       const { summary, detail } = describeAwsFailure(refusal);
       this.logger.debug(safeMsg`EIP ${logicalId} release was refused: ${detail}`);
-      throw markNonRetryable(
-        new Error(
-          `AWS refused the release because a service still holds the address (association ${held.association}). Delete or detach what uses it, then run the command again. AWS said: ${summary}`,
-          { cause: refusal }
+      throw markNotGone(
+        markNonRetryable(
+          new Error(
+            `AWS refused the release because a service still holds the address (association ${held.association}). Delete or detach what uses it, then run the command again. AWS said: ${summary}`,
+            { cause: refusal }
+          )
         )
       );
     }

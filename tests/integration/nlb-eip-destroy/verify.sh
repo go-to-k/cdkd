@@ -36,9 +36,14 @@ if [ -z "${STATE_BUCKET:-}" ]; then
 fi
 [ -f "${LOCAL_DIST}" ] || { echo "FAIL: build cdkd first: vp run build" >&2; exit 1; }
 
+NAT=""
 cleanup() {
   echo "==> Cleanup (errors tolerated)"
   set +eu
+  if [ -n "${NAT}" ]; then
+    aws ec2 delete-nat-gateway --nat-gateway-id "${NAT}" --region "${REGION}" >/dev/null 2>&1
+    aws ec2 wait nat-gateway-deleted --nat-gateway-ids "${NAT}" --region "${REGION}" >/dev/null 2>&1
+  fi
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
   aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
@@ -90,4 +95,18 @@ grep -q 'is still held by the service' <<<"${OUT}" && HELD_SEEN=yes
 [ "${HELD_SEEN}" = yes ] || fail "premise: ELB let go before the first release both times, so this run proves nothing about #9305; run it again" "${OUT}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
-echo "[verify] PASS — an NLB's Elastic IPs are released by a removal deploy and by destroy"
+echo "==> Phase 4: destroy while a NAT gateway made outside the stack lets its address go (#9980)"
+OUT="$(CDKD_TEST_FREE_EIP=true node "${LOCAL_DIST}" deploy "${STACK}" --yes --state-bucket "${STATE_BUCKET:-}" 2>&1)" || fail "deploy of the free address" "${OUT}"
+ALLOC="$(id_of AWS::EC2::EIP | sed 's/.*|//')"
+SUBNET="$(id_of AWS::EC2::Subnet | head -1)"
+NAT="$(aws ec2 create-nat-gateway --subnet-id "${SUBNET}" --allocation-id "${ALLOC}" --region "${REGION}" --query 'NatGateway.NatGatewayId' --output text)"
+aws ec2 wait nat-gateway-available --nat-gateway-ids "${NAT}" --region "${REGION}"
+aws ec2 delete-nat-gateway --nat-gateway-id "${NAT}" --region "${REGION}" >/dev/null
+OUT="$(cdkd destroy "${STACK}" --force --verbose)" || fail "destroy beside a NAT gateway being deleted failed (#9980)" "${OUT}"
+# ReleaseAddress can answer with the not-found of the gateway's network interface here.
+assert_gone "destroy reported success with Elastic IP ${ALLOC} still allocated (#9980)" aws ec2 describe-addresses --allocation-ids "${ALLOC}" --region "${REGION}"
+assert_gone "state file ${STATE_KEY} still exists after the last destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+grep -q 'is still held by the service' <<<"${OUT}" || fail "premise: the NAT gateway let go before the first release; run it again" "${OUT}"
+if grep -q "another resource's not-found" <<<"${OUT}"; then echo "    saw the interface's not-found answer"; else echo "    the interface's not-found answer did not occur this time"; fi
+
+echo "[verify] PASS — Elastic IPs held by an NLB or a NAT gateway are released by a removal deploy and by destroy"

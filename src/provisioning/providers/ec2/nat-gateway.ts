@@ -41,6 +41,7 @@ import {
   planNatZoneAddressUpdate,
   readNatZoneAddresses,
 } from './nat-support.js';
+import { isGoneAnswer } from './gone-answer.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { sdkWaitPolls, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
 import {
@@ -616,7 +617,7 @@ export async function deleteNatGateway(
   try {
     await this.ec2Client.send(new DeleteNatGatewayCommand({ NatGatewayId: physicalId }));
   } catch (error) {
-    if (this.isNotFoundError(error)) {
+    if (isGoneAnswer(error, resourceType, physicalId)) {
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       if (context?.failedCreateOrphan === true) {

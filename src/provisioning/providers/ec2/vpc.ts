@@ -60,6 +60,7 @@ import {
   sameCreateOnlySent,
   vpcIpamReleaseWait,
 } from './common.js';
+import { isGoneAnswer } from './gone-answer.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import {
   continueAfterDeadline,
@@ -553,7 +554,7 @@ export async function deleteVpc(
       return;
     } catch (error) {
       if (
-        this.isNotFoundError(error) &&
+        isGoneAnswer(error, resourceType, physicalId) &&
         (context?.failedCreateOrphan !== true || isNamedError(error, VPC_NOT_FOUND_NAMES))
       ) {
         const clientRegion = await this.ec2Client.config.region();

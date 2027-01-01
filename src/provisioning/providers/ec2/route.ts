@@ -32,6 +32,7 @@ import {
   routeMultipleDestinationsMessage,
   routeTargetParams,
 } from './network-support.js';
+import { isGoneAnswer } from './gone-answer.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { findResourceRoute, sameCidrSpelling } from './cidr-spelling.js';
 import { notePossiblyLandedOn, refuseExistingOutsideStack } from '../../foreign-create-holder.js';
@@ -148,7 +149,7 @@ export async function deleteRouteTable(
     await this.ec2Client.send(new DeleteRouteTableCommand({ RouteTableId: physicalId }));
     this.logger.debug(`Successfully deleted RouteTable ${logicalId}`);
   } catch (error) {
-    if (this.isNotFoundError(error)) {
+    if (isGoneAnswer(error, resourceType, physicalId)) {
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       this.logger.debug(`RouteTable ${physicalId} does not exist, skipping deletion`);
@@ -527,7 +528,7 @@ export async function deleteRoute(
     );
     this.logger.debug(`Successfully deleted Route ${logicalId}`);
   } catch (error) {
-    if (this.isNotFoundError(error)) {
+    if (isGoneAnswer(error, resourceType, physicalId)) {
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       this.logger.debug(`Route ${physicalId} does not exist, skipping deletion`);
@@ -651,7 +652,7 @@ export async function deleteSubnetRouteTableAssociation(
     await this.ec2Client.send(new DisassociateRouteTableCommand({ AssociationId: physicalId }));
     this.logger.debug(`Successfully deleted SubnetRouteTableAssociation ${logicalId}`);
   } catch (error) {
-    if (this.isNotFoundError(error)) {
+    if (isGoneAnswer(error, resourceType, physicalId)) {
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       this.logger.debug(

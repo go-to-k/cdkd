@@ -4210,6 +4210,7 @@
         "nested-stack-rollback",
         "nested-stack-secret",
         "network-firewall-rule-group-drop",
+        "nlb-eip-destroy",
         "no-wait-agentcore-runtime-v2",
         "noecho-parameter-masking",
         "noecho-restapi-body-mac",

@@ -58,6 +58,7 @@ export const SG_INGRESS_CREATE_ONLY_KEYS = [
   'SourceSecurityGroupOwnerId',
   'ToPort',
 ] as const;
+import { isGoneAnswer } from './gone-answer.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
 /**
@@ -623,7 +624,7 @@ export async function revokeIngressRule(
     this.logger.debug(`Successfully deleted SecurityGroupIngress ${logicalId}`);
     return 'revoked';
   } catch (error) {
-    if (this.isNotFoundError(error)) {
+    if (isGoneAnswer(error, resourceType, physicalId)) {
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       return notMatched(error);
