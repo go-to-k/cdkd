@@ -81,8 +81,8 @@ export function readsInputs(node: unknown, names: ReadonlySet<string>): boolean 
     ([key, value]) =>
       (key === 'Ref' && typeof value === 'string' && names.has(value)) ||
       (key === 'Fn::Sub' &&
-        [...(JSON.stringify(value) ?? '').matchAll(/\$\{([^}!]+)\}/g)].some(([, name]) =>
-          names.has(name!)
+        [...(JSON.stringify(value) ?? '').matchAll(/\$\{([^}!]+)\}/g)].some(
+          ([, name]) => names.has(name!) || name!.includes('.Outputs.')
         )) ||
       key === 'Fn::ImportValue' ||
       key === 'Fn::GetStackOutput' ||
@@ -112,6 +112,25 @@ export function numberSpellingsOf(
   };
 }
 
+/** The text each parameter of a nested stack is given, `undefined` where only a deploy knows it. */
+export function givenParameterTexts(
+  template: CloudFormationTemplate,
+  passed: Readonly<Record<string, unknown>>,
+  /** The same for the stack that passes them. */
+  above: ReadonlyMap<string, string | undefined> = new Map()
+): Map<string, string | undefined> {
+  return new Map(
+    Object.entries(template.Parameters ?? {}).map(([name, definition]) => {
+      const given = Object.hasOwn(passed, name)
+        ? passed[name]
+        : ((definition as { Default?: unknown } | null)?.Default ?? '');
+      if (typeof given === 'string' || typeof given === 'number') return [name, String(given)];
+      const ref = (given as { Ref?: unknown } | null)?.Ref;
+      return [name, typeof ref === 'string' ? above.get(ref) : undefined];
+    })
+  );
+}
+
 /**
  * `spellings` with those of the Number parameters declared below: an output of a nested stack
  * brings their text into this stack.
@@ -128,8 +147,13 @@ export function withChildSpellings(
     parent: CloudFormationTemplate,
     load: ChildTemplateLoader,
     chain: ReadonlySet<string>,
+    above: ReadonlyMap<string, string | undefined>,
+    /** The outputs of `parent` that the stack above it reads. */
+    outputs: unknown,
     rows?: Readonly<Record<string, ResourceState>>
   ): void => {
+    const readers = JSON.stringify([parent.Resources, outputs]);
+    const outputsRead = new Set([...readers.matchAll(/Outputs\.([A-Za-z0-9]+)/g)].map((m) => m[1]));
     for (const [logicalId, resource] of Object.entries(parent.Resources ?? {})) {
       if (resource?.Type !== 'AWS::CloudFormation::Stack') continue;
       const child = load(logicalId);
@@ -139,21 +163,26 @@ export function withChildSpellings(
         ...(resource.Properties?.['Parameters'] as Record<string, unknown> | undefined),
         ...(row?.properties?.['Parameters'] as Record<string, unknown> | undefined),
       };
+      const given = givenParameterTexts(child.template, passed, above);
+      const read = Object.entries(child.template.Outputs ?? {}).flatMap(([name, output]) =>
+        outputsRead.has(name) ? [output] : []
+      );
+      const published = JSON.stringify(read);
       for (const [name, definition] of Object.entries(child.template.Parameters ?? {})) {
-        const { Type, Default } = (definition ?? {}) as { Type?: unknown; Default?: unknown };
+        const { Type } = (definition ?? {}) as { Type?: unknown };
         if ((Type !== 'Number' && Type !== 'List<Number>') || declaresNoEcho(definition)) continue;
-        if (!readsInputs(child.template.Outputs, new Set([name]))) continue;
-        const given = Object.hasOwn(passed, name) ? passed[name] : Default;
-        if (typeof given !== 'string') continue;
-        for (const item of given.split(',')) {
+        if (!published.includes(`"Ref":"${name}"`) && !published.includes(`\${${name}}`)) continue;
+        for (const item of (given.get(name) ?? '').split(',')) {
           const text = item.trim();
           if (text !== '' && Number.isFinite(Number(text))) texts.set(text, text);
         }
       }
-      walk(child.template, child.childTemplate, new Set(chain).add(child.identity));
+      walk(child.template, child.childTemplate, new Set(chain).add(child.identity), given, read);
     }
   };
-  if (loader !== undefined) walk(template, loader, new Set(), records);
+  if (loader !== undefined) {
+    walk(template, loader, new Set(), givenParameterTexts(template, {}), template.Outputs, records);
+  }
   const below = numberRespellingsOf(texts);
   return below.size === 0
     ? spellings

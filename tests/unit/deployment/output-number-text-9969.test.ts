@@ -28,8 +28,10 @@ import { resolvedExportNames } from '../../../src/analyzer/cross-stack-preview.j
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
 import {
+  NO_NUMBER_SPELLINGS,
   numberSpellingExportHint,
   numberSpellingsOf,
+  withChildSpellings,
 } from '../../../src/deployment/number-spelling-refusal.js';
 
 /** [parameter type, given text]. */
@@ -266,16 +268,18 @@ describe('over a nested record an earlier cdkd wrote with the number', () => {
     expect(outputRows(after.json)).toEqual([]);
   });
 
+  const joined = { 'Fn::Join': ['', ['v', { 'Fn::GetAtt': ['C', 'Outputs.O'] }]] };
   it.each([
-    ['its own default', undefined],
-    ['a String the parent passes', { Ref: 'S' }],
-  ])('refuses to replace a parent resource over the spelling of %s', async (_what, passed) => {
+    ['its own default', undefined, joined],
+    ['a String the parent passes', { Ref: 'S' }, joined],
+    ['its own default, read by Fn::Sub', undefined, { 'Fn::Sub': 'v${C.Outputs.O}' }],
+  ])('refuses to replace a parent resource over the spelling of %s', async (_what, passed, read) => {
     const { w, template } = await upgraded(passed, {
       L: {
         Type: 'AWS::AutoScaling::LaunchConfiguration',
         Properties: {
           ImageId: 'ami-1',
-          UserData: { 'Fn::Join': ['', ['v', { 'Fn::GetAtt': ['C', 'Outputs.O'] }]] },
+          UserData: read,
         },
       },
     });
@@ -345,6 +349,92 @@ it('a mapping that has the key after one that did not is read from the mapping',
     } as never);
   expect(await resolve('none')).toBe('007');
   expect(await resolve('one')).toBe(7);
+});
+
+it.each(['7', '007'])(
+  'runs a nested stack once to publish the export an earlier cdkd dropped (%s)',
+  async (name) => {
+    const w = new World();
+    const template = {
+      Resources: {
+        C: w.nested({
+          Parameters: { P: { Type: 'Number', Default: name } },
+          Resources: { Q: QUEUE },
+          Outputs: { O: { Value: 'v', Export: { Name: { Ref: 'P' } } } },
+        }),
+      },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    const child = w.states.get('R~C')!;
+    w.states.set('R~C', { ...child, outputs: { O: 'v' }, exportNames: [] } as never);
+    expect((await w.diff(template)).changed).toEqual(['R/C']);
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(w.states.get('R~C')!.exportNames).toEqual([name]);
+    const after = await w.diff(template);
+    expect(after.changed).toEqual([]);
+    expect(outputRows(after.json)).toEqual([]);
+  }
+);
+
+it('leaves a nested stack alone whose Number names an export another output takes', async () => {
+  const w = new World();
+  const template = {
+    Resources: {
+      C: w.nested({
+        Parameters: { P: { Type: 'Number', Default: '7' } },
+        Resources: { Q: QUEUE },
+        Outputs: { O: { Value: 'v', Export: { Name: { Ref: 'P' } } }, '7': { Value: 'w' } },
+      }),
+    },
+  };
+  expect(await w.deploy(template)).toBeUndefined();
+  expect((await w.diff(template)).changed).toEqual([]);
+});
+
+describe('withChildSpellings', () => {
+  const grandchild = {
+    Parameters: { P: { Type: 'Number' } },
+    Resources: {},
+    Outputs: { O: { Value: { Ref: 'P' } } },
+  };
+  const child = {
+    Parameters: { S: { Type: 'String', Default: '007' }, N: { Type: 'Number', Default: '1.50' } },
+    Resources: {
+      G: { Type: 'AWS::CloudFormation::Stack', Properties: { Parameters: { P: { Ref: 'S' } } } },
+    },
+    Outputs: {
+      O: { Value: { 'Fn::GetAtt': ['G', 'Outputs.O'] } },
+      Other: { Value: { Ref: 'N' } },
+    },
+  };
+  const spellingsRead = (reader: unknown) =>
+    withChildSpellings(
+      NO_NUMBER_SPELLINGS,
+      {
+        Resources: {
+          C: { Type: 'AWS::CloudFormation::Stack', Properties: {} },
+          L: { Type: 'AWS::AutoScaling::LaunchConfiguration', Properties: { UserData: reader } },
+        },
+      } as never,
+      () =>
+        ({
+          identity: 'c',
+          template: child,
+          childTemplate: () => ({
+            identity: 'g',
+            template: grandchild,
+            childTemplate: () => undefined,
+          }),
+        }) as never,
+      {}
+    ).respellings;
+
+  it('follows a text passed down by Ref, and only through the output that is read', () => {
+    expect(spellingsRead({ 'Fn::GetAtt': ['C', 'Outputs.O'] })).toEqual(new Map([['007', '7']]));
+    expect(spellingsRead({ 'Fn::Sub': '${C.Outputs.Other}' })).toEqual(
+      new Map([['1.50', '1.5']])
+    );
+  });
 });
 
 describe('an importer that names the export by a Number parameter', () => {
