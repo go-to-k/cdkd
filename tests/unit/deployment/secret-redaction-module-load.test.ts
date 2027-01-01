@@ -34,6 +34,7 @@ const LEAF_DEPENDENCIES = [
   'utils/json-text-mark.ts',
   'utils/own-keys.ts',
   'utils/parameter-types.ts',
+  'utils/regexp.ts',
   'utils/tag-list-key.ts',
   'provisioning/mirrored-values.ts',
   'provisioning/readback-key-aliases.ts',
