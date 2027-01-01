@@ -1041,6 +1041,7 @@
         "loggroup-never-expire-guard",
         "refresh-observed-declared-drift",
         "s3-object-lock",
+        "s3-replication-and-filter",
         "secrets-array-nested"
       ]
     },

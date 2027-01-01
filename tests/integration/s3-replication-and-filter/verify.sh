@@ -23,27 +23,34 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
   fi
 }
 
-# Exit 0 alone is not enough: a skipped SourceBucket also exits 0, so also assert by name that it
-# was checked and clean.
-assert_drift_clean() { # usage: assert_drift_clean "<phase label>"
-  local phase="$1" rc=0 json
-  set +e
-  json="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --json)"
-  rc=$?
-  set -e
-  if [ "${rc}" -ne 0 ]; then
-    echo "FAIL: expected no drift ${phase}, cdkd drift exited ${rc} — phantom drift on the newly-read S3 nested blocks (issue #1530):" >&2
+assert_drift_clean() {
+  local phase="$1" json
+  if ! json="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)"; then
+    echo "FAIL: expected no drift ${phase}" >&2
     printf '%s\n' "${json}" >&2
     exit 1
   fi
-  local clean_count
-  clean_count="$(printf '%s' "${json}" | jq -r '[.[].clean[] | select(.logicalId | startswith("SourceBucket"))] | length')"
-  if [ "${clean_count}" != "1" ]; then
-    echo "FAIL: SourceBucket not reported CLEAN by cdkd drift ${phase} (an unsupported/skipped bucket would mask a read-side gap):" >&2
+  # A skipped bucket also exits zero.
+  if ! jq -e '[.[].clean[].logicalId | select(. == "SourceBucket" or . == "LegacyBucket")] | sort == ["LegacyBucket", "SourceBucket"]' <<<"${json}" >/dev/null; then
+    echo "FAIL: both source buckets must be checked and clean ${phase}" >&2
     printf '%s\n' "${json}" >&2
     exit 1
   fi
-  echo "    cdkd drift clean ${phase} — SourceBucket checked + clean (issue #1530)"
+  echo "    both replication sources checked and clean ${phase}"
+}
+
+assert_legacy_rule() {
+  local json
+  json="$(aws s3api get-bucket-replication --bucket "${LEGACY_BUCKET}" --region "${REGION}" --output json)" || return 1
+  if ! jq -e --arg status "$1" --arg prefix "$2" --arg dst "arn:aws:s3:::${DST_BUCKET}" '
+      .ReplicationConfiguration.Rules | length == 1 and
+      (.[0] | .Status == $status and .Destination.Bucket == $dst and .Prefix == $prefix and
+        (has("Filter") | not) and ($status == "Enabled" or .ID == "test-rule"))
+    ' <<<"${json}" >/dev/null; then
+    echo "FAIL: expected a legacy $1 replication rule with prefix '$2'" >&2
+    exit 1
+  fi
+  echo "    legacy $1 rule has prefix '$2' and no Filter"
 }
 
 cd "$(dirname "$0")"
@@ -53,6 +60,7 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 SRC_BUCKET="cdkd-repl-src-${ACCOUNT_ID}"
+LEGACY_BUCKET="cdkd-repl-legacy-${ACCOUNT_ID}"
 DST_BUCKET="cdkd-repl-dst-${ACCOUNT_ID}"
 LOG_BUCKET="cdkd-repl-log-${ACCOUNT_ID}"
 
@@ -64,7 +72,8 @@ cleanup() {
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  # Delete the replication config before the source bucket.
+  aws s3api delete-bucket-replication --bucket "${LEGACY_BUCKET}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws s3api delete-bucket --bucket "${LEGACY_BUCKET}" --region "${REGION}" >/dev/null 2>&1 || true
   aws s3api delete-bucket-replication --bucket "${SRC_BUCKET}" --region "${REGION}" >/dev/null 2>&1 || true
   aws s3api delete-bucket --bucket "${SRC_BUCKET}" --region "${REGION}" >/dev/null 2>&1 || true
   aws s3api delete-bucket --bucket "${DST_BUCKET}" --region "${REGION}" >/dev/null 2>&1 || true
@@ -164,6 +173,11 @@ fi
 echo "    SourceSelectionCriteria.ReplicaModifications reached AWS (issue #1495)"
 
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
+if ! jq -e '.resources.LegacyBucket | .provisionedBy == "sdk" and
+    (.properties.ReplicationConfiguration.Rules[0] | keys == ["Destination", "Status"])' <<<"${STATE_JSON}" >/dev/null; then
+  echo "FAIL: expected an SDK-created legacy rule with only Destination and Status" >&2
+  exit 1
+fi
 REPLICA_KEY_ARN="$(printf '%s' "${STATE_JSON}" | jq -r '.outputs.ReplicaKeyArn // ""')"
 if [ -z "${REPLICA_KEY_ARN}" ] || [ "${REPLICA_KEY_ARN}" = "null" ]; then
   echo "FAIL: cdkd state did not emit a ReplicaKeyArn output" >&2
@@ -200,6 +214,7 @@ if [ "${MIN_SIZE}" != "varies_by_storage_class" ]; then
 fi
 echo "    LifecycleConfiguration.TransitionDefaultMinimumObjectSize reached AWS (issue #1495)"
 
+assert_legacy_rule Enabled ""
 assert_self_logging "self/" "phase 1 create"
 assert_drift_clean "after the phase-1 deploy"
 
@@ -208,7 +223,7 @@ CREATION_P1="$(aws s3api list-buckets \
 echo "    baseline source-bucket CreationDate=${CREATION_P1}"
 
 echo "==> Phase 2: re-deploy (And prefix logs/ -> data/, tag unchanged)"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=false node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 AND_PREFIX_P2="$(aws s3api get-bucket-replication --bucket "${SRC_BUCKET}" --region "${REGION}" \
@@ -240,18 +255,32 @@ if ! printf '%s' "${LOGGING_P2}" | jq -e '.LoggingEnabled.TargetObjectKeyFormat 
 fi
 echo "    PartitionedPrefix reached AWS (issue #7774): TargetObjectKeyFormat=${KEY_FORMAT_P2}"
 
+assert_legacy_rule Disabled "archive/"
 assert_self_logging "" "phase 2 update to {}"
 assert_drift_clean "after the phase-2 update"
 
+echo "==> Phase 2a: remove the disabled legacy rule's prefix"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-capture-observed-state
+if ! aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -e '
+    .resources.LegacyBucket | .provisionedBy == "sdk" and (has("observedProperties") | not) and
+    (.properties.ReplicationConfiguration.Rules[0] | keys == ["Destination", "Id", "Status"])
+  ' >/dev/null; then
+  echo "FAIL: drift must compare the legacy rule to the template with Prefix removed" >&2
+  exit 1
+fi
+assert_legacy_rule Disabled ""
+assert_drift_clean "after removing the legacy prefix"
+
 echo "==> Phase 2b: re-deploy with BlockedEncryptionTypes: {} on the log bucket (expect a refusal)"
 set +e
-REFUSE_OUT="$(CDKD_TEST_UPDATE=true CDKD_TEST_BLOCKED_EMPTY=true node "${LOCAL_DIST}" deploy "${STACK}" \
+REFUSE_OUT="$(CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_BLOCKED_EMPTY=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)"
 REFUSE_RC=$?
 set -e
 if [ "${REFUSE_RC}" -eq 0 ]; then
   echo "FAIL: deploy with BlockedEncryptionTypes: {} exited 0; CloudFormation refuses it" >&2
-  echo "      (pre-fix bug #7775: the block was left out, S3 kept the live one, success reported)" >&2
+  echo "      (pre-fix bug #7775: cdkd omitted the block and reported success)" >&2
   printf '%s\n' "${REFUSE_OUT}" | tail -20 >&2
   exit 1
 fi
@@ -277,10 +306,10 @@ assert_drift_clean "after the refused phase-2b deploy"
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-for b in "${SRC_BUCKET}" "${DST_BUCKET}" "${LOG_BUCKET}"; do
+for b in "${SRC_BUCKET}" "${LEGACY_BUCKET}" "${DST_BUCKET}" "${LOG_BUCKET}"; do
   assert_gone "bucket ${b} still exists after destroy" aws s3api head-bucket --bucket "${b}" --region "${REGION}"
 done
-echo "    all three buckets deleted"
+echo "    all buckets deleted"
 
 # A KMS key cannot be deleted synchronously: PendingDeletion is its terminal state. Only
 # NotFoundException may also pass.
@@ -302,4 +331,4 @@ echo "    replica KMS key state: ${KEY_STATE} (7-day pending window is AWS-manda
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — S3 replication combined And filter CREATE + in-place UPDATE + destroy, all phases passed"
+echo "[verify] PASS — S3 replication legacy prefix and combined And filter, all phases passed"

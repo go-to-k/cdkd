@@ -458,8 +458,7 @@ export function parseReplicationConfiguration(
           }
         }
 
-        // Keep an empty `Filter: {}` (replicate all): S3's V2 schema requires a Filter on every
-        // rule.
+        // S3 requires either a V2 Filter (even {}) or a legacy Prefix ('' matches all keys).
         const filter = rule['Filter'] as Record<string, unknown> | undefined;
         if (filter != null) {
           const and = filter['And'] as Record<string, unknown> | undefined;
@@ -483,6 +482,8 @@ export function parseReplicationConfiguration(
           }
         } else if (rule['Prefix'] !== undefined) {
           sdkRule['Prefix'] = rule['Prefix'] as string;
+        } else if (filter === undefined) {
+          sdkRule['Prefix'] = '';
         }
 
         if (rule['DeleteMarkerReplication']) {

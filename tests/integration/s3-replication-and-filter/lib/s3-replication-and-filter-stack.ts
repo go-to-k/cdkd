@@ -13,6 +13,7 @@ export class S3ReplicationAndFilterStack extends cdk.Stack {
     const account = cdk.Stack.of(this).account;
 
     const srcName = `cdkd-repl-src-${account}`;
+    const legacyName = `cdkd-repl-legacy-${account}`;
     const dstName = `cdkd-repl-dst-${account}`;
     const logName = `cdkd-repl-log-${account}`;
 
@@ -82,7 +83,7 @@ export class S3ReplicationAndFilterStack extends cdk.Stack {
     role.addToPolicy(
       new iam.PolicyStatement({
         actions: ['s3:GetReplicationConfiguration', 's3:ListBucket'],
-        resources: [`arn:aws:s3:::${srcName}`],
+        resources: [`arn:aws:s3:::${srcName}`, `arn:aws:s3:::${legacyName}`],
       })
     );
     role.addToPolicy(
@@ -92,7 +93,7 @@ export class S3ReplicationAndFilterStack extends cdk.Stack {
           's3:GetObjectVersionAcl',
           's3:GetObjectVersionTagging',
         ],
-        resources: [`arn:aws:s3:::${srcName}/*`],
+        resources: [`arn:aws:s3:::${srcName}/*`, `arn:aws:s3:::${legacyName}/*`],
       })
     );
     role.addToPolicy(
@@ -101,6 +102,24 @@ export class S3ReplicationAndFilterStack extends cdk.Stack {
         resources: [`arn:aws:s3:::${dstName}/*`],
       })
     );
+
+    // A V2 filter on any rule would require V2 selectors on every rule in the bucket.
+    const legacy = new s3.CfnBucket(this, 'LegacyBucket', {
+      bucketName: legacyName,
+      versioningConfiguration: { status: 'Enabled' },
+      replicationConfiguration: {
+        role: role.roleArn,
+        rules: [
+          {
+            status: update ? 'Disabled' : 'Enabled',
+            destination: { bucket: dst.attrArn },
+            ...(update && { id: 'test-rule' }),
+            ...(update && process.env.CDKD_TEST_REMOVAL !== 'true' && { prefix: 'archive/' }),
+          },
+        ],
+      },
+    });
+    legacy.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
     const src = new s3.CfnBucket(this, 'SourceBucket', {
       bucketName: srcName,
