@@ -119,8 +119,8 @@ export class ReplacementRunState {
   readonly acceptedWrites = new Set<string>();
 
   /**
-   * Cloud Control route: updates AWS accepted a write of. Only a force-quit reads this; an update
-   * that fails on its own leaves marks.
+   * Cloud Control route: updates AWS accepted a write of. Read only when a force-quit or the
+   * resource deadline ends the update; one that fails on its own leaves marks.
    */
   readonly acceptedCcUpdates = new Set<string>();
 

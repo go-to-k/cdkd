@@ -259,6 +259,13 @@ export async function provisionCreateUpdateNode(
       abandoned?.operation === 'CREATE' && /^[-A-Za-z0-9+/=]{1,128}$/.test(abandoned.requestToken)
         ? { requestToken: abandoned.requestToken, abandonedAt: Date.now() }
         : undefined;
+    // At the deadline the provider still waits, and its marks come after this record.
+    if (
+      deadlineFiredFor(provisionError, logicalId) &&
+      engine.replacementRun.acceptedCcUpdates.has(logicalId)
+    ) {
+      engine.replacementRun.acceptedWrites.add(logicalId);
+    }
     const failedOp: FailedOperation = {
       logicalId,
       changeType: change.changeType as 'CREATE' | 'UPDATE',
