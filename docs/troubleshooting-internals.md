@@ -202,9 +202,11 @@ Functions log-destination rejection is the main example.
 role came from, not on wording: some Cloud Control handlers refuse a
 seconds-old role with a sentence that names nothing (`Error occurred during
 operation 'AWS::MediaPackage::PackagingGroup'.`, `Invalid request provided:
-CREATE`). A Cloud Control create or update whose failure text explains nothing
+CREATE`, `Resource of type 'AWS::AppSync::SourceApiAssociation' with identifier
+'null' did not stabilize.`). A Cloud Control create or update whose failure text explains nothing
 (an `ErrorCode` such as `GeneralServiceException` or `InvalidRequest`, and no
-word beyond the operation, the type and its identifier) is retried when its
+word beyond the operation, the type, its identifier and the handler framework's
+own fixed sentences) is retried when its
 template properties reference an IAM role, instance profile or role policy
 this deploy created or updated less than 120 seconds earlier. No retry starts
 once that principal is older. It runs only inside `cdkd deploy`: deletes,

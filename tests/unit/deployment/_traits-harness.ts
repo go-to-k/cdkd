@@ -93,6 +93,8 @@ export interface Scenario {
    * neither the principal nor what the create left.
    */
   via?: number;
+  /** go-to-k/cdkd#9946: that refusal is the framework's "did not stabilize", and names its remnant. */
+  viaNotStabilized?: boolean;
 }
 
 export type Cmd =
@@ -162,6 +164,16 @@ export interface Live {
 }
 
 /** What Cloud Control reports for a gateway target refused over its gateway's role (measured). */
+const notStabilizedRefusal = (logicalId: string): Error =>
+  new CloudControlOperationFailedError(
+    `CREATE failed for ${logicalId}: Resource of type '${GENERIC}' with identifier 'null' did not stabilize.`,
+    GENERIC,
+    logicalId,
+    `${logicalId}-remnant`,
+    'NotStabilized',
+    'CREATE'
+  );
+
 const hiddenRefusal = (logicalId: string): Error =>
   markUnnamedReplayCollides(
     new CloudControlOperationFailedError(
@@ -307,7 +319,10 @@ export class FakeAws {
       const via = this.sc.via === undefined ? undefined : lid(this.sc.via);
       if (producer!.logicalId === via) {
         const hidden = producer!.refs.some((up) => this.clock < (this.live.get(up)?.propUntil ?? 0));
-        if (hidden) this.refuse('prop', hiddenRefusal(logicalId));
+        if (hidden) {
+          const refusal = this.sc.viaNotStabilized === true ? notStabilizedRefusal : hiddenRefusal;
+          this.refuse('prop', refusal(logicalId));
+        }
       }
       if (this.clock < producer!.propUntil && logicalId !== via) {
         // The window's second half: the role is assumable, a policy on it is
