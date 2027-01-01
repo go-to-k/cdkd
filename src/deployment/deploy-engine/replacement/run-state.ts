@@ -118,6 +118,12 @@ export class ReplacementRunState {
   /** In-place updates AWS accepted a write of; dropped once the update succeeds or is reverted. */
   readonly acceptedWrites = new Set<string>();
 
+  /**
+   * Cloud Control route: updates AWS accepted a write of that have not ended. Only a force-quit
+   * reads this; an update that ends leaves its own marks.
+   */
+  readonly runningCcUpdates = new Set<string>();
+
   /** What an earlier deploy's failed update sent, for the resources this deploy sends again. */
   resentUpdates: ReadonlyMap<string, ResentUpdate> = new Map();
 

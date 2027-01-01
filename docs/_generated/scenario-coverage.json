@@ -806,6 +806,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-force-quit-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-getatt-readback",
       "annotated": true,
       "scenarios": []
@@ -5824,6 +5829,7 @@
     "cc-failed-update-revert",
     "cc-final-snapshot-handlers",
     "cc-flink-emr-settle",
+    "cc-force-quit-update",
     "cc-glue-catalog-encryption",
     "cc-handler-default-name",
     "cc-kept-removal-omission",

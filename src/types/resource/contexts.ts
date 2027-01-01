@@ -162,6 +162,9 @@ export interface UpdateContext extends SecretMaskingContext {
    */
   markUnsettled?: ((propertyName: string) => void) | undefined;
 
+  /** Cloud Control accepted a request of this update; its marks follow only if the wait fails. */
+  noteAcceptedRequest?: (() => void) | undefined;
+
   /**
    * Call only after the add succeeds, naming items AWS lacked before: convergence may remove them.
    * Name removed items only if `readUnsettled` expects them. A `*.heldBefore` path instead names

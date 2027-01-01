@@ -5,6 +5,7 @@ import {
 import { safeMsg } from '../../utils/display-safe.js';
 import { CloudControlOperationFailedError } from './shared.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
+import { sendPastRunningOperation } from './running-operation.js';
 import { underReportedKeys } from '../readback-key-aliases.js';
 import { unsettledWithoutNeverApplied } from '../write-only-kept-immutable.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
@@ -104,8 +105,13 @@ export function updateWithConflictResend(
       ? previousProperties
       : { ...previousProperties, ...Object.fromEntries(dropped.map((k) => [k, properties[k]])) };
   const args = [logicalId, physicalId, resourceType, properties, previous, ctx] as const;
-  if (context?.markUnsettled === undefined) return this.updateOnce(...args);
+  const once = () =>
+    sendPastRunningOperation(this, () => this.updateOnce(...args), {
+      logicalId,
+      resourceType,
+      operation: 'UPDATE',
+    });
+  if (context?.markUnsettled === undefined) return once();
   const info = (message: string) => this.logger.info(message);
-  const once = () => this.updateOnce(...args);
   return resendUpdateOnConflict(once, { logicalId, sleep: (ms) => this.sleep(ms), info });
 }

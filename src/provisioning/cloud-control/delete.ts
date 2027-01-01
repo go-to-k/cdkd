@@ -5,6 +5,7 @@ import {
   userDeleteRequestMayRun,
   withIamUserKeyLock,
 } from '../iam-user-key-lock.js';
+import { awaitRunningOperation, MAX_RUNNING_OPERATION_WAITS } from './running-operation.js';
 import { CloudControlOperationFailedError } from './shared.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { assertNoUnmeasuredProtection } from '../unmeasured-protection.js';
@@ -611,10 +612,13 @@ export async function deleteThroughCloudControl(
   );
   let unsettledResends = 0;
   let falseNotFoundResends = 0;
+  let runningOperationWaits = 0;
   let deleteSentThisAttempt = false;
   let lastAttemptError: unknown;
   for (let attempt = 1; ; attempt++) {
     deleteSentThisAttempt = false;
+    const ownAttempts = (): number =>
+      attempt - unsettledResends - falseNotFoundResends - runningOperationWaits;
     // Kept outside the try so no catch arm re-handles the deadline error.
     throwIfDeadlineExpired(lastAttemptError);
     await awaitTargetsDrained(
@@ -629,7 +633,7 @@ export async function deleteThroughCloudControl(
       (ms) => this.sleep(ms)
     );
     // The wait before a re-send leaves time for another one to take the name.
-    if (unsettledResends + falseNotFoundResends > 0) {
+    if (unsettledResends + falseNotFoundResends + runningOperationWaits > 0) {
       await assertRecordedIdentityBeforeCcDelete.call(
         this,
         logicalId,
@@ -767,10 +771,10 @@ export async function deleteThroughCloudControl(
       if (
         protectedEc2 !== undefined &&
         isTerminationProtectionPropagationError(err.message ?? '') &&
-        attempt - unsettledResends - falseNotFoundResends < maxAttempts
+        ownAttempts() < maxAttempts
       ) {
         this.logger.debug(
-          `Cloud Control delete of ${logicalId} raced the DisableApiTermination flip-off (attempt ${attempt - unsettledResends - falseNotFoundResends}/${maxAttempts}); re-flipping and retrying`
+          `Cloud Control delete of ${logicalId} raced the DisableApiTermination flip-off (attempt ${ownAttempts()}/${maxAttempts}); re-flipping and retrying`
         );
         await reDisableInstanceApiTermination(
           protectedEc2.client,
@@ -779,11 +783,7 @@ export async function deleteThroughCloudControl(
           protectedEc2.observedOn,
           this.logger
         );
-        await deadlineRetrySleep(
-          3000 * (attempt - unsettledResends - falseNotFoundResends),
-          error,
-          (ms) => this.sleep(ms)
-        );
+        await deadlineRetrySleep(3000 * ownAttempts(), error, (ms) => this.sleep(ms));
         continue;
       }
       // The IPAM pool refuses until deleted VPCs/subnets release their allocations, which can lag;
@@ -807,6 +807,14 @@ export async function deleteThroughCloudControl(
           ipamRechecks++;
           continue;
         }
+      }
+      if (
+        !deleteSentThisAttempt &&
+        runningOperationWaits < MAX_RUNNING_OPERATION_WAITS &&
+        (await awaitRunningOperation(this, error, { logicalId, resourceType, operation: 'DELETE' }))
+      ) {
+        runningOperationWaits++;
+        continue;
       }
       if (await waitedForStaging(error)) continue;
       const stageRefusal =

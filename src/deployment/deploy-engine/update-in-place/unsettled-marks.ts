@@ -96,8 +96,8 @@ const HANDLER_CALLS: ReadonlySet<string> = new Set(['InvokeCommand', 'PublishCom
 
 /**
  * Notes that AWS accepted a write of this update, so a failure after it (a wait, a second call) is
- * reverted from what was sent. Cloud Control marks what its patch touched, a nested stack's writes
- * belong to its own resources.
+ * reverted from what was sent. Cloud Control marks what its patch touched once the update failed,
+ * a nested stack's writes belong to its own resources.
  */
 export function acceptedWriteNoter(
   engine: Pick<DeployEngine, 'replacementRun' | 'unsettledMarks'>,
@@ -107,14 +107,30 @@ export function acceptedWriteNoter(
     provider: ResourceProvider;
     provisionedBy: string | undefined;
   }
-): { note: ((commandName: string, error?: unknown) => void) | undefined; stop: () => void } {
+): {
+  note: ((commandName: string, error?: unknown) => void) | undefined;
+  noteRequest: (() => void) | undefined;
+  stop: () => void;
+} {
   // The writes after a provider starts its own replacement go to the new copy.
   let replacing = false;
   const stop = (): void => {
     replacing = true;
   };
-  if (update.provisionedBy === 'cc-api' || update.resourceType === 'AWS::CloudFormation::Stack') {
-    return { note: undefined, stop };
+  if (update.resourceType === 'AWS::CloudFormation::Stack') {
+    return { note: undefined, noteRequest: undefined, stop };
+  }
+  if (update.provisionedBy === 'cc-api') {
+    const noteRequest = (): void => {
+      if (!replacing) engine.replacementRun.runningCcUpdates.add(update.logicalId);
+    };
+    return {
+      note: (_commandName, error) => {
+        if (error === undefined || isAmbiguousOutcomeError(error)) noteRequest();
+      },
+      noteRequest,
+      stop,
+    };
   }
   const custom = isCustomResourceType(update.resourceType);
   return {
@@ -128,6 +144,7 @@ export function acceptedWriteNoter(
         return;
       if (!replacing) engine.replacementRun.acceptedWrites.add(update.logicalId);
     },
+    noteRequest: undefined,
     stop,
   };
 }

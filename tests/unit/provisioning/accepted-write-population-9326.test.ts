@@ -35,6 +35,36 @@ describe('an accepted write of a failed update is noted for every SDK type (go-t
   });
 });
 
+describe('a Cloud Control update is noted apart, for a force-quit only (go-to-k/cdkd#9940)', () => {
+  const noter = () => {
+    const replacementRun = { acceptedWrites: new Set(), runningCcUpdates: new Set() };
+    const made = acceptedWriteNoter({ replacementRun, unsettledMarks: new Map() } as never, {
+      logicalId: 'R',
+      resourceType: 'AWS::ElastiCache::ReplicationGroup',
+      provider: realAws.getProvider('AWS::SQS::Queue'),
+      provisionedBy: 'cc-api',
+    });
+    return { ...made, replacementRun };
+  };
+  const refused = Object.assign(new Error('no'), { $metadata: { httpStatusCode: 400 } });
+
+  it.each([
+    ['its request', (n: ReturnType<typeof noter>) => n.noteRequest?.(), ['R']],
+    ["a service's own call", (n: ReturnType<typeof noter>) => n.note?.('TagResourceCommand'), ['R']],
+    ['a refused call', (n: ReturnType<typeof noter>) => n.note?.('TagResourceCommand', refused), []],
+    [
+      'a call to the copy that replaces it',
+      (n: ReturnType<typeof noter>) => (n.stop(), n.noteRequest?.()),
+      [],
+    ],
+  ])('%s', (_what, act, expected) => {
+    const made = noter();
+    act(made);
+    expect([...made.replacementRun.runningCcUpdates]).toEqual(expected);
+    expect(made.replacementRun.acceptedWrites.size).toBe(0);
+  });
+});
+
 describe('a provider that marks its own keys (go-to-k/cdkd#9326)', () => {
   // A new entry must mark before every write of a property.
   it('is trusted to describe the whole update only when reviewed by name', () => {

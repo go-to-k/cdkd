@@ -79,6 +79,10 @@ export function inFlightOperationsAsFailed(
           }),
         ...(change.changeType === 'UPDATE' &&
           run.engine.replacementRun.updateAttemptFields(logicalId)),
+        ...(change.changeType === 'UPDATE' &&
+          run.engine.replacementRun.runningCcUpdates.has(logicalId) && {
+            acceptedWrite: true as const,
+          }),
       });
     }
   }

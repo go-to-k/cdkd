@@ -654,6 +654,7 @@ export async function applyUpdateInIdLogScope(
         `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
       );
       const token = updateResponse.ProgressEvent.RequestToken;
+      context?.noteAcceptedRequest?.();
       markAttemptedAliasEntries(resourceType, ops, cleanProperties, context);
       const wait = settleSecondCallRefusal(
         this.waitForOperation(token, logicalId, 'UPDATE', resourceType),

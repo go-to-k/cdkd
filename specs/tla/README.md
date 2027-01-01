@@ -97,6 +97,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `lattice-target-drain/CdkdLatticeDrain.tla` | A VPC Lattice target taken off and declared again by Cloud Control updates while AWS drains it | #9083 (fixed: cdkd judges the targets by their states and registers a wanted one AWS does not hold) |
 | `throttled-destroy/CdkdThrottledDestroy.tla` | A `cdkd destroy` of a wide stack whose deletes AWS admits a few at a time | #9576, recurrence of #4774 (fixed: a throttled delete has its own budget, so throttles alone never report one as failed, and its wait ends on Ctrl-C); #9612 (fixed: the policy changes of one Lambda function wait in line, so none is refused) |
 | `pending-id-add/CdkdPendingIdAdd.tla` | An id added back to a VPC endpoint while EC2 still applies its removal | #9372 (fixed: an update that adds an id first waits until the endpoint left `pending`) |
+| `force-quit-update/CdkdForceQuitUpdate.tla` | The next deploy or rollback after a deploy was force-quit while Cloud Control ran one of its updates | #9940 (fixed: the journal notes the accepted update, so the next deploy sends it again, and a call refused by the running one waits for it) |
 | `endpoint-change/CdkdEndpointChange.tla` | The update of a REST API after its endpoint type changed, while API Gateway refuses another endpoint change | #9367 (fixed: a rollback restores the other settings first, and both routes wait for the endpoint change) |
 | `ledger-entry/CdkdLedgerEntry.tla` | One logical id's create-token ledger entry through creates, replacements, dropped templates, rollbacks and destroys | #9145 (fixed: an entry goes once AWS holds nothing its token made, and a destroy looks an undeclared one up) |
 | `state-destroy-order/CdkdStateDestroyOrder.tla` | `cdkd state destroy` over named stacks linked by `Fn::ImportValue`, typed in any order, and the active-import refusal that ends the run | #9137 (fixed: the named stacks are destroyed consumers first) |
@@ -778,6 +779,9 @@ the model changed so that an invariant that held on main no longer does.
 | `throttled-destroy/D-deaf` | as D with `HearsInterrupt = FALSE` | NoSendAfterInterrupt | violated: why the longer wait listens for Ctrl-C |
 | `pending-id-add/P` | `WaitFirst = TRUE` (main), with and without `--no-wait`, up to 4 updates | TypeOK, RecordIsLive | holds (CI) — #9372 fixed |
 | `pending-id-add/P-prefix` | `WaitFirst = FALSE` (main before #9372) | RecordIsLive | **violated: #9372**, pre-fix witness |
+| `force-quit-update/Q` | `Noted = TRUE`, `Waits = TRUE` (main), a deploy or a rollback next; the interrupted update ends at any time, applied or not | TypeOK, SuccessIsDeployed, NeverRefused | holds (CI) — #9940 fixed |
+| `force-quit-update/Q-note-prefix` | `Noted = FALSE` (main before #9940) | SuccessIsDeployed | **violated: #9940**, pre-fix witness |
+| `force-quit-update/Q-wait-prefix` | `Waits = FALSE` (main before #9940) | NeverRefused | **violated: #9940**, pre-fix witness |
 | `endpoint-change/E` | `Split = TRUE`, `Wait = TRUE` (main), a rollback or a deploy; the previous change ends within the wait or after it; Ctrl-C before the split call or at any poll | TypeOK, OthersRestored, ShortWindowPasses, DeployWhole | holds (CI) — #9367 fixed |
 | `endpoint-change/E-prefix` | `Split = FALSE`, `Wait = FALSE`: one call, refused whole (main before #9367) | OthersRestored | **violated: #9367**, pre-fix witness |
 | `endpoint-change/E-wait-prefix` | `Split = FALSE`, `Wait = TRUE`: the whole patch is sent again until the wait ends | OthersRestored | **violated**, a partial fix's witness |

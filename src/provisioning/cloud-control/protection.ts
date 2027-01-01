@@ -19,6 +19,7 @@ import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import type { MaskerFn } from '../masked-retry-logger.js';
 import type { CcProtectionEntry } from '../cc-protection-properties.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
+import { sendPastRunningOperation } from './running-operation.js';
 import { CloudControlOperationFailedError } from './shared.js';
 import { describePollFailure } from './poll-failure.js';
 import { isResourceDeadlineStop } from '../../deployment/resource-deadline.js';
@@ -35,12 +36,17 @@ function sendProtectionPatch(
     desired: {},
     resourceType,
     send: async (ops) => {
-      const response = await provider.cloudControlClient.send(
-        new UpdateResourceCommand({
-          TypeName: resourceType,
-          Identifier: physicalId,
-          PatchDocument: JSON.stringify(ops),
-        })
+      const response = await sendPastRunningOperation(
+        provider,
+        () =>
+          provider.cloudControlClient.send(
+            new UpdateResourceCommand({
+              TypeName: resourceType,
+              Identifier: physicalId,
+              PatchDocument: JSON.stringify(ops),
+            })
+          ),
+        { logicalId, resourceType, operation: 'UPDATE' }
       );
       const token = response.ProgressEvent?.RequestToken;
       if (token) {

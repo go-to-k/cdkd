@@ -13,6 +13,7 @@ import {
   startForceQuitFlushes,
 } from '../../../src/deployment/force-quit-journal.js';
 import { inFlightOperationsAsFailed } from '../../../src/deployment/deploy-engine/execute/force-quit-flush.js';
+import { planResentUpdates, updatesToResend } from '../../../src/deployment/resent-updates.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import { reportCreatedResource } from '../../../src/provisioning/created-resource-sink.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
@@ -93,6 +94,8 @@ function record(logicalId: string): ResourceState {
   };
 }
 
+const ccRecord: ResourceState = { ...record(SLOW), provisionedBy: 'cc-api' };
+
 const DEPENDENT = 'Dependent';
 const OLD = 'Old';
 const SECRET = 's3cr3t-plaintext-value-6894-0123456789';
@@ -109,6 +112,8 @@ interface Scenario {
   slowReports?: string;
   /** SLOW's attempted bag carries a resolved secret. */
   slowSecret?: boolean;
+  /** UPDATE `SLOW` through Cloud Control; `accepted`: its request went in before it waits. */
+  slowCcUpdate?: { accepted: boolean };
   /** Fail output resolution (`--strict-getatt`). */
   failOutputs?: boolean;
 }
@@ -157,7 +162,14 @@ describe('executeDeployment force-quit flusher (go-to-k/cdkd#6894)', () => {
               : resolve({ physicalId: `phys-${logicalId}`, attributes: {} });
         });
       }),
-      update: vi.fn(),
+      update: vi.fn().mockImplementation((...args: unknown[]) => {
+        if (scenario.slowCcUpdate?.accepted) {
+          (args[5] as { noteAcceptedRequest: () => void }).noteAcceptedRequest();
+        }
+        return new Promise((resolve) => {
+          releaseSlow = () => resolve({ physicalId: `phys-${SLOW}`, wasReplaced: false });
+        });
+      }),
       delete: vi.fn().mockImplementation((logicalId: string) =>
         logicalId === OLD
           ? new Promise<void>((resolve) => (releaseDelete = resolve))
@@ -168,7 +180,11 @@ describe('executeDeployment force-quit flusher (go-to-k/cdkd#6894)', () => {
       version: 8,
       stackName: STACK,
       region: 'us-east-1',
-      resources: scenario.slowDelete ? { [OLD]: record(OLD) } : {},
+      resources: scenario.slowDelete
+        ? { [OLD]: record(OLD) }
+        : scenario.slowCcUpdate
+          ? { [SLOW]: ccRecord }
+          : {},
       outputs: {},
       lastModified: Date.now(),
     };
@@ -179,7 +195,21 @@ describe('executeDeployment force-quit flusher (go-to-k/cdkd#6894)', () => {
         ? [[OLD, { logicalId: OLD, changeType: 'DELETE', resourceType: TYPE } as never]]
         : [
             [FAST, createChange(FAST)],
-            [SLOW, createChange(SLOW)],
+            [
+              SLOW,
+              scenario.slowCcUpdate
+                ? ({
+                    logicalId: SLOW,
+                    changeType: 'UPDATE',
+                    resourceType: TYPE,
+                    currentProperties: ccRecord.properties,
+                    desiredProperties: { Name: 'sent' },
+                    propertyChanges: [
+                      { path: 'Name', oldValue: SLOW, newValue: 'sent', requiresReplacement: false },
+                    ],
+                  } as unknown as ResourceChange)
+                : createChange(SLOW),
+            ],
             ...(scenario.dependent
               ? ([[DEPENDENT, createChange(DEPENDENT)]] as [string, ResourceChange][])
               : []),
@@ -228,7 +258,9 @@ describe('executeDeployment force-quit flusher (go-to-k/cdkd#6894)', () => {
       } as never,
       {
         getProvider: vi.fn().mockReturnValue(provider),
-        getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' }),
+        getProviderFor: vi
+          .fn()
+          .mockReturnValue({ provider, provisionedBy: scenario.slowCcUpdate ? 'cc-api' : 'sdk' }),
         getRegisteredTypes: vi.fn().mockReturnValue([]),
         getCloudControlProvider: vi.fn(),
         validateResourceTypes: vi.fn(),
@@ -307,6 +339,43 @@ describe('executeDeployment force-quit flusher (go-to-k/cdkd#6894)', () => {
     expect(appendRollbackJournalSegment).toHaveBeenCalledOnce();
     expect(registeredForceQuitFlushCount()).toBe(0);
   });
+
+  it.each([
+    [true, ['Name']],
+    [false, undefined],
+  ])(
+    'a Cloud Control update in flight, its request accepted: %s, is sent again by the next deploy for %j (go-to-k/cdkd#9940)',
+    async (accepted, resentKeys) => {
+      const deploying = buildEngine({ slowCcUpdate: { accepted } }).deploy(STACK, {
+        Resources: { ...template.Resources, [SLOW]: { Type: TYPE, Properties: { Name: 'sent' } } },
+      });
+      deploying.catch(() => undefined);
+      await untilSlowInFlight();
+      await startForceQuitFlushes().done;
+      const segment = appendRollbackJournalSegment.mock.calls[0]![2];
+      expect(segment.failedOperations).toEqual([
+        expect.objectContaining({
+          logicalId: SLOW,
+          changeType: 'UPDATE',
+          attemptedProperties: { Name: 'sent' },
+        }),
+      ]);
+      expect(segment.failedOperations[0].acceptedWrite).toBe(accepted ? true : undefined);
+
+      const unchanged = new Map([
+        [SLOW, { logicalId: SLOW, changeType: 'NO_CHANGE', resourceType: TYPE } as never],
+      ]) as unknown as Map<string, ResourceChange>;
+      const original = { Resources: { [SLOW]: { Type: TYPE, Properties: ccRecord.properties } } };
+      planResentUpdates(
+        unchanged,
+        original,
+        updatesToResend({ resources: { [SLOW]: ccRecord } }, [segment])
+      );
+      expect(unchanged.get(SLOW)!.propertyChanges?.map((change) => change.path)).toEqual(resentKeys);
+      releaseSlow!();
+      await expect(deploying).rejects.toThrow();
+    }
+  );
 
   it('the engine waits for a started flush before it ends the run, so its exit cannot cut the write short', async () => {
     const deploying = buildEngine().deploy(STACK, template);
@@ -587,7 +656,7 @@ describe('inFlightOperationsAsFailed', () => {
       {
         engine: {
           attemptedResolvedProps: new Map([['Changed', attempted]]),
-          replacementRun: { oldDeletedBeforeCreate: new Set(['Changed']), sentCustomRequests: new Map(), updateAttemptFields: () => ({ replacementAttempt: 'old-delete-sent' }) },
+          replacementRun: { runningCcUpdates: new Set(), oldDeletedBeforeCreate: new Set(['Changed']), sentCustomRequests: new Map(), updateAttemptFields: () => ({ replacementAttempt: 'old-delete-sent' }) },
         } as never,
         currentState: {
           resources: {
