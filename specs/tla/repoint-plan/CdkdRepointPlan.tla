@@ -233,7 +233,7 @@ Init ==
   /\ uKind \in {"custom", "plain"} /\ xCompleted \in BOOLEAN
   /\ PlanSetEmpty => noNewer /\ ~staticRefusal
   \* A failed op's attempt always seeds the registry (preview-left-live.ts noteSegment).
-  /\ (origin = "failed" \/ (origin = "bare-custom" /\ ~xCompleted)) => seeded
+  /\ (origin = "failed" \/ where = "failed" \/ (origin = "bare-custom" /\ ~xCompleted)) => seeded
   /\ olderRefused = FALSE
   /\ newId = "unset"
   /\ phase = "reversal"
