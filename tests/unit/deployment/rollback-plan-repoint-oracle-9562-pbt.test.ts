@@ -294,9 +294,10 @@ function precisionOf(lines: string[]): {
   for (const [i, l] of lines.entries()) {
     if (SEGMENT.test(l)) segment++;
     const at = `${blocks[i]!.stack}|${blocks[i]!.runId}|${segment}`;
-    const row = /^ *- \(decided at run time[^)]*\) (\S+) \(/.exec(l);
+    // A worst case may carry its action too: `(decided at run time; if not kept) delete   X (`.
+    const row = /^ *- \(decided at run time[^)]*\) (?:[a-z][a-z-]* +)?(\S+) \(/.exec(l);
     if (row) undecided.set(`${at}|${row[1]}`, (undecided.get(`${at}|${row[1]}`) ?? 0) + 1);
-    else {
+    else if (!/\(decided at run time/.test(l)) {
       const shown = ROW.exec(l);
       if (shown && !/\(decided at run time/.test(lines[i - 1] ?? '')) exact.add(`${at}|${shown[2]}`);
     }

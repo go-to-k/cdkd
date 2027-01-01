@@ -89,6 +89,9 @@ export class PlannedRepoints {
   /** This segment's readers, by what they read, until the step that moves it is behind. */
   private readonly pending = new Map<string, string[]>();
   private readonly seedsNow = new Set<string>();
+  /** Movers whose step is behind: a revision or id its step answers leaves the record unproven. */
+  private readonly unprovenMovers = new Set<string>();
+  private readonly unprovenNow = new Set<string>();
   /** Reached custom resources: a moved-off copy a policy retains reads what its record read. */
   private readonly copyLeavers = new Set<string>();
 
@@ -118,7 +121,9 @@ export class PlannedRepoints {
   /** The steps noted so far are behind what the plan shows next (a segment's failed pass). */
   settleSteps(): void {
     for (const id of this.movingNow) this.movedBefore.add(id);
+    for (const id of this.unprovenNow) this.unprovenMovers.add(id);
     for (const id of this.pending.keys()) this.reachedIds.add(id);
+    this.unprovenNow.clear();
     this.movingNow.clear();
     this.pending.clear();
     this.seedsNow.clear();
@@ -169,17 +174,18 @@ export class PlannedRepoints {
       if (!this.reachedIds.has(id)) this.pending.set(id, upstreams);
       const types = [
         view[id]?.resourceType ?? '',
-        ...this.journalOps.filter((op) => op.logicalId === id).map((op) => op.resourceType),
+        ...this.journalOps
+          .filter((op) => op.logicalId === id)
+          .flatMap((op) => [op.resourceType, op.previousState?.resourceType ?? '']),
       ];
       if (types.some(isCustomResourceType)) this.copyLeavers.add(id);
     }
     // A custom resource's write may answer another physical id, which an older op of the same id
-    // then meets: it moves the rest of the run even with no reader. A revision it may mint leaves
-    // its own record unproven, so the run's newer ids keep it (restored-records.ts); only a
-    // replacement's reversal the newer-reader check already models (newer-readers-preflight.ts).
+    // then meets: it moves the rest of the run even with no reader. Any mover but a replacement,
+    // whose reversal the newer-reader check models, leaves its own record unproven there.
     for (const op of ops) {
       if (!seeds.includes(op.logicalId)) continue;
-      if (!isReplacementOp(op as CompletedOperation)) this.movingNow.add(op.logicalId);
+      if (!isReplacementOp(op as CompletedOperation)) this.unprovenNow.add(op.logicalId);
       const types = [op.resourceType, op.previousState?.resourceType ?? ''];
       if (types.some(isCustomResourceType) && !reached.has(op.logicalId)) {
         this.moving.set(op.logicalId, [op.logicalId]);
@@ -201,14 +207,16 @@ export class PlannedRepoints {
     newerIds: ReadonlySet<string>,
     segmentOps: readonly (CompletedOperation | FailedOperation)[]
   ): boolean {
+    const touched = (id: string) => this.touches(id);
+    // A copy a reached custom resource moves off and a policy keeps is checked with or without newer
+    // ids (newer-readers-preflight.ts).
+    if ([...this.copyLeavers].some(touched)) return true;
     if (newerIds.size === 0) return false;
     // The check runs before this segment replays, over what newer segments left. A move changes it
     // only through what it reaches, a newer resource (`newerIds` holds the proven ones too) or one of
     // this segment's ops, and through a mover whose record it then cannot prove put back.
-    const touched = (id: string) => this.touches(id);
-    if ([...newerIds].some(touched) || segmentOps.some((op) => touched(op.logicalId))) return true;
-    // A copy a reached custom resource moves off and a policy keeps is checked outside `newerIds`.
-    if ([...this.copyLeavers].some(touched)) return true;
+    const unproven = (id: string) => touched(id) || this.unprovenMovers.has(id);
+    if ([...newerIds].some(unproven) || segmentOps.some((op) => touched(op.logicalId))) return true;
     if (segmentOps.some((op) => plannedMoveReaches(op, this.moves))) return true;
     // A nested revert puts recorded dependencies back once its replay is clean
     // (nested-child-journal.ts), which the plan's records never take.

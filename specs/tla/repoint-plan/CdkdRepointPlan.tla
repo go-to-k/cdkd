@@ -91,7 +91,11 @@
    move reaches is definite (PlanDefiniteOutsideReach).  Narrowing too far
    hides a delete: to the readers a move reaches directly, not its closure
    (PlanNarrowsDirect), or a definite refusal whose reader a move does reach
-   (PlanNarrowsIgnoresCheck).
+   (PlanNarrowsIgnoresCheck).  A revision X mints with no reader
+   (`bare-revision`) moves nothing, yet leaves X's own record unproven, so X
+   stays a newer resource and the run refuses when X reads what the older
+   segment changes (`selfReads`): the narrowed plan still leaves that check to
+   the run (PlanSelfUnproven).
 
    Witnesses (each flag off fails PlanShowsEveryDelete, PlanShowsEveryRefusal
    or RunUnchanged): PlanSweep
@@ -104,37 +108,40 @@
    PlanRegistryHolds (`R-registry-prefix`), PlanUnplannedBinds
    (`R-unplanned-prefix`); PlanNarrows off fails PlanExactOutsideReach
    (`R-narrow-prefix`), PlanNarrowsDirect on or PlanNarrowsIgnoresCheck on fails
-   PlanShowsEveryDelete (`R-direct-prefix`, `R-check-prefix`); every re-point
+   PlanShowsEveryDelete (`R-direct-prefix`, `R-check-prefix`), PlanSelfUnproven
+   off fails PlanShowsEveryRefusal (`R-self-prefix`); every re-point
    flag off is main before #9562 (`R-prefix`). *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS PlanSweep, PlanPending, PlanCarries, PlanFailedUpstream, PlanRevision, PlanAdditive,
   PlanReached, PlanFailedReaders, PlanHeldMoves, PlanRefusalWorstCase, PlanIsolated,
   PlanAsksAsMain, PlanRegistryHolds, PlanUnplannedBinds, PlanNarrows, PlanNarrowsDirect,
-  PlanNarrowsIgnoresCheck
+  PlanNarrowsIgnoresCheck, PlanSelfUnproven
 
 
 Readers == {"J", "U"}
 MovedId(r) == IF r = "J" THEN "moved-J" ELSE "moved-U"
-Origins == {"completed", "failed", "revision", "none"}
+Origins == {"completed", "failed", "revision", "bare-revision", "none"}
 \* The readers a move reaches: the sweep runs only after a reversal or a re-create.
-Reached(o) == CASE o = "revision" -> {"J"} [] o = "none" -> {} [] OTHER -> Readers
+Reached(o) == CASE o = "revision" -> {"J"} [] o \in {"none", "bare-revision"} -> {}
+                [] OTHER -> Readers
 
 VARIABLES origin, where, jKind, chain, held, refusalReal, guess, mainStops, newId, phase,
   repointed, moved, deleted, planShown, olderRefused, gate, seeded, unplanned,
-  staticRefusal, kFlips, kDeletes
+  staticRefusal, kFlips, kDeletes, selfReads
 
 vars == <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, newId, phase,
   repointed, moved, deleted, planShown, olderRefused, gate, seeded, unplanned,
-  staticRefusal, kFlips, kDeletes>>
+  staticRefusal, kFlips, kDeletes, selfReads>>
 \* What the run's steps never change: the plan's inputs and the answers it cannot know.
 fixed == <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, gate, seeded,
-  unplanned, staticRefusal, kFlips, kDeletes>>
+  unplanned, staticRefusal, kFlips, kDeletes, selfReads>>
 
 \* The run's own refusal of the older segment, as main's run decides it: a moved reader, Z kept by
 \* the delete registry, or a newer child segment the parent never replays.
 MainRefuses == (refusalReal /\ newId = "fresh" /\ "J" \in repointed) \/ gate \/ unplanned \/
-  (staticRefusal /\ ~("K" \in moved /\ kFlips))
+  (staticRefusal /\ ~("K" \in moved /\ kFlips)) \/
+  (selfReads /\ origin = "bare-revision" /\ newId = "fresh")
 \* A plan that is not isolated may act on its guess: mark an op the run reads, or refuse.
 PlanActsOnGuess(g) == ~PlanIsolated /\ g
 \* Where main's plan walks the segment, it asks AWS; a plan that does not leaves the run to ask.
@@ -156,16 +163,22 @@ KReach(o, k, c) == c /\ k = "custom" /\ "J" \in Reached(o)
 \* K's older row shows its worst case (a possible delete k).
 KRowWorst(o, k, c) ==
   IF PlanNarrows THEN ~PlanNarrowsDirect /\ KReach(o, k, c) ELSE o # "none"
+\* A mover whose own record the run cannot prove put back stays a newer resource.
+SelfUnproven(o) == o = "bare-revision"
 \* The plan stops at the check's refusal: nothing it does not know decides it.
 Definite(o, k, c, sd, u, sr) ==
   /\ sr /\ ~sd /\ ~u
-  /\ IF PlanNarrows THEN PlanNarrowsIgnoresCheck \/ ~KReach(o, k, c) ELSE o = "none"
+  /\ IF PlanNarrows
+       THEN PlanNarrowsIgnoresCheck \/ (~KReach(o, k, c) /\ ~(PlanSelfUnproven /\ SelfUnproven(o)))
+       ELSE o = "none"
 PlanShows(o, w, k, c, h, g, sd, u, sr) ==
   {"n"} \cup (IF PlanAdditive THEN {"z"} ELSE {}) \cup
   \* The older segment's delete d, and its refusal when the plan shows the worst case.
   (IF PlanActsOnGuess(g) \/ Definite(o, k, c, sd, u, sr) THEN {} ELSE {"d"}) \cup
   (IF Definite(o, k, c, sd, u, sr) THEN {"refused", "refused-definite"}
-   ELSE IF (PlanRefusalWorstCase /\ o # "none") \/ (PlanRegistryHolds /\ sd) \/
+   ELSE IF (PlanRefusalWorstCase /\ o # "none" /\
+            (~PlanNarrows \/ Reached(o) # {} \/ (PlanSelfUnproven /\ SelfUnproven(o)))) \/
+          (PlanRegistryHolds /\ sd) \/
       (PlanUnplannedBinds /\ u) \/ sr
      THEN {"refused"} ELSE {}) \cup
   (IF KRowWorst(o, k, c) /\ ~Definite(o, k, c, sd, u, sr) THEN {"k"} ELSE {}) \cup
@@ -182,6 +195,7 @@ Init ==
   /\ held \in BOOLEAN /\ refusalReal \in BOOLEAN /\ guess \in BOOLEAN /\ mainStops \in BOOLEAN
   /\ seeded \in BOOLEAN /\ gate \in (IF seeded THEN BOOLEAN ELSE {FALSE}) /\ unplanned \in BOOLEAN
   /\ staticRefusal \in BOOLEAN /\ kFlips \in BOOLEAN /\ kDeletes \in BOOLEAN
+  /\ selfReads \in BOOLEAN
   /\ olderRefused = FALSE
   /\ newId = "unset"
   /\ phase = "reversal"
@@ -259,6 +273,7 @@ TypeOK ==
   /\ held \in BOOLEAN /\ refusalReal \in BOOLEAN /\ guess \in BOOLEAN /\ olderRefused \in BOOLEAN
   /\ mainStops \in BOOLEAN /\ gate \in BOOLEAN /\ seeded \in BOOLEAN /\ unplanned \in BOOLEAN
   /\ staticRefusal \in BOOLEAN /\ kFlips \in BOOLEAN /\ kDeletes \in BOOLEAN
+  /\ selfReads \in BOOLEAN
   /\ newId \in {"unset", "o", "fresh"}
   /\ phase \in {"reversal", "readers", "done"}
   /\ repointed \subseteq Readers \cup {"K"} /\ moved \subseteq repointed
@@ -274,7 +289,8 @@ RunUnchanged == phase = "done" => (olderRefused = MainRefuses)
 PlanExactOutsideReach == ~KReach(origin, jKind, chain) => "k" \notin planShown
 \* PlanDefiniteOutsideReach: a refusal whose reader no move reaches is definite.
 PlanDefiniteOutsideReach ==
-  (staticRefusal /\ ~seeded /\ ~unplanned /\ ~KReach(origin, jKind, chain)) =>
+  (staticRefusal /\ ~seeded /\ ~unplanned /\ ~KReach(origin, jKind, chain) /\
+   ~SelfUnproven(origin)) =>
     "refused-definite" \in planShown
 Finishes == <>(phase = "done")
 =============================================================================
