@@ -312,6 +312,22 @@ describe('forceQuitFlusher', () => {
     expect(state.resources.R.unsettledItems).toEqual(expected);
   });
 
+  it.each([
+    ['failed on its own and saved them', { ownUpdateMarked: true }, false],
+    ['was refused before it sent anything', {}, true],
+  ])('a later update that %s: the cut-off marks are adopted again: %s', (_name, later, adopted) => {
+    const record = { physicalId: 'p', resourceType: 'T', properties: {} } as ResourceState;
+    const op = { logicalId: 'R', changeType: 'UPDATE', resourceType: 'T', previousState: record };
+    const cutOffMarks = { unsettledProperties: ['Tags'] };
+    const segments = [
+      { failedOperations: [{ ...op, ownUpdateMarked: true, cutOffMarks }], operations: [] },
+      { failedOperations: [{ ...op, ...later }], operations: [] },
+    ] as never;
+    const state = { resources: { R: record } };
+    adoptJournaledMarks(state, segments);
+    expect('unsettledProperties' in state.resources.R).toBe(adopted);
+  });
+
   // go-to-k/cdkd#8662: an in-flight update that already marked keys reached
   // AWS, so a later --revert-failed reads it as that update's own removal.
   it('journals ownUpdateMarked on an in-flight UPDATE with run marks only', async () => {

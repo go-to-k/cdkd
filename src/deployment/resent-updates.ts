@@ -65,8 +65,13 @@ function failedAttempts(
   return out;
 }
 
-const journaledMarks = (ops: readonly FailedOperation[]) =>
-  ops.flatMap((op) => (op.cutOffMarks === undefined ? [] : [op.cutOffMarks]));
+/** Newest first. A later update that failed on its own has saved the marks before it. */
+function journaledMarks(
+  ops: readonly FailedOperation[]
+): NonNullable<FailedOperation['cutOffMarks']>[] {
+  const saved = ops.findIndex((op) => op.ownUpdateMarked === true && op.cutOffMarks === undefined);
+  return (saved === -1 ? ops : ops.slice(0, saved)).flatMap((op) => op.cutOffMarks ?? []);
+}
 
 /** Puts back the marks a force-quit could only journal, so those keys converge. */
 export function adoptJournaledMarks(

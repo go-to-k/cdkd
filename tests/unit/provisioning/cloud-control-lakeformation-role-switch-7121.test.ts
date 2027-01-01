@@ -387,15 +387,30 @@ describe('a role switch cut off midway (#9944)', () => {
     expect(marks).toContain('RoleArn after CreateResourceCommand');
   });
 
-  it('notes and marks the registration of a location that is gone already', async () => {
-    serve('gone');
+  it.each([
+    ['registers', ['SUCCESS'], false, true],
+    ['registers while its status cannot be read', ['SUCCESS'], true, true],
+    ['fails to register', ['FAILED'], false, false],
+  ] as const)('a location gone already that %s', async (_name, creates, unreadable, marked) => {
+    serve('gone', [...creates]);
+    if (unreadable) {
+      const answer = mockCcSend.getMockImplementation()!;
+      mockCcSend.mockImplementation((command: { constructor: { name: string } }) =>
+        command.constructor.name === 'GetResourceRequestStatusCommand'
+          ? Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDeniedException' }))
+          : (answer(command) as unknown)
+      );
+    }
     const noteRequest = vi.fn();
     const markUnsettled = vi.fn();
-    await new CloudControlProvider().update('Loc', ARN, T, own, slr, {
-      noteRequest,
-      markUnsettled,
-    } as never);
+    const update = new CloudControlProvider()
+      .update('Loc', ARN, T, own, slr, { noteRequest, markUnsettled } as never)
+      .then(
+        () => 'done',
+        () => 'failed'
+      );
+    expect(await update).toBe(marked && !unreadable ? 'done' : 'failed');
     await expect(noteRequest.mock.calls[0]![0]).resolves.toBe(true);
-    expect(markUnsettled).toHaveBeenCalledWith('RoleArn');
+    expect(markUnsettled.mock.calls.flat().includes('RoleArn')).toBe(marked);
   });
 });
