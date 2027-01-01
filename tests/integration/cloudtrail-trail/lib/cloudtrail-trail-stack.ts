@@ -163,6 +163,8 @@ export class CloudTrailTrailStack extends cdk.Stack {
           }
         : {}),
     });
+    // AWS checks the grant on this update too, since the trail keeps its log group.
+    if (grantOffPhase) trailLogsRole.node.addDependency(trail);
     // `false` is not the AWS default. An override because the L1 may predate the property.
     if (!removalPhase) {
       trail.addPropertyOverride('RecursiveLogging', false);
