@@ -122,18 +122,20 @@ describe('a create refused while another operation runs (#9927)', () => {
   });
 
   it.each([
-    [18_000, 1],
-    [30_000, 2],
-  ])('with %i ms left, is sent again only with room to record the request', async (timeoutMs, sends) => {
+    [18_000, 0, 1],
+    [19_500, 1_500, 1],
+    [30_000, 1_500, 2],
+  ])('with %i ms left and a wait that runs %i ms over, is sent again only with room to record the request', async (timeoutMs, over, sends) => {
     vi.useFakeTimers();
     try {
       const attempt = vi.fn().mockRejectedValueOnce(failed('ResourceConflict')).mockResolvedValue('ok');
-      const run = withResourceDeadline(() => resendOnConflict(attempt, options), {
+      const slow = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms + over / 4));
+      const run = withResourceDeadline(() => resendOnConflict(attempt, { ...options, sleep: slow }), {
         warnAfterMs: timeoutMs / 2,
         timeoutMs,
         onTimeout: () => new Error('timeout'),
       }).catch(() => undefined);
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(10_000);
       await run;
       expect(attempt).toHaveBeenCalledTimes(sends);
     } finally {
@@ -164,16 +166,19 @@ describe('a create refused while another operation runs (#9927)', () => {
     expect(new Set(tokens).size).toBe(2);
   });
 
-  it('the provider sends the create once when an event named a resource before it failed', async () => {
+  it.each([
+    ['its first answer', 'a|e|1', undefined],
+    ['a later event', undefined, 'a|e|1'],
+  ])('the provider sends the create once when %s named a resource', async (_when, first, later) => {
     let creates = 0;
     const statuses = [
-      { OperationStatus: 'IN_PROGRESS', Identifier: 'a|e|1' },
+      { OperationStatus: 'IN_PROGRESS', Identifier: later },
       { OperationStatus: 'FAILED', ErrorCode: 'ResourceConflict', StatusMessage: REFUSAL },
     ];
     send.mockImplementation((cmd: { constructor: { name: string } }) => {
       if (cmd.constructor.name === 'CreateResourceCommand') {
         creates++;
-        return Promise.resolve({ ProgressEvent: { RequestToken: 't' } });
+        return Promise.resolve({ ProgressEvent: { RequestToken: 't', Identifier: first } });
       }
       if (cmd.constructor.name === 'GetResourceRequestStatusCommand') {
         return Promise.resolve({ ProgressEvent: statuses.shift() ?? { OperationStatus: 'SUCCESS', Identifier: 'a|e|2' } });

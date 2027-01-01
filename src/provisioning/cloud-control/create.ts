@@ -20,6 +20,7 @@ import {
   stringifyJsonProperties,
   stripNullValues,
   CloudControlOperationFailedError,
+  noteNamedEarlier,
   handlerTextOf,
 } from './shared.js';
 import {
@@ -209,6 +210,12 @@ export async function createInIdLogScope(
         true
       );
     } catch (waitError) {
+      if (
+        createResponse.ProgressEvent.Identifier &&
+        waitError instanceof CloudControlOperationFailedError
+      ) {
+        noteNamedEarlier(waitError);
+      }
       const adopted = await recoverFailedCreateIdentifier({
         logicalId,
         resourceType,

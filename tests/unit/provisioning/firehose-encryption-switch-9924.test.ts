@@ -41,8 +41,9 @@ let exists: boolean;
 let sent: string[];
 let neverFree: boolean;
 let refusal: Error | undefined;
-/** Runs inside a read that finds the stream settled. */
-let onSettledRead: () => Promise<void>;
+/** Runs inside the nth read after the refusal that finds the stream settled. */
+let onSettledRead: (nth: number) => Promise<void>;
+let settledReads: number;
 
 const count = (verb: string): number => sent.filter((v) => v === verb).length;
 
@@ -56,6 +57,7 @@ beforeEach(() => {
   neverFree = false;
   refusal = undefined;
   onSettledRead = () => Promise.resolve();
+  settledReads = 0;
   mockSend.mockImplementation(
     async (command: {
       constructor: { name: string };
@@ -67,7 +69,7 @@ beforeEach(() => {
       const busy = Date.now() < busyUntil;
       const reads = Date.now() < busyUntil - lag;
       if (verb === 'DescribeDeliveryStream') {
-        if (!reads && count(verb) > 0 && sent.some((v) => /^(UpdateDestination|DeleteD)/.test(v))) await onSettledRead();
+        if (!reads && count(verb) > 0 && sent.some((v) => /^(UpdateDestination|DeleteD)/.test(v))) await onSettledRead(++settledReads);
         return {
           DeliveryStreamDescription: {
             DeliveryStreamStatus: reads && busyWith === 'CREATING' ? 'CREATING' : 'ACTIVE',
@@ -171,9 +173,13 @@ describe('a Firehose call AWS refuses while the stream is busy (#9924)', () => {
       }
     });
 
-    it('is not sent again once a slow read passes the resource timeout', async () => {
+    // The second read is the one an update takes the version from.
+    it.each(
+      verb === 'UpdateDestination' ? [1, 2] : [1]
+    )('is not sent again once slow read %i passes the resource timeout', async (slow) => {
       busyUntil = Date.now() + 12_000;
-      onSettledRead = () => new Promise((resolve) => setTimeout(resolve, 60_000));
+      onSettledRead = (nth) =>
+        nth === slow ? new Promise((resolve) => setTimeout(resolve, 60_000)) : Promise.resolve();
       await settle(() =>
         withResourceDeadline(call, {
           warnAfterMs: 20_000,
@@ -182,6 +188,7 @@ describe('a Firehose call AWS refuses while the stream is busy (#9924)', () => {
         })
       );
       await vi.advanceTimersByTimeAsync(300_000);
+      expect(settledReads).toBe(slow);
       expect(count(verb)).toBe(1);
     });
 

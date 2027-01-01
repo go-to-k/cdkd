@@ -105,7 +105,7 @@ export async function resendOnConflict<T>(
         delay,
         `waiting to re-send the ${create ? 'create' : 'update'} of ${logicalId}`
       );
-      if (!waited || stopped()) throw error;
+      if (!waited || stopped() || enclosingDeadlineRemainingMs() <= room) throw error;
     }
   }
 }
