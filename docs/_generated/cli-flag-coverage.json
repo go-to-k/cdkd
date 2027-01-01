@@ -4077,6 +4077,7 @@
         "cc-service-tags",
         "cc-write-only-secret-version",
         "cdk-cross-account-lookup-role",
+        "cloudtrail-trail",
         "cognito",
         "cognito-remove-protection-temp-password",
         "conditions",

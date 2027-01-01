@@ -110,7 +110,10 @@ const MEASURED: readonly MeasuredConsumer[] = [
   {
     type: 'AWS::CloudTrail::Trail',
     paths: 'CloudWatchLogsRoleArn',
-    anchors: ['Verify in IAM that the role has adequate trust relationships'],
+    anchors: [
+      'Verify in IAM that the role has adequate trust relationships',
+      'Verify in IAM that the role has adequate permissions',
+    ],
     cadence: 'iam',
   },
   // `DomainIAMRoleName` is unmeasured.
