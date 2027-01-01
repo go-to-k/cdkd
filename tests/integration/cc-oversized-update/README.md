@@ -1,6 +1,6 @@
 # cc-oversized-update
 
-Cloud Control creates a resource with a definition of any length, but refuses an
+Cloud Control creates a resource with a long definition, but refuses an
 update whose patch is longer than 262,144 characters. CloudFormation updates the
 same resource ([#9970](https://github.com/go-to-k/cdkd/issues/9970)).
 
@@ -12,6 +12,8 @@ same resource ([#9970](https://github.com/go-to-k/cdkd/issues/9970)).
 - A second dashboard of 47,000 characters holds a secret reference and a Markdown
   rule (`***`): cdkd once matched such a text with a regular expression too long
   for the JavaScript engine ([#9973](https://github.com/go-to-k/cdkd/issues/9973)).
+- A third dashboard holds a secret of 40,000 characters, which `verify.sh` creates.
+  cdkd searches what it saves for that value.
 
 `verify.sh` creates them, changes them, has a deploy that changes all of them
 fail and roll back, reverts dashboards changed by hand, and destroys the stack.

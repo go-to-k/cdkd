@@ -51,6 +51,19 @@ export class CcOversizedUpdateStack extends cdk.Stack {
       }),
     });
 
+    // verify.sh creates this secret: CloudFormation generates none of this length.
+    const longSecret = cdk.SecretValue.secretsManager(`${this.stackName}-long`).unsafeUnwrap();
+    new cloudwatch.CfnDashboard(this, 'LongSecret', {
+      dashboardBody: this.toJsonString({
+        widgets: [
+          {
+            ...{ type: 'text', x: 0, y: 0, width: 6, height: 6 },
+            properties: { markdown: `# v${version}\n${longSecret}` },
+          },
+        ],
+      }),
+    });
+
     new cloudwatch.CfnDashboard(this, 'Board', {
       dashboardBody: JSON.stringify({
         widgets: Array.from({ length: 400 }, (_, i) => ({

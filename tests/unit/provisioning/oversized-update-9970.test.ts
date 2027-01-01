@@ -1,11 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { fakeAttempts } from './fake-attempts.js';
 import { applyPatch, type Op } from './_json-patch.js';
-import {
-  MAX_PATCH_CHARACTERS,
-  patchCharacters,
-} from '../../../src/provisioning/cloud-control/oversized-update.js';
+import { characterCount } from '../../../src/provisioning/cloud-control/compact-patch-ops.js';
+import { MAX_PATCH_CHARACTERS } from '../../../src/provisioning/cloud-control/oversized-update.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
 import { clearWriteOnlyPropertiesCache } from '../../../src/provisioning/write-only-properties.js';
@@ -104,6 +103,7 @@ beforeEach(() => {
           RuleGroupResponse: {
             Description: 'held',
             EncryptionConfiguration: { Type: 'CUSTOMER_KMS', KeyId: 'key' },
+            SourceMetadata: { SourceArn: 'source' },
             SummaryConfiguration: { RuleOptions: ['SID'] },
           },
         };
@@ -130,15 +130,20 @@ function update(type: string, desired: Bag, previous: Bag, context: Partial<Cont
 }
 
 describe('an update longer than Cloud Control takes (#9970)', () => {
+  const body = (text: string) => ({ DashboardBody: long(text) });
+  const rules = (text: string, extra: Bag = {}) => ({ RuleGroup: { RulesSource: { RulesString: long(text), ...extra } } });
   it('counts characters as Cloud Control does', () => {
-    expect(patchCharacters('😀'.repeat(MAX_PATCH_CHARACTERS))).toBe(MAX_PATCH_CHARACTERS);
-    expect(patchCharacters('a'.repeat(MAX_PATCH_CHARACTERS + 1))).toBe(MAX_PATCH_CHARACTERS + 1);
+    expect(characterCount('😀'.repeat(MAX_PATCH_CHARACTERS))).toBe(MAX_PATCH_CHARACTERS);
+    expect(characterCount('a'.repeat(MAX_PATCH_CHARACTERS + 1))).toBe(MAX_PATCH_CHARACTERS + 1);
   });
 
   it('leaves a patch that fits as it is, without a read', async () => {
     const Addresses = ['192.0.2.1/32'];
     await update(IPS, { Addresses, Description: 'b' }, { Addresses, Description: 'a' });
     expect(JSON.parse(patches()[0]!)).toEqual([{ op: 'add', path: '/Description', value: 'b' }]);
+    const sent = cc.mock.calls.map(([c]) => name(c as Command));
+    // An update reads the model once itself; the length check adds no read.
+    expect(sent.slice(0, sent.indexOf('UpdateResource')).filter((c) => c === 'GetResource').length).toBeLessThanOrEqual(1);
     expect(calls()).toEqual([]);
   });
 
@@ -183,13 +188,14 @@ describe('an update longer than Cloud Control takes (#9970)', () => {
 
   it('sends a long dashboard to CloudWatch alone when nothing else changes', async () => {
     const markUnsettled = vi.fn();
+    const noteRequest = vi.fn();
     const DashboardBody = long('{"b":1}');
     const result = await update(
       DASHBOARD,
       { DashboardBody },
       // Cloud Control's read of a dashboard without tags, which every patch then removes.
       { DashboardBody: long('{"a":1}') },
-      { markUnsettled },
+      { markUnsettled, noteRequest },
       { Tags: [] }
     );
     expect(calls()).toEqual([['PutDashboard', { DashboardName: 'board', DashboardBody }]]);
@@ -198,6 +204,101 @@ describe('an update longer than Cloud Control takes (#9970)', () => {
     expect(result.sentTopLevelKeys).toEqual(['DashboardBody']);
     expect(result.leftUnsettled).toBeUndefined();
     expect(markUnsettled.mock.calls).toEqual([['DashboardBody']]);
+    expect(noteRequest).toHaveBeenCalledTimes(1);
+    await expect(noteRequest.mock.calls[0]![0]).resolves.toBe(true);
+  });
+
+  it.each([
+    ['DescribeRuleGroupCommand', RULES, rules('b'), rules('a')],
+    ['GetIPSetCommand', IPS, { Addresses: addresses(20_000) }, { Addresses: addresses(0) }],
+  ])('marks nothing when %s fails before the write', async (read, type, desired, previous) => {
+    const markUnsettled = vi.fn();
+    const noteRequest = vi.fn();
+    const answer = service.getMockImplementation()!;
+    service.mockImplementation((command: Command) =>
+      command.constructor.name === read
+        ? Promise.reject(Object.assign(new Error('down'), { $metadata: { httpStatusCode: 500 } }))
+        : answer(command)
+    );
+    await expect(update(type, desired, previous, { markUnsettled, noteRequest })).rejects.toThrow('down');
+    expect(markUnsettled).not.toHaveBeenCalled();
+    expect(noteRequest).not.toHaveBeenCalled();
+    expect(patches()).toEqual([]);
+  });
+
+  it('sends nothing more once the deadline passed during its read', async () => {
+    const lists = [{ Addresses: addresses(3) }, { Addresses: addresses(0) }] as const;
+    await update(IPS, ...lists);
+    const before = cc.mock.calls.findIndex(([c]) => name(c as Command) === 'UpdateResource');
+    cc.mockClear();
+    const answer = cc.getMockImplementation()!;
+    cc.mockImplementation(async (command: Command) => {
+      // The read just before the patch.
+      if (cc.mock.calls.length === before) await new Promise((r) => setTimeout(r, 900));
+      return answer(command);
+    });
+    let inner: Promise<unknown> | undefined;
+    await withResourceDeadline(() => (inner = update(IPS, ...lists)), {
+      warnAfterMs: 400,
+      timeoutMs: 600,
+      onTimeout: () => new Error('timed out'),
+    }).catch(() => undefined);
+    await expect(inner).rejects.toThrow();
+    expect(cc.mock.calls).toHaveLength(before);
+    expect(name(cc.mock.calls.at(-1)![0] as Command)).toBe('GetResource');
+  });
+
+  it('removes real tags beside a long dashboard', async () => {
+    await update(
+      DASHBOARD,
+      { DashboardBody: long('b') },
+      { DashboardBody: long('a'), Tags: tags('a') }
+    );
+    expect(model).toEqual({ DashboardBody: long('b') });
+    expect(patches().map((p) => JSON.parse(p))).toEqual([[{ op: 'remove', path: '/Tags' }]]);
+  });
+
+  it('counts the characters, not the UTF-16 units, of an update', async () => {
+    const DashboardBody = '😀'.repeat(200_000);
+    await update(DASHBOARD, { DashboardBody }, { DashboardBody: 'a' });
+    expect(calls()).toEqual([]);
+    expect(model).toEqual({ DashboardBody });
+  });
+
+  it('sends nothing but an empty patch when AWS already holds the list', async () => {
+    await update(
+      IPS,
+      { Addresses: addresses(0) },
+      { Addresses: addresses(20_000) },
+      {},
+      { Addresses: addresses(0).reverse() }
+    );
+    expect(patches()).toEqual(['[]']);
+    expect(calls()).toEqual([]);
+  });
+
+  it('sends every member of a rule group that the call takes', async () => {
+    const RuleGroup = {
+      RuleVariables: { PortSets: { WEB: { Definition: ['443'] } } },
+      ReferenceSets: { IPSetReferences: { LIST: { ReferenceArn: 'arn' } } },
+      RulesSource: {
+        StatefulRules: [
+          {
+            Action: 'PASS',
+            Header: {
+              ...{ Protocol: 'TCP', Source: 'ANY', SourcePort: 'ANY', Direction: 'ANY' },
+              ...{ Destination: 'ANY', DestinationPort: 'ANY' },
+            },
+            RuleOptions: [{ Keyword: 'msg', Settings: [long('b')] }],
+          },
+        ],
+        RulesSourceList: {
+          ...{ Targets: ['a.test'], TargetTypes: ['HTTP_HOST'], GeneratedRulesType: 'DENYLIST' },
+        },
+      },
+    };
+    await update(RULES, { RuleGroup }, { RuleGroup: { RulesSource: { RulesString: long('a') } } });
+    expect(calls()[1]![1]).toMatchObject({ RuleGroup });
   });
 
   it('keeps what the rule group call would reset, and tags through Cloud Control', async () => {
@@ -219,19 +320,18 @@ describe('an update longer than Cloud Control takes (#9970)', () => {
         RuleGroup: group('pass b\n'),
         Description: 'held',
         EncryptionConfiguration: { Type: 'CUSTOMER_KMS', KeyId: 'key' },
-        SourceMetadata: undefined,
+        SourceMetadata: { SourceArn: 'source' },
         SummaryConfiguration: { RuleOptions: ['SID'] },
       },
     ]);
     expect(model).toEqual({ RuleGroup: group('pass b\n'), Tags: tags('b') });
   });
 
-  const body = (text: string) => ({ DashboardBody: long(text) });
-  const rules = (text: string, extra: Bag = {}) => ({ RuleGroup: { RulesSource: { RulesString: long(text), ...extra } } });
   it.each<[string, string, Bag, Bag, Partial<Context>, RegExp]>([
     ['no call for the type', 'AWS::Connect::ContactFlow', { Content: long('b') }, { Content: long('a') }, {}, /Most of it is Content/],
     ['a member the SDK may drop', RULES, rules('b', { New: 1 }), rules('a'), {}, /Most of it is RuleGroup/],
     ['a masked recorded value', IPS, { Addresses: [long('b'), '***'] }, { Addresses: [long('a')] }, { desiredFromAwsReadback: true }, /only a masked or unresolved value/],
+    ['a masked member in a rollback', RULES, rules('b', { RulesSourceList: { Targets: ['***'] } }), rules('a'), { replayingState: true }, /only a masked or unresolved value/],
     ['an unresolved value in a rollback', DASHBOARD, body('b {{resolve:secretsmanager:s}}'), body('a'), { replayingState: true }, /only a masked or unresolved value/],
   ])('changes nothing and names the limit: %s', async (_, type, desired, previous, context, why) => {
     const failure = await update(type, desired, previous, context).then(
@@ -240,13 +340,17 @@ describe('an update longer than Cloud Control takes (#9970)', () => {
     );
     expect(failure.message).toMatch(/takes at most 262144 characters in one update, and this one has 3/);
     expect(failure.message).toMatch(why);
-    expect(failure.message).toContain('nothing was changed');
+    expect(failure.message).toContain('cdkd did not send it');
     expect(patches()).toEqual([]);
     expect(calls()).toEqual([]);
   });
 
-  it.each([{}, { replayingState: true }])('sends a text that holds `***` itself: %j', async (context) => {
-    await update(DASHBOARD, body('## a\n***\n'), body('a'), context);
+  it.each<[string, Partial<Context>]>([
+    ['***', {}],
+    ['***', { replayingState: true }],
+    ['{{resolve:secretsmanager:s}}', {}],
+  ])('sends a text that holds `%s` itself: %j', async (text, context) => {
+    await update(DASHBOARD, body(`## a\n${text}\n`), body('a'), context);
     expect(calls()).toHaveLength(1);
   });
 

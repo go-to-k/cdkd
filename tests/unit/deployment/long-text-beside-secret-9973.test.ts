@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { movedSecretTest } from '../../../src/deployment/secret-redaction/moved-secret.js';
 import { secretReferenceTest } from '../../../src/deployment/secret-redaction/off-template-echo/pairing.js';
-import { intrinsicSkeletonPattern } from '../../../src/deployment/secret-redaction.js';
+import { intrinsicSkeletonPattern, redactForState } from '../../../src/deployment/secret-redaction.js';
 import { maskRenderedDefinition } from '../../../src/deployment/secret-redaction/rendered-definition.js';
 import { onlySecretReferencesDiffer } from '../../../src/provisioning/secret-reference-immutable.js';
 
@@ -33,6 +33,31 @@ describe('a text a RegExp is too short for (#9973)', () => {
 
   it('is no secret reference itself', () => {
     expect(intrinsicSkeletonPattern({ 'Fn::Join': ['', [LONG, { Ref: 'A' }]] })).toBeUndefined();
+  });
+
+  it('is redacted from state when the secret is that long', () => {
+    const secret = LONG.trim();
+    const short = 'a+b) text';
+    const secrets = new Map([[secret, REF], [short, '{{resolve:secretsmanager:short}}']]);
+    const bag = { a: secret, b: `x ${secret} y ${short}.`, c: 'plain' };
+    const redacted = redactForState(bag, { provenance: 'value-scan', secrets }) as typeof bag;
+    expect(redacted.a).toBe(REF);
+    expect(redacted.b).not.toContain('text (a+b)');
+    expect(redacted.c).toBe('plain');
+  });
+
+  it('leaves a public text beside a long secret that was sent in a definition', () => {
+    const secret = LONG.trim();
+    const { bag } = maskRenderedDefinition(
+      { Definition: { a: `x ${secret}`, b: 'plain' } },
+      { DefinitionString: '***' },
+      {
+        isSecretReference: () => false,
+        secretTexts: [secret, 'zzzz'],
+        sent: { DefinitionString: JSON.stringify({ a: `x ${secret}`, b: 'plain' }) },
+      }
+    );
+    expect(bag['Definition']).toEqual({ a: '***', b: 'plain' });
   });
 
   it('is masked in a definition when the secret is that long', () => {

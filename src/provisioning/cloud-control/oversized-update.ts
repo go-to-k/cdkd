@@ -2,6 +2,7 @@
 import type { ProgressEvent } from '@aws-sdk/client-cloudcontrol';
 import type { RuleGroup } from '@aws-sdk/client-network-firewall';
 import type { Scope } from '@aws-sdk/client-wafv2';
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import {
   holdsMaskLeaf,
@@ -10,35 +11,28 @@ import {
 import type { UpdateContext } from '../../types/resource.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
-import { safeMsg } from '../../utils/display-safe.js';
+import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { isPlainObject, parsePointer, valueAtIndexed, type Json } from '../cc-patch-model.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { registryDriftUnorderedPaths } from '../registry-unordered-paths.js';
-import { compactPatch } from './compact-patch-ops.js';
+import { characterCount, compactPatch } from './compact-patch-ops.js';
 import type { CcModelReadOutcome } from './read.js';
-import { sendMarked, type SdkClient } from './service-tags.js';
+import { sendMarked, throwIfInterrupted, type SdkClient } from './service-tags.js';
 
 /** In Unicode characters, as Cloud Control counts them. */
 export const MAX_PATCH_CHARACTERS = 262_144;
-
-export function patchCharacters(text: string): number {
-  if (text.length <= MAX_PATCH_CHARACTERS) return text.length;
-  let count = 0;
-  for (const _ of text) count++;
-  return count;
-}
 
 interface OversizedService {
   readonly property: string;
   /** False for a value that the call cannot hold in full: the SDK drops a member it does not know. */
   readonly takes: (value: unknown) => boolean;
-  /** Reads what the call would reset, then answers the call. */
+  /** `prepare` reads what the call would reset, then answers the call. */
   readonly open: (
     region: string,
     physicalId: string,
     value: unknown
-  ) => Promise<{ client: SdkClient; send: () => Promise<unknown> }>;
+  ) => Promise<{ client: SdkClient; prepare: () => Promise<() => Promise<unknown>> }>;
 }
 
 type Shape = 'value' | readonly [Shape] | { readonly [member: string]: Shape };
@@ -94,8 +88,8 @@ const SERVICES: ReadonlyMap<string, OversizedService> = new Map<string, Oversize
         const { CloudWatchClient, PutDashboardCommand } =
           await import('@aws-sdk/client-cloudwatch');
         const client = new CloudWatchClient({ ...ambientClientDefaults(), region });
-        const input = { DashboardName, DashboardBody: body as string };
-        return { client, send: () => client.send(new PutDashboardCommand(input)) };
+        const put = new PutDashboardCommand({ DashboardName, DashboardBody: body as string });
+        return { client, prepare: () => Promise.resolve(() => client.send(put)) };
       },
     },
   ],
@@ -108,26 +102,23 @@ const SERVICES: ReadonlyMap<string, OversizedService> = new Map<string, Oversize
         const { NetworkFirewallClient, DescribeRuleGroupCommand, UpdateRuleGroupCommand } =
           await import('@aws-sdk/client-network-firewall');
         const client = new NetworkFirewallClient({ ...ambientClientDefaults(), region });
-        return {
-          client,
-          send: async () => {
-            const { UpdateToken, RuleGroupResponse: held } = await client.send(
-              new DescribeRuleGroupCommand({ RuleGroupArn })
-            );
-            return client.send(
-              new UpdateRuleGroupCommand({
-                UpdateToken,
-                RuleGroupArn,
-                RuleGroup: value as RuleGroup,
-                // The call resets each of these that it does not name.
-                Description: held?.Description,
-                EncryptionConfiguration: held?.EncryptionConfiguration,
-                SourceMetadata: held?.SourceMetadata,
-                SummaryConfiguration: held?.SummaryConfiguration,
-              })
-            );
-          },
+        const prepare = async () => {
+          const { UpdateToken, RuleGroupResponse: held } = await client.send(
+            new DescribeRuleGroupCommand({ RuleGroupArn })
+          );
+          const write = new UpdateRuleGroupCommand({
+            UpdateToken,
+            RuleGroupArn,
+            RuleGroup: value as RuleGroup,
+            // The call resets each of these that it does not name.
+            Description: held?.Description,
+            EncryptionConfiguration: held?.EncryptionConfiguration,
+            SourceMetadata: held?.SourceMetadata,
+            SummaryConfiguration: held?.SummaryConfiguration,
+          });
+          return () => client.send(write);
         };
+        return { client, prepare };
       },
     },
   ],
@@ -142,20 +133,17 @@ const SERVICES: ReadonlyMap<string, OversizedService> = new Map<string, Oversize
         const client = new WAFV2Client({ ...ambientClientDefaults(), region });
         const [Name, Id, scope] = physicalId.split('|');
         const ids = { Name, Id, Scope: scope as Scope };
-        return {
-          client,
-          send: async () => {
-            const { LockToken, IPSet: held } = await client.send(new GetIPSetCommand(ids));
-            return client.send(
-              new UpdateIPSetCommand({
-                ...ids,
-                LockToken,
-                Addresses: value as string[],
-                ...(held?.Description && { Description: held.Description }),
-              })
-            );
-          },
+        const prepare = async () => {
+          const { LockToken, IPSet: held } = await client.send(new GetIPSetCommand(ids));
+          const write = new UpdateIPSetCommand({
+            ...ids,
+            LockToken,
+            Addresses: value as string[],
+            ...(held?.Description && { Description: held.Description }),
+          });
+          return () => client.send(write);
         };
+        return { client, prepare };
       },
     },
   ],
@@ -180,13 +168,14 @@ export async function fitUpdate(
 ): Promise<{ readonly document: string } | { readonly applied: ProgressEvent }> {
   const { resourceType, logicalId, physicalId, context } = input;
   const whole = JSON.stringify(patch);
-  if (patchCharacters(whole) <= MAX_PATCH_CHARACTERS) return { document: whole };
+  if (whole.length <= MAX_PATCH_CHARACTERS || characterCount(whole) <= MAX_PATCH_CHARACTERS)
+    return { document: whole };
 
   const overLimit = (why: string, remedy: string): ProvisioningError =>
     markNonRetryable(
       new ProvisioningError(
-        safeMsg`Failed to update resource ${logicalId}: Cloud Control takes at most ${MAX_PATCH_CHARACTERS} characters in one update, and this one has ${patchCharacters(whole)}. ` +
-          `${why}, so nothing was changed. ${remedy}`,
+        safeMsg`Failed to update resource ${logicalId}: Cloud Control takes at most ${MAX_PATCH_CHARACTERS} characters in one update, and this one has ${characterCount(whole)}. ` +
+          `${why}, so cdkd did not send it. ${remedy}`,
         resourceType,
         logicalId,
         physicalId
@@ -200,14 +189,22 @@ export async function fitUpdate(
       'Check that the resource exists and that you may read it, then retry.'
     );
   };
+  const toSend = (document: string): { readonly document: string } => {
+    throwIfInterrupted(`the update of ${displaySafe(logicalId)}`);
+    throwIfDeadlineExpired();
+    return { document };
+  };
   const live = await modelNow();
   const unordered = registryDriftUnorderedPaths(resourceType);
   const shortened = (ops: readonly JsonPatchOp[]): string | undefined => {
-    const text = JSON.stringify(compactPatch(live, ops, unordered));
-    return patchCharacters(text) <= MAX_PATCH_CHARACTERS ? text : undefined;
+    for (const longestTest of [Infinity, 1000]) {
+      const text = JSON.stringify(compactPatch(live, ops, { unordered, longestTest }));
+      if (characterCount(text) <= MAX_PATCH_CHARACTERS) return text;
+    }
+    return undefined;
   };
   const document = shortened(patch);
-  if (document !== undefined) return { document };
+  if (document !== undefined) return toSend(document);
 
   const service = SERVICES.get(resourceType);
   const change = patch.find((op) => op.path === `/${service?.property}`);
@@ -238,8 +235,10 @@ export async function fitUpdate(
     );
   }
 
-  const { client, send } = await service.open(region, physicalId, change.value);
+  const { client, prepare } = await service.open(region, physicalId, change.value);
   try {
+    // A failed read is no write, so it marks nothing.
+    const send = await prepare();
     const sending = sendMarked(client, `the ${service.property} update`, send, () =>
       context?.markUnsettled?.(service.property)
     );
@@ -257,7 +256,7 @@ export async function fitUpdate(
     const held = valueAtIndexed(live, parsePointer(path) ?? []);
     return held === undefined || ['[]', '{}', '""'].includes(JSON.stringify(held));
   };
-  if (!rest.every(moot)) return { document: restDocument };
+  if (!rest.every(moot)) return toSend(restDocument);
   const after = await input.read();
   return {
     applied: {
