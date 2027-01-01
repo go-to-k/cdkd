@@ -58,6 +58,7 @@ const ENDINGS = [
   'times out',
   'times out before the answer',
   'times out, answered while the state is saved',
+  'times out, succeeds while the state is saved',
   'Ctrl-C',
   'force-quit',
   'force-quit before the answer',
@@ -77,6 +78,9 @@ function sdkProvider(command: string, answersWhenDone = false) {
       if (ending === 'force-quit before the answer') return new Promise(() => undefined);
       if (ending === 'times out before the answer') await new Promise((r) => setTimeout(r, LATE_MS));
       noteAcceptedCall({ clientName: 'ThingClient', commandName: command });
+      if (ending === 'times out, succeeds while the state is saved') {
+        return new Promise((r) => (answerLate = () => r({ physicalId: 'phys', wasReplaced: false })));
+      }
       if (ending === 'fails') return Promise.reject(new Error('the wait failed'));
       if (ending === 'Ctrl-C') return Promise.reject(new InterruptedWaitError('the wait'));
       return new Promise(() => undefined);
@@ -122,6 +126,13 @@ const ROUTES: Record<
               StatusMessage: 'x',
             },
           });
+        }
+        if (ending === 'times out, succeeds while the state is saved') {
+          return new Promise(
+            (r) =>
+              (answerLate = () =>
+                r({ ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: 'phys' } }))
+          );
         }
         // Cloud Control's own wait for an update runs on after one Ctrl-C.
         if (ending === 'Ctrl-C') {
@@ -184,7 +195,7 @@ async function endUpdate(
       saveState: async (_s: string, _r: string, next: StackState) => {
         state = structuredClone(next);
         answerLate?.();
-        await new Promise((r) => setTimeout(r, 5));
+        await new Promise((r) => setTimeout(r, 20));
         return 'e1';
       },
       listStacks: () => Promise.resolve([]),

@@ -1,8 +1,8 @@
-import type { UpdateResourceCommandOutput } from '@aws-sdk/client-cloudcontrol';
 /**
  * A failed accepted update may be partly applied, so mark touched keys unsettled. Sync refusals,
  * NotFound, NotUpdatable and a refused read model changed nothing.
  */
+import type { UpdateResourceCommandOutput } from '@aws-sdk/client-cloudcontrol';
 import type { UpdateContext } from '../../types/resource.js';
 import { isReadModelRefusal } from './service-tag-types.js';
 import { CloudControlOperationFailedError } from './shared.js';

@@ -136,7 +136,17 @@ export class ReplacementRunState {
     );
   }
 
-  /** The record now says what AWS holds. */
+  /** The state can be saved before such an update's record; the automatic rollback reads the record. */
+  readonly returnedAfterDeadline = new Set<string>();
+
+  noteUpdateReturned(logicalId: string, sentNothing: boolean): void {
+    if (this.cutOffAtDeadline.has(logicalId) && !sentNothing) {
+      this.returnedAfterDeadline.add(logicalId);
+    }
+    this.forgetAcceptedWrite(logicalId);
+  }
+
+  /** AWS holds the recorded values again. */
   forgetAcceptedWrite(logicalId: string): void {
     this.acceptedWrites.delete(logicalId);
     this.cutOffAtDeadline.delete(logicalId);
