@@ -273,6 +273,10 @@ describe('an update AWS accepted leaves something the next deploy acts on (#9944
         ...(updatesToResend(state, segments).get(ID)?.keys.has('Name') ? ['sent again'] : []),
       ];
       expect(kept).not.toEqual([]);
+      if (ending.startsWith('times out')) {
+        const ops = segments.flatMap((segment) => segment.failedOperations ?? []);
+        expect(ops.map((op) => op.acceptedWrite)).toEqual([true]);
+      }
     },
     // One cell outlasts the wait for an answer after a timeout.
     15_000

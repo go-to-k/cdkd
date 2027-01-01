@@ -6,6 +6,7 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   journalOwnUpdateMarks,
+  refreshAcceptedWrites,
   stampOwnUpdateMarks,
   syncOwnUpdateMarks,
 } from '../../../src/deployment/deploy-engine/execute/own-update-marks.js';
@@ -110,6 +111,26 @@ describe('an update the resource deadline cut off (go-to-k/cdkd#9944)', () => {
     }, undefined],
   ])('%s', (_what, act, accepted) => {
     expect(stamped(act).acceptedWrite).toBe(accepted);
+  });
+});
+
+describe('refreshAcceptedWrites (go-to-k/cdkd#9944)', () => {
+  it('follows an answer that came after the stamp, both ways, and leaves the own marks', () => {
+    const run = runState();
+    for (const id of ['A', 'B']) run.cutOffAtDeadline.add(id);
+    run.sentIfCutOff.add('B');
+    const engine = { unsettledMarks: new Map([['A', new Set(['X'])]]), replacementRun: run } as unknown as Parameters<
+      typeof stampOwnUpdateMarks
+    >[0];
+    const ops = [op('A', 'UPDATE'), op('B', 'UPDATE')];
+    stampOwnUpdateMarks(engine, ops);
+    expect(ops.map((o) => o.acceptedWrite)).toEqual([undefined, true]);
+
+    run.sentIfCutOff.add('A');
+    run.sentIfCutOff.delete('B');
+    refreshAcceptedWrites(engine, ops);
+    expect(ops.map((o) => o.acceptedWrite)).toEqual([true, undefined]);
+    expect(ops[0]!.ownUpdateMarked).toBe(true);
   });
 });
 
