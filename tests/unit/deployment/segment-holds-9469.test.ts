@@ -8,6 +8,7 @@ import { segmentHolds } from '../../../src/deployment/rollback-executor/segment-
 import {
   KEYED_CHILD_TYPES,
   SLOT_ROW_TYPES,
+  sharedNameNeighbours,
 } from '../../../src/deployment/rollback-executor/shared-name-neighbours.js';
 import {
   childStoredInParentTypes,
@@ -798,7 +799,11 @@ describe('segmentHolds shared names (#9469)', () => {
     const run = (w: ResourceState, op: CompletedOperation = renamed, others: Record<string, ResourceState> = { Hub: topic('hub') }, x: ResourceState | undefined = topic('t-b')) =>
       holds([created('W', w.resourceType, w.physicalId), op], { W: w, ...(x ? { X: x } : {}), T: rec('t', ['W']), ...others }, ['T']);
     expect(heldOf(run(sub(arn('hub'))))).toEqual(['W']);
-    expect(heldOf(run(sub(arn('HUB'))))).toEqual(['W']);
+    // Only an exact physical id or Arn proves the other parent: a case apart names another topic.
+    expect(heldOf(run(sub(arn('HUB'))))).toEqual(['W', 'X']);
+    const hubByName = { ...topic('hub'), attributes: { TopicName: arn('hub') } };
+    expect(heldOf(run(sub(arn('hub')), renamed, { Hub: { ...hubByName, physicalId: 'hub-id' } }))).toEqual(['W', 'X']);
+    expect(heldOf(run(sub(arn('hub')), renamed, { Hub: { ...hubByName, physicalId: 'hub-id', attributes: { Arn: arn('hub') } } }))).toEqual(['W']);
     // It names the renamed topic's new or old copy, an id no record holds, or a value none can read.
     expect(heldOf(run(sub(arn('t-b'))))).toEqual(['W', 'X']);
     expect(heldOf(run(sub(arn('t-a'))))).toEqual(['W', 'X']);
@@ -819,6 +824,11 @@ describe('segmentHolds shared names (#9469)', () => {
     const unnamed: CompletedOperation = { logicalId: 'X', changeType: 'CREATE', resourceType: 'AWS::SNS::Topic', provisionedBy: 'sdk', attemptedProperties: { TopicName: 'hub' } } as never;
     expect(heldOf(run(sub(arn('hub')), unnamed, { Hub: topic('hub') }, undefined))).toEqual(['W', 'X']);
     expect(run(sub(arn('elsewhere'))).why?.get('X')).toEqual({ kind: 'parent', from: 'W' });
+    // With the literal rule off (a recorded dependency), the child rule alone links a child naming
+    // a copy of the renamed topic that another record also holds.
+    const dependent = { ...sub(arn('t-a')), dependencies: ['X'] };
+    const links = sharedNameNeighbours([created('W', dependent.resourceType, dependent.physicalId), renamed], { W: dependent, X: topic('t-b'), Dup: topic('t-a') });
+    expect(links.get('W')?.get('X')).toBe('parent');
   });
 
   it('records the rule that held each op the closure added, for the HELD line', () => {

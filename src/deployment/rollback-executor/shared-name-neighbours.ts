@@ -305,16 +305,16 @@ function idsOf(op: Op, current: ResourceState | undefined, all: boolean): string
   });
 }
 
-/** Each recorded resource's logical ids by `[type, id]`, an id its physical id or a string attribute. */
+/** Each recorded resource's logical ids by `[type, id]`, an id its exact physical id or `Arn`. */
 function recordIdsByType(
   stateResources: Readonly<Record<string, ResourceState>>
 ): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   for (const [logicalId, r] of Object.entries(stateResources)) {
     if (r === null || typeof r !== 'object') continue;
-    for (const id of [r.physicalId, ...Object.values(r.attributes ?? {})]) {
+    for (const id of [r.physicalId, r.attributes?.['Arn']]) {
       if (typeof id !== 'string' || readable(id) === ANY) continue;
-      const key = JSON.stringify([r.resourceType, id.toLowerCase()]);
+      const key = JSON.stringify([r.resourceType, id]);
       out.set(key, (out.get(key) ?? new Set()).add(logicalId));
     }
   }
@@ -474,7 +474,8 @@ export function sharedNameNeighbours(
   for (const twins of byOwnId.values())
     for (const a of twins) for (const b of twins) link(a, b, 'twin', 'twin');
   const parentIds = recordIdsByType(stateResources);
-  // A child whose every record names, by a whole id, another recorded parent names none of b's copies.
+  // A child whose every record names another recorded parent by its exact id or `Arn` names none
+  // of b's copies, which are matched in any case.
   const namesOtherParent = (a: string, b: string, type: string): boolean => {
     if (unnamedCreate.has(b)) return false;
     const values: string[] = [];
@@ -483,13 +484,13 @@ export function sharedNameNeighbours(
         if (!parentTypes.includes(type)) continue;
         const value = props?.[property];
         if (typeof value !== 'string' || readable(value) === ANY) return false;
-        values.push(value.toLowerCase());
+        values.push(value);
       }
     return (
       values.length > 0 &&
       values.every(
         (v) =>
-          !(idsLower.get(b)?.has(v) ?? false) &&
+          !(idsLower.get(b)?.has(v.toLowerCase()) ?? false) &&
           [...(parentIds.get(JSON.stringify([type, v])) ?? [])].some((id) => id !== b)
       )
     );
