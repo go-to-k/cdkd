@@ -98,11 +98,7 @@ const modeAt = (rule: ModeRule, bag: ReadonlyBag, key: string): string | undefin
   hasOwnKey(bag, key) ? rule.modeAt[key]!(bag[key]) : undefined;
 
 /** The mode `keys` of `bag` agree on. */
-function agreedMode(
-  rule: ModeRule,
-  bag: ReadonlyBag,
-  keys: readonly string[]
-): string | undefined {
+function agreedMode(rule: ModeRule, bag: ReadonlyBag, keys: readonly string[]): string | undefined {
   const modes = new Set(keys.map((key) => modeAt(rule, bag, key)).filter((m) => m !== undefined));
   return modes.size > 1 ? 'conflict' : [...modes][0];
 }
