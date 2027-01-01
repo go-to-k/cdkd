@@ -268,7 +268,7 @@ the model changed so that an invariant that held on main no longer does.
 | `retained-copies/R-9444-order-prefix` | `BeforePop = FALSE` (the copy is written after the pop, so a Ctrl-C between loses it) | RetainedNamed | **violated**, design witness |
 | `retained-copies/R-9594` | every flag `TRUE`: a later destroy or legacy re-adoption acts on its own copy's entry only (main) | RetainedNamed, NoNeedlessEntry, Finishes | holds (CI) — #9594 fixed |
 | `retained-copies/R-9594-prefix` | as R-9594 with `PerCopy = FALSE` (main before #9594: both act on every entry of the logical id) | RetainedNamed | **violated: #9594**, pre-fix witness |
-| `repoint-plan/R` | every flag `TRUE` but `PlanNarrowsDirect` and `PlanNarrowsIgnoresCheck` (main) | PlanShowsEveryDelete, PlanShowsEveryRefusal, RunUnchanged, PlanExactOutsideReach, PlanDefiniteOutsideReach, Finishes | holds (CI) — #9562, #9639 fixed |
+| `repoint-plan/R` | every flag `TRUE` but `PlanNarrowsIgnoresCheck` (main) | PlanShowsEveryDelete, PlanShowsEveryRefusal, RunUnchanged, PlanExactOutsideReach, PlanDefiniteOutsideReach, Finishes | holds (CI) — #9562, #9639 fixed |
 | `repoint-plan/R-prefix` | every flag `FALSE` but `PlanAdditive` and `PlanAsksAsMain` (main before #9562: the plan models no re-point) | PlanShowsEveryDelete | **violated: #9562**, pre-fix witness |
 | `repoint-plan/R-sweep-prefix` | `PlanSweep = FALSE` (a reader outside the journal, or one whose op already ran, is not listed) | PlanShowsEveryDelete | **violated**, design witness |
 | `repoint-plan/R-pending-prefix` | `PlanPending = FALSE` (a pending journaled reader stays `skip — already reverted`) | PlanShowsEveryDelete | **violated**, design witness |
@@ -283,7 +283,6 @@ the model changed so that an invariant that held on main no longer does.
 | `repoint-plan/R-registry-prefix` | `PlanRegistryHolds = FALSE` (with something seeding the run's delete registry, a delete it holds is shown as sent, and the refusal it causes is not shown) | PlanShowsEveryRefusal | **violated**, design witness |
 | `repoint-plan/R-unplanned-prefix` | `PlanUnplannedBinds = FALSE` (a nested child's planned proofs hide what a newer segment its parent never replays wrote) | PlanShowsEveryRefusal | **violated**, design witness |
 | `repoint-plan/R-narrow-prefix` | `PlanNarrows = FALSE` (#9598: every row after any move shows its worst case, and the check only a possible refusal) | PlanExactOutsideReach | **violated: #9639**, pre-fix witness |
-| `repoint-plan/R-direct-prefix` | `PlanNarrowsDirect = TRUE` (narrowed to the readers a move reaches directly, not its closure) | PlanShowsEveryDelete | **violated**, design witness |
 | `repoint-plan/R-check-prefix` | `PlanNarrowsIgnoresCheck = TRUE` (a refusal stays definite though a move reaches the reader it reads) | PlanShowsEveryDelete | **violated**, design witness |
 | `repoint-plan/R-self-prefix` | `PlanSelfUnproven = FALSE` (a revision minted with no reader leaves the check sure, though the run cannot prove the mover's record put back) | PlanShowsEveryRefusal | **violated**, pre-fix witness |
 | `repoint-plan/R-copy-prefix` | `PlanKeptCopies = FALSE` (a custom resource that moves only itself leaves the check sure, though a copy a policy keeps reads the older segment's change with no newer id left) | PlanShowsEveryRefusal | **violated**, pre-fix witness |
