@@ -147,7 +147,7 @@ Send ==
 
 Miss ==
   /\ Mode \in {"fsx", "fsxPrefix"}
-  /\ phase = "send" /\ res \in {"busy", "deleting", "gone"}
+  /\ phase = "send" /\ res \in {"live", "busy", "deleting", "gone"}
   /\ IF Mode = "fsxPrefix" THEN phase' = "done" /\ result' = "absent"
                            ELSE phase' = "confirm" /\ UNCHANGED result
   /\ UNCHANGED <<res, inflight, snap, retries>>
