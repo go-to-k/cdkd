@@ -39,7 +39,7 @@ import { withoutAddedIdMembers, withoutOutsideMembers } from './outside-members.
 import { sentAsReadLater } from '../provisioning/cloud-control/kms-key-spelling.js';
 import { alignMapKeys } from '../analyzer/drift-map-keys.js';
 import { hasOwnKey } from '../utils/own-keys.js';
-import { withOneMode } from '../provisioning/exclusive-modes.js';
+import { keepOneMode } from './one-mode-baseline.js';
 import { tagMap } from './tag-map.js';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -95,24 +95,7 @@ export async function baselineHoldingExpected(
   const expected = await expectedBaselineOf(args);
   const { record, unsent, readContext } = args;
   const prior = args.against === 'template' ? undefined : record.observedProperties;
-  const oneMode = withOneMode(
-    record.resourceType,
-    expected.baseline,
-    record.properties ?? {},
-    record.provisionedBy,
-    {
-      read: args.read,
-      earlier: unsent ?? prior,
-      removed: (key) => args.sentFrom?.some((bag) => hasOwnKey(bag, key)) === true,
-    }
-  );
-  if (oneMode !== expected.baseline) {
-    const moved = Object.keys({ ...oneMode, ...expected.baseline }).filter(
-      (key) => !isDeepStrictEqual(oneMode[key], expected.baseline[key])
-    );
-    expected.baseline = oneMode;
-    expected.seeded = [...new Set([...expected.seeded, ...moved])].sort();
-  }
+  keepOneMode(expected, args, unsent ?? prior);
   if (unsent !== undefined) {
     expected.baseline = withoutOutsideMembers(
       record,

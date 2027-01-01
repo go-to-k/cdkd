@@ -13,7 +13,7 @@
   read as one. An ECS service's launch type still cannot be restored in place.
   Changed: `src/provisioning/exclusive-modes.ts`,
   `src/cli/commands/drift/{detect,revert-outcome,revert-unset-keys}.ts`,
-  `src/deployment/expected-baseline.ts`,
+  `src/deployment/{expected-baseline,one-mode-baseline}.ts`,
   `src/provisioning/providers/dynamodb-table-provider.ts`,
   `src/provisioning/unset-revert-verdicts.ts`.
   Tests: `tests/unit/provisioning/exclusive-modes-9964.test.ts`; integ
