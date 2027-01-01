@@ -105,12 +105,14 @@ export function updateWithConflictResend(
       ? previousProperties
       : { ...previousProperties, ...Object.fromEntries(dropped.map((k) => [k, properties[k]])) };
   const args = [logicalId, physicalId, resourceType, properties, previous, ctx] as const;
+  const waits = { count: 0 };
   const once = () =>
-    sendPastRunningOperation(this, () => this.updateOnce(...args), {
-      logicalId,
-      resourceType,
-      operation: 'UPDATE',
-    });
+    sendPastRunningOperation(
+      this,
+      () => this.updateOnce(...args),
+      { logicalId, resourceType, operation: 'UPDATE' },
+      waits
+    );
   if (context?.markUnsettled === undefined) return once();
   const info = (message: string) => this.logger.info(message);
   return resendUpdateOnConflict(once, { logicalId, sleep: (ms) => this.sleep(ms), info });

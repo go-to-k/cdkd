@@ -37,7 +37,7 @@ describe('an accepted write of a failed update is noted for every SDK type (go-t
 
 describe('a Cloud Control update is noted apart, for a force-quit only (go-to-k/cdkd#9940)', () => {
   const noter = () => {
-    const replacementRun = { acceptedWrites: new Set(), runningCcUpdates: new Set() };
+    const replacementRun = { acceptedWrites: new Set(), acceptedCcUpdates: new Set() };
     const made = acceptedWriteNoter({ replacementRun, unsettledMarks: new Map() } as never, {
       logicalId: 'R',
       resourceType: 'AWS::ElastiCache::ReplicationGroup',
@@ -60,7 +60,7 @@ describe('a Cloud Control update is noted apart, for a force-quit only (go-to-k/
   ])('%s', (_what, act, expected) => {
     const made = noter();
     act(made);
-    expect([...made.replacementRun.runningCcUpdates]).toEqual(expected);
+    expect([...made.replacementRun.acceptedCcUpdates]).toEqual(expected);
     expect(made.replacementRun.acceptedWrites.size).toBe(0);
   });
 });

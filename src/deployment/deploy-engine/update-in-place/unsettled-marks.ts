@@ -122,7 +122,7 @@ export function acceptedWriteNoter(
   }
   if (update.provisionedBy === 'cc-api') {
     const noteRequest = (): void => {
-      if (!replacing) engine.replacementRun.runningCcUpdates.add(update.logicalId);
+      if (!replacing) engine.replacementRun.acceptedCcUpdates.add(update.logicalId);
     };
     return {
       note: (_commandName, error) => {

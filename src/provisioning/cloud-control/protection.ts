@@ -19,7 +19,7 @@ import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import type { MaskerFn } from '../masked-retry-logger.js';
 import type { CcProtectionEntry } from '../cc-protection-properties.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
-import { sendPastRunningOperation } from './running-operation.js';
+import { type RunningOperationWaits, sendPastRunningOperation } from './running-operation.js';
 import { CloudControlOperationFailedError } from './shared.js';
 import { describePollFailure } from './poll-failure.js';
 import { isResourceDeadlineStop } from '../../deployment/resource-deadline.js';
@@ -29,7 +29,8 @@ function sendProtectionPatch(
   logicalId: string,
   physicalId: string,
   resourceType: string,
-  patch: JsonPatchOp[]
+  patch: JsonPatchOp[],
+  waits: RunningOperationWaits = { count: 0 }
 ): Promise<UpdateResourceCommandOutput> {
   return sendWithEmptyKeyRetry({
     patch,
@@ -46,7 +47,8 @@ function sendProtectionPatch(
               PatchDocument: JSON.stringify(ops),
             })
           ),
-        { logicalId, resourceType, operation: 'UPDATE' }
+        { logicalId, resourceType, operation: 'UPDATE' },
+        waits
       );
       const token = response.ProgressEvent?.RequestToken;
       if (token) {
@@ -73,7 +75,8 @@ export async function disableCcProtection(
   logicalId: string,
   physicalId: string,
   resourceType: string,
-  entry: CcProtectionEntry
+  entry: CcProtectionEntry,
+  waits?: RunningOperationWaits
 ): Promise<boolean> {
   const protectionProperty = entry.property;
   this.logger.debug(
@@ -81,7 +84,14 @@ export async function disableCcProtection(
   );
   try {
     const patch = [{ op: 'add' as const, path: `/${protectionProperty}`, value: entry.offValue }];
-    const response = await sendProtectionPatch(this, logicalId, physicalId, resourceType, patch);
+    const response = await sendProtectionPatch(
+      this,
+      logicalId,
+      physicalId,
+      resourceType,
+      patch,
+      waits
+    );
     if (!response.ProgressEvent?.RequestToken) {
       this.logger.warn(
         `Could not disable ${protectionProperty} on ${logicalId}: no request token received; proceeding with delete`
@@ -126,6 +136,18 @@ export async function observeThenDisableCcProtection(
   flip: ProtectionFlipRecord,
   mask: MaskerFn | undefined
 ): Promise<void> {
+  const observe = async (): Promise<boolean> => {
+    const model = await this.getResourceState(resourceType, physicalId);
+    return model !== null && isDeepStrictEqual(model[entry.property], entry.onValue);
+  };
+  // The operation waited out may have turned the protection on since the first read.
+  let onAfterWait = false;
+  const waits = {
+    count: 0,
+    onEnded: async () => {
+      onAfterWait = await observe().catch(() => false);
+    },
+  };
   try {
     await observeThenDisableProtection({
       flip,
@@ -133,16 +155,14 @@ export async function observeThenDisableCcProtection(
       physicalId,
       mask,
       guardName: entry.property,
-      observe: async () => {
-        const model = await this.getResourceState(resourceType, physicalId);
-        return model !== null && isDeepStrictEqual(model[entry.property], entry.onValue);
-      },
+      observe,
       disable: async () => {
-        if (!(await this.disableCcProtection(logicalId, physicalId, resourceType, entry))) {
+        if (!(await this.disableCcProtection(logicalId, physicalId, resourceType, entry, waits))) {
           throw new Error(`the ${entry.property} flip-off did not land`);
         }
       },
     });
+    if (onAfterWait) flip.flippedOffByThisRun = true;
   } catch {
     // The flip did not land; the delete proceeds.
   }

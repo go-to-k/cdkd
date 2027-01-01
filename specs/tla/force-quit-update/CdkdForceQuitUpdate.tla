@@ -22,9 +22,12 @@
                 the request the refusal names, then sends again.
      Land       AWS ends the interrupted update, applied or not, at any time.
 
-   Abstraction: one resource, one property.  The resource deadline, Ctrl-C and a
-   third caller that keeps the resource busy also end the wait (unit-pinned:
-   cloud-control-running-operation-9940.test.ts). *)
+   Abstraction: one resource, one property, and a wait that always sees the end.
+   The resource deadline also ends it.  Ctrl-C, an unreadable request, another
+   caller's create and a resource kept busy end it with the refusal (unit-pinned:
+   cloud-control-running-operation-9940.test.ts).  Noted stands for an answer
+   AWS gave before the journal was written; one that arrives during the write is
+   added to it (deploy-engine-force-quit-late-outcome-7528.test.ts). *)
 
 CONSTANTS Noted, Waits
 

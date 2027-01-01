@@ -1816,7 +1816,7 @@ describe('a key the next deploy cannot set back in place (go-to-k/cdkd#9326)', (
 describe('acceptedWriteNoter', () => {
   const noted = (resourceType: string, provisionedBy = 'sdk', replaced = false): boolean => {
     const acceptedWrites = new Set<string>();
-    const noter = acceptedWriteNoter({ replacementRun: { acceptedWrites }, unsettledMarks: new Map() } as never, {
+    const noter = acceptedWriteNoter({ replacementRun: { acceptedWrites, acceptedCcUpdates: new Set() }, unsettledMarks: new Map() } as never, {
       logicalId: 'R',
       resourceType,
       provider: {} as never,

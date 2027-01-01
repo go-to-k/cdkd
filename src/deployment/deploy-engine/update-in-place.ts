@@ -511,7 +511,6 @@ export async function updateInPlace(
     if (result.sentNothing === true) engine.replacementRun.updatesThatSentNothing.add(logicalId);
     engine.unsettledMarks.delete(logicalId);
     engine.replacementRun.acceptedWrites.delete(logicalId);
-    engine.replacementRun.runningCcUpdates.delete(logicalId);
     attemptMarks = engine.unsettledItemMarks.get(logicalId);
     engine.unsettledItemMarks.delete(logicalId);
     // Only the provider's own partial replacement goes here; the deliberate Retain survivor is
@@ -542,10 +541,6 @@ export async function updateInPlace(
       );
     }
   } catch (updateError) {
-    // With marks, AWS may hold part of it, and a force-quit can land before they are saved.
-    if ((engine.unsettledMarks.get(logicalId)?.size ?? 0) === 0) {
-      engine.replacementRun.runningCcUpdates.delete(logicalId);
-    }
     // Classify update-unsupported structurally, never by AWS message text; pass logicalId so a
     // nested child's error cannot replace the whole child stack.
     const ccUnsupported = isUpdateUnsupportedError(updateError, logicalId);

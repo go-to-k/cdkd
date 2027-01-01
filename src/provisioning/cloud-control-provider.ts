@@ -22,6 +22,7 @@ import { withClassicElbMirrors } from './cloud-control/elb-classic-mirrors.js';
 import type { ApiGatewayV2Reimport } from './apigwv2-body-import-patch.js';
 import type { MaskerFn } from './masked-retry-logger.js';
 import type { DeleteContext, RegionCheckPhase } from './region-check.js';
+import type { RunningOperationWaits } from './cloud-control/running-operation.js';
 import type { CcProtectionEntry } from './cc-protection-properties.js';
 import { isNonProvisionable } from './unsupported-types.js';
 import { enterCcOperation } from './slow-cc-operation-timeouts.js';
@@ -594,9 +595,10 @@ export class CloudControlProvider implements ResourceProvider {
     logicalId: string,
     physicalId: string,
     resourceType: string,
-    entry: CcProtectionEntry
+    entry: CcProtectionEntry,
+    waits?: RunningOperationWaits
   ): Promise<boolean> {
-    return disableCcProtection.call(this, logicalId, physicalId, resourceType, entry);
+    return disableCcProtection.call(this, logicalId, physicalId, resourceType, entry, waits);
   }
 
   observeThenDisableCcProtection(

@@ -259,7 +259,7 @@ describe('journaledFailedOperations (go-to-k/cdkd#7528)', () => {
           sentCustomRequests: new Map(),
           acceptedWrites: new Set<string>(),
           updateAttemptFields: () => ({}),
-          runningCcUpdates: new Set(),
+          acceptedCcUpdates: new Set(),
           oldDeletedBeforeCreate: new Set(),
           replacedOldMaySurvive: new Map(),
           retainedOldOnReplacement: new Set(),
@@ -284,6 +284,33 @@ describe('journaledFailedOperations (go-to-k/cdkd#7528)', () => {
     dependencies: [],
     provisionedBy: 'sdk',
   };
+
+  it.each([
+    ['still running', false],
+    ['failed since', true],
+  ])(
+    'a Cloud Control update AWS accepted after it was caught, %s, says so (#9940)',
+    async (_what, failedSince) => {
+      const { journaledFailedOperations } = await import(
+        '../../../src/deployment/deploy-engine/execute/force-quit-flush.js'
+      );
+      const caught: FailedOperation = {
+        logicalId: SLOW,
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        physicalId: 'phys-old',
+        previousState: old,
+      };
+      const run = fakeRun(failedSince ? [{ ...caught }] : [], []);
+      const before = await journaledFailedOperations(run, [caught], new Set());
+      expect(before[0]!.acceptedWrite).toBeUndefined();
+      (
+        run as { engine: { replacementRun: { acceptedCcUpdates: Set<string> } } }
+      ).engine.replacementRun.acceptedCcUpdates.add(SLOW);
+      const after = await journaledFailedOperations(run, [caught], new Set());
+      expect(after).toEqual([expect.objectContaining({ logicalId: SLOW, acceptedWrite: true })]);
+    }
+  );
 
   it("settles a deadline-failed create's provider report on a copy, leaving the engine's op as it was", async () => {
     const { journaledFailedOperations } = await import(
@@ -384,7 +411,7 @@ describe('forceQuitFlusher, an op settling during the write, in isolation (go-to
           sentCustomRequests: new Map(),
           acceptedWrites: new Set<string>(),
           updateAttemptFields: () => ({}),
-          runningCcUpdates: new Set(),
+          acceptedCcUpdates: new Set(),
           oldDeletedBeforeCreate: new Set(),
           replacedOldMaySurvive: new Map(),
           retainedOldOnReplacement: new Set(),

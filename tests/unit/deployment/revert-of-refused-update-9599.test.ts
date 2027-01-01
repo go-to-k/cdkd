@@ -177,6 +177,16 @@ async function undo(
 }
 
 describe('no undo is sent for what AWS holds after a refused update (#9599)', () => {
+  it('never finishes on a refusal that says another operation still runs (#9940)', async () => {
+    const running = Object.assign(
+      new Error(
+        'Concurrent operation found for resource r-1 with RequestToken 68123b24-5f1e-4f6c-9d1b-0a1b2c3d4e5f'
+      ),
+      { name: 'ConcurrentOperationException', $metadata: { httpStatusCode: 400 } }
+    );
+    expect(await undo(7200, 3600, 3600, running)).toBe('refused');
+  });
+
   const kms = (KeyId: string): Props => ({ EncryptionType: 'KMS', KeyId });
   const tag = (Key: string, Value: string): Props => ({ Key, Value });
   const deny = (more: Props = {}): Props => ({ Effect: 'Deny', Action: '*', ...more });

@@ -37,10 +37,9 @@ vi.mock('../../../src/provisioning/interrupt-watch.js', async (importOriginal) =
 }));
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
-import {
-  MAX_RUNNING_OPERATION_WAITS,
-  runningOperationToken,
-} from '../../../src/provisioning/cloud-control/running-operation.js';
+import { ccProtectionProperty } from '../../../src/provisioning/cc-protection-properties.js';
+import { MAX_RUNNING_OPERATION_WAITS } from '../../../src/provisioning/cloud-control/running-operation.js';
+import { runningOperationToken } from '../../../src/provisioning/running-operation-token.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 
 const RUNNING = '68123b24-5f1e-4f6c-9d1b-0a1b2c3d4e5f';
@@ -55,7 +54,19 @@ const refusal = (): Error =>
 /** The earlier request runs for `polls` status reads, then ends with `end`. */
 function wire(
   end: string,
-  { polls = 2, refusals = 1, unreadable = false }: { polls?: number; refusals?: number; unreadable?: boolean } = {}
+  {
+    polls = 2,
+    refusals = 1,
+    unreadable = false,
+    kind = 'UPDATE',
+    onEnd = () => undefined,
+  }: {
+    polls?: number;
+    refusals?: number;
+    unreadable?: boolean;
+    kind?: string;
+    onEnd?: () => void;
+  } = {}
 ): string[] {
   const calls: string[] = [];
   let left = refusals;
@@ -78,8 +89,10 @@ function wire(
           return Promise.reject(Object.assign(new Error('no'), { name: 'RequestTokenNotFoundException' }));
         }
         const running = calls.filter((c) => c === 'poll').length <= polls;
+        if (!running) onEnd();
         return Promise.resolve({
           ProgressEvent: {
+            Operation: kind,
             OperationStatus: running ? 'IN_PROGRESS' : end,
             Identifier: 'rg-1',
             TypeName: TYPE,
@@ -149,6 +162,70 @@ describe('a call Cloud Control refuses because an earlier operation still runs (
     const calls = wire('SUCCESS');
     await expect(update()).rejects.toThrow(/Concurrent operation found/);
     expect(calls).toEqual(['UpdateResourceCommand']);
+  });
+
+  it.each(['SUCCESS', 'FAILED'])(
+    'sends nothing more when Ctrl-C lands on the poll that ends it (%s)',
+    async (end) => {
+      const calls = wire(end, { onEnd: () => void (interrupted.value = true) });
+      await expect(provider.delete('Rg', 'rg-1', TYPE, {})).rejects.toThrow(
+        /Concurrent operation found/
+      );
+      expect(calls.filter((c) => c === 'DeleteResourceCommand')).toHaveLength(1);
+    }
+  );
+
+  it("never deletes what another caller's create made under the recorded id", async () => {
+    const calls = wire('SUCCESS', { kind: 'CREATE' });
+    await expect(provider.delete('Rg', 'rg-1', TYPE, {})).rejects.toThrow(
+      /Concurrent operation found/
+    );
+    expect(calls).toEqual(['DeleteResourceCommand', 'poll']);
+  });
+
+  it('counts the waits over a conflict re-send of the same update', async () => {
+    let sends = 0;
+    send.mockImplementation(
+      (cmd: { constructor: { name: string }; input: { RequestToken?: string } }) => {
+        const name = cmd.constructor.name;
+        if (name === 'UpdateResourceCommand') {
+          // Three refusals, one accepted update that its handler fails, then refusals again.
+          return ++sends === MAX_RUNNING_OPERATION_WAITS + 1
+            ? Promise.resolve({ ProgressEvent: { RequestToken: 'own' } })
+            : Promise.reject(refusal());
+        }
+        if (name === 'GetResourceRequestStatusCommand') {
+          return Promise.resolve({
+            ProgressEvent:
+              cmd.input.RequestToken === 'own'
+                ? { OperationStatus: 'FAILED', ErrorCode: 'ResourceConflict', StatusMessage: 'x' }
+                : { Operation: 'UPDATE', OperationStatus: 'SUCCESS', Identifier: 'rg-1' },
+          });
+        }
+        return Promise.resolve({});
+      }
+    );
+    await expect(update({ markUnsettled: vi.fn() })).rejects.toThrow(/Concurrent operation found/);
+    expect(sends).toBe(MAX_RUNNING_OPERATION_WAITS + 2);
+  });
+
+  it('restores a protection the operation it waited for had turned on', async () => {
+    const DSQL = 'AWS::DSQL::Cluster';
+    let guarded = false;
+    wire('SUCCESS', { onEnd: () => void (guarded = true) });
+    vi.spyOn(provider, 'getResourceState').mockImplementation(() =>
+      Promise.resolve({ DeletionProtectionEnabled: guarded })
+    );
+    const flip = { flippedOffByThisRun: false };
+    await provider.observeThenDisableCcProtection(
+      'Db',
+      'db-1',
+      DSQL,
+      ccProtectionProperty(DSQL)!,
+      flip as never,
+      undefined
+    );
+    expect(flip.flippedOffByThisRun).toBe(true);
   });
 
   it('reads the token through a wrapping error, and only from this refusal', () => {

@@ -79,10 +79,6 @@ export function inFlightOperationsAsFailed(
           }),
         ...(change.changeType === 'UPDATE' &&
           run.engine.replacementRun.updateAttemptFields(logicalId)),
-        ...(change.changeType === 'UPDATE' &&
-          run.engine.replacementRun.runningCcUpdates.has(logicalId) && {
-            acceptedWrite: true as const,
-          }),
       });
     }
   }
@@ -226,6 +222,17 @@ export async function journaledFailedOperations(
   await settleInFlightCreates(run, caught, persisted);
   const journaled = [...engineFailed, ...caught];
   stampOwnUpdateMarks(run.engine, journaled);
+  // Read here, not when the operation was caught: AWS can accept it during the journal write.
+  const caughtIds = new Set(inFlight.map((op) => op.logicalId));
+  for (const op of journaled) {
+    if (
+      op.changeType === 'UPDATE' &&
+      caughtIds.has(op.logicalId) &&
+      run.engine.replacementRun.acceptedCcUpdates.has(op.logicalId)
+    ) {
+      op.acceptedWrite = true;
+    }
+  }
   return journaled;
 }
 
@@ -277,6 +284,7 @@ function resourceKeyOf(op: FailedOperation): string[] {
   if (typeof token === 'string' && token !== '') {
     keys.push(`${op.logicalId}\u0000token\u0000${token}`);
   }
+  if (op.acceptedWrite === true) keys.push(`${op.logicalId}\u0000accepted`);
   return keys;
 }
 
