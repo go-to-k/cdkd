@@ -201,11 +201,14 @@ function recordedEdge(
   return Array.isArray(record?.dependencies) && record.dependencies.includes(b);
 }
 
-/** The ids an op's resource answers to: its physical ids and recorded ARNs, as recorded. */
+/** The ids an op's resource answers to: its physical ids and every ARN or URL its record holds. */
 function idsOf(op: Op, current: ResourceState | undefined): string[] {
   return [op.physicalId, current, op.previousState].flatMap((v) => {
     const r = typeof v === 'object' && v !== null ? v : undefined;
-    const ids = r === undefined ? [v] : [r.physicalId, r.attributes?.['Arn']];
+    const addresses = Object.values(r?.attributes ?? {}).filter(
+      (a) => typeof a === 'string' && /^(arn:|https:\/\/)/.test(a)
+    );
+    const ids = r === undefined ? [v] : [r.physicalId, ...addresses];
     return ids.filter((id): id is string => typeof id === 'string' && readable(id) !== ANY);
   });
 }

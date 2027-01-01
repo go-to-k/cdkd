@@ -502,5 +502,24 @@ describe('segmentHolds shared names (#9469)', () => {
     const h = holds([fnOp, roleOp], { W: fnNow, X: role, T: rec('t', ['W']) }, ['T']);
     expect(heldOf(h)).toEqual(['W', 'X']);
   });
+
+  it('links a literal naming any ARN a record holds, such as a table stream', () => {
+    const stream = 'arn:aws:dynamodb:us-east-1:123456789012:table/t/stream/2027-01-01T00:00:00.000';
+    const esm = record('AWS::Lambda::EventSourceMapping', { EventSourceArn: stream, FunctionName: 'f' }, 'uuid-1');
+    const table = (status: string) => ({
+      ...record('AWS::DynamoDB::Table', { TableName: 't' }, 't'),
+      attributes: { Arn: 'arn:aws:dynamodb:us-east-1:123456789012:table/t', StreamArn: stream, Status: status },
+    });
+    const tableOp: CompletedOperation = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::DynamoDB::Table',
+      physicalId: 't',
+      previousState: table('ACTIVE'),
+    };
+    expect(heldWith(esm, table('ACTIVE'), tableOp)).toEqual(['W', 'X']);
+    const elsewhere = record('AWS::Lambda::EventSourceMapping', { EventSourceArn: `${stream}x`, FunctionName: 'f' }, 'uuid-1');
+    expect(heldWith(elsewhere, table('ACTIVE'), tableOp)).toEqual(['W']);
+  });
 });
 
