@@ -21,7 +21,7 @@
      src/cli/commands/rollback/preview-repoints.ts
      src/cli/commands/rollback/replay.ts
 
-   Readers (all custom resources that depend on X and name o):
+   Readers (resources that depend on X and name o; J is custom or a replacement):
      J  journaled, unchanged by the failed deploy, in X's segment, its op
         either still pending at X's reversal or already run (`where`), or in an
         older segment, which the run reaches with the moves carried over, or
@@ -103,7 +103,8 @@
    custom resource that moves only itself (`bare-custom`) may leave a copy a
    policy keeps, which the run checks against the older segment even with no
    newer id left (`noNewer`, `copyReads`): the plan leaves that check to the
-   run too (PlanKeptCopies).
+   run too (PlanKeptCopies), and so does the kept copy of a reached custom reader,
+   J or U, whose move the run checks with no newer id (PlanReaderCopies).
 
    Witnesses (each flag off fails PlanShowsEveryDelete, PlanShowsEveryRefusal
    or RunUnchanged): PlanSweep
@@ -118,14 +119,15 @@
    (`R-narrow-prefix`), PlanNarrowsIgnoresCheck on fails
    PlanShowsEveryDelete (`R-check-prefix`), PlanSelfUnproven
    off fails PlanShowsEveryRefusal (`R-self-prefix`), and so does PlanKeptCopies off
-   (`R-copy-prefix`); every re-point
+   (`R-copy-prefix`) or PlanReaderCopies off (`R-readercopy-prefix`); every re-point
    flag off is main before #9562 (`R-prefix`). *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS PlanSweep, PlanPending, PlanCarries, PlanFailedUpstream, PlanRevision, PlanAdditive,
   PlanReached, PlanFailedReaders, PlanHeldMoves, PlanRefusalWorstCase, PlanIsolated,
   PlanAsksAsMain, PlanRegistryHolds, PlanUnplannedBinds, PlanNarrows,
-  PlanNarrowsIgnoresCheck, PlanSelfUnproven, PlanKeptCopies
+  PlanNarrowsIgnoresCheck, PlanSelfUnproven, PlanKeptCopies,
+  PlanReaderCopies
 
 
 Readers == {"J", "U"}
@@ -149,10 +151,12 @@ fixed == <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, gat
 
 \* A revision X mints leaves X's own record unproven, so X stays a newer resource.
 SelfUnproven(o) == o \in {"revision", "bare-revision", "bare-custom"}
-\* The run's own refusal of the older segment, as main's run decides it: a moved reader, Z kept by
-\* the delete registry, or a newer child segment the parent never replays.
+\* The run's own refusal of the older segment, as main's run decides it: a moved reader (with no
+\* newer id, only a custom reader's kept copy), Z kept by the delete registry, or a newer child
+\* segment the parent never replays.
 MainRefuses ==
-  (refusalReal /\ newId = "fresh" /\ "J" \in repointed) \/ gate \/ unplanned \/
+  (refusalReal /\ newId = "fresh" /\ "J" \in repointed /\ (jKind = "custom" \/ ~noNewer)) \/
+  (copyReads /\ uKind = "custom" /\ "U" \in repointed) \/ gate \/ unplanned \/
   (staticRefusal /\ ~("K" \in moved /\ kFlips)) \/
   (selfReads /\ ~noNewer /\ SelfUnproven(origin) /\ newId = "fresh") \/
   (copyReads /\ origin = "bare-custom" /\ newId = "fresh")
@@ -177,10 +181,10 @@ Named(o, w, h) ==
 LeftToRun(o, nn) ==
   (PlanSelfUnproven /\ SelfUnproven(o) /\ ~nn) \/ (PlanKeptCopies /\ o = "bare-custom")
 \* A move may decide the older segment's check (mayDecideNewerCheck): the plan then leaves that
-\* whole segment to the run.
+\* whole segment to the run.  A reached custom reader's kept copy decides it with no newer id.
 MoveDecides(o, nn) ==
-  \/ "J" \in Reached(o, where)
-  \/ "U" \in Reached(o, where) /\ uKind = "custom"
+  \/ "J" \in Reached(o, where) /\ ((jKind = "custom" /\ PlanReaderCopies) \/ ~nn)
+  \/ "U" \in Reached(o, where) /\ uKind = "custom" /\ PlanReaderCopies
   \/ LeftToRun(o, nn)
 \* K's older row shows its worst case (a possible delete k).
 \* #9598 widened after any move, and after a revision or custom op when newer ids remain.
@@ -203,7 +207,7 @@ PlanShows(o, w, k, c, h, g, sd, u, sr, nn) ==
       (PlanUnplannedBinds /\ u) \/ sr
      THEN {"refused"} ELSE {}) \cup
   (IF KRowWorst(o, nn) /\ ~Definite(o, k, c, sd, u, sr, nn) THEN {"k"} ELSE {}) \cup
-  { MovedId(r) : r \in Named(o, w, h) } \cup
+  { MovedId(r) : r \in { rr \in Named(o, w, h) : rr # "U" \/ uKind = "custom" } } \cup
   (IF "J" \in Named(o, w, h) /\ PlanReached
      THEN (IF k = "replacement" THEN {"n-J"} ELSE {}) \cup (IF c THEN {"moved-K"} ELSE {})
      ELSE {})
@@ -251,7 +255,8 @@ Repoint(r) ==
   /\ repointed' = repointed \cup {r}
   /\ IF r = "J" /\ jKind = "replacement" /\ where \notin {"before", "failed"}
        THEN /\ deleted' = deleted \cup {"n-J"} /\ moved' = moved
-       ELSE /\ \/ moved' = moved \cup {r}
+       \* Only a custom reader's replay moves it off an id the cleanup deletes.
+       ELSE /\ \/ moved' = moved \cup (IF r = "U" /\ uKind = "plain" THEN {} ELSE {r})
                \/ moved' = moved
             /\ UNCHANGED deleted
   /\ UNCHANGED <<fixed, newId, phase, planShown, olderRefused>>
