@@ -66,21 +66,24 @@ LOG_BUCKET="cdkd-repl-log-${ACCOUNT_ID}"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-MARKER_KEY="cdkd-identity-$$-${RANDOM}"
-MARKER_VERSION=""
-delete_marker_version() {
-  case "${MARKER_VERSION}" in
-    ""|None|null) return 0 ;;
-  esac
-  aws s3api delete-object --bucket "${SRC_BUCKET}" --region "${REGION}" \
-    --key "${MARKER_KEY}" --version-id "${MARKER_VERSION}" >/dev/null || return 1
-  MARKER_VERSION=""
+source ../s3-versions.sh
+MARKER_KEY=""
+delete_marker_versions() {
+  [ -n "${MARKER_KEY}" ] || return 0
+  local remaining
+  s3_purge_key_versions "${SRC_BUCKET}" "${MARKER_KEY}" || return 1
+  remaining="$(s3_count_key_versions "${SRC_BUCKET}" "${MARKER_KEY}")" || return 1
+  [ "${remaining}" = 0 ] || return 1
+  MARKER_KEY=""
 }
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  delete_marker_version
+  if ! delete_marker_versions; then
+    echo "FAIL: could not purge ${MARKER_KEY}, preserving state for cleanup" >&2
+    exit 1
+  fi
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
@@ -99,10 +102,6 @@ cleanup() {
   set -eu
 }
 
-trap cleanup EXIT
-trap '(exit 130); cleanup; exit 130' INT
-trap '(exit 143); cleanup; exit 143' TERM
-
 if [ -z "${STATE_BUCKET:-}" ]; then
   echo "FAIL: STATE_BUCKET env var is required" >&2
   exit 1
@@ -118,8 +117,14 @@ if [ ! -d node_modules ]; then
   npm install
 fi
 
-echo "==> Pre-run cleanup"
-cleanup
+for bucket in "${SRC_BUCKET}" "${LEGACY_BUCKET}" "${DST_BUCKET}" "${LOG_BUCKET}"; do
+  assert_gone "bucket already exists: ${bucket}" aws s3api head-bucket --bucket "${bucket}" --region "${REGION}"
+done
+assert_gone "stack state already exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}"
+
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
 
 assert_self_logging() { # usage: assert_self_logging "<expected prefix>" "<phase label>"
   local got
@@ -231,6 +236,7 @@ assert_self_logging "self/" "phase 1 create"
 assert_drift_clean "after the phase-1 deploy"
 
 # S3 can change CreationDate on an in-place update. This key matches neither replication filter.
+MARKER_KEY="cdkd-identity-$(node -p 'crypto.randomUUID()')"
 MARKER_VERSION="$(aws s3api put-object --bucket "${SRC_BUCKET}" --region "${REGION}" \
   --key "${MARKER_KEY}" --query VersionId --output text)"
 case "${MARKER_VERSION}" in
@@ -256,7 +262,7 @@ if ! aws s3api head-object --bucket "${SRC_BUCKET}" --region "${REGION}" \
   echo "FAIL: could not read the original source bucket's marker version after update" >&2
   exit 1
 fi
-delete_marker_version
+delete_marker_versions
 echo "    the original source bucket's marker version survived the update"
 
 # Test key presence with jq on raw output: the CLI's --query prints nothing for {}, same as for an

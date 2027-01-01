@@ -46,7 +46,7 @@ bug-hunt sweep.
    `logs/` → `data/` (tag unchanged). Assert the new prefix reached AWS via an
    in-place `PutBucketReplication` and the tag filter is still present. Read the
    exact version of an untagged marker object written outside both prefixes
-   before the update, then delete that version. Check `cdkd drift` is clean
+   before the update, then purge all versions of that unique key. Check `cdkd drift` is clean
    again on the updated state (issue #1530). The same phase empties
    `TargetObjectKeyFormat.PartitionedPrefix` to `{}` and asserts the block
    still reaches AWS (issue #7774). The legacy rule now has status `Disabled`,
