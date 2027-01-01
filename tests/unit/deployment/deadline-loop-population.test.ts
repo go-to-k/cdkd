@@ -60,6 +60,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 5,
     reason: 'the deadline itself: its timers and the plain sleep deadlineSleep slices',
   },
+  'src/deployment/same-id-holder.ts': {
+    count: 1,
+    reason: 'one bounded wait for another stack\'s write; the caller checks the deadline right after it',
+  },
   'src/deployment/retry.ts': {
     count: 1,
     reason: "withRetry's default sleep; stopAtResourceDeadline slices it",

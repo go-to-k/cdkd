@@ -70,3 +70,24 @@ export const TREE_SHARED_TYPES: ReadonlySet<string> = new Set([
   ...PARENT_SLOT_TYPE_NAMES,
   ...ID_NOT_WHOLE_TYPES,
 ]);
+
+/**
+ * Types whose create takes over an object another stack made. A create of any other type refuses
+ * it. Not `AWS::LakeFormation::DataLakeSettings`: its delete hands
+ * what it wrote to another record, which another stack's state cannot take.
+ */
+export const ADOPTED_ACROSS_STACKS_TYPES: ReadonlySet<string> = new Set([
+  'AWS::ApiGateway::GatewayResponse',
+  'AWS::CloudWatch::AnomalyDetector',
+  'AWS::EC2::NetworkAclEntry',
+  'AWS::EC2::SecurityGroupEgress',
+  'AWS::EC2::SubnetRouteTableAssociation',
+  'AWS::EC2::VPNGatewayRoutePropagation',
+  'AWS::ElasticLoadBalancingV2::ListenerCertificate',
+  'AWS::IAM::UserToGroupAddition',
+  'AWS::Lambda::EventInvokeConfig',
+  'AWS::SNS::Subscription',
+  'AWS::SNS::TopicPolicy',
+  'AWS::SQS::QueuePolicy',
+  ...PARENT_SLOT_TYPE_NAMES,
+]);

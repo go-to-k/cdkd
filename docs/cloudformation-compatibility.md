@@ -146,6 +146,24 @@ otherwise resets it the same way.
 A queue updated through Cloud Control, for example one pinned with
 `--pin-cc-api`, gets the Cloud Control handler's value.
 
+### A resource moved to another stack
+
+For some types, AWS answers a create with the object that exists, so the new
+stack takes over a resource you move there from another stack: a network ACL
+entry, a queue or topic policy, a topic subscription or a security group egress
+rule, for example. The old stack then drops its record and leaves the object,
+with both tools. cdkd finds the new owner in the states of the app's other
+stacks. It cannot see a stack that is in another account or that CloudFormation
+owns, and a `cdkd deploy` or `cdkd destroy` with an app does not ask the stacks
+of another app: the object is then deleted. If S3 does not return another
+stack's state, the delete fails and nothing is removed; run the command again. If S3 returns a
+state that cdkd cannot read, cdkd warns and deletes the object.
+
+Three types differ. For a group membership, CloudFormation's old stack removes
+the user from the group; cdkd keeps the user in it. CloudFormation refuses to
+move a route table association or a Lambda event invoke config that another
+stack manages; cdkd moves them.
+
 ### Data lake administrators that other stacks share
 
 A Region has one Lake Formation settings object. An
