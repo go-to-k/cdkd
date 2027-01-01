@@ -162,7 +162,7 @@ cognito-resource-server	2026-11-29T12:42:14Z	PASS	87	verify.sh	rc ok, orph clean
 cognito-schema-rollback	2026-12-31T18:00:33Z	PASS	90	verify.sh	#9906 at bdf069d4f6: rc ok, orph clean
 cognito-userpool-user-ref	2026-11-29T12:53:06Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 composite-stack	2026-12-03T13:10:28Z	PASS	50	standard	rc ok, orph clean (#7640 b3)
-conditions	2026-12-28T04:00:58Z	PASS	85	verify.sh	rc ok, orph clean; #9493 Number given text, rerun at the final src
+conditions	2027-01-01T08:44:00Z	PASS	90	verify.sh	PR #9954 at 220814f493, us-east-1: rc ok, orph clean
 conditions-and-if	2026-12-27T05:37:03Z	PASS	76	verify.sh	PR 9463 at 501da566c (rebased on #9456): rc ok, orph clean, us-west-2 own bucket; PaddedPolicy arm; pre-fix RED at the trimmed Description
 conditions-update-2	2026-11-29T12:56:15Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 connect-campaigns	2026-12-14T14:10:48Z	PASS	591	verify.sh	Initialized journey and Lambda removed before offboarding, 0 errors, 0 orphans
@@ -222,13 +222,13 @@ destroy-network-gaps	2026-12-22T09:58:26Z	PASS	531	verify.sh	us-east-1, PR #8839
 destroy-targeted-region	2026-11-30T17:32:59Z	PASS	110	verify.sh	rc ok, orph clean
 detective-graph-tags	2026-12-23T17:06:00Z	PASS	96	verify.sh	PR 9012
 diagnose-failed-deploy	2026-12-24T07:32:14Z	PASS	919	verify.sh	us-east-1, PR 9114 c317487d98; rc ok, orph clean
-diff-cross-stack-ssm	2026-12-31T16:34:24Z	PASS	205	verify.sh	issue 9918 at 58772c35f0: rc ok, orph clean
-diff-fail-on-destructive	2026-12-25T18:54:20Z	PASS	275	verify.sh	rc ok, orph clean
+diff-cross-stack-ssm	2027-01-01T08:40:33Z	PASS	231	verify.sh	PR #9954 at 220814f493, us-east-1: rc ok, orph clean
+diff-fail-on-destructive	2027-01-01T08:41:18Z	PASS	276	verify.sh	PR #9954 at 220814f493, us-east-1: rc ok, orph clean
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-12-23T21:14:58Z	PASS	60	verify.sh	construct-path anchors: rc ok, orph clean
 diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
 diff-superseded-old-copy	2026-12-29T16:33:24Z	PASS	286	verify.sh	PR #9680 at 9598d6e4da; rc ok, orph clean
-diff-unreadable-condition-parameter	2027-01-01T06:14:06Z	PASS	221	verify.sh	#9949/#9950: rc ok, orph clean
+diff-unreadable-condition-parameter	2027-01-01T08:41:19Z	PASS	281	verify.sh	PR #9954 at 220814f493, us-east-1: rc ok, orph clean
 dlm-lifecycle-policy	2026-12-30T19:51:15Z	PASS	261	verify.sh	PR 9854 at 2e88d1c802 (us-east-1): rc ok, orph clean
 docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph clean; #7208 full sweep
 docdb-global-cluster	2026-12-31T06:54:28Z	PASS	381	verify.sh	PR 9892 at b4684aad53; rc ok, orph clean
@@ -568,7 +568,7 @@ nested-stack-deep	2026-12-28T18:03:08Z	PASS	144	verify.sh	PR 9644: rc ok, orph c
 nested-stack-move-holder	2026-12-30T05:51:38Z	PASS	977	verify.sh	rc ok, orph clean
 nested-stack-replace-guard	2026-12-23T18:18:05Z	PASS	75	verify.sh	#9050 shared diff walk, orph clean
 nested-stack-rollback	2026-12-31T17:22:05Z	PASS	642	verify.sh	#9906 at bdf069d4f6: rc ok, orph clean
-nested-stack-secret	2027-01-01T00:02:36Z	PASS	411	verify.sh	PR 9913: rc ok, orph clean
+nested-stack-secret	2027-01-01T08:47:53Z	PASS	391	verify.sh	PR #9954 at 220814f493, us-east-1: rc ok, orph clean
 nested-stack-transform	2026-12-31T23:53:28Z	PASS	173	verify.sh	PR 9913: rc ok, orph clean
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
 network-firewall-rule-group-drop	2026-12-31T06:34:15Z	PASS	464	verify.sh	PR 9893 at d5bd00b904: rc ok, orph clean
@@ -606,7 +606,7 @@ pipes-input-template-removal	2026-12-31T06:37:36Z	PASS	285	verify.sh	PR 9892 at 
 policy-intrinsics	2026-12-31T10:30:48Z	PASS	98	verify.sh	PR 9903: rc ok, orph clean
 profile-region-default	2026-12-24T20:35:02Z	PASS	230	verify.sh	PR 9205 at ec66a94b84: rc ok, orph clean
 propagation-races-2	2026-11-29T12:44:26Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
-raw-cfn-conditions-params	2026-12-27T02:49:40Z	PASS	110	verify.sh	PR 9454 at 4e02ad4c8: rc ok, orph clean
+raw-cfn-conditions-params	2027-01-01T08:42:26Z	PASS	110	verify.sh	PR #9954 at 220814f493, us-east-1: rc ok, orph clean
 rds-aurora	2026-12-31T16:31:56Z	PASS	4340	verify.sh	#9906 at bdf069d4f6: rc ok, orph clean
 rds-cluster-az-removal	2026-12-20T07:44:12Z	PASS	260	verify.sh	us-east-1, new fixture, rc ok, orph clean (#8709)
 rds-cluster-endpoint-member-removal	2026-12-30T12:00:22Z	PASS	1958	verify.sh	rc ok, orph clean (#9802)
@@ -707,7 +707,7 @@ rollback-type-change-listed-reader	2026-12-31T18:05:58Z	PASS	195	verify.sh	#9906
 rollback-type-change-same-id	2027-01-01T00:23:45Z	PASS	90	verify.sh	#9906 at 39de18f7a7: rc ok, orph clean
 route53	2027-01-01T00:20:35Z	PASS	1072	verify.sh	PR 9598 at e02a7e7c6f: rc ok, orph clean
 route53-drift-import	2026-12-30T00:08:57Z	PASS	155	verify.sh	rc ok, orph clean (us-east-1)
-route53-record-takeover	2026-12-30T01:29:30Z	PASS	311	verify.sh	PR #9718, us-east-1; rc=0, orph clean
+route53-record-takeover	2027-01-01T08:48:20Z	PASS	256	verify.sh	PR #9954 at 220814f493, us-east-1: rc ok, orph clean
 route53resolver-rule	2026-11-29T12:45:48Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 rtbfabric-link-update	2026-12-31T00:02:00Z	PASS	4671	verify.sh	PR 9843 at 07d576e370: rc ok, orph clean
 s3-acl-cc-move-diff	2026-12-25T14:50:06Z	PASS	206	verify.sh	PR 9330 at 5044b206cd: rc ok, orph clean
@@ -780,7 +780,7 @@ sns-sqs-event	2026-12-25T21:18:58Z	PASS	361	verify.sh	us-east-1, PR 9347 pre-reb
 sns-sqs-policy-rename	2026-12-29T21:04:23Z	PASS	145	verify.sh	#9710: rc ok, destroy 0 errors, 0 orphans (final build)
 sns-subscription-filter	2026-12-22T21:30:34Z	PASS	331	verify.sh	us-east-1, own bucket; 1d(a)/(b) premises updated for #7383; orph clean
 sns-subscription-replay-policy	2026-12-22T20:41:35Z	PASS	77	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
-sns-subscription-update	2026-12-28T09:34:33Z	PASS	240	verify.sh	PR 9567 at 91e942c9a7 (us-west-2): rc ok, orph clean
+sns-subscription-update	2027-01-01T08:55:08Z	PASS	431	verify.sh	PR #9954 at 220814f493, us-east-1: rc ok, orph clean
 sns-topic-attr-removal	2026-12-22T20:52:14Z	PASS	128	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 sqs-cloudwatch	2026-11-29T12:58:27Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
 sqs-esm-max-concurrency	2026-12-09T19:44:25Z	PASS	200	verify.sh	sha 205d6a078, rc ok, orph clean (#7959)
@@ -788,7 +788,7 @@ sqs-fifo-unnamed	2026-11-29T12:56:49Z	PASS	63	verify.sh	rc ok, orph clean; #7208
 ssm-document-replace	2026-12-31T06:33:01Z	PASS	275	verify.sh	PR 9892 at da8d061aa7; rc ok, orph clean
 ssm-generated-name-grant	2026-12-04T19:47:19Z	PASS	150	verify.sh	rc ok, orph clean (PR #7696)
 ssm-secure-dynamic-ref	2026-11-29T20:15:47Z	PASS	185	verify.sh	#7330 2e217ae71 rc ok, orph clean
-ssm-typed-parameter-not-found	2026-12-27T14:00:47Z	PASS	431	verify.sh	us-east-2, PR 9498 f1f396feb1; rc ok, orph clean
+ssm-typed-parameter-not-found	2027-01-01T08:50:13Z	PASS	532	verify.sh	PR #9954 at 220814f493, us-east-1: rc ok, orph clean
 stack-copy-create-tokens	2026-12-24T17:49:11Z	PASS	1863	verify.sh	us-east-1, own bucket, PR #9156, Phase 5c red with the fix reverted; rc ok, orph clean
 stack-id-uuid	2026-11-29T12:51:56Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 stack-lock-renewal	2026-12-23T14:25:31Z	PASS	271	verify.sh	#9026 us-east-1; rc 0, orph clean
