@@ -491,11 +491,29 @@ reference:
 - Any other resource names it only by one of its ARNs, which no other resource
   can share.
 
-Any other value counts whole or inside a longer string. A value another resource of the
-run still holds does not count, nor one the deleted resource was given in its
-own properties (a bucket policy records its bucket's name), and nor does a
-value AWS already holds at the same position. The plan marks such a resource
-`⊘ ... NOT reverted` and names the deleted one.
+Any other value counts whole or inside a longer string. The plan marks a
+refused resource `⊘ ... NOT reverted` and names the deleted one.
+
+The check excludes a value AWS already holds at the same position, a value
+the deleted resource received in its own properties (a bucket policy's bucket
+name), and an identifier another live resource owns. For example, deleting
+an instance does not delete its VPC. An instance and a subnet can also share
+an availability zone, and two trails can name the same SNS topic. Sharing
+such an attribute does not protect the topic if the topic itself is gone.
+An instance's saved public IP cannot protect a released Elastic IP either.
+Two functions can both have a version 1. Deleting one version still blocks
+restoring a reference to it, even when the other function keeps version 1.
+The same applies to an EC2 launch template's default and latest version
+numbers. Database snapshots can share an engine version.
+A guardrail can still supply its ID after one version is deleted. A copy
+of that ID on a version in another stack cannot prove the guardrail still exists.
+An RDS snapshot can also retain the ID of a deleted database instance or cluster.
+A queue policy using its queue's URL as a physical ID, a nested stack output, or a custom resource
+returning an ARN as data or as its physical ID does not establish ownership.
+
+For example, if a String parameter stored a log group's ARN and you changed
+it after deleting the group, `--revert` leaves the new value in place. This
+also holds when another stack in the run loaded the deleted group's record.
 
 A plain `cdkd deploy` does not bring the resource back either. A deploy
 compares your template with cdkd state, and neither of those changed when the

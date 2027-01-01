@@ -13501,6 +13501,7 @@
         "tags-propagation",
         "type-change-replacement",
         "unrecognized-key-autoroute",
+        "update-deleted-outside",
         "wide-independent"
       ],
       "signals": {
@@ -13757,6 +13758,9 @@
         "unrecognized-key-autoroute": [
           "l1",
           "literal"
+        ],
+        "update-deleted-outside": [
+          "l1"
         ],
         "wide-independent": [
           "l2",
@@ -14466,6 +14470,7 @@
         "stream-delete-redeploy",
         "synthetics-canary",
         "tags-propagation",
+        "update-deleted-outside",
         "update-policy-mutations",
         "update-replace",
         "vpc-lambda-cr-race"
@@ -14829,6 +14834,9 @@
         ],
         "tags-propagation": [
           "l2"
+        ],
+        "update-deleted-outside": [
+          "l1"
         ],
         "update-policy-mutations": [
           "l2",
@@ -17559,6 +17567,7 @@
           "literal"
         ],
         "update-deleted-outside": [
+          "l1",
           "l2"
         ],
         "update-policy-mutations": [

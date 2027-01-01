@@ -24,12 +24,30 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 }
 
 cd "$(dirname "$0")"
+. ../revert-identity.sh
+. ../cr-log-groups.sh
+
+unset CDKD_TEST_OBSERVER CDKD_TEST_REFRESH
+# S3 Tables can reserve a deleted name beyond the end of the preceding run.
+export CDKD_TEST_TABLE_SUFFIX="-$(openssl rand -hex 4)"
 
 STACK="CdkdUpdateDeletedOutsideExample"
+OBSERVER_STACK="CdkdDeletedObserverExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
+OBSERVER_PREFIX="cdkd/${OBSERVER_STACK}/${REGION}"
+CHILD_KEY="cdkd/${OBSERVER_STACK}~Source/${REGION}/state.json"
+CHILD_GROUP="/apps/${OBSERVER_STACK}"
+FROM_CHILD="/cdkd-integ/${OBSERVER_STACK}/from-child"
+SHARED_ZONE="/cdkd-integ/${OBSERVER_STACK}/shared-zone"
+ADDRESS_READER="/cdkd-integ/${OBSERVER_STACK}/address"
+GUARDRAIL_READER="/cdkd-integ/${OBSERVER_STACK}/guardrail"
+RELEASE_READER="/cdkd-integ/${OBSERVER_STACK}/release"
+OBSERVER_STARTED=false
+GROUP_NAME="/apps/${STACK}"
+ARN_REFERENCE_NAME="/cdkd-integ/${STACK}/arn"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG_DIR="$(mktemp -d)"
@@ -50,13 +68,20 @@ cleanup() {
     fi
   fi
   if [ -x "${LOCAL_DIST}" ] || [ -f "${LOCAL_DIST}" ]; then
+    if [ "${OBSERVER_STARTED}" = true ]; then
+      CDKD_TEST_OBSERVER=true node "${LOCAL_DIST}" destroy "${OBSERVER_STACK}" \
+        --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >/dev/null 2>&1
+      sweep_stack_lambda_log_groups "${OBSERVER_STACK}" "${REGION}"
+    fi
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
   aws kinesis delete-stream --stream-name "${STACK}-stream" --region "${REGION}" >/dev/null 2>&1 || true
   aws s3tables delete-table-bucket --region "${REGION}" --table-bucket-arn \
-    "arn:aws:s3tables:${REGION}:$(aws sts get-caller-identity --query Account --output text):bucket/cdkdupdatedeletedoutsideexample-$(aws sts get-caller-identity --query Account --output text)" \
+    "arn:aws:s3tables:${REGION}:$(aws sts get-caller-identity --query Account --output text):bucket/cdkdupdatedeletedoutsideexample-$(aws sts get-caller-identity --query Account --output text)${CDKD_TEST_TABLE_SUFFIX}" \
     >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "/cdkd-integ/${STACK}/pointer" --region "${REGION}" >/dev/null 2>&1 || true
+  aws ssm delete-parameter --name "${ARN_REFERENCE_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws logs delete-log-group --log-group-name "${GROUP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   case "${STACK}" in
     CdkdUpdateDeletedOutside?*)
       for url in $(aws sqs list-queues --queue-name-prefix "${STACK}-" --region "${REGION}" \
@@ -74,7 +99,7 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/${LOCK_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/${JOURNAL_KEY}" >/dev/null 2>&1 || true
   fi
-  rm -rf "${LOG_DIR}"
+  (cd "$(dirname "${LOG_DIR}")" && rm -rf "${LOG_DIR##*/}")
   set -eu
 }
 
@@ -111,6 +136,35 @@ queue_attr() { # usage: queue_attr <url> <attribute>
     --query "Attributes.$2" --output text
 }
 
+group_field() {
+  local groups
+  groups="$(aws logs describe-log-groups --log-group-name-prefix "${GROUP_NAME}" \
+    --region "${REGION}" --output json)" || return 1
+  jq -r --arg name "${GROUP_NAME}" --arg field "$1" \
+    '.logGroups[] | select(.logGroupName == $name) | .[$field]' <<<"${groups}"
+}
+
+arn_reference_value() {
+  aws ssm get-parameter --name "${ARN_REFERENCE_NAME}" --region "${REGION}" \
+    --query Parameter.Value --output text
+}
+
+check_log_group_reference() {
+  local arn live_arn retention value
+  arn="$(state_field Group '.attributes.Arn')"
+  live_arn="$(group_field arn)"
+  retention="$(group_field retentionInDays)"
+  value="$(arn_reference_value)"
+  if [ -z "${arn}" ] || [ "${live_arn}" != "${arn}" ] || [ "${retention}" != 3 ]; then
+    echo "FAIL: Group does not match the recorded ARN and three-day retention" >&2
+    exit 1
+  fi
+  if [ "$(state_field ArnReference '.attributes.Value')" != "${arn}" ] || [ "${value}" != "${arn}" ]; then
+    echo "FAIL: ArnReference does not hold Group's ARN in both state and AWS" >&2
+    exit 1
+  fi
+}
+
 echo "==> Phase 1: deploy Target and Survivor"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -144,6 +198,12 @@ if [ "$(queue_attr "${TARGET_URL}" VisibilityTimeout)" != "30" ]; then
   echo "FAIL: Target's baseline VisibilityTimeout is not 30" >&2
   exit 1
 fi
+check_log_group_reference
+GROUP_CREATED="$(group_field creationTime)"
+if ! [[ "${GROUP_CREATED}" =~ ^[0-9]+$ ]]; then
+  echo "FAIL: Group has no creation timestamp" >&2
+  exit 1
+fi
 echo "    OK: Target ${TARGET_URL##*/} and Survivor ${SURVIVOR_URL##*/} deployed"
 
 echo "==> Phase 2: clear Reader's RedrivePolicy, then delete Target out of band"
@@ -152,6 +212,9 @@ aws sqs set-queue-attributes --queue-url "${READER_URL}" --attributes '{"Redrive
 aws ssm put-parameter --name "${POINTER_NAME}" --value "changed-out-of-band" --overwrite \
   --region "${REGION}" >/dev/null
 aws sqs delete-queue --queue-url "${TARGET_URL}" --region "${REGION}"
+aws logs delete-log-group --log-group-name "${GROUP_NAME}" --region "${REGION}"
+aws ssm put-parameter --name "${ARN_REFERENCE_NAME}" --value manual --overwrite \
+  --region "${REGION}" >/dev/null
 # A deleted SQS queue can keep answering for up to 60s.
 GONE=""
 for i in $(seq 1 12); do
@@ -168,49 +231,231 @@ if [ -z "${GONE}" ]; then
   exit 1
 fi
 echo "    OK: SQS reports Target gone"
+LIVE_GROUP_ARN="$(group_field arn)"
+if [ -n "${LIVE_GROUP_ARN}" ]; then
+  echo "FAIL: Group still exists after delete-log-group" >&2
+  exit 1
+fi
 
-echo "==> Phase 2b: cdkd drift --revert with Target deleted and Reader drifted"
-REVERT_LOG="${LOG_DIR}/phase2b.log"
-set +e
-node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${REVERT_LOG}" 2>&1
-RC=$?
-set -e
-cat "${REVERT_LOG}"
-if [ "${RC}" -ne 2 ]; then
-  echo "FAIL (#8655): drift --revert exited ${RC}, expected 2" >&2
+check_refused_revert() {
+  local log="$1" rc=0
+  shift
+  revert_identity_snapshot "${log}.before" "${STACK}" Reader Pointer ArnReference
+  node "${LOCAL_DIST}" drift "$@" --revert --yes \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${log}" 2>&1 || rc=$?
+  revert_identity_verify "${log}.before" "${log}.after" 3 "${log}" expect-refusal
+  cat "${log}"
+  if [ "${rc}" -ne 2 ]; then
+    echo "FAIL (#8655): drift --revert exited ${rc}, expected 2" >&2
+    exit 1
+  fi
+  if ! grep -qF 'Target (AWS::SQS::Queue): NOT reverted' "${log}"; then
+    echo "FAIL: drift --revert did not refuse Target as deleted" >&2
+    exit 1
+  fi
+  if ! grep -qF 'Reader (AWS::SQS::Queue): refused to revert — its revert would send the id of Target (AWS::SQS::Queue)' "${log}"; then
+    echo "FAIL (#8655): Reader's revert naming the deleted Target was not refused by name" >&2
+    exit 1
+  fi
+  if grep -qF 'Dead letter target does not exist' "${log}"; then
+    echo "FAIL (#8655): Reader's revert reached SQS with the deleted Target's ARN" >&2
+    exit 1
+  fi
+  if grep -qF 'to retry' "${log}"; then
+    echo "FAIL (#8655): drift --revert still advises a retry that cannot succeed while Target is gone" >&2
+    exit 1
+  fi
+  READER_REDRIVE="$(queue_attr "${READER_URL}" RedrivePolicy)"
+  if [ "${READER_REDRIVE}" != "None" ] && [ -n "${READER_REDRIVE}" ]; then
+    echo "FAIL (#8655): Reader's RedrivePolicy changed in AWS: '${READER_REDRIVE}'" >&2
+    exit 1
+  fi
+  if ! grep -qF 'Pointer (AWS::SSM::Parameter): refused to revert — its revert would send the id of Target (AWS::SQS::Queue)' "${log}"; then
+    echo "FAIL (#8655): Pointer's revert, which would send the deleted Target's queue URL, was not refused by name" >&2
+    exit 1
+  fi
+  if [ "$(pointer_value)" != "changed-out-of-band" ]; then
+    echo "FAIL (#8655): Pointer's value changed in AWS" >&2
+    exit 1
+  fi
+  if ! grep -qF 'Group (AWS::Logs::LogGroup): NOT reverted' "${log}"; then
+    echo "FAIL: drift --revert did not refuse Group as deleted" >&2
+    exit 1
+  fi
+  if ! grep -qF 'ArnReference (AWS::SSM::Parameter): refused to revert — its revert would send the id of Group (AWS::Logs::LogGroup)' "${log}"; then
+    echo "FAIL: ArnReference's revert was not refused naming the deleted Group" >&2
+    exit 1
+  fi
+  if [ "$(arn_reference_value)" != manual ]; then
+    echo "FAIL: ArnReference's manual value changed in AWS" >&2
+    exit 1
+  fi
+  echo "    OK: reverts refused by name and drifted values unchanged"
+}
+
+echo "==> Phase 2b: drift --revert with Target and Group deleted"
+check_refused_revert "${LOG_DIR}/phase2b.log" "${STACK}"
+
+echo "==> Phase 2c: repeat drift --revert with a second stack"
+for key in state.json lock.json rollback-journal.json; do
+  assert_gone "observer already has ${key}" aws s3api head-object \
+    --bucket "${STATE_BUCKET}" --key "${OBSERVER_PREFIX}/${key}"
+done
+assert_gone "child state already exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_KEY}"
+OBSERVER_STARTED=true
+CDKD_TEST_OBSERVER=true env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${OBSERVER_STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+# Refresh the instance after the association so it records the address too.
+CDKD_TEST_OBSERVER=true CDKD_TEST_REFRESH=true node "${LOCAL_DIST}" deploy "${OBSERVER_STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+OBSERVER_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${OBSERVER_PREFIX}/state.json" -)"
+OBSERVER_BUCKET="$(jq -er '.resources.ObserverBucket.physicalId | select(type == "string" and length > 0)' <<<"${OBSERVER_STATE}")"
+aws s3api head-bucket --bucket "${OBSERVER_BUCKET}" --region "${REGION}" >/dev/null
+address_value() {
+  aws ssm get-parameter --name "${ADDRESS_READER}" --region "${REGION}" --query Parameter.Value --output text
+}
+ALLOCATION="$(jq -er '.resources.Address.attributes.AllocationId | select(test("^eipalloc-[0-9a-f]+$"))' <<<"${OBSERVER_STATE}")"
+PUBLIC_IP="$(jq -er '.resources.Address.attributes.PublicIp | select(length > 0)' <<<"${OBSERVER_STATE}")"
+if [ "$(address_value)" != "${PUBLIC_IP}" ] ||
+  [ "$(jq -er '.resources.Instance.attributes.PublicIp' <<<"${OBSERVER_STATE}")" != "${PUBLIC_IP}" ]; then
+  echo "FAIL: the instance and parameter did not record the assigned Elastic IP" >&2
   exit 1
 fi
-if ! grep -qF 'Target (AWS::SQS::Queue): NOT reverted' "${REVERT_LOG}"; then
-  echo "FAIL: drift --revert did not refuse Target as deleted" >&2
+ASSOCIATION="$(aws ec2 describe-addresses --allocation-ids "${ALLOCATION}" --region "${REGION}" --output json |
+  jq -er --arg instance "$(jq -er '.resources.Instance.physicalId' <<<"${OBSERVER_STATE}")" \
+    '.Addresses[] | select(.InstanceId == $instance) | .AssociationId | select(startswith("eipassoc-"))')"
+aws ec2 disassociate-address --association-id "${ASSOCIATION}" --region "${REGION}"
+aws ec2 release-address --allocation-id "${ALLOCATION}" --region "${REGION}"
+aws ssm put-parameter --name "${ADDRESS_READER}" --value manual --overwrite --region "${REGION}" >/dev/null
+revert_identity_snapshot "${LOG_DIR}/address.before" "${OBSERVER_STACK}" AddressReader
+CDKD_TEST_OBSERVER=true check_refused_revert "${LOG_DIR}/phase2c.log" "${STACK}" "${OBSERVER_STACK}"
+revert_identity_verify "${LOG_DIR}/address.before" "${LOG_DIR}/address.after" 1 "${LOG_DIR}/phase2c.log" expect-refusal
+if ! grep -qF 'AddressReader (AWS::SSM::Parameter): refused to revert — its revert would send the id of Address (AWS::EC2::EIP)' "${LOG_DIR}/phase2c.log" ||
+  [ "$(address_value)" != manual ]; then
+  echo "FAIL: a saved PublicIp allowed a revert to a released Elastic IP" >&2
   exit 1
 fi
-if ! grep -qF 'Reader (AWS::SQS::Queue): refused to revert — its revert would send the id of Target (AWS::SQS::Queue)' "${REVERT_LOG}"; then
-  echo "FAIL (#8655): Reader's revert naming the deleted Target was not refused by name" >&2
+if ! grep -qF "${OBSERVER_STACK} (${REGION}): " "${LOG_DIR}/phase2c.log"; then
+  echo "FAIL: drift did not report on the observer stack" >&2
   exit 1
 fi
-if grep -qF 'Dead letter target does not exist' "${REVERT_LOG}"; then
-  echo "FAIL (#8655): Reader's revert reached SQS with the deleted Target's ARN" >&2
+
+echo "==> Phase 2d: drift --revert with a deleted nested output source"
+child_value() {
+  aws ssm get-parameter --name "${FROM_CHILD}" --region "${REGION}" --query Parameter.Value --output text
+}
+child_arn() {
+  aws logs describe-log-groups --log-group-name-prefix "${CHILD_GROUP}" --region "${REGION}" --output json |
+    jq -r --arg name "${CHILD_GROUP}" '.logGroups[] | select(.logGroupName == $name) | .arn'
+}
+CHILD_ARN="$(child_arn)"
+if ! jq -e --arg arn "${CHILD_ARN}" '.resources.Lookup | .attributes.Arn == $arn and .physicalId == $arn' <<<"${OBSERVER_STATE}" >/dev/null; then
+  echo "FAIL: the custom resource did not return the group ARN in its response" >&2
   exit 1
 fi
-if grep -qF 'to retry' "${REVERT_LOG}"; then
-  echo "FAIL (#8655): drift --revert still advises a retry that cannot succeed while Target is gone" >&2
+if [ -z "${CHILD_ARN}" ] || [ "$(child_value)" != "log=${CHILD_ARN}" ] ||
+  ! jq -e --arg arn "${CHILD_ARN}" 'any(.resources.Source.attributes | to_entries[];
+    (.key | startswith("Outputs.")) and .value == $arn)' <<<"${OBSERVER_STATE}" >/dev/null; then
+  echo "FAIL: the child output did not carry the log group ARN to the parent" >&2
   exit 1
 fi
-READER_REDRIVE="$(queue_attr "${READER_URL}" RedrivePolicy)"
-if [ "${READER_REDRIVE}" != "None" ] && [ -n "${READER_REDRIVE}" ]; then
-  echo "FAIL (#8655): Reader's RedrivePolicy changed in AWS: '${READER_REDRIVE}'" >&2
+zone_value() {
+  aws ssm get-parameter --name "${SHARED_ZONE}" --region "${REGION}" --query Parameter.Value --output text
+}
+FIRST_SUBNET="$(jq -er '.resources.First.physicalId | select(startswith("subnet-"))' <<<"${OBSERVER_STATE}")"
+VPC_ID="$(jq -er '.resources.Network.physicalId | select(startswith("vpc-"))' <<<"${OBSERVER_STATE}")"
+ZONE_ID="$(jq -er '.resources.First.attributes.AvailabilityZoneId | select(length > 0)' <<<"${OBSERVER_STATE}")"
+INSTANCE_ID="$(jq -er '.resources.Instance.physicalId | select(test("^i-[0-9a-f]+$"))' <<<"${OBSERVER_STATE}")"
+ZONE="$(jq -er '.resources.Second.attributes.AvailabilityZone | select(length > 0)' <<<"${OBSERVER_STATE}")"
+SHARED_VALUE="${ZONE_ID}/${ZONE}/${VPC_ID}"
+if [ "$(zone_value)" != "${SHARED_VALUE}" ] ||
+  [ "$(jq -er '.resources.Second.attributes.AvailabilityZoneId' <<<"${OBSERVER_STATE}")" != "${ZONE_ID}" ]; then
+  echo "FAIL: the instance, subnets and parameter disagree on the shared zone or VPC" >&2
   exit 1
 fi
-if ! grep -qF 'Pointer (AWS::SSM::Parameter): refused to revert — its revert would send the id of Target (AWS::SQS::Queue)' "${REVERT_LOG}"; then
-  echo "FAIL (#8655): Pointer's revert, which would send the deleted Target's queue URL, was not refused by name" >&2
+aws ec2 terminate-instances --instance-ids "${INSTANCE_ID}" --region "${REGION}" >/dev/null
+aws ec2 delete-subnet --subnet-id "${FIRST_SUBNET}" --region "${REGION}"
+aws ec2 wait instance-terminated --instance-ids "${INSTANCE_ID}" --region "${REGION}"
+release_value() {
+  aws ssm get-parameter --name "${RELEASE_READER}" --region "${REGION}" --query Parameter.Value --output text
+}
+RELEASE="$(jq -er '.resources.Release.attributes.Version | select(test("^[1-9][0-9]*$"))' <<<"${OBSERVER_STATE}")"
+HANDLER="$(jq -er '.resources.LookupHandler.physicalId | select(length > 0)' <<<"${OBSERVER_STATE}")"
+if [ "$(release_value)" != "${RELEASE}" ] ||
+  ! jq -e --arg v "${RELEASE}" '.resources | .PeerRelease.attributes.Version == $v and
+    .PeerRelease.physicalId != .Release.physicalId and .Release.physicalId == (.LookupHandler.attributes.Arn + ":" + $v)' \
+    <<<"${OBSERVER_STATE}" >/dev/null; then
+  echo "FAIL: expected matching version numbers on two distinct functions" >&2
   exit 1
 fi
-if [ "$(pointer_value)" != "changed-out-of-band" ]; then
-  echo "FAIL (#8655): Pointer's value changed in AWS" >&2
+aws lambda delete-function --function-name "${HANDLER}" --qualifier "${RELEASE}" --region "${REGION}"
+aws ssm put-parameter --name "${RELEASE_READER}" --value manual --overwrite --region "${REGION}" >/dev/null
+guardrail_value() {
+  aws ssm get-parameter --name "${GUARDRAIL_READER}" --region "${REGION}" --query Parameter.Value --output text
+}
+GUARDRAIL_ID="$(jq -er '.resources.Guardrail.attributes.GuardrailId | select(test("^[a-z0-9]+$"))' <<<"${OBSERVER_STATE}")"
+VERSION="$(jq -er '.resources.GuardrailVersion.attributes.Version | select(test("^[1-9][0-9]*$"))' <<<"${OBSERVER_STATE}")"
+if [ "$(guardrail_value)" != "${GUARDRAIL_ID}" ] ||
+  [ "$(jq -er '.resources.GuardrailVersion.physicalId' <<<"${OBSERVER_STATE}")" != "${GUARDRAIL_ID}|${VERSION}" ]; then
+  echo "FAIL: expected the guardrail ID in both the parameter and the version key" >&2
   exit 1
 fi
-echo "    OK: Reader's and Pointer's reverts refused naming the deleted Target, no retry advice, both unchanged"
+aws bedrock delete-guardrail --guardrail-identifier "${GUARDRAIL_ID}" --guardrail-version "${VERSION}" --region "${REGION}"
+aws ssm put-parameter --name "${GUARDRAIL_READER}" --value manual --overwrite --region "${REGION}" >/dev/null
+test "$(guardrail_value)" = manual
+aws ssm put-parameter --name "${SHARED_ZONE}" --value manual --overwrite --region "${REGION}" >/dev/null
+test "$(zone_value)" = manual
+aws logs delete-log-group --log-group-name "${CHILD_GROUP}" --region "${REGION}"
+aws ssm put-parameter --name "${FROM_CHILD}" --value manual --overwrite --region "${REGION}" >/dev/null
+CHILD_LOG="${LOG_DIR}/phase2d.log"
+revert_identity_snapshot "${CHILD_LOG}.before" "${OBSERVER_STACK}" FromChild SharedZone GuardrailReader AddressReader ReleaseReader
+RC=0
+CDKD_TEST_OBSERVER=true node "${LOCAL_DIST}" drift "${OBSERVER_STACK}" --revert --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${CHILD_LOG}" 2>&1 || RC=$?
+cat "${CHILD_LOG}"
+revert_identity_verify "${CHILD_LOG}.before" "${CHILD_LOG}.after" 5 "${CHILD_LOG}" expect-refusal
+if ! grep -qF 'ReleaseReader (AWS::SSM::Parameter): refused to revert — its revert would send the id of Release (AWS::Lambda::Version)' "${CHILD_LOG}" ||
+  [ "$(release_value)" != manual ]; then
+  echo "FAIL: another function's version allowed a revert to the deleted version" >&2
+  exit 1
+fi
+if ! grep -qF 'GuardrailVersion (AWS::Bedrock::GuardrailVersion): NOT reverted' "${CHILD_LOG}" ||
+  [ "$(guardrail_value)" != "${GUARDRAIL_ID}" ]; then
+  echo "FAIL: deleting a version prevented restoration of the surviving guardrail ID" >&2
+  exit 1
+fi
+if [ "${RC}" -ne 2 ] || ! grep -qF 'FromChild (AWS::SSM::Parameter): refused to revert — its revert would send the id of ChildGroup (AWS::Logs::LogGroup)' "${CHILD_LOG}" ||
+  [ "$(child_value)" != manual ]; then
+  echo "FAIL: a forwarded ARN allowed a revert to the deleted ChildGroup" >&2
+  exit 1
+fi
+if ! grep -qF 'First (AWS::EC2::Subnet): NOT reverted' "${CHILD_LOG}" ||
+  ! grep -qF 'Instance (AWS::EC2::Instance): NOT reverted' "${CHILD_LOG}" ||
+  [ "$(zone_value)" != "${SHARED_VALUE}" ]; then
+  echo "FAIL: the independent revert did not restore the surviving subnet's shared zone and VPC" >&2
+  exit 1
+fi
+CDKD_TEST_OBSERVER=true node "${LOCAL_DIST}" destroy "${OBSERVER_STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+sweep_stack_lambda_log_groups "${OBSERVER_STACK}" "${REGION}"
+assert_gone "observer VPC survived destroy" aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}"
+assert_gone "zone parameter survived destroy" aws ssm get-parameter --name "${SHARED_ZONE}" --region "${REGION}"
+assert_gone "address parameter survived destroy" aws ssm get-parameter --name "${ADDRESS_READER}" --region "${REGION}"
+assert_gone "guardrail parameter survived destroy" aws ssm get-parameter --name "${GUARDRAIL_READER}" --region "${REGION}"
+assert_gone "release parameter survived destroy" aws ssm get-parameter --name "${RELEASE_READER}" --region "${REGION}"
+assert_gone "guardrail survived destroy" aws bedrock get-guardrail --guardrail-identifier "${GUARDRAIL_ID}" --region "${REGION}"
+assert_gone "observer state survived destroy" aws s3api head-object \
+  --bucket "${STATE_BUCKET}" --key "${OBSERVER_PREFIX}/state.json"
+assert_gone "observer bucket survived destroy" aws s3api head-bucket \
+  --bucket "${OBSERVER_BUCKET}" --region "${REGION}"
+assert_gone "child state survived destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_KEY}"
+assert_gone "parent parameter survived destroy" aws ssm get-parameter --name "${FROM_CHILD}" --region "${REGION}"
+REMAINING_CHILD_ARN="$(child_arn)"
+if [ -n "${REMAINING_CHILD_ARN}" ]; then
+  echo "FAIL: ChildGroup survived destroy" >&2
+  exit 1
+fi
+OBSERVER_STARTED=false
 
 echo "==> Phase 3: redeploy with Target's VisibilityTimeout 30 -> 60 (CDKD_TEST_UPDATE=update)"
 DEPLOY_LOG="${LOG_DIR}/phase3.log"
@@ -256,6 +501,14 @@ if [ -n "$(state_field Target '.physicalId')" ]; then
   echo "FAIL: Target's record survived the deploy that removed it from the app" >&2
   exit 1
 fi
+REMOVED_GROUP_ID="$(state_field Group '.physicalId')"
+REMOVED_REFERENCE_ID="$(state_field ArnReference '.physicalId')"
+if [ -n "${REMOVED_GROUP_ID}${REMOVED_REFERENCE_ID}" ]; then
+  echo "FAIL: the records of Group and ArnReference survived the deploy that removed them" >&2
+  exit 1
+fi
+assert_gone "ArnReference survived the deploy that removed it" \
+  aws ssm get-parameter --name "${ARN_REFERENCE_NAME}" --region "${REGION}"
 echo "    OK: Target's record dropped"
 
 echo "==> Phase 5: deploy with Target restored (CDKD_TEST_UPDATE=update)"
@@ -284,6 +537,12 @@ if [ "$(pointer_value)" != "${NEW_TARGET_URL}" ]; then
   exit 1
 fi
 echo "    OK: Pointer holds the new Target's queue URL"
+check_log_group_reference
+NEW_GROUP_CREATED="$(group_field creationTime)"
+if ! [[ "${NEW_GROUP_CREATED}" =~ ^[0-9]+$ ]] || [ "${NEW_GROUP_CREATED}" -le "${GROUP_CREATED}" ]; then
+  echo "FAIL: Group was not re-created after the remedy" >&2
+  exit 1
+fi
 
 echo "==> Phase 5b: delete Stream and Bucket out of band, then update each (#9318)"
 STREAM_NAME="$(state_field Stream '.physicalId')"
@@ -354,10 +613,17 @@ for url in "${NEW_TARGET_URL}" "${SURVIVOR_URL}" "${READER_URL}"; do
 done
 echo "    OK: every queue is gone"
 assert_gone "parameter ${POINTER_NAME} still exists after destroy" aws ssm get-parameter --name "${POINTER_NAME}" --region "${REGION}"
+assert_gone "ArnReference still exists after destroy" \
+  aws ssm get-parameter --name "${ARN_REFERENCE_NAME}" --region "${REGION}"
+LIVE_GROUP_ARN="$(group_field arn)"
+if [ -n "${LIVE_GROUP_ARN}" ]; then
+  echo "FAIL: Group still exists after destroy" >&2
+  exit 1
+fi
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
 trap - EXIT INT TERM
-rm -rf "${LOG_DIR}"
+(cd "$(dirname "${LOG_DIR}")" && rm -rf "${LOG_DIR##*/}")
 
 echo "[verify] PASS — a failed update of a resource deleted outside cdkd names it with the remedy, keeps no --revert-failed record, and the remedy converges"

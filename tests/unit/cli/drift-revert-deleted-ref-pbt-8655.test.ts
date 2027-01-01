@@ -11,7 +11,7 @@
  *   generic ones such as `80` or `default` included);
  * - a reader with no edge names it only by an ARN.
  *
- * Identity values another live record holds, or the deleted record was given
+ * Identity values another live record owns, or the deleted record was given
  * in its own properties, are not its own. The oracle is written apart from
  * the implementation: a regex at a token boundary over the payload's leaves.
  */
@@ -176,11 +176,13 @@ describe('a revert never sends a new reference to a resource deleted in the same
           resourceType: 'AWS::X::Reader',
           properties: s.declared,
           observedProperties: s.baseline,
+          attributes: { Inputs: [s.declared, s.baseline] },
           dependencies: deps,
         };
-        const live: Record<string, ResourceState> = s.liveHoldsId
-          ? { Parent: { physicalId: s.physicalId, resourceType: 'AWS::X::Parent', properties: {} } }
-          : {};
+        // A dependent can reuse the parent's physical id without owning it.
+        const live: Record<string, ResourceState> = {
+          Copy: { physicalId: s.physicalId, resourceType: s.liveHoldsId ? 'AWS::X::Gone' : 'AWS::X::Child', properties: {} },
+        };
         const outputs = { Exp: s.output };
         const imports =
           s.edge && s.where === 'import'
@@ -191,6 +193,7 @@ describe('a revert never sends a new reference to a resource deleted in the same
           physicalId: 'child',
           resourceType: 'AWS::CloudFormation::Stack',
           properties: {},
+          attributes: { 'Outputs.Exp': s.output },
           dependencies: s.edge ? ['Gone'] : [],
         };
         const reports =
@@ -202,7 +205,11 @@ describe('a revert never sends a new reference to a resource deleted in the same
                   report('S~Child', REGION, { Reader: readerRecord }, [outcome]),
                 ]
               : [
-                report('S', REGION, { Reader: readerRecord, ...live }, [outcome], imports),
+                report('S', REGION, {
+                  Reader: readerRecord,
+                  ...(s.where === 'nestedChild' ? { Child: childRow } : {}),
+                  ...live,
+                }, [outcome], imports),
                 report(
                   s.where === 'nestedChild' ? 'S~Child' : 'T',
                   s.where === 'otherRegion' ? 'eu-west-1' : REGION,
