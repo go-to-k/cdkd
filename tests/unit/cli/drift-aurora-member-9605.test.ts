@@ -620,7 +620,10 @@ describe('a hand edit of an Aurora cluster beside its member instance (go-to-k/c
       record({ ...(declared && { cluster: { VpcSecurityGroupIds: ['sg-1'] } }) });
       delete state.resources['Cluster']!.observedProperties!['VpcSecurityGroupIds'];
       editCluster(groups);
-      expect(await drifted()).toEqual(['Writer.VPCSecurityGroups']);
+      expect(await drifted()).toEqual([
+        ...(declared ? ['Cluster.VpcSecurityGroupIds'] : []),
+        'Writer.VPCSecurityGroups',
+      ]);
     }
   );
 

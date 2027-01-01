@@ -96,6 +96,7 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 }));
 vi.mock('../../../src/provisioning/read-only-properties.js', () => ({
   getReadOnlyPropertyPaths: vi.fn(async () => ['TopicArn']),
+  getReadOnlyPropertyPathsWithoutLookup: () => [],
 }));
 const mockEmulatorMiss = vi.hoisted(() => vi.fn((_type: string) => false));
 const mockSnapshot = vi.hoisted(() =>

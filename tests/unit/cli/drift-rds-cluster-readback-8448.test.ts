@@ -365,7 +365,7 @@ describe('AWS::RDS::DBCluster members DescribeDBClusters returns (go-to-k/cdkd#8
     }
   });
 
-  it('a baseline captured before the read mapped them reports none of them (until the next capture)', async () => {
+  it('a baseline captured before the read mapped them is compared with the template there', async () => {
     live.cluster['GlobalClusterIdentifier'] = 'g-1';
     live.cluster['GlobalWriteForwardingRequested'] = false;
     live.cluster['ReplicationSourceIdentifier'] = SOURCE_ARN;
@@ -381,7 +381,7 @@ describe('AWS::RDS::DBCluster members DescribeDBClusters returns (go-to-k/cdkd#8
         { observedProperties: LEGACY_OBSERVED }
       )
     );
-    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['EnableGlobalWriteForwarding']);
   });
 
   it("a restore's unapplied global cluster and replica source are not drift", async () => {

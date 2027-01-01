@@ -86,6 +86,7 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 
 vi.mock('../../../src/provisioning/read-only-properties.js', () => ({
   getReadOnlyPropertyPaths: vi.fn(async () => ['Id']),
+  getReadOnlyPropertyPathsWithoutLookup: () => [],
 }));
 
 const mockWriteOnly = vi.hoisted(() =>

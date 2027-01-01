@@ -1,3 +1,5 @@
+import { withFailedTagCaptureUnread } from '../../../provisioning/unread-keys.js';
+import { declaredKeysHeldByTemplate } from '../../../provisioning/uncaptured-keys.js';
 import { resentRemovalPlanLine, resentRemovalsOf } from './revert-resend-removal.js';
 import { confirmOrRefuse } from '../confirm-prompt.js';
 import { accountArgs, withheldAccountClause } from '../../../state/malformed-resources-bag.js';
@@ -353,10 +355,19 @@ export function printRevertPlan(
           );
         }
       }
+      const templateKeys = new Set(
+        stateResource === undefined
+          ? []
+          : declaredKeysHeldByTemplate(
+              withFailedTagCaptureUnread(stateResource, o.awsProperties),
+              o.awsProperties
+            ).filter((key) => o.providerKeys?.includes(key) !== true)
+      );
       if (stateResource) {
         const tagBaseline: Record<string, unknown> = {
           ...(stateResource.observedProperties ?? stateResource.properties ?? {}),
         };
+        for (const key of templateKeys) tagBaseline[key] = stateResource.properties?.[key];
         for (const key of Object.keys(unsetKeys?.get(o)?.resetByValue ?? {})) {
           if (!isTagListKey(key) || Object.hasOwn(tagBaseline, key)) continue;
           tagBaseline[key] = Array.isArray(ownValue(o.awsProperties, key)) ? [] : {};
@@ -391,6 +402,29 @@ export function printRevertPlan(
               `(ECS needs AmazonECSManaged for managed scaling); 'aws:'-prefixed keys are ` +
               `AWS-reserved and cannot be removed by hand.\n`
           );
+        }
+      }
+      if (stateResource && templateKeys.size > 0) {
+        const kept = findRevertUnbaselinedAwsKeys(
+          o.changes.filter((change) => templateKeys.has(change.path.split('.', 1)[0]!)),
+          stateResource.properties ?? {},
+          o.awsProperties,
+          verbatimEchoDriftKeys(o.resourceType),
+          false
+        );
+        if (kept.length > 0) {
+          out.write(
+            `    ! the drift snapshot does not hold ${kept.length === 1 ? 'a member' : `${kept.length} members`} ` +
+              `AWS has beside the declared ones, so the revert leaves ${kept.length === 1 ? 'it' : 'them'} untouched` +
+              (o.secretsIncomplete
+                ? ` (names withheld: this resource's dynamic references did not resolve)\n`
+                : `:\n`)
+          );
+          for (const path of o.secretsIncomplete ? [] : kept) {
+            out.write(
+              `        ${reportPath(displayDriftPath(o, maskSecretsInText(path, o.secrets)))}\n`
+            );
+          }
         }
       }
       if (stateResource && stateResource.observedProperties === undefined) {

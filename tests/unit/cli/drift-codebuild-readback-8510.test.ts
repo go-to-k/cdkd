@@ -116,6 +116,7 @@ vi.mock('@aws-sdk/client-sts', async (importOriginal) => ({
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { clearWriteOnlyDriftPathsCache } from '../../../src/cli/commands/drift/baseline-keys.js';
 import { CodeBuildProvider } from '../../../src/provisioning/providers/codebuild-provider.js';
+import { baselineHoldingExpected } from '../../../src/deployment/expected-baseline.js';
 import { stampCcUnsetKeysAtCapture } from '../../../src/provisioning/cc-unset-at-capture.js';
 
 type Bag = Record<string, unknown>;
@@ -616,5 +617,104 @@ describe('a CodeBuild baseline captured before the read returned them (go-to-k/c
       (before.env as Bag)['registryCredential']
     );
     expect(exitCode()).toBe(0);
+  });
+
+  const secondary = () => (live.project['secondarySources'] as Bag[])[0]!;
+  const PUSH_ONLY = [[{ type: 'EVENT', pattern: 'PUSH', excludeMatchedPattern: false }]];
+  const afterRefresh = async (resource: ResourceState): Promise<ResourceState> => {
+    const provider = registry.provider as CodeBuildProvider;
+    const expected = await baselineHoldingExpected({
+      logicalId: 'P',
+      record: resource,
+      read: (await provider.readCurrentState(NAME, 'P', TYPE)) as Bag,
+      provider,
+      against: 'drift-baseline',
+      keys: new Set(Object.keys(resource.properties)),
+    });
+    expect(expected.compared).toBe(true);
+    return { ...resource, observedProperties: expected.baseline };
+  };
+  const afterUnsentDeploy = async (resource: ResourceState): Promise<ResourceState> => {
+    const provider = registry.provider as CodeBuildProvider;
+    const expected = await baselineHoldingExpected({
+      logicalId: 'P',
+      record: resource,
+      read: (await provider.readCurrentState(NAME, 'P', TYPE)) as Bag,
+      provider,
+      against: 'template',
+      keys: new Set(Object.keys(resource.properties)),
+      unsent: resource.observedProperties!,
+      sentFrom: [resource.properties],
+    });
+    expect(expected.compared).toBe(true);
+    return { ...resource, observedProperties: expected.baseline };
+  };
+
+  for (const [name, write] of [
+    ['a refresh', afterRefresh],
+    ['a deploy that sends neither', afterUnsentDeploy],
+  ] as const) {
+    it(`${name} keeps the connection of a source edited out of band, and the revert sends it`, async () => {
+      const resource = await legacy(declaringTemplate());
+      secondary()['location'] = 'https://github.com/o/other.git';
+      hook()!['filterGroups'] = PUSH_ONLY;
+      const written = await write(resource);
+      expect(written.observedProperties).toHaveProperty('Triggers');
+      mockGetState.mockResolvedValue(stack(written));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual(['SecondarySources', 'Triggers.FilterGroups']);
+      await runDrift(['--revert', '--yes']);
+      expect(secondary()).toMatchObject({
+        location: LIB,
+        auth: { type: 'CODECONNECTIONS', resource: CONN },
+      });
+    });
+
+    it(`${name} keeps a connection removed out of band reported`, async () => {
+      const resource = await legacy(declaringTemplate());
+      delete secondary()['auth'];
+      mockGetState.mockResolvedValue(stack(await write(resource)));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual(['SecondarySources']);
+    });
+  }
+
+  it('an accepted filter leaves the unchanged secondary source clean', async () => {
+    const resource = await legacy(declaringTemplate());
+    hook()!['filterGroups'] = PUSH_ONLY;
+    mockGetState.mockResolvedValue(stack(resource));
+    await runDrift(['--accept', '--yes']);
+    const state = saved.mock.calls.at(-1)?.find((arg) => (arg as StackState)?.resources) as StackState;
+    mockGetState.mockResolvedValue({ state, etag: '"etag-2"' });
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+  });
+
+  it('a masked connection stays out of the new baseline, and the source reverts with what AWS holds', async () => {
+    for (const write of [afterRefresh, afterUnsentDeploy]) {
+      live.project = liveFor(declaringTemplate());
+      const template = declaringTemplate();
+      ((template['SecondarySources'] as Bag[])[0]!['Auth'] as Bag)['Resource'] = '***';
+      const resource = { ...(await legacy(declaringTemplate())), properties: template };
+      secondary()['location'] = 'https://github.com/o/other.git';
+      const written = await write(resource);
+      expect(JSON.stringify(written.observedProperties)).not.toContain('***');
+      // A refresh keeps the read at a list holding a mask.
+      if (write === afterRefresh) continue;
+      mockGetState.mockResolvedValue(stack(written));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual(['SecondarySources']);
+      await runDrift(['--revert', '--yes']);
+      expect(secondary()).toMatchObject({
+        location: LIB,
+        auth: { type: 'CODECONNECTIONS', resource: CONN },
+      });
+    }
+  });
+
+  it('a current baseline without the masked connection reports another auth type added out of band', async () => {
+    const template = declaringTemplate();
+    ((template['SecondarySources'] as Bag[])[0]!['Auth'] as Bag)['Resource'] = '***';
+    delete secondary()['auth'];
+    const resource = { ...(await captured(declaringTemplate())), properties: template };
+    secondary()['auth'] = { type: 'OAUTH' };
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['SecondarySources']);
   });
 });
