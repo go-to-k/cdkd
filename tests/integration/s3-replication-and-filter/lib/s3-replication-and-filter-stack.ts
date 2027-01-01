@@ -12,10 +12,11 @@ export class S3ReplicationAndFilterStack extends cdk.Stack {
     const update = process.env.CDKD_TEST_UPDATE === 'true';
     const account = cdk.Stack.of(this).account;
 
-    const srcName = `cdkd-repl-src-${account}`;
-    const legacyName = `cdkd-repl-legacy-${account}`;
-    const dstName = `cdkd-repl-dst-${account}`;
-    const logName = `cdkd-repl-log-${account}`;
+    const suffix = process.env.CDKD_TEST_RUN_ID || account;
+    const srcName = `cdkd-repl-src-${suffix}`;
+    const legacyName = `cdkd-repl-legacy-${suffix}`;
+    const dstName = `cdkd-repl-dst-${suffix}`;
+    const logName = `cdkd-repl-log-${suffix}`;
 
     // The auto-delete tag is required: S3 may deliver logs here, and cdkd refuses to delete a
     // non-empty bucket without it.

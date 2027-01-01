@@ -25,6 +25,10 @@ bug-hunt sweep.
 
 ## Phases
 
+Each run gives its stack and four buckets a fresh UUID. The script stops
+before installing cleanup traps if any bucket or stack state already exists.
+It leaves resources from earlier runs alone.
+
 1. **Deploy** two versioned source buckets, a versioned destination, a log
    bucket and a replication role. The legacy source starts with an enabled rule
    that declares only a destination and status. Verify S3 returns an empty

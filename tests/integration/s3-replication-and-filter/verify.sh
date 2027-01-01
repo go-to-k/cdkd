@@ -55,14 +55,15 @@ assert_legacy_rule() {
 
 cd "$(dirname "$0")"
 
-STACK="CdkdS3ReplicationAndFilterExample"
+CDKD_TEST_RUN_ID="$(node -p 'crypto.randomUUID()')"
+export CDKD_TEST_RUN_ID
+STACK="CdkdS3ReplicationAndFilterExample${CDKD_TEST_RUN_ID}"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
-SRC_BUCKET="cdkd-repl-src-${ACCOUNT_ID}"
-LEGACY_BUCKET="cdkd-repl-legacy-${ACCOUNT_ID}"
-DST_BUCKET="cdkd-repl-dst-${ACCOUNT_ID}"
-LOG_BUCKET="cdkd-repl-log-${ACCOUNT_ID}"
+SRC_BUCKET="cdkd-repl-src-${CDKD_TEST_RUN_ID}"
+LEGACY_BUCKET="cdkd-repl-legacy-${CDKD_TEST_RUN_ID}"
+DST_BUCKET="cdkd-repl-dst-${CDKD_TEST_RUN_ID}"
+LOG_BUCKET="cdkd-repl-log-${CDKD_TEST_RUN_ID}"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
