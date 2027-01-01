@@ -48,6 +48,30 @@ export function recordUnsettledMarks(
   }
 }
 
+/**
+ * What this run's update of a resource marked, apart from its record. An evidence path the run read
+ * again is there even when empty: it replaces what the record holds.
+ */
+export function cutOffMarksOf(
+  engine: Pick<DeployEngine, 'unsettledMarks' | 'unsettledItemMarks'>,
+  logicalId: string,
+  record: ResourceState
+): FailedOperation['cutOffMarks'] {
+  const { unsettledProperties: _names, unsettledItems: _items, ...bare } = record;
+  const marked = withRunMarks(engine, logicalId, bare);
+  if (marked.unsettledProperties === undefined) return undefined;
+  const items = engine.unsettledItemMarks.get(logicalId);
+  const reread = CLASSIC_ELB_EVIDENCE_PATHS.filter((path) => items?.has(path) === true);
+  const unsettledItems = {
+    ...Object.fromEntries(reread.map((path) => [path, []])),
+    ...marked.unsettledItems,
+  };
+  return {
+    unsettledProperties: marked.unsettledProperties,
+    ...(Object.keys(unsettledItems).length > 0 && { unsettledItems }),
+  };
+}
+
 /** The record with what this run's update of it marked. */
 export function withRunMarks(
   engine: Pick<DeployEngine, 'unsettledMarks' | 'unsettledItemMarks'>,

@@ -386,4 +386,16 @@ describe('a role switch cut off midway (#9944)', () => {
     } as never);
     expect(marks).toContain('RoleArn after CreateResourceCommand');
   });
+
+  it('notes and marks the registration of a location that is gone already', async () => {
+    serve('gone');
+    const noteRequest = vi.fn();
+    const markUnsettled = vi.fn();
+    await new CloudControlProvider().update('Loc', ARN, T, own, slr, {
+      noteRequest,
+      markUnsettled,
+    } as never);
+    await expect(noteRequest.mock.calls[0]![0]).resolves.toBe(true);
+    expect(markUnsettled).toHaveBeenCalledWith('RoleArn');
+  });
 });

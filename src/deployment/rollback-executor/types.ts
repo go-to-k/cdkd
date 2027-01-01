@@ -198,6 +198,11 @@ export interface FailedOperation {
    */
   sentAsChanged?: string[] | undefined;
   /**
+   * What the provider marked when a force-quit cut the UPDATE off: the saved record may lack it, and
+   * marks in `previousState` are an earlier deploy's.
+   */
+  cutOffMarks?: Pick<ResourceState, 'unsettledProperties' | 'unsettledItems'> | undefined;
+  /**
    * Resolved desired properties; without them a Cloud Control revert patch (previous-vs-attempted)
    * is empty.
    */

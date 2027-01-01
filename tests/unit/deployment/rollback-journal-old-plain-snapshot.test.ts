@@ -4,6 +4,7 @@ import { redactOperationsForJournal } from '../../../src/deployment/deploy-engin
 import {
   replayRollback,
   type CompletedOperation,
+  type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
@@ -121,18 +122,19 @@ it('journals a marked item name that a secret spells only as its reference (#994
   const name = 'item-name-from-a-secret';
   const deps = run.rollbackDeps();
   deps.secretsRun().perResourceSecrets.set('R', new Map([[name, REF]]));
-  const marked = { ...record({}, {}), unsettledProperties: ['Tags'], unsettledItems: { Tags: [name] } };
+  const cutOffMarks = { unsettledProperties: ['Tags'], unsettledItems: { Tags: [name] } };
   const [op] = redactOperationsForJournal(deps, [
     {
       logicalId: 'R',
       changeType: 'UPDATE',
       resourceType: TYPE,
       physicalId: 'E1',
-      previousState: marked,
+      previousState: record({}, {}),
+      cutOffMarks,
       properties: {},
       oldResourceRetained: false,
-    } as CompletedOperation,
+    } as unknown as CompletedOperation,
   ]);
   expect(JSON.stringify(op)).not.toContain(name);
-  expect(op!.previousState!.unsettledProperties).toEqual(['Tags']);
+  expect((op as unknown as FailedOperation).cutOffMarks!.unsettledProperties).toEqual(['Tags']);
 });

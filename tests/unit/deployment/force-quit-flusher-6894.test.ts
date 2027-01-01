@@ -23,6 +23,7 @@ import type { DeployRun } from '../../../src/deployment/deploy-engine/execute/ru
 import { DagExecutor } from '../../../src/deployment/dag-executor.js';
 import { CreatedResourceSink } from '../../../src/provisioning/created-resource-sink.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
+import { cutOffMarksOf } from '../../../src/deployment/deploy-engine/execute/helpers.js';
 import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
 import {
   adoptJournaledMarks,
@@ -253,6 +254,8 @@ describe('forceQuitFlusher', () => {
       )();
       const failedOperations = writes.fn.mock.calls[0]![3] as FailedOperation[];
       expect(failedOperations[0]).not.toHaveProperty('acceptedWrite');
+      // Marks there would read as an earlier deploy's.
+      expect(failedOperations[0]!.previousState).toEqual(record);
       const segments = [{ failedOperations, operations: [] } as never];
       const state = { resources: { R: record as ResourceState } };
       // What `cdkd diff` shows, and never the keys that were not sent.
@@ -270,6 +273,44 @@ describe('forceQuitFlusher', () => {
       expect(sentByFailedUpdates(state, segments).get('R')).toEqual([attempted]);
     }
   );
+
+  it('adopts no mark that an earlier deploy left on the record before an ordinary failure', () => {
+    const record = { physicalId: 'p', resourceType: 'T', properties: {} } as ResourceState;
+    const previousState = { ...record, unsettledProperties: ['Tags'], unsettledItems: { Tags: ['t'] } };
+    const failed = { logicalId: 'R', changeType: 'UPDATE', resourceType: 'T', previousState };
+    const segments = [
+      { failedOperations: [{ ...failed, ownUpdateMarked: true }], operations: [] } as never,
+    ];
+    // `cdkd drift --revert` has cleared them since.
+    const state = { resources: { R: record } };
+    adoptJournaledMarks(state, segments);
+    expect(state.resources.R).toEqual(record);
+    expect(updatesToResend(state, segments).size).toBe(0);
+  });
+
+  it.each([
+    [[], undefined],
+    [['Q'], { 'Policies.heldBefore': ['Q'] }],
+  ])('a read before the write that found %j replaces older evidence', (found, expected) => {
+    const path = 'Policies.heldBefore';
+    const record = {
+      physicalId: 'p',
+      resourceType: 'T',
+      properties: {},
+      unsettledProperties: ['Policies'],
+      unsettledItems: { [path]: ['P'] },
+    } as unknown as ResourceState;
+    const engine = {
+      unsettledMarks: new Map([['R', new Set(['Policies'])]]),
+      unsettledItemMarks: new Map([['R', new Map([[path, new Set(found as string[])]])]]),
+    };
+    const op = { logicalId: 'R', changeType: 'UPDATE', resourceType: 'T', previousState: record };
+    const cutOffMarks = cutOffMarksOf(engine, 'R', record);
+    const segments = [{ failedOperations: [{ ...op, cutOffMarks }], operations: [] } as never];
+    const state = { resources: { R: record } };
+    adoptJournaledMarks(state, segments);
+    expect(state.resources.R.unsettledItems).toEqual(expected);
+  });
 
   // go-to-k/cdkd#8662: an in-flight update that already marked keys reached
   // AWS, so a later --revert-failed reads it as that update's own removal.

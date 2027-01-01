@@ -6,12 +6,14 @@ import {
   supersededJournalSegmentsOf,
 } from '../types/state/superseded-journal-segments.js';
 import type { FailedOperation } from './rollback-executor/types.js';
+import { CLASSIC_ELB_EVIDENCE_PATHS } from '../provisioning/cloud-control/elb-classic-held-before.js';
 import { isRedactedRecordedValue } from '../provisioning/redacted-delete-address.js';
 import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
 import {
   unsettledItemsOf,
   unsettledPropertiesOf,
   withUnsettledItems,
+  withoutItemPath,
   withUnsettledProperties,
 } from '../state/unsettled-properties.js';
 import { deepEqualJsonValue } from './secret-redaction/redact-path/json-equality.js';
@@ -63,10 +65,8 @@ function failedAttempts(
   return out;
 }
 
-const journaledMarks = (ops: readonly FailedOperation[]): ResourceState[] =>
-  ops.flatMap((op) =>
-    op.ownUpdateMarked === true && op.previousState !== undefined ? [op.previousState] : []
-  );
+const journaledMarks = (ops: readonly FailedOperation[]) =>
+  ops.flatMap((op) => (op.cutOffMarks === undefined ? [] : [op.cutOffMarks]));
 
 /** Puts back the marks a force-quit could only journal, so those keys converge. */
 export function adoptJournaledMarks(
@@ -74,11 +74,17 @@ export function adoptJournaledMarks(
   segments: readonly RollbackJournalSegment[] | null | undefined
 ): void {
   for (const [logicalId, ops] of failedAttempts(state, segments)) {
-    for (const marked of journaledMarks(ops)) {
-      state.resources[logicalId] = withUnsettledItems(
-        withUnsettledProperties(state.resources[logicalId]!, unsettledPropertiesOf(marked)),
-        unsettledItemsOf(marked)
+    // Oldest first: the latest evidence replaces an earlier one.
+    for (const marks of journaledMarks(ops).reverse()) {
+      let record = withUnsettledProperties(
+        state.resources[logicalId]!,
+        unsettledPropertiesOf(marks)
       );
+      for (const path of CLASSIC_ELB_EVIDENCE_PATHS) {
+        if (marks.unsettledItems !== undefined && Object.hasOwn(marks.unsettledItems, path))
+          record = withoutItemPath(record, path);
+      }
+      state.resources[logicalId] = withUnsettledItems(record, unsettledItemsOf(marks));
     }
   }
 }

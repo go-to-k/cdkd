@@ -19,7 +19,7 @@ import {
   NO_REPLACEMENT_ORPHAN_TYPES,
   type ReportedCreateToSettle,
   settleReportedCreates,
-  withRunMarks,
+  cutOffMarksOf,
 } from './helpers.js';
 
 export function inFlightOperationsAsFailed(
@@ -242,9 +242,9 @@ export async function journaledFailedOperations(
     const id = op.logicalId;
     if (recordedAfterDeadline.has(id) || (caughtIds.has(id) && sentIfCutOff.has(id)))
       op.acceptedWrite = true;
-    // The record may be saved without the marks; the next deploy takes them from here.
-    if (op.previousState !== undefined)
-      op.previousState = withRunMarks(run.engine, id, op.previousState);
+    if (op.previousState === undefined) continue;
+    const marks = cutOffMarksOf(run.engine, id, op.previousState);
+    if (marks !== undefined) op.cutOffMarks = marks;
   }
   return journaled;
 }
@@ -299,12 +299,10 @@ function resourceKeyOf(op: FailedOperation): string[] {
     keys.push(`${op.logicalId}\u0000token\u0000${token}`);
   }
   if (op.acceptedWrite === true) keys.push(`${op.logicalId}\u0000accepted`);
-  if (op.ownUpdateMarked === true) {
-    for (const name of unsettledPropertiesOf(op.previousState))
-      keys.push(`${op.logicalId}\u0000mark\u0000${name}`);
-    for (const [path, names] of unsettledItemsOf(op.previousState))
-      for (const name of names) keys.push(`${op.logicalId}\u0000item\u0000${path}\u0000${name}`);
-  }
+  for (const name of unsettledPropertiesOf(op.cutOffMarks))
+    keys.push(`${op.logicalId}\u0000mark\u0000${name}`);
+  for (const [path, names] of unsettledItemsOf(op.cutOffMarks))
+    for (const name of names) keys.push(`${op.logicalId}\u0000item\u0000${path}\u0000${name}`);
   return keys;
 }
 
