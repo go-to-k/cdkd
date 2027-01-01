@@ -1043,6 +1043,7 @@
         "loggroup-never-expire-guard",
         "refresh-observed-declared-drift",
         "s3-object-lock",
+        "s3-replication-and-filter",
         "secrets-array-nested"
       ]
     },
@@ -5747,6 +5748,7 @@
     "--remove-middlebox-attachment-ids",
     "--remove-replica-regions",
     "--replica-updates",
+    "--replication-configuration",
     "--replication-group-id",
     "--report-group-arn",
     "--report-group-arns",
