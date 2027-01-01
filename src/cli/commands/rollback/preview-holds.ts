@@ -186,7 +186,10 @@ export class PlannedRepoints {
     for (const op of ops) {
       if (!seeds.includes(op.logicalId)) continue;
       // As the check itself reads the op: from the journal alone.
-      if (!isReplacementOp(op as CompletedOperation) && mayMoveReaders(op, {}, failed)) {
+      if (
+        !isReplacementOp(op as CompletedOperation) &&
+        mayMoveReaders(op, {}, 'attemptedProperties' in op)
+      ) {
         this.unprovenNow.add(op.logicalId);
       }
       const types = [op.resourceType, op.previousState?.resourceType ?? ''];
