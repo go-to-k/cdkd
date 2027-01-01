@@ -197,11 +197,8 @@ export async function fitUpdate(
   const live = await modelNow();
   const unordered = registryDriftUnorderedPaths(resourceType);
   const shortened = (ops: readonly JsonPatchOp[]): string | undefined => {
-    for (const longestTest of [Infinity, 1000]) {
-      const text = JSON.stringify(compactPatch(live, ops, { unordered, longestTest }));
-      if (characterCount(text) <= MAX_PATCH_CHARACTERS) return text;
-    }
-    return undefined;
+    const text = JSON.stringify(compactPatch(live, ops, unordered));
+    return characterCount(text) <= MAX_PATCH_CHARACTERS ? text : undefined;
   };
   const document = shortened(patch);
   if (document !== undefined) return toSend(document);

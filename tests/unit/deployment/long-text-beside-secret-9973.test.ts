@@ -35,15 +35,17 @@ describe('a text a RegExp is too short for (#9973)', () => {
     expect(intrinsicSkeletonPattern({ 'Fn::Join': ['', [LONG, { Ref: 'A' }]] })).toBeUndefined();
   });
 
-  it('is redacted from state when the secret is that long', () => {
-    const secret = LONG.trim();
+  it.each([10_000, 10_001, 40_000])('is redacted from state when the secret has %i characters', (length) => {
+    const secret = `${'text (a+b) '.repeat(4000)}`.slice(0, length - 1) + '!';
     const short = 'a+b) text';
-    const secrets = new Map([[secret, REF], [short, '{{resolve:secretsmanager:short}}']]);
+    const SHORT_REF = '{{resolve:secretsmanager:short}}';
+    const secrets = new Map([[secret, REF], [short, SHORT_REF]]);
     const bag = { a: secret, b: `x ${secret} y ${short}.`, c: 'plain' };
-    const redacted = redactForState(bag, { provenance: 'value-scan', secrets }) as typeof bag;
-    expect(redacted.a).toBe(REF);
-    expect(redacted.b).not.toContain('text (a+b)');
-    expect(redacted.c).toBe('plain');
+    expect(redactForState(bag, { provenance: 'value-scan', secrets })).toEqual({
+      a: REF,
+      b: `x ${REF} y ${SHORT_REF}.`,
+      c: 'plain',
+    });
   });
 
   it('leaves a public text beside a long secret that was sent in a definition', () => {

@@ -28,39 +28,7 @@ const keyOf = (value: unknown): string =>
       : node
   );
 
-export interface CompactRules {
-  /** The lists whose order AWS does not keep. */
-  readonly unordered: readonly string[];
-  /** A longer list entry is told by its members up to this length, where no other has the same. */
-  readonly longestTest: number;
-}
-
-function testsOf(
-  at: readonly string[],
-  list: readonly unknown[],
-  index: number,
-  longest: number
-): CompactOp[] {
-  const entry = list[index];
-  const fits = (value: unknown): boolean => JSON.stringify(value).length <= longest;
-  const short =
-    isPlainObject(entry) && !fits(entry) ? Object.entries(entry).filter(([, v]) => fits(v)) : [];
-  const isTold = !list.some(
-    (other, i) =>
-      i !== index &&
-      short.every(([name, v]) => isPlainObject(other) && isDeepStrictEqual(other[name], v))
-  );
-  return short.length > 0 && isTold
-    ? short.map(([name, value]) => ({ op: 'test', path: toPointer([...at, name]), value }))
-    : [{ op: 'test', path: toPointer(at), value: entry }];
-}
-
-function unorderedListOps(
-  at: readonly string[],
-  live: unknown[],
-  want: unknown[],
-  rules: CompactRules
-): CompactOp[] {
+function unorderedListOps(at: readonly string[], live: unknown[], want: unknown[]): CompactOp[] {
   const missing = new Map<string, unknown[]>();
   for (const entry of want) {
     const key = keyOf(entry);
@@ -69,11 +37,8 @@ function unorderedListOps(
   const removed: CompactOp[] = [];
   live.forEach((entry, index) => {
     if (missing.get(keyOf(entry))?.pop() !== undefined) return;
-    const element = [...at, String(index)];
-    removed.unshift(...testsOf(element, live, index, rules.longestTest), {
-      op: 'remove',
-      path: toPointer(element),
-    });
+    const path = toPointer([...at, String(index)]);
+    removed.unshift({ op: 'test', path, value: entry }, { op: 'remove', path });
   });
   const end = toPointer([...at, '-']);
   const added = [...missing.values()].flat();
@@ -85,7 +50,7 @@ function orderedListOps(
   live: unknown[],
   want: unknown[],
   name: string,
-  rules: CompactRules
+  unordered: readonly string[]
 ): CompactOp[] {
   let start = 0;
   while (start < Math.min(live.length, want.length) && isDeepStrictEqual(live[start], want[start]))
@@ -93,8 +58,10 @@ function orderedListOps(
   if (live.length === want.length) {
     return want.flatMap((entry, i) => {
       const element = [...at, String(i)];
-      const ops = i < start ? [] : changedOps(element, live[i], entry, name, rules);
-      return ops.length === 0 ? [] : [...testsOf(element, live, i, rules.longestTest), ...ops];
+      const ops = i < start ? [] : changedOps(element, live[i], entry, name, unordered);
+      return ops.length === 0
+        ? []
+        : [{ op: 'test', path: toPointer(element), value: live[i] } as const, ...ops];
     });
   }
   let tail = 0;
@@ -104,14 +71,17 @@ function orderedListOps(
   )
     tail++;
   const path = (index: number): string => toPointer([...at, String(index)]);
-  const tests = (index: number): CompactOp[] =>
-    testsOf([...at, String(index)], live, index, rules.longestTest);
+  const test = (index: number): CompactOp => ({
+    op: 'test',
+    path: path(index),
+    value: live[index],
+  });
   const ops: CompactOp[] = [];
   // An insertion alone names no live entry, so the entry beside it shows a moved list.
   if (live.length - tail === start && live.length > 0)
-    ops.push(...tests(Math.min(start, live.length - 1)));
+    ops.push(test(Math.min(start, live.length - 1)));
   for (let i = live.length - tail - 1; i >= start; i--)
-    ops.push(...tests(i), { op: 'remove', path: path(i) });
+    ops.push(test(i), { op: 'remove', path: path(i) });
   for (let i = start; i < want.length - tail; i++)
     ops.push({ op: 'add', path: path(i), value: want[i] });
   return ops;
@@ -123,7 +93,7 @@ function changedOps(
   want: unknown,
   /** The path in the schema: `at` without the list indexes. */
   name: string,
-  rules: CompactRules
+  unordered: readonly string[]
 ): CompactOp[] {
   if (isDeepStrictEqual(live, want)) return [];
   if (isPlainObject(live) && isPlainObject(want)) {
@@ -133,27 +103,27 @@ function changedOps(
         .map((member): CompactOp => ({ op: 'remove', path: toPointer([...at, member]) })),
       ...Object.entries(want).flatMap(([member, value]): CompactOp[] =>
         Object.hasOwn(live, member)
-          ? changedOps([...at, member], live[member], value, `${name}.${member}`, rules)
+          ? changedOps([...at, member], live[member], value, `${name}.${member}`, unordered)
           : [{ op: 'add', path: toPointer([...at, member]), value }]
       ),
     ];
   }
   if (Array.isArray(live) && Array.isArray(want)) {
-    return matchesPathPrefix(name, rules.unordered)
-      ? unorderedListOps(at, live, want, rules)
-      : orderedListOps(at, live, want, name, rules);
+    return matchesPathPrefix(name, unordered)
+      ? unorderedListOps(at, live, want)
+      : orderedListOps(at, live, want, name, unordered);
   }
   return [{ op: 'replace', path: toPointer(at), value: want }];
 }
 
 /**
  * A patch with the same result as `patch` on `live`, each op replaced by the changes inside its
- * value where that is shorter.
+ * value where that is shorter. `unordered` names the lists whose order AWS does not keep.
  */
 export function compactPatch(
   live: Json,
   patch: readonly JsonPatchOp[],
-  rules: CompactRules
+  unordered: readonly string[]
 ): CompactOp[] {
   const out: CompactOp[] = [];
   let model: Json | undefined = live;
@@ -165,7 +135,7 @@ export function compactPatch(
       !/^(\d+|-)$/.test(at.at(-1) ?? '-') &&
       typeof held === 'object' &&
       held !== null
-        ? changedOps(at, held, op.value, at.join('.'), rules)
+        ? changedOps(at, held, op.value, at.join('.'), unordered)
         : undefined;
     if (inside && characterCount(JSON.stringify(inside)) < characterCount(JSON.stringify([op])))
       out.push(...inside);

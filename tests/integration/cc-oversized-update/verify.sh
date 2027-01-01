@@ -29,7 +29,8 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 TOKEN_ID="TokenCB33349F"
-LONG_SECRET="${STACK}-long"
+# Set once this run created the secret, so cleanup never deletes another one.
+LONG_SECRET_ARN=""
 STATE_PREFIX="cdkd/${STACK}/${REGION}/"
 # shellcheck source=../s3-versions.sh
 . ../s3-versions.sh
@@ -51,7 +52,7 @@ cleanup() {
   set +e
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --stack-region "${REGION}" --region "${REGION}" --yes >/dev/null 2>&1 \
     || echo "WARN: state destroy of ${STACK} failed in the cleanup; check ${REGION} for leftovers" >&2
-  aws secretsmanager delete-secret --secret-id "${LONG_SECRET}" --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
+  [ -z "${LONG_SECRET_ARN}" ] || aws secretsmanager delete-secret --secret-id "${LONG_SECRET_ARN}" --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
   s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent
   rm -f "${LOG}"
   set -e
@@ -122,8 +123,8 @@ BY_SERVICE="through the service's own API, because Cloud Control does not take a
 
 echo "==> Step 1: create"
 LONG_MARK="mark$(openssl rand -hex 12)"
-aws secretsmanager create-secret --name "${LONG_SECRET}" --region "${REGION}" \
-  --secret-string "$(openssl rand -hex 20000)${LONG_MARK}" >/dev/null
+LONG_SECRET_ARN="$(aws secretsmanager create-secret --name "${STACK}-long" --region "${REGION}" \
+  --secret-string "$(openssl rand -hex 20000)${LONG_MARK}" --query ARN --output text)"
 run_deploy base
 [ "${RC}" -eq 0 ] || fail_with_log "the base deploy exited ${RC}"
 IPS="$(physical_id Ips)"
@@ -188,7 +189,7 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-
 
 trap - EXIT INT TERM
 rm -f "${LOG}"
-aws secretsmanager delete-secret --secret-id "${LONG_SECRET}" --force-delete-without-recovery --region "${REGION}" >/dev/null
+aws secretsmanager delete-secret --secret-id "${LONG_SECRET_ARN}" --force-delete-without-recovery --region "${REGION}" >/dev/null
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "stack state teardown"
 

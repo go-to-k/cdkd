@@ -43,16 +43,12 @@ const edit = (value: unknown, picks: number[]): unknown => {
   return copy;
 };
 
-const ORDERED = { unordered: [], longestTest: Infinity };
-
 describe('a shortened patch (#9970)', () => {
   const same = (live: Bag, want: Bag): void => {
     const whole = wholePatch(live, want);
-    for (const longestTest of [Infinity, 4]) {
-      const short = compactPatch(live, whole, { unordered: ['Set[]'], longestTest });
-      expect(sortSet(applyPatch(live, short))).toEqual(sortSet(applyPatch(live, whole)));
-      expect(JSON.stringify(short).length).toBeLessThanOrEqual(JSON.stringify(whole).length);
-    }
+    const short = compactPatch(live, whole, ['Set[]']);
+    expect(sortSet(applyPatch(live, short))).toEqual(sortSet(applyPatch(live, whole)));
+    expect(JSON.stringify(short).length).toBeLessThanOrEqual(JSON.stringify(whole).length);
   };
 
   it('ends with the same model as the whole properties, for any two models', () => {
@@ -75,49 +71,20 @@ describe('a shortened patch (#9970)', () => {
       { op: 'replace', path: '/P/A', value: ['z', 'w'] },
       { op: 'remove', path: '/P/B' },
     ];
-    expect(applyPatch(live, compactPatch(live, ops, ORDERED))).toEqual({ P: { A: ['z', 'w'] } });
-  });
-
-  it('tells a long list entry by its short members', () => {
-    const live = { P: [{ Name: 'a', Text: 'x'.repeat(5000), Size: 1 }, { Name: 'b' }] };
-    const want = structuredClone(live);
-    want.P[0]!.Size = 2;
-    const whole: JsonPatchOp[] = [{ op: 'add', path: '/P', value: want.P }];
-    const short = compactPatch(live, whole, { unordered: [], longestTest: 1000 });
-    expect(short).toEqual([
-      { op: 'test', path: '/P/0/Name', value: 'a' },
-      { op: 'test', path: '/P/0/Size', value: 1 },
-      { op: 'replace', path: '/P/0/Size', value: 2 },
-    ]);
-    expect(JSON.stringify(compactPatch(live, whole, ORDERED)).length).toBeGreaterThan(5000);
-    const twins = { P: [live.P[0]!, { ...live.P[0]!, Text: 'y'.repeat(5000) }] };
-    const op: JsonPatchOp = { op: 'add', path: '/P', value: [want.P[0], twins.P[1]] };
-    expect(compactPatch(twins, [op], { unordered: [], longestTest: 1000 })[0]).toEqual({
-      op: 'test',
-      path: '/P/0',
-      value: twins.P[0],
-    });
+    expect(applyPatch(live, compactPatch(live, ops, []))).toEqual({ P: { A: ['z', 'w'] } });
   });
 
   it('compares the two spellings by the characters Cloud Control counts', () => {
     const live = { P: { A: '😀'.repeat(800), B: 'b'.repeat(1500) } };
     const value = { A: 'a'.repeat(1200), B: live.P.B };
-    expect(compactPatch(live, [{ op: 'add', path: '/P', value }], ORDERED)).toHaveLength(1);
-    expect(compactPatch(live, [{ op: 'add', path: '/P', value }], ORDERED)[0]!.path).toBe('/P/A');
-  });
-
-  it.each([['an ordered list', []], ['a set', ['P[]']]])('removes long entries of %s by their short members', (_, unordered) => {
-    const entries = ['a', 'b', 'c', 'd'].map((Name) => ({ Name, Text: Name.repeat(5000) }));
-    const value = [entries[0], entries[3]];
-    const short = compactPatch({ P: entries }, [{ op: 'add', path: '/P', value }], { unordered, longestTest: 1000 });
-    expect(JSON.stringify(short).length).toBeLessThan(500);
-    expect(applyPatch({ P: entries }, short)).toEqual({ P: value });
+    expect(compactPatch(live, [{ op: 'add', path: '/P', value }], [])).toHaveLength(1);
+    expect(compactPatch(live, [{ op: 'add', path: '/P', value }], [])[0]!.path).toBe('/P/A');
   });
 
   it('keeps an op that inserts into a list', () => {
     const live = { P: [{ A: 'x'.repeat(50) }] };
     const insert: JsonPatchOp = { op: 'add', path: '/P/0', value: { A: 'x'.repeat(50), B: 1 } };
-    expect(compactPatch(live, [insert], ORDERED)).toEqual([insert]);
+    expect(compactPatch(live, [insert], [])).toEqual([insert]);
   });
 
   it.each([
@@ -130,7 +97,7 @@ describe('a shortened patch (#9970)', () => {
     const long = (list: string[]) => list.map((letter) => letter.repeat(80));
     const live = { Set: long(letters) };
     const whole: JsonPatchOp = { op: 'add', path: '/Set', value: long(wanted) };
-    const short = compactPatch(live, [whole], { unordered, longestTest: Infinity });
+    const short = compactPatch(live, [whole], unordered);
     expect(applyPatch(live, short)).toEqual({ Set: long(wanted) });
     expect(() => applyPatch({ Set: long(['d', 'c', 'a', 'b']) }, short)).toThrow('value mismatch');
   });
