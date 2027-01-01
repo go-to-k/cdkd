@@ -91,6 +91,7 @@ cc-mrsc-global-table-destroy	2026-12-23T01:10:12Z	PASS	380	verify.sh	PR 8955 at 
 cc-nat-secondary-count	2026-12-31T06:28:24Z	PASS	456	verify.sh	PR 9892 at da8d061aa7; rc ok, orph clean
 cc-nested-create-only-update	2026-12-15T13:42:43Z	PASS	74	verify.sh	862a2ecf9 rc ok, orph clean
 cc-notification-rule-removals	2026-12-15T15:22:37Z	PASS	65	verify.sh	rc ok, orph clean, us-east-1
+cc-oversized-update	2027-01-01T17:30:00Z	PASS	411	verify.sh	us-east-1: #9970, #9973; rc=0, orph clean
 cc-patch-absent-key	2026-12-07T00:24:49Z	PASS	65	verify.sh	rc ok, orph clean, #7799 empty-key retry
 cc-patch-read-back-paths	2026-12-19T18:57:04Z	PASS	276	verify.sh	rc ok, 8 deleted 0 errors, orph clean (#8659 PR #8680, Phase 2b revert arms)
 cc-protection-flip	2026-12-17T16:23:39Z	PASS	684	verify.sh	PR #8560 a3d0262b8 us-east-1 rc ok, orph clean
