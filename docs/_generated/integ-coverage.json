@@ -12399,6 +12399,7 @@
         "stack-lock-renewal",
         "stage-assets",
         "stepfunctions",
+        "stepfunctions-s3-definition",
         "stepfunctions-sync-managed-rule",
         "tags-propagation",
         "update-replace",
@@ -13052,6 +13053,9 @@
           "l2"
         ],
         "stepfunctions": [
+          "l2"
+        ],
+        "stepfunctions-s3-definition": [
           "l2"
         ],
         "stepfunctions-sync-managed-rule": [
@@ -13782,6 +13786,7 @@
       "integs": [
         "db-cluster-major-upgrade",
         "docdb-neptune",
+        "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore"
       ],
@@ -13792,6 +13797,10 @@
         ],
         "docdb-neptune": [
           "l1"
+        ],
+        "neptune-cluster-port": [
+          "l1",
+          "literal"
         ],
         "neptune-fix-forward-orphan": [
           "l1"

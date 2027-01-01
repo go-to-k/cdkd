@@ -231,7 +231,7 @@ Source: `@aws-cdk/aws-service-spec` 0.1.244; create-only properties from the liv
 ### `AWS::DocDB::DBInstance`
 
 - `Endpoint`: never — derived from the create-only identifier
-- `Port`: never — the cluster's port; only the cluster's own update moves it
+- `Port`: never — the cluster's port; an update of the cluster moves it (SIBLING_MOVED_ATTRS)
 
 ### `AWS::DynamoDB::GlobalTable`
 
@@ -654,7 +654,7 @@ Source: `@aws-cdk/aws-service-spec` 0.1.244; create-only properties from the liv
 ### `AWS::Neptune::DBInstance`
 
 - `Endpoint`: never — derived from the create-only identifier
-- `Port`: never — the cluster's port; only the cluster's own update moves it
+- `Port`: never — the cluster's port; an update of the cluster moves it (SIBLING_MOVED_ATTRS)
 
 ### `AWS::Pipes::Pipe`
 

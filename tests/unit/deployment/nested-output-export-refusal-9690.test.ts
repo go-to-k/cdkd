@@ -606,3 +606,97 @@ describe('an in-use export read from an updating nested stack', () => {
     expect(world.writes).toEqual([]);
   });
 });
+
+describe('the port of a DB instance, which its cluster moves', () => {
+  const PORT = { 'Fn::GetAtt': ['M', 'Endpoint.Port'] };
+  const db = (port: number, extra: Record<string, unknown> = {}) => ({
+    Type: 'AWS::RDS::DBCluster',
+    Properties: { Name: '/db', Port: port, ...extra },
+  });
+  const member = (id: unknown) => ({
+    Type: 'AWS::RDS::DBInstance',
+    Properties: { Name: '/m', DBClusterIdentifier: id },
+  });
+
+  it.each<[string, boolean, (n: number) => Record<string, unknown>]>([
+    ['the port moves', true, (n) => ({ Db: db(5431 + n), M: member({ Ref: 'Db' }) })],
+    ['the port moves, the id a literal', true, (n) => ({ Db: db(5431 + n), M: member('/db') })],
+    [
+      'another property of the cluster changes',
+      false,
+      (n) => ({ Db: db(5432, { BackupRetentionPeriod: n }), M: member({ Ref: 'Db' }) }),
+    ],
+    [
+      'the cluster is unchanged',
+      false,
+      (n) => ({ Db: db(5432), M: member({ Ref: 'Db' }), A: param('/a', `v${n}`) }),
+    ],
+    [
+      'the cluster is in another stack',
+      false,
+      (n) => ({ M: member('/elsewhere'), A: param('/a', `v${n}`) }),
+    ],
+  ])('read by an exported nested output: %s', async (_name, moves, resources) => {
+    const at = (n: number) =>
+      app(
+        { Kid: row({ Resources: resources(n), Outputs: { Out: { Value: PORT } } }) },
+        output('Kid', 'Out')
+      );
+    const done = await update(at(1), at(2));
+    expect(done.code).toBe(moves ? 'EXPORT_IN_USE' : undefined);
+    if (moves) expect(world.writes).toEqual([]);
+    else expect(done.error).toBeUndefined();
+  });
+
+  it.each<[string, (n: number) => Record<string, unknown>, unknown]>([
+    [
+      'only an arm not taken reads it',
+      (n) => ({ Db: db(5431 + n), M: member({ Ref: 'Db' }) }),
+      { 'Fn::If': ['No', PORT, 'fixed'] },
+    ],
+    [
+      'the member can name two clusters and the other one moves',
+      (n) => ({
+        Db: db(5432),
+        Db2: { ...db(5431 + n), Properties: { Name: '/db2', Port: 5431 + n } },
+        M: member({ 'Fn::If': ['No', { Ref: 'Db2' }, { Ref: 'Db' }] }),
+      }),
+      PORT,
+    ],
+  ])('read by an exported nested output, conditionally: %s', async (_name, resources, value) => {
+    const at = (n: number) =>
+      app(
+        {
+          Kid: row({
+            Conditions: { No: { 'Fn::Equals': ['a', 'b'] } },
+            Resources: resources(n),
+            Outputs: { Out: { Value: value } },
+          }),
+        },
+        output('Kid', 'Out')
+      );
+    const done = await update(at(1), at(2));
+    expect(done.error).toBeUndefined();
+  });
+
+  it('passed to a nested stack whose output is exported', async () => {
+    const at = (n: number) =>
+      app(
+        {
+          Kid: row(
+            {
+              Parameters: { P: text },
+              Resources: { A: param('/a', { Ref: 'P' }) },
+              Outputs: { Out: { Value: { 'Fn::GetAtt': ['A', 'Value'] } } },
+            },
+            { P: PORT }
+          ),
+        },
+        output('Kid', 'Out'),
+        { Db: db(5431 + n), M: member({ Ref: 'Db' }) }
+      );
+    const done = await update(at(1), at(2));
+    expect(done.code).toBe('EXPORT_IN_USE');
+    expect(done.untouched).toBe(true);
+  });
+});

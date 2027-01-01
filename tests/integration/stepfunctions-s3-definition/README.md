@@ -30,6 +30,9 @@ backfill (issue #609).
 - Issue #9783: `StepFunctionsS3BadStack` holds a state machine whose definition
   Step Functions refuses. Its role is created in the same deploy, and the deploy
   still has to fail on the first answer.
+- Issue #9928: `StepFunctionsS3MissingCodeStack` points a Lambda function at a
+  code object that is not in S3, on an update and beside a role the same deploy
+  creates. Both deploys fail on Lambda's first answer.
 
 ## Assertions (`verify.sh`, real AWS)
 
