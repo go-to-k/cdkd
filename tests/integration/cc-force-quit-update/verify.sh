@@ -33,6 +33,11 @@ STACK="CdkdCcForceQuitUpdateExample"
 REGION="${AWS_REGION:-us-east-1}"
 PREFIX="cdkd/${STACK}/${REGION}"
 JOURNAL_KEY="${PREFIX}/rollback-journal.json"
+HANDLER_STACK="CdkdForceQuitHandlerExample"
+HANDLER_PREFIX="cdkd/${HANDLER_STACK}/${REGION}"
+HANDLER_JOURNAL_KEY="${HANDLER_PREFIX}/rollback-journal.json"
+PARAMETER="/cdkd-integ/cc-force-quit-update"
+HANDLER="cdkd-integ-force-quit-handler"
 KEYSPACE="cdkd_cc_force_quit_update"
 TABLE="items"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -47,11 +52,13 @@ cleanup() {
     wait "${DEPLOY_PID}" 2>/dev/null
   fi
   if [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
-    node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" \
-      --stack-region "${REGION}" --yes >/dev/null 2>&1
-    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
-      --region "${REGION}" --yes >/dev/null 2>&1
-    aws s3 rm "s3://${STATE_BUCKET}/${PREFIX}/" --recursive >/dev/null 2>&1
+    for stack in "${STACK}" "${HANDLER_STACK}"; do
+      node "${LOCAL_DIST}" force-unlock "${stack}" --state-bucket "${STATE_BUCKET}" \
+        --stack-region "${REGION}" --yes >/dev/null 2>&1
+      node "${LOCAL_DIST}" state destroy "${stack}" --state-bucket "${STATE_BUCKET:-}" \
+        --region "${REGION}" --yes >/dev/null 2>&1
+      aws s3 rm "s3://${STATE_BUCKET}/cdkd/${stack}/${REGION}/" --recursive >/dev/null 2>&1
+    done
   fi
   for _ in $(seq 1 30); do
     [ "$(aws keyspaces list-keyspaces --region "${REGION}" \
@@ -61,6 +68,11 @@ cleanup() {
     aws keyspaces delete-keyspace --keyspace-name "${KEYSPACE}" --region "${REGION}" >/dev/null 2>&1
     sleep 4
   done
+  [ "$(aws keyspaces list-keyspaces --region "${REGION}" \
+    --query "length(keyspaces[?keyspaceName=='${KEYSPACE}'])" --output text)" = "0" ] ||
+    echo "WARN: the keyspace ${KEYSPACE} may still exist in ${REGION}" >&2
+  aws ssm delete-parameter --name "${PARAMETER}" --region "${REGION}" >/dev/null 2>&1
+  aws logs delete-log-group --log-group-name "/aws/lambda/${HANDLER}" --region "${REGION}" >/dev/null 2>&1
   [ -n "${LOG_DIR}" ] && rm -rf "${LOG_DIR}"
   set -eu
 }
@@ -130,8 +142,22 @@ run_cdkd() { # usage: run_cdkd <log name> <args...>
   fi
 }
 
+force_quit() { # usage: force_quit <arm> <deploy log>
+  local rc=0
+  kill -INT "${DEPLOY_PID}"
+  sleep 0.2
+  kill -INT "${DEPLOY_PID}"
+  wait "${DEPLOY_PID}" || rc=$?
+  DEPLOY_PID=""
+  if [ "${rc}" -ne 130 ]; then
+    echo "FAIL: $1: the force-quit deploy exited ${rc}, expected 130" >&2
+    cat "$2" >&2
+    exit 1
+  fi
+}
+
 force_quit_v2_deploy() { # usage: force_quit_v2_deploy <arm>
-  local log="${LOG_DIR}/$1-deploy.log" waited=0 rc=0 journal
+  local log="${LOG_DIR}/$1-deploy.log" waited=0 journal
   echo "==> Arm $1: deploy v2, force-quit while Cloud Control runs the table's update"
   FIXTURE_VERSION=v2 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --region "${REGION}" --yes >"${log}" 2>&1 &
@@ -145,16 +171,7 @@ force_quit_v2_deploy() { # usage: force_quit_v2_deploy <arm>
     sleep 1
     waited=$((waited + 1))
   done
-  kill -INT "${DEPLOY_PID}"
-  sleep 0.2
-  kill -INT "${DEPLOY_PID}"
-  wait "${DEPLOY_PID}" || rc=$?
-  DEPLOY_PID=""
-  if [ "${rc}" -ne 130 ]; then
-    echo "FAIL: $1: the force-quit deploy exited ${rc}, expected 130" >&2
-    cat "${log}" >&2
-    exit 1
-  fi
+  force_quit "$1" "${log}"
   journal="$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" - --region "${REGION}")"
   if ! jq -e '[.segments[-1].failedOperations[] | select(.resourceType == "AWS::Cassandra::Table")]
       | length == 1 and .[0].acceptedWrite == true' <<<"${journal}" >/dev/null; then
@@ -172,8 +189,8 @@ run_cdkd v1.log deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${R
 assert_ttl "after the v1 deploy" 3600
 
 force_quit_v2_deploy redeploy
-for _ in $(seq 1 40); do
-  updating || break
+for _ in $(seq 1 60); do
+  [ "$(ttl)" = "7200" ] && break
   sleep 3
 done
 assert_ttl "once the interrupted update ended" 7200
@@ -198,8 +215,54 @@ assert_gone "the table outlived the destroy" \
   aws keyspaces get-table --keyspace-name "${KEYSPACE}" --table-name "${TABLE}" --region "${REGION}"
 assert_gone "the keyspace outlived the destroy" \
   aws keyspaces get-keyspace --keyspace-name "${KEYSPACE}" --region "${REGION}"
+assert_gone "the journal outlived the destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
 assert_gone "the state outlived the destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PREFIX}/state.json"
+
+setting() {
+  aws ssm get-parameter --name "${PARAMETER}" --region "${REGION}" --query Parameter.Value --output text
+}
+wait_for_setting() { # usage: wait_for_setting <label> <expected> <seconds>
+  local got="" waited=0
+  until got="$(setting)" && [ "${got}" = "$2" ]; do
+    if [ "${waited}" -ge "$3" ]; then
+      echo "FAIL: $1: the setting is ${got}, expected $2" >&2
+      exit 1
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  echo "    OK: $1: the setting is $2"
+}
+
+echo "==> Arm handler: force-quit while a custom resource's handler works"
+run_cdkd handler-v1.log deploy "${HANDLER_STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+wait_for_setting "after the v1 deploy" v1 1
+FIXTURE_VERSION=v2 node "${LOCAL_DIST}" deploy "${HANDLER_STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes >"${LOG_DIR}/handler-v2.log" 2>&1 &
+DEPLOY_PID=$!
+wait_for_setting "the v2 handler started" working 120
+force_quit handler "${LOG_DIR}/handler-v2.log"
+aws s3 cp "s3://${STATE_BUCKET}/${HANDLER_JOURNAL_KEY}" "${LOG_DIR}/handler-journal.json" --region "${REGION}" >/dev/null
+if ! jq -e '[.segments[-1].failedOperations[] | select(.logicalId == "Setting")]
+    | length == 1 and .[0].acceptedWrite == true' "${LOG_DIR}/handler-journal.json" >/dev/null; then
+  echo "FAIL: handler: the journal does not say the handler was given the update" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" force-unlock "${HANDLER_STACK}" --state-bucket "${STATE_BUCKET}" \
+  --stack-region "${REGION}" --yes >/dev/null
+wait_for_setting "the handler went on without cdkd" v2 90
+run_cdkd handler-redeploy.log deploy "${HANDLER_STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+wait_for_setting "after deploying v1 again" v1 1
+node "${LOCAL_DIST}" destroy "${HANDLER_STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --force
+assert_gone "the parameter outlived the destroy" \
+  aws ssm get-parameter --name "${PARAMETER}" --region "${REGION}"
+assert_gone "the handler outlived the destroy" \
+  aws lambda get-function --function-name "${HANDLER}" --region "${REGION}"
+assert_gone "the handler stack's state outlived the destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${HANDLER_PREFIX}/state.json"
 
 trap - EXIT INT TERM
 rm -rf "${LOG_DIR}"

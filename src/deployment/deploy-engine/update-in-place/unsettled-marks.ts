@@ -108,8 +108,8 @@ export function acceptedWriteNoter(
     provisionedBy: string | undefined;
   }
 ): {
-  note: ((commandName: string, error?: unknown) => void) | undefined;
-  noteRequest: (() => void) | undefined;
+  note: ((commandName: string, error?: unknown, unanswered?: true) => void) | undefined;
+  noteRequest: ((accepted: Promise<boolean>) => void) | undefined;
   stop: () => void;
 } {
   // The writes after a provider starts its own replacement go to the new copy.
@@ -120,29 +120,55 @@ export function acceptedWriteNoter(
   if (update.resourceType === 'AWS::CloudFormation::Stack') {
     return { note: undefined, noteRequest: undefined, stop };
   }
+  const { acceptedWrites, sentIfCutOff, unansweredRequests } = engine.replacementRun;
   if (update.provisionedBy === 'cc-api') {
-    const noteRequest = (): void => {
-      if (!replacing) engine.replacementRun.acceptedCcUpdates.add(update.logicalId);
+    const noteAccepted = (): void => {
+      if (!replacing) sentIfCutOff.add(update.logicalId);
+    };
+    const noteRequest = (accepted: Promise<boolean>): void => {
+      const answered = accepted
+        .then(
+          (ok) => void (ok && noteAccepted()),
+          () => undefined
+        )
+        .finally(() => {
+          if (unansweredRequests.get(update.logicalId) === answered) {
+            unansweredRequests.delete(update.logicalId);
+          }
+        });
+      unansweredRequests.set(update.logicalId, answered);
     };
     return {
       note: (_commandName, error) => {
-        if (error === undefined || isAmbiguousOutcomeError(error)) noteRequest();
+        if (error === undefined || isAmbiguousOutcomeError(error)) noteAccepted();
       },
       noteRequest,
       stop,
     };
   }
   const custom = isCustomResourceType(update.resourceType);
+  let answer = (): void => undefined;
+  if (!custom) {
+    unansweredRequests.set(update.logicalId, new Promise((resolve) => (answer = resolve)));
+  }
   return {
-    note: (commandName, error) => {
-      if (error !== undefined && !isAmbiguousOutcomeError(error)) return;
+    note: (commandName, error, unanswered) => {
       if (custom && !HANDLER_CALLS.has(commandName)) return;
+      if (unanswered) {
+        if (!replacing) sentIfCutOff.add(update.logicalId);
+        return;
+      }
+      answer();
+      if (error !== undefined && !isAmbiguousOutcomeError(error)) {
+        if (custom) sentIfCutOff.delete(update.logicalId);
+        return;
+      }
       if (
         update.provider.marksEveryWrite === true &&
         (engine.unsettledMarks.get(update.logicalId)?.size ?? 0) > 0
       )
         return;
-      if (!replacing) engine.replacementRun.acceptedWrites.add(update.logicalId);
+      if (!replacing) acceptedWrites.add(update.logicalId);
     },
     noteRequest: undefined,
     stop,

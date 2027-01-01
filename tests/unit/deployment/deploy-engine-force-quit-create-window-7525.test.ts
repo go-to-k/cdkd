@@ -323,7 +323,7 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
           sentCustomRequests: new Map(),
           acceptedWrites: new Set<string>(),
           updateAttemptFields: () => ({}),
-          acceptedCcUpdates: new Set(),
+          sentIfCutOff: new Set(),
           oldDeletedBeforeCreate: new Set(),
           replacedOldMaySurvive: new Map(
             opts.oldSurvives === false || opts.survivesVia !== undefined ? [] : [[SLOW, 'deferred']]

@@ -518,6 +518,14 @@ async function deleteUnheld(
       throwIfDeadlineExpired();
       let protectedEc2: ProtectedEc2Instance | undefined;
       let earlier: 'waited' | 'deleted' | undefined;
+      const confirmIdentity = (): Promise<void> =>
+        assertRecordedIdentityBeforeCcDelete.call(
+          this,
+          logicalId,
+          resourceType,
+          physicalId,
+          context
+        );
       if (ec2Client !== undefined) {
         protectedEc2 = {
           client: ec2Client,
@@ -536,7 +544,8 @@ async function deleteUnheld(
           resourceType,
           protectionEntry!,
           flip,
-          context?.maskSecrets
+          context?.maskSecrets,
+          confirmIdentity
         );
       }
       try {
@@ -544,15 +553,7 @@ async function deleteUnheld(
           result = withIndeterminateGuard(undefined, indeterminateGuard);
           return;
         }
-        if (earlier === 'waited') {
-          await assertRecordedIdentityBeforeCcDelete.call(
-            this,
-            logicalId,
-            resourceType,
-            physicalId,
-            context
-          );
-        }
+        if (earlier === 'waited') await confirmIdentity();
         result = await this.deleteThroughCloudControl(
           logicalId,
           physicalId,

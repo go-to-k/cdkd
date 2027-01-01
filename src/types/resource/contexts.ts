@@ -162,8 +162,11 @@ export interface UpdateContext extends SecretMaskingContext {
    */
   markUnsettled?: ((propertyName: string) => void) | undefined;
 
-  /** Cloud Control accepted a request of this update; its marks follow only if the wait fails. */
-  noteAcceptedRequest?: (() => void) | undefined;
+  /**
+   * A request of this update was sent to Cloud Control, and whether it was accepted; its marks
+   * follow only if the wait fails.
+   */
+  noteRequest?: ((accepted: Promise<boolean>) => void) | undefined;
 
   /** Shared by every attempt of one update, so its retries do not start the count again. */
   runningOperationWaits?: { count: number } | undefined;

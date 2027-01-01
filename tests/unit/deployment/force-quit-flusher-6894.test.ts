@@ -34,7 +34,7 @@ function fakeRun(parentStackInfo?: unknown): DeployRun {
       attemptedResolvedProps: new Map(),
       replacementRun: {
         acceptedWrites: new Set(),
-        acceptedCcUpdates: new Set(),
+        sentIfCutOff: new Set(),
         oldDeletedBeforeCreate: new Set(),
         sentCustomRequests: new Map(),
         updateAttemptFields: () => ({}),
@@ -150,7 +150,7 @@ describe('forceQuitFlusher', () => {
     (run.currentState as { resources: Record<string, unknown> }).resources = {
       [id]: { physicalId: 'p', resourceType: 'AWS::Cassandra::Table', properties: {} },
     };
-    run.engine.replacementRun.acceptedCcUpdates.add(id);
+    run.engine.replacementRun.sentIfCutOff.add(id);
     const node = {
       id,
       dependencies: new Set<string>(),

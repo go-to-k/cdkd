@@ -108,7 +108,7 @@ describe('force-quit: an op settling during the flush journal write (go-to-k/cdk
         } else if (late === 'completes') {
           settleSlow?.resolve({ physicalId: 'phys-late', attributes: {} });
         } else if (late === 'accepted') {
-          engine.replacementRun.acceptedCcUpdates.add(SLOW);
+          engine.replacementRun.sentIfCutOff.add(SLOW);
         }
         await new Promise((r) => setTimeout(r, 5));
         segments.push(JSON.parse(JSON.stringify(segment)));
@@ -281,7 +281,7 @@ describe('journaledFailedOperations (go-to-k/cdkd#7528)', () => {
           sentCustomRequests: new Map(),
           acceptedWrites: new Set<string>(),
           updateAttemptFields: () => ({}),
-          acceptedCcUpdates: new Set(),
+          sentIfCutOff: new Set(),
           oldDeletedBeforeCreate: new Set(),
           replacedOldMaySurvive: new Map(),
           retainedOldOnReplacement: new Set(),
@@ -319,8 +319,8 @@ describe('journaledFailedOperations (go-to-k/cdkd#7528)', () => {
       const before = await journaledFailedOperations(run, [caught], new Set());
       expect(before[0]!.acceptedWrite).toBeUndefined();
       (
-        run as { engine: { replacementRun: { acceptedCcUpdates: Set<string> } } }
-      ).engine.replacementRun.acceptedCcUpdates.add(SLOW);
+        run as { engine: { replacementRun: { sentIfCutOff: Set<string> } } }
+      ).engine.replacementRun.sentIfCutOff.add(SLOW);
       const after = await journaledFailedOperations(run, [caught], new Set());
       expect(after).toEqual([expect.objectContaining({ logicalId: SLOW, acceptedWrite: true })]);
     }
@@ -332,8 +332,8 @@ describe('journaledFailedOperations (go-to-k/cdkd#7528)', () => {
     );
     const run = fakeRun([{ logicalId: SLOW, changeType: 'UPDATE', resourceType: TYPE }], []);
     (
-      run as { engine: { replacementRun: { acceptedCcUpdates: Set<string> } } }
-    ).engine.replacementRun.acceptedCcUpdates.add(SLOW);
+      run as { engine: { replacementRun: { sentIfCutOff: Set<string> } } }
+    ).engine.replacementRun.sentIfCutOff.add(SLOW);
     const [op] = await journaledFailedOperations(run, [], new Set());
     expect(op!.acceptedWrite).toBeUndefined();
   });
@@ -437,7 +437,7 @@ describe('forceQuitFlusher, an op settling during the write, in isolation (go-to
           sentCustomRequests: new Map(),
           acceptedWrites: new Set<string>(),
           updateAttemptFields: () => ({}),
-          acceptedCcUpdates: new Set(),
+          sentIfCutOff: new Set(),
           oldDeletedBeforeCreate: new Set(),
           replacedOldMaySurvive: new Map(),
           retainedOldOnReplacement: new Set(),

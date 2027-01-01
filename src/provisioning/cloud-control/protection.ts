@@ -72,6 +72,15 @@ function sendProtectionPatch(
   });
 }
 
+/** The delete would meet the same operation, or hit what another caller made under the id. */
+function endsTheDelete(error: unknown, waits: RunningOperationWaits | undefined): boolean {
+  return (
+    waits?.stop !== undefined ||
+    isInterruptedWaitError(error) ||
+    runningOperationToken(error) !== undefined
+  );
+}
+
 export async function disableCcProtection(
   this: CloudControlProvider,
   logicalId: string,
@@ -103,8 +112,7 @@ export async function disableCcProtection(
     this.logger.debug(`Disabled ${protectionProperty} on ${logicalId}`);
     return true;
   } catch (error) {
-    // The delete would meet the same operation, and could hit what a create made under the id.
-    if (isInterruptedWaitError(error) || runningOperationToken(error) !== undefined) throw error;
+    if (endsTheDelete(error, waits)) throw error;
     // describePollFailure, not String(error): this catch must not throw, and String() throws on a
     // null-prototype object.
     const described = describePollFailure(error);
@@ -133,7 +141,7 @@ export async function disableCcProtection(
 
 /**
  * `waited`: another operation ran first, so an earlier identity read is stale. `deleted`: that
- * operation deleted the resource.
+ * operation deleted the resource. `confirmIdentity` throws when the id now names another resource.
  */
 export async function observeThenDisableCcProtection(
   this: CloudControlProvider,
@@ -142,7 +150,8 @@ export async function observeThenDisableCcProtection(
   resourceType: string,
   entry: CcProtectionEntry,
   flip: ProtectionFlipRecord,
-  mask: MaskerFn | undefined
+  mask: MaskerFn | undefined,
+  confirmIdentity?: () => Promise<void>
 ): Promise<'waited' | 'deleted' | undefined> {
   const observe = async (): Promise<boolean> => {
     const model = await this.getResourceState(resourceType, physicalId);
@@ -154,8 +163,10 @@ export async function observeThenDisableCcProtection(
   const waits: RunningOperationWaits = {
     count: 0,
     onEnded: async () => {
-      // Unread, it may be on: a needless re-enable only names the guard, a missing one loses it.
-      onAfterWait = await observe().catch(() => true);
+      await confirmIdentity?.();
+      const model = await this.getResourceState(resourceType, physicalId).catch(() => null);
+      // Unread, it may be on, and a guard nobody turns back on is lost.
+      onAfterWait = model === null || isDeepStrictEqual(model[entry.property], entry.onValue);
     },
   };
   try {
@@ -175,7 +186,7 @@ export async function observeThenDisableCcProtection(
     if (waits.count > 0) flip.flippedOffByThisRun = offFromEarlierAttempt || onAfterWait;
   } catch (error) {
     if (waits.deleted === true) return 'deleted';
-    if (isInterruptedWaitError(error) || runningOperationToken(error) !== undefined) throw error;
+    if (endsTheDelete(error, waits)) throw error;
     // The flip did not land; the delete proceeds.
   }
   return waits.count > 0 ? 'waited' : undefined;

@@ -477,7 +477,7 @@ export async function updateInPlace(
               changedProperties: changedForProvider,
               ...noEchoUpdateContext(engine, logicalId, noEchoOnlyForProvider, changedForProvider),
               ...sinks,
-              ...(accepted.noteRequest && { noteAcceptedRequest: accepted.noteRequest }),
+              ...(accepted.noteRequest && { noteRequest: accepted.noteRequest }),
               ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
               ...recordObservedContext(unsettled, currentResource),
               recordSecretProperties: secretPropertiesOf(currentResource.properties),

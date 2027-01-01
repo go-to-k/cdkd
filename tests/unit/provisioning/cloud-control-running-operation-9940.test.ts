@@ -190,10 +190,17 @@ describe('a call Cloud Control refuses because an earlier operation still runs (
 
   it('notes the request once it is accepted, never for the refused one', async () => {
     const calls = wire('SUCCESS');
-    const noteAcceptedRequest = vi.fn(() => void calls.push('noted'));
-    await update({ markUnsettled: vi.fn(), noteAcceptedRequest });
-    expect(calls.at(-1)).toBe('noted');
-    expect(noteAcceptedRequest).toHaveBeenCalledOnce();
+    const answers: unknown[] = [];
+    await update({
+      markUnsettled: vi.fn(),
+      noteRequest: (accepted: Promise<boolean>) =>
+        void accepted.then(
+          (ok) => answers.push(ok),
+          () => answers.push('refused')
+        ),
+    });
+    expect(calls.at(-1)).toBe('UpdateResourceCommand');
+    expect(answers).toEqual(['refused', true]);
   });
 
   it('gives up with the refusal when other callers keep the resource busy', async () => {
@@ -309,15 +316,16 @@ describe('a call Cloud Control refuses because an earlier operation still runs (
     ['turned it on', false, false, true, true],
     ['turned it off', false, true, false, false],
     ['left it unreadable', false, false, undefined, true],
+    ['left no model to read', false, false, null, true],
     ['left it off, as an earlier attempt of this delete had', true, false, false, true],
   ])('records the protection the operation it waited for left: %s', async (_, earlier, first, then, off) => {
     const DSQL = 'AWS::DSQL::Cluster';
-    let guarded: boolean | undefined = first;
+    let guarded: boolean | null | undefined = first;
     wire('SUCCESS', { onEnd: () => void (guarded = then) });
     vi.spyOn(provider, 'getResourceState').mockImplementation(() =>
       guarded === undefined
         ? Promise.reject(new Error('throttled'))
-        : Promise.resolve({ DeletionProtectionEnabled: guarded })
+        : Promise.resolve(guarded === null ? null : { DeletionProtectionEnabled: guarded })
     );
     const flip = { flippedOffByThisRun: earlier };
     await provider.observeThenDisableCcProtection(
@@ -342,7 +350,19 @@ describe('a call Cloud Control refuses because an earlier operation still runs (
     const before = identityCheck.mock.calls.length;
     await unprotect();
     expect(calls.at(-1)).toBe('DeleteResourceCommand');
-    expect(identityCheck.mock.calls.length).toBe(before + 2);
+    // Before the patch is sent again, and before the delete.
+    expect(identityCheck.mock.calls.length).toBe(before + 3);
+  });
+
+  it('turns off no protection once the identifier names another resource', async () => {
+    const calls = wire('SUCCESS');
+    vi.spyOn(provider, 'getResourceState').mockResolvedValue({ DeletionProtectionEnabled: true });
+    identityCheck.mockImplementation(() => {
+      if (calls.includes('poll')) throw new Error('another resource');
+    });
+    await expect(unprotect()).rejects.toThrow('another resource');
+    expect(calls.filter((c) => c === 'UpdateResourceCommand')).toHaveLength(1);
+    expect(calls).not.toContain('DeleteResourceCommand');
   });
 
   it('reads the token through a wrapping error, and only from this refusal', () => {

@@ -164,7 +164,9 @@ describe('executeDeployment force-quit flusher (go-to-k/cdkd#6894)', () => {
       }),
       update: vi.fn().mockImplementation((...args: unknown[]) => {
         if (scenario.slowCcUpdate?.accepted) {
-          (args[5] as { noteAcceptedRequest: () => void }).noteAcceptedRequest();
+          (args[5] as { noteRequest: (accepted: Promise<boolean>) => void }).noteRequest(
+            Promise.resolve(true)
+          );
         }
         return new Promise((resolve) => {
           releaseSlow = () => resolve({ physicalId: `phys-${SLOW}`, wasReplaced: false });
@@ -656,7 +658,7 @@ describe('inFlightOperationsAsFailed', () => {
       {
         engine: {
           attemptedResolvedProps: new Map([['Changed', attempted]]),
-          replacementRun: { acceptedCcUpdates: new Set(), oldDeletedBeforeCreate: new Set(['Changed']), sentCustomRequests: new Map(), updateAttemptFields: () => ({ replacementAttempt: 'old-delete-sent' }) },
+          replacementRun: { sentIfCutOff: new Set(), oldDeletedBeforeCreate: new Set(['Changed']), sentCustomRequests: new Map(), updateAttemptFields: () => ({ replacementAttempt: 'old-delete-sent' }) },
         } as never,
         currentState: {
           resources: {

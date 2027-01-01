@@ -94,6 +94,21 @@ export function forwardCopyLeft(
   return false;
 }
 
+/** AWS answers a write within a second or two; the operation itself runs on. */
+export const REQUEST_ANSWER_WAIT_MS = 5_000;
+
+export async function settledWithin(work: Promise<void> | undefined, ms: number): Promise<void> {
+  if (work === undefined) return;
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    work,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms);
+    }),
+  ]);
+  clearTimeout(timer);
+}
+
 export function deadlineFiredFor(error: unknown, logicalId: string): boolean {
   try {
     let current: unknown = error;

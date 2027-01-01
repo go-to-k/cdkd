@@ -233,7 +233,7 @@ export async function journaledFailedOperations(
     if (
       op.changeType === 'UPDATE' &&
       caughtIds.has(op.logicalId) &&
-      run.engine.replacementRun.acceptedCcUpdates.has(op.logicalId)
+      run.engine.replacementRun.sentIfCutOff.has(op.logicalId)
     ) {
       op.acceptedWrite = true;
     }

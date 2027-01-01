@@ -66,6 +66,9 @@ export interface RunningOperationWaits {
   count: number;
   /** The operation waited out deleted the resource. */
   deleted?: boolean;
+  /** Why `onEnded` ended the sends. */
+  stop?: unknown;
+  /** A throw ends the sends. */
   readonly onEnded?: () => Promise<void>;
 }
 
@@ -87,7 +90,12 @@ export async function sendPastRunningOperation<T>(
       if (outcome === 'deleted') waits.deleted = true;
       if (outcome !== 'ended') throw error;
       waits.count++;
-      await waits.onEnded?.();
+      try {
+        await waits.onEnded?.();
+      } catch (stop) {
+        waits.stop = stop;
+        throw stop;
+      }
       refusal = error;
     }
   }

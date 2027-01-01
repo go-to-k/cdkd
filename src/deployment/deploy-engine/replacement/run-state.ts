@@ -119,10 +119,14 @@ export class ReplacementRunState {
   readonly acceptedWrites = new Set<string>();
 
   /**
-   * Cloud Control route: updates AWS accepted a write of. Read only when a force-quit or the
-   * resource deadline ends the update; one that fails on its own leaves marks.
+   * Updates that reached AWS, read only when a force-quit or the resource deadline cuts them off:
+   * Cloud Control leaves marks when it fails on its own, and a custom resource's handler answers
+   * only when it is done.
    */
-  readonly acceptedCcUpdates = new Set<string>();
+  readonly sentIfCutOff = new Set<string>();
+
+  /** Settles, never rejects, once AWS answered a write of this update. */
+  readonly unansweredRequests = new Map<string, Promise<void>>();
 
   /** What an earlier deploy's failed update sent, for the resources this deploy sends again. */
   resentUpdates: ReadonlyMap<string, ResentUpdate> = new Map();

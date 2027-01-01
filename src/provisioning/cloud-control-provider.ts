@@ -607,7 +607,8 @@ export class CloudControlProvider implements ResourceProvider {
     resourceType: string,
     entry: CcProtectionEntry,
     flip: ProtectionFlipRecord,
-    mask: MaskerFn | undefined
+    mask: MaskerFn | undefined,
+    confirmIdentity?: () => Promise<void>
   ): Promise<'waited' | 'deleted' | undefined> {
     return observeThenDisableCcProtection.call(
       this,
@@ -616,7 +617,8 @@ export class CloudControlProvider implements ResourceProvider {
       resourceType,
       entry,
       flip,
-      mask
+      mask,
+      confirmIdentity
     );
   }
 

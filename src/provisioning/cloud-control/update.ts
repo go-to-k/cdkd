@@ -635,13 +635,17 @@ export async function applyUpdateInIdLogScope(
 
     await requireFeatureKeysModel(target, patch, cleanProperties, context, live, idLog);
     const submitOnce = async (ops: readonly JsonPatchOp[]) => {
-      const updateResponse = await this.cloudControlClient.send(
+      const answer = this.cloudControlClient.send(
         new UpdateResourceCommand({
           TypeName: resourceType,
           Identifier: target.physicalId,
           PatchDocument: JSON.stringify(ops),
         })
       );
+      context?.noteRequest?.(
+        answer.then((response) => response.ProgressEvent?.RequestToken !== undefined)
+      );
+      const updateResponse = await answer;
       if (!updateResponse.ProgressEvent?.RequestToken) {
         throw new ProvisioningError(
           `Failed to update resource ${logicalId}: No request token received`,
@@ -654,7 +658,6 @@ export async function applyUpdateInIdLogScope(
         `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
       );
       const token = updateResponse.ProgressEvent.RequestToken;
-      context?.noteAcceptedRequest?.();
       markAttemptedAliasEntries(resourceType, ops, cleanProperties, context);
       const wait = settleSecondCallRefusal(
         this.waitForOperation(token, logicalId, 'UPDATE', resourceType),
