@@ -84,6 +84,7 @@ import {
   rollbackDeps,
 } from './deploy-engine/engine-deps.js';
 import { deploy, doDeploy } from './deploy-engine/deploy-run.js';
+import { withReadOnceStateScan } from '../cli/commands/diff-recursive/read-once-backend.js';
 import { FreshPrincipalWrites } from './retryable-errors/fresh-principal-provenance.js';
 import { maskSecretsInEvent } from './deploy-engine/event-masking.js';
 export {
@@ -442,12 +443,31 @@ export class DeployEngine {
   deploy(stackName: string, template: CloudFormationTemplate): Promise<DeployResult> {
     return withStackAccessKeys(
       false,
-      () => deploy.call(this, stackName, template),
+      () =>
+        this.options.dryRun && this.options.onOutputsPlanned === undefined
+          ? this.previewDeploy(stackName, template)
+          : deploy.call(this, stackName, template),
       bucketKeyRecords(this.stateBackend),
       this.options.dryRun
         ? undefined
         : keptAccessKeyWriter(this.stateBackend, stackName, this.stackRegion)
     );
+  }
+
+  // Even a lookup can rebuild or patch the index. Share one read-only scan for this run.
+  private async previewDeploy(
+    stackName: string,
+    template: CloudFormationTemplate
+  ): Promise<DeployResult> {
+    const { stateBackend, exportIndexStore } = this;
+    this.stateBackend = withReadOnceStateScan(stateBackend);
+    this.exportIndexStore = undefined;
+    try {
+      return await deploy.call(this, stackName, template);
+    } finally {
+      this.stateBackend = stateBackend;
+      this.exportIndexStore = exportIndexStore;
+    }
   }
 
   /** @internal Body in `deploy-engine/masking.ts` (#4200). */

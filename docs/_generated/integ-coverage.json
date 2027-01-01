@@ -16889,6 +16889,7 @@
         "opensearch-domain-getatt",
         "orphan-getatt-takeover",
         "output-never-resolved-diff",
+        "output-preview",
         "outputs-only-export",
         "parameter-held-reference",
         "pcs-cluster-serial-create",
@@ -17386,6 +17387,9 @@
         ],
         "output-never-resolved-diff": [
           "l2",
+          "literal"
+        ],
+        "output-preview": [
           "literal"
         ],
         "outputs-only-export": [

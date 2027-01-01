@@ -25,11 +25,12 @@ import {
   supersededJournalStampPending,
 } from '../../../types/state/superseded-journal-segments.js';
 import { crossStackReadsAdded, crossStackReadsForPartialSave } from '../../deploy-engine.js';
-import { skippedOutputsEqual } from '../../../analyzer/skipped-outputs.js';
+import { bindingSkippedOutputs, skippedOutputsEqual } from '../../../analyzer/skipped-outputs.js';
 import {
   STATE_SCHEMA_VERSION_CURRENT,
   type StackState,
   type StateImportEntry,
+  type StateOutputReadEntry,
   exportNamesCarriedFrom,
   stackInstanceIdCarriedFrom,
   importableOutputKeys,
@@ -47,7 +48,11 @@ import {
   conditionVerdictRecordsEqual,
   readRecordedConditionVerdicts,
 } from '../../condition-verdicts.js';
-import { buildDisplayOutputs, resolveOutputs } from '../outputs.js';
+import { buildDisplayOutputs, type OutputsDeps, resolveOutputs } from '../outputs.js';
+import { withLogMuted } from '../../../utils/log-mute.js';
+import { inRunStackKey } from '../../export-change-guard.js';
+import { topLevelStackName } from '../../../state/stack-registry.js';
+import { silent } from '../untrimmed-run.js';
 import { handMaskedOutputsUp } from '../output-digests.js';
 import { withTemplateDependencies } from '../record-shape.js';
 import { type LoadedRecordSnapshot, recordRewrittenSinceLoad } from './record-rewrites.js';
@@ -95,29 +100,95 @@ export async function deployWithoutChanges(
     clock: PhaseClock;
   }
 ): Promise<DeployResult> {
-  engine.logger.info('No changes detected. Stack is up to date.');
   // Must be computed first: everything below mutates the record.
   const recordRewritten = recordRewrittenSinceLoad(loadedRecord, currentState);
   startProvenanceCapture();
 
-  // Outputs-only changes (e.g. a new Export) land here and must still be persisted, or consumers'
-  // `Fn::ImportValue` fails.
   let currentEtag = loadedEtag;
   let persistedOutputs: Record<string, unknown> = currentState.outputs ?? {};
-  if (!engine.options.dryRun) {
-    const resolved = await withSharedDrainBudget(() =>
+  const currentEffectiveExports = new Set(importableOutputKeys(currentState));
+  const unresolvedMessage = 'No resource changes. Some outputs could not be resolved.';
+  const resolve = () =>
+    withSharedDrainBudget(() =>
       resolveOutputs(
         engine.outputsRun,
-        engine.outputsDeps(),
+        engine.options.dryRun ? previewOutputDeps(engine) : engine.outputsDeps(),
         effectiveTemplate,
         currentState.resources,
         stackName,
         outputsDigestSource,
         parameterValues,
         conditions,
-        currentState.outputs
+        currentState.outputs,
+        engine.options.dryRun
+          ? bindingSkippedOutputs(outputsDigestSource, currentState.skippedOutputs)
+          : undefined
       )
     );
+  const mergeOutputs = (resolved: Record<string, unknown>) =>
+    mergeResolvedOutputs(engine.outputsRun, {
+      persisted: persistedOutputs,
+      resolved,
+      declaredOutputs: effectiveTemplate.Outputs,
+      previousExportNames: currentEffectiveExports,
+    });
+  const compare = (bag: Record<string, unknown>, names: readonly string[] | undefined) => {
+    const nextExports = new Set(names ?? []);
+    const exportSetChanged =
+      names !== undefined &&
+      (currentEffectiveExports.size !== nextExports.size ||
+        [...nextExports].some((k) => !currentEffectiveExports.has(k)));
+    return {
+      outputsChanged: !outputMapsEqual(persistedOutputs, bag),
+      exportSetChanged,
+      // Filling in the missing export set on a pre-v9 record needs no approval.
+      changedExports:
+        exportSetChanged && currentState.exportNames !== undefined ? nextExports : undefined,
+    };
+  };
+  const settle = (resolved: Record<string, unknown>, partial: NoChangeOutputsMerge | undefined) => {
+    const settled = settleOutputsMerge(
+      engine.outputsRun,
+      engine.maskingDeps(),
+      engine.options.dryRun ? silent : engine.logger,
+      partial,
+      persistedOutputs,
+      resolved
+    );
+    const delta = compare(settled.outputsToPersist, settled.exportNamesToPersist);
+    if (delta.outputsChanged || delta.changedExports || partial) {
+      // Without exportNames every old key was importable. Only genuinely new keys count.
+      const reportedExports =
+        currentState.exportNames === undefined
+          ? new Set([...currentEffectiveExports, ...(settled.exportNamesToPersist ?? [])])
+          : (delta.changedExports ?? currentEffectiveExports);
+      describeOutputChanges(
+        engine,
+        persistedOutputs,
+        settled.outputsToPersist,
+        currentEffectiveExports,
+        reportedExports
+      );
+      if (partial) engine.logger.info(unresolvedMessage);
+    } else {
+      engine.logger.info('No changes detected. Stack is up to date.');
+    }
+    return { ...settled, ...delta };
+  };
+
+  if (engine.options.dryRun) {
+    // The internal nested-stack planner already reported its own verdict to the parent.
+    if (!engine.options.onOutputsPlanned) {
+      const resolved = await withLogMuted(resolve);
+      // A failed value or name can change which aliases survive across the entire stack.
+      if (Object.values(resolved).some((value) => value === undefined)) {
+        engine.logger.info(unresolvedMessage);
+      } else {
+        settle(redactOutputs(engine.maskingDeps(), resolved), undefined);
+      }
+    }
+  } else {
+    const resolved = await resolve();
     const resolvedOutputs = redactOutputs(engine.maskingDeps(), resolved);
     await handMaskedOutputsUp(engine, {
       stackName,
@@ -136,37 +207,15 @@ export async function deployWithoutChanges(
         { now: currentState }
       )) > 0;
 
-    const currentEffectiveExports = new Set(importableOutputKeys(currentState));
-    // Persist what resolved; a failed key keeps its stored value, never overwritten with nothing.
-    const asMerged = mergeResolvedOutputs(engine.outputsRun, {
-      persisted: persistedOutputs,
-      resolved: resolvedOutputs,
-      declaredOutputs: effectiveTemplate.Outputs,
-      previousExportNames: currentEffectiveExports,
-    });
-    const outputsPlan = (m: NoChangeOutputsMerge | undefined) => {
-      const bag =
-        m === undefined ? resolvedOutputs : m.kind === 'merged' ? m.outputs : persistedOutputs;
-      const names: readonly string[] | undefined =
-        m === undefined
-          ? engine.outputsRun.resolvedExportNames
-          : m.kind === 'merged'
-            ? m.exportNames
-            : undefined;
-      const exportSet = new Set(names ?? []);
-      return {
-        bag,
-        names,
-        valuesChanged: !outputMapsEqual(persistedOutputs, bag),
-        exportSetChanged:
-          names !== undefined &&
-          (currentEffectiveExports.size !== exportSet.size ||
-            [...exportSet].some((k) => !currentEffectiveExports.has(k))),
-      };
-    };
+    const asMerged = mergeOutputs(resolvedOutputs);
     // Ask approval from the pre-recheck bag: it may over-name an Outputs change, never miss one.
     // Old copies are deleted only after outputs resolve.
-    const asked = outputsPlan(asMerged);
+    const asked =
+      asMerged === undefined
+        ? compare(resolvedOutputs, engine.outputsRun.resolvedExportNames)
+        : asMerged.kind === 'merged'
+          ? compare(asMerged.outputs, asMerged.exportNames)
+          : undefined;
     const level = engine.options.requireApproval;
     const oldCopiesApproved = await requireOldCopiesApproval({
       options: engine.options,
@@ -177,7 +226,7 @@ export async function deployWithoutChanges(
           keptForConsumers: await oldCopiesKeptByThisDeploy(engine, stackName, currentState),
         }),
       outputsChange:
-        asked.valuesChanged || (asked.exportSetChanged && currentState.exportNames !== undefined),
+        asked !== undefined && (asked.outputsChanged || asked.changedExports !== undefined),
     });
     // Only before a delete, which the approval above covers. A queued cleanup runs after the save
     // below, which stamps too.
@@ -271,22 +320,14 @@ export async function deployWithoutChanges(
       supersededResourcesOf(currentState)
     );
 
-    const { merge, outputsToPersist, exportNamesToPersist } = settleOutputsMerge(
-      engine.outputsRun,
-      engine.maskingDeps(),
-      engine.logger,
-      asMerged,
-      persistedOutputs,
-      resolvedOutputs
-    );
-    const outputsChanged = !outputMapsEqual(persistedOutputs, outputsToPersist);
-    // The export set can change with identical values (pre-v9 record, self-named export); keep
-    // this out of `outputsChanged`.
-    const persistExportSet = new Set(exportNamesToPersist ?? []);
-    const exportSetChanged =
-      exportNamesToPersist !== undefined &&
-      (currentEffectiveExports.size !== persistExportSet.size ||
-        [...persistExportSet].some((k) => !currentEffectiveExports.has(k)));
+    const {
+      merge,
+      outputsToPersist,
+      exportNamesToPersist,
+      outputsChanged,
+      exportSetChanged,
+      changedExports,
+    } = settle(resolvedOutputs, asMerged);
 
     if (merge?.kind === 'kept' && !outputMapsEqual(persistedOutputs, resolvedOutputs)) {
       engine.logger.warn(
@@ -350,12 +391,7 @@ export async function deployWithoutChanges(
       conditionVerdicts
     );
 
-    // A missing `exportNames` (pre-v9) backfill needs no approval, or every non-interactive
-    // unchanged deploy would fail.
-    if (
-      !oldCopiesApproved &&
-      (outputsChanged || (exportSetChanged && currentState.exportNames !== undefined))
-    ) {
+    if (!oldCopiesApproved && (outputsChanged || changedExports)) {
       await requireOutputsOnlyApproval({ options: engine.options, stackName });
     }
 
@@ -530,7 +566,9 @@ export async function deployWithoutChanges(
     ...(owedCopies > 0 && { queuedRemovals: owedCopies }),
     unchanged: Object.keys(currentState.resources).length,
     durationMs: Date.now() - startTime,
-    outputs: buildDisplayOutputs(template, redactOutputs(engine.maskingDeps(), persistedOutputs)),
+    ...(!engine.options.dryRun && {
+      outputs: buildDisplayOutputs(template, redactOutputs(engine.maskingDeps(), persistedOutputs)),
+    }),
     attributeFallbackCount: engine.resolver.getPhysicalIdFallbackCount(),
   };
 }
@@ -579,4 +617,84 @@ export function priorReadsForNoChange(
   for (const name of names) keep.add(normalize(name));
   const imports = state.imports.filter(protectedRead);
   return imports.length === state.imports.length ? state : { ...state, imports };
+}
+
+function previewOutputDeps(engine: DeployEngine): OutputsDeps {
+  const deps = engine.outputsDeps();
+  const buildResolverContext: OutputsDeps['buildResolverContext'] = (...args) => {
+    const context = deps.buildResolverContext(...args);
+    context.skipDynamicReferences = true;
+    return context;
+  };
+  const resolver: OutputsDeps['resolver'] = {
+    async resolve(node, context) {
+      // Isolate each expression: the resolver deduplicates repeated reads within a bag.
+      const recordedImports: StateImportEntry[] = [];
+      const recordedOutputReads: StateOutputReadEntry[] = [];
+      const result = await deps.resolver.resolve(node, {
+        ...context,
+        recordedImports,
+        recordedOutputReads,
+      });
+      const inRun = engine.options.inRunStacks;
+      if (
+        inRun &&
+        [...recordedImports, ...recordedOutputReads].some(({ sourceStack, sourceRegion }) =>
+          inRun.has(inRunStackKey(topLevelStackName(sourceStack), sourceRegion))
+        )
+      ) {
+        throw new Error('The producer is part of this dry run.');
+      }
+      return result;
+    },
+  };
+  const raw = engine.untrimmed;
+  return {
+    options: { ...deps.options, strictGetAtt: false },
+    logger: silent,
+    resolver,
+    noEchoPositionSources: deps.noEchoPositionSources,
+    buildResolverContext,
+    ...(raw && {
+      untrimmed: (node, resources, stackName) =>
+        resolver.resolve(
+          node,
+          buildResolverContext(
+            {
+              template: raw.template,
+              parameters: raw.parameterValues,
+              conditions: raw.conditions,
+              resources,
+            },
+            stackName
+          )
+        ),
+    }),
+  };
+}
+
+function describeOutputChanges(
+  engine: DeployEngine,
+  previous: Record<string, unknown>,
+  desired: Record<string, unknown>,
+  before: ReadonlySet<string>,
+  after: ReadonlySet<string>
+): void {
+  let added = 0;
+  let changed = 0;
+  let removed = 0;
+  for (const [key, value] of Object.entries(desired)) {
+    if (!Object.hasOwn(previous, key)) added++;
+    else if (!outputMapsEqual({ value: previous[key] }, { value })) changed++;
+  }
+  for (const key of Object.keys(previous)) {
+    if (!Object.hasOwn(desired, key)) removed++;
+  }
+  const exportsAdded = [...after].filter((key) => !before.has(key)).length;
+  const exportsRemoved = [...before].filter((key) => !after.has(key)).length;
+  if (added || changed || removed || exportsAdded || exportsRemoved) {
+    engine.logger.info(
+      safeMsg`No resource changes. Output keys (including export aliases): ${added} added, ${changed} changed, ${removed} removed. Exports: ${exportsAdded} added, ${exportsRemoved} removed.`
+    );
+  }
 }
