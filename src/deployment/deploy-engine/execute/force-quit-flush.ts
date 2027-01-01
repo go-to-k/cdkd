@@ -8,6 +8,7 @@ import {
   writeRollbackJournalSegment,
 } from '../rollback/journal-write.js';
 import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
+import { unsettledItemsOf, unsettledPropertiesOf } from '../../../state/unsettled-properties.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -18,6 +19,7 @@ import {
   NO_REPLACEMENT_ORPHAN_TYPES,
   type ReportedCreateToSettle,
   settleReportedCreates,
+  withRunMarks,
 } from './helpers.js';
 
 export function inFlightOperationsAsFailed(
@@ -240,28 +242,11 @@ export async function journaledFailedOperations(
     const id = op.logicalId;
     if (recordedAfterDeadline.has(id) || (caughtIds.has(id) && sentIfCutOff.has(id)))
       op.acceptedWrite = true;
-    else if (op.ownUpdateMarked === true && op.acceptedWrite !== true)
-      noteAsSentOnly(op, run.engine.unsettledMarks.get(id) ?? new Set());
+    // The record may be saved without the marks; the next deploy takes them from here.
+    if (op.previousState !== undefined)
+      op.previousState = withRunMarks(run.engine, id, op.previousState);
   }
   return journaled;
-}
-
-/**
- * The record may be saved without the marks, so the entry names what was sent. A key left unmarked
- * was not: undoing it can remove a value set outside cdkd.
- */
-function noteAsSentOnly(op: FailedOperation, marks: ReadonlySet<string>): void {
-  const attempted = op.attemptedProperties;
-  if (attempted === undefined) return;
-  const before = op.previousState?.properties ?? {};
-  const bag = { ...before };
-  for (const key of marks) {
-    if (Object.hasOwn(attempted, key)) bag[key] = attempted[key];
-    else delete bag[key];
-  }
-  op.attemptedProperties = bag;
-  op.sentAsChanged = [...marks].sort();
-  op.acceptedWrite = true;
 }
 
 const MAX_LATE_OUTCOME_ROUNDS = 3;
@@ -314,6 +299,12 @@ function resourceKeyOf(op: FailedOperation): string[] {
     keys.push(`${op.logicalId}\u0000token\u0000${token}`);
   }
   if (op.acceptedWrite === true) keys.push(`${op.logicalId}\u0000accepted`);
+  if (op.ownUpdateMarked === true) {
+    for (const name of unsettledPropertiesOf(op.previousState))
+      keys.push(`${op.logicalId}\u0000mark\u0000${name}`);
+    for (const [path, names] of unsettledItemsOf(op.previousState))
+      for (const name of names) keys.push(`${op.logicalId}\u0000item\u0000${path}\u0000${name}`);
+  }
   return keys;
 }
 

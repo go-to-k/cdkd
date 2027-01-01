@@ -70,6 +70,8 @@ export interface LakeFormationRoleSwitchInput {
   log: IdLogSink;
   /** Not a mark: the next deploy would refuse an unsettled location that is gone. */
   noteAccepted?: (() => void) | undefined;
+  /** The location exists again, with the new role, whatever ends this update. */
+  markTouched?: (() => void) | undefined;
 }
 
 async function readLiveRegistration(
@@ -171,6 +173,7 @@ export async function switchLakeFormationOffServiceLinkedRole(
     },
     second: async () => {
       event = await createRegistration(provider, logicalId, resourceType, properties, log);
+      input.markTouched?.();
     },
     recover: async (registerError) => {
       if (

@@ -8,7 +8,12 @@ import {
 import type { FailedOperation } from './rollback-executor/types.js';
 import { isRedactedRecordedValue } from '../provisioning/redacted-delete-address.js';
 import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
-import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
+import {
+  unsettledItemsOf,
+  unsettledPropertiesOf,
+  withUnsettledItems,
+  withUnsettledProperties,
+} from '../state/unsettled-properties.js';
 import { deepEqualJsonValue } from './secret-redaction/redact-path/json-equality.js';
 
 type Bag = Readonly<Record<string, unknown>>;
@@ -58,6 +63,26 @@ function failedAttempts(
   return out;
 }
 
+const journaledMarks = (ops: readonly FailedOperation[]): ResourceState[] =>
+  ops.flatMap((op) =>
+    op.ownUpdateMarked === true && op.previousState !== undefined ? [op.previousState] : []
+  );
+
+/** Puts back the marks a force-quit could only journal, so those keys converge. */
+export function adoptJournaledMarks(
+  state: Pick<StackState, 'resources' | 'supersededJournalSegments'>,
+  segments: readonly RollbackJournalSegment[] | null | undefined
+): void {
+  for (const [logicalId, ops] of failedAttempts(state, segments)) {
+    for (const marked of journaledMarks(ops)) {
+      state.resources[logicalId] = withUnsettledItems(
+        withUnsettledProperties(state.resources[logicalId]!, unsettledPropertiesOf(marked)),
+        unsettledItemsOf(marked)
+      );
+    }
+  }
+}
+
 /** What each failed update of a resource sent, newest first, for the keys its record names unsettled. */
 export function sentByFailedUpdates(
   state: Pick<StackState, 'resources' | 'supersededJournalSegments'>,
@@ -95,20 +120,20 @@ export function updatesToResend(
     const recorded = record.properties ?? {};
     // Those converge from what AWS holds.
     const unsettled = unsettledPropertiesOf(record);
-    const keys = new Set(
-      accepted
-        .flatMap(({ attemptedProperties: bag, sentAsChanged }) =>
-          bag === undefined
-            ? []
-            : [...Object.keys(recorded), ...Object.keys(bag)].filter(
-                (key) =>
-                  !deepEqualJsonValue(recorded[key], bag[key]) ||
-                  // Both hide the value, so equal masks prove nothing.
-                  (mentionsMask(bag[key]) && sentAsChanged?.includes(key) !== false)
-              )
-        )
-        .filter((key) => !unsettled.has(key))
-    );
+    const keys = new Set([
+      ...journaledMarks(ops).flatMap((marked) => [...unsettledPropertiesOf(marked)]),
+      ...accepted.flatMap(({ attemptedProperties: bag, sentAsChanged }) =>
+        bag === undefined
+          ? []
+          : [...Object.keys(recorded), ...Object.keys(bag)].filter(
+              (key) =>
+                !deepEqualJsonValue(recorded[key], bag[key]) ||
+                // Both hide the value, so equal masks prove nothing.
+                (mentionsMask(bag[key]) && sentAsChanged?.includes(key) !== false)
+            )
+      ),
+    ]);
+    for (const key of unsettled) keys.delete(key);
     if (keys.size > 0) out.set(logicalId, { attempts: sent, keys });
   }
   return out;

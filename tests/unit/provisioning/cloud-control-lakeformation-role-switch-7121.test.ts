@@ -377,4 +377,13 @@ describe('a role switch cut off midway (#9944)', () => {
     expect(accepted).toEqual([['DeleteResourceCommand', true]]);
     expect(markUnsettled).not.toHaveBeenCalled();
   });
+
+  it('marks the role once the location is registered again, so a stop after it is not lost', async () => {
+    const sent = serve(SLR);
+    const marks: string[] = [];
+    await new CloudControlProvider().update('Loc', ARN, T, own, slr, {
+      markUnsettled: (key: string) => void marks.push(`${key} after ${sent.at(-1)!.name}`),
+    } as never);
+    expect(marks).toContain('RoleArn after CreateResourceCommand');
+  });
 });

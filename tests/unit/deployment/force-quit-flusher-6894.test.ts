@@ -22,9 +22,13 @@ import { FORCE_QUIT_STATE_WAIT_MS } from '../../../src/deployment/force-quit-jou
 import type { DeployRun } from '../../../src/deployment/deploy-engine/execute/run.js';
 import { DagExecutor } from '../../../src/deployment/dag-executor.js';
 import { CreatedResourceSink } from '../../../src/provisioning/created-resource-sink.js';
-import type { ResourceChange } from '../../../src/types/state.js';
+import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
-import { updatesToResend } from '../../../src/deployment/resent-updates.js';
+import {
+  adoptJournaledMarks,
+  sentByFailedUpdates,
+  updatesToResend,
+} from '../../../src/deployment/resent-updates.js';
 
 function fakeRun(parentStackInfo?: unknown): DeployRun {
   return {
@@ -44,6 +48,7 @@ function fakeRun(parentStackInfo?: unknown): DeployRun {
         updateAttemptFields: () => ({}),
       },
       unsettledMarks: new Map(),
+      unsettledItemMarks: new Map(),
     },
     stackName: 'Stack',
     currentState: { resources: {} },
@@ -213,16 +218,18 @@ describe('forceQuitFlusher', () => {
   );
 
   it.each(['in flight', 'failed before'])(
-    'journals only what an update %s marked as sent, for the next deploy to send back (#9944)',
+    'journals what an update %s marked, item by item, for the next deploy to converge (#9944)',
     async (when) => {
       const run = fakeRun();
-      const properties = { Memory: 1, Timeout: 3, Gone: 'x' };
+      const properties = { Indexes: [], Timeout: 3 };
       const record = { physicalId: 'p', resourceType: 'T', properties } as never;
-      const attempted = { Memory: 2, Timeout: 3, Limit: 5 };
+      const attempted = { Indexes: [{ IndexName: 'A' }, { IndexName: 'B' }], Limit: 5 };
       run.currentState.resources['R'] = record;
       run.newResources['R'] = record;
       run.engine.attemptedResolvedProps.set('R', attempted);
-      run.engine.unsettledMarks.set('R', new Set(['Memory']));
+      run.engine.unsettledMarks.set('R', new Set(['Indexes']));
+      (run.engine as unknown as { unsettledItemMarks: Map<string, unknown> }).unsettledItemMarks =
+        new Map([['R', new Map([['Indexes', new Set(['A'])]])]]);
       const executor = new DagExecutor<ResourceChange>();
       const op = { logicalId: 'R', changeType: 'UPDATE', resourceType: 'T' } as const;
       if (when === 'in flight') {
@@ -245,12 +252,22 @@ describe('forceQuitFlusher', () => {
         false
       )();
       const failedOperations = writes.fn.mock.calls[0]![3] as FailedOperation[];
-      const resent = updatesToResend({ resources: { R: record } }, [
-        { failedOperations, operations: [] } as never,
-      ]);
-      // Limit was never sent, and Gone never removed.
-      expect([...resent.get('R')!.keys]).toEqual(['Memory']);
-      expect(resent.get('R')!.attempts).toEqual([{ Memory: 2, Timeout: 3, Gone: 'x' }]);
+      expect(failedOperations[0]).not.toHaveProperty('acceptedWrite');
+      const segments = [{ failedOperations, operations: [] } as never];
+      const state = { resources: { R: record as ResourceState } };
+      // What `cdkd diff` shows, and never the keys that were not sent.
+      expect([...updatesToResend(state, segments).get('R')!.keys]).toEqual(['Indexes']);
+      adoptJournaledMarks(state, segments);
+      expect(state.resources.R).toEqual({
+        physicalId: 'p',
+        resourceType: 'T',
+        properties,
+        unsettledProperties: ['Indexes'],
+        // B was never sent: it may be someone else's.
+        unsettledItems: { Indexes: ['A'] },
+      });
+      expect(updatesToResend(state, segments).size).toBe(0);
+      expect(sentByFailedUpdates(state, segments).get('R')).toEqual([attempted]);
     }
   );
 

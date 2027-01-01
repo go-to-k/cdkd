@@ -693,6 +693,7 @@ export async function applyUpdateInIdLogScope(
         replaying: context?.replayingState === true,
         markAttempted: context?.markAttempted,
         noteAccepted: () => context?.noteRequest?.(Promise.resolve(true)),
+        markTouched: () => markTouched(patch, context),
         stickinessSentBefore: context?.unsettledItems?.get(CLASSIC_ELB_STICKINESS_SENT_PATH),
         log: idLog,
         patch,
