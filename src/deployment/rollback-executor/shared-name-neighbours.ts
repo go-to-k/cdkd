@@ -66,6 +66,7 @@ export const SLOT_ROW_TYPES: ReadonlySet<string> = new Set([
   'AWS::SNS::TopicPolicy',
   'AWS::EC2::SubnetNetworkAclAssociation',
   'AWS::EC2::SubnetRouteTableAssociation',
+  'AWS::IAM::UserToGroupAddition',
 ]);
 
 /** The AWS-side objects, other than inline policies, a record writes in place, one slot each. */
@@ -120,15 +121,33 @@ function slotKeys(record: ResourceState | undefined): string[][] {
         return principals.map((p) => ['managed', kind, nameKey(p), arn]);
       });
     }
+    case 'AWS::IAM::UserToGroupAddition': {
+      const group = nameKey(props['GroupName']);
+      const users = props['Users'];
+      return Array.isArray(users)
+        ? users.map((u) => ['membership', group, nameKey(u)])
+        : [['membership', group, ANY]];
+    }
     default: {
       const kind = principalKindOf(record.resourceType);
       if (kind === undefined) return [];
       const principal = nameKey(record.physicalId);
       const arns = props['ManagedPolicyArns'];
-      if (arns === undefined || arns === null) return [];
-      return Array.isArray(arns)
-        ? arns.map((a) => ['managed', kind, principal, readable(a)])
-        : [['managed', kind, principal, ANY]];
+      const managed =
+        arns === undefined || arns === null
+          ? []
+          : Array.isArray(arns)
+            ? arns.map((a) => ['managed', kind, principal, readable(a)])
+            : [['managed', kind, principal, ANY]];
+      // A user's `Groups` writes the memberships a `UserToGroupAddition` writes too.
+      const groups = kind === 'user' ? props['Groups'] : undefined;
+      const memberships =
+        groups === undefined || groups === null
+          ? []
+          : Array.isArray(groups)
+            ? groups.map((g) => ['membership', nameKey(g), principal])
+            : [['membership', ANY, principal]];
+      return [...managed, ...memberships];
     }
   }
 }

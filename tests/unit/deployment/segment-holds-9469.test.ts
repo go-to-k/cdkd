@@ -580,6 +580,11 @@ describe('segmentHolds shared names (#9469)', () => {
         same: { SubnetId: 'subnet-1', RouteTableId: 'rtb-2' },
         other: { SubnetId: 'subnet-2', RouteTableId: 'rtb-1' },
       },
+      'AWS::IAM::UserToGroupAddition': {
+        w: { GroupName: 'g', Users: ['alice'] },
+        same: { GroupName: 'G', Users: ['bob', 'Alice'] },
+        other: { GroupName: 'h', Users: ['alice'] },
+      },
     };
     expect([...SLOT_ROW_TYPES].sort()).toEqual(Object.keys(rows).sort());
     for (const type of SLOT_ROW_TYPES) expect(TREE_SHARED_TYPES.has(type), type).toBe(true);
@@ -762,6 +767,24 @@ describe('segmentHolds shared names (#9469)', () => {
     expect(heldWith(addition(['bob']), user(['G']), revert())).toEqual(['W']);
     // An unreadable user may be this one whatever the group: any acting op is held with it.
     expect(heldWith(addition(['{{resolve:ssm:/member}}']), user(['H']), revert())).toEqual(['W', 'X']);
+  });
+  it('holds a group addition that depends on a held user whose Groups name the same membership', () => {
+    const user = record('AWS::IAM::User', { Groups: ['g'] }, 'alice');
+    const addition = (group: string, users: unknown) => ({
+      ...record('AWS::IAM::UserToGroupAddition', { GroupName: group, Users: users }, 'add-x'),
+      dependencies: ['W'],
+    });
+    const x = created('X', 'AWS::IAM::UserToGroupAddition', 'add-x');
+    expect(heldWith(user, addition('G', ['Alice']), x)).toEqual(['W', 'X']);
+    expect(heldWith(user, addition('g', '{{resolve:ssm:/members}}'), x)).toEqual(['W', 'X']);
+    expect(heldWith(user, addition('h', ['alice']), x)).toEqual(['W']);
+    expect(heldWith(user, addition('g', ['bob']), x)).toEqual(['W']);
+  });
+  it('does not hold a completed create whose record is gone for a held unreadable value', () => {
+    const role = record('AWS::IAM::Role', { Description: '***' }, 'r');
+    expect(heldWith(role, undefined, created('X', 'AWS::SNS::Topic', 'arn:aws:sns:us-east-1:123456789012:t'))).toEqual(['W']);
+    const topic = record('AWS::SNS::Topic', {}, 'arn:aws:sns:us-east-1:123456789012:t');
+    expect(heldWith(role, topic, created('X', 'AWS::SNS::Topic', 'arn:aws:sns:us-east-1:123456789012:t'))).toEqual(['W', 'X']);
   });
   it("holds a managed policy's revert when a held role names a policy by an unreadable value", () => {
     const role = record('AWS::IAM::Role', { ManagedPolicyArns: ['{{resolve:ssm:/policy-arn}}'] }, 'r');
