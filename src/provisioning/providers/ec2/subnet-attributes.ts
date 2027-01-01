@@ -35,6 +35,7 @@ import {
   type SubnetPrivateDnsField,
   subnetPrivateDnsMemberValue,
 } from './subnet-support.js';
+import { isGoneAnswer } from './gone-answer.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { cleanupLambdaEnisInScope } from './lambda-eni-cleanup.js';
 import { waitReads } from '../../status-read-again.js';
@@ -362,7 +363,7 @@ export async function deleteSubnet(
     } catch (error) {
       // A journaled orphan is gone only on EC2's own not-found code.
       if (
-        this.isNotFoundError(error) &&
+        isGoneAnswer(error, resourceType, physicalId) &&
         (context?.failedCreateOrphan !== true || isNamedError(error, SUBNET_NOT_FOUND_NAMES))
       ) {
         const clientRegion = await this.ec2Client.config.region();

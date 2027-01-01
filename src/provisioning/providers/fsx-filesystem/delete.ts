@@ -10,9 +10,9 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markIfMisreadAsGone } from '../../already-deleted-message.js';
 import { markDeleteAccepted, markDeleteStarted } from '../../delete-started.js';
 import { markNotGone } from '../../not-gone.js';
-import { markNonRetryable, markRedactedCause } from '../../../deployment/retryable-errors.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
+import { confirmDeleteMiss } from '../../confirm-delete-miss.js';
 import { describeDeleteTarget } from './lifecycle.js';
 import { sendDeleteOrJoin } from '../../final-snapshot/in-flight-delete.js';
 
@@ -85,44 +85,29 @@ export async function deleteImpl(
       );
     }
 
-    // DeleteFileSystem can report FileSystemNotFound while ONTAP is still CREATING.
-    await assertRegion();
-    let status;
-    try {
-      status = await readStatus();
-    } catch (readError) {
-      if (!(readError instanceof FileSystemNotFound)) {
-        // A denied status read cannot prove the old copy survived for rollback.
-        throw markDeleteStarted(
-          markNotGone(
-            failure(
-              readError,
-              `Cannot confirm deletion of FSx FileSystem ${logicalId}. Check DescribeFileSystems and retry`
-            )
-          )
-        );
-      }
+    const answer = await confirmDeleteMiss(error, {
+      logicalId,
+      physicalId,
+      resourceType,
+      shownAs: shownId,
+      noun: 'FSx FileSystem',
+      deleteCall: 'DeleteFileSystem',
+      readCall: 'DescribeFileSystems',
+      mask,
+      logger: this.logger,
+      assertRegion,
+      readStatus,
+      isNotFound: (readError) => readError instanceof FileSystemNotFound,
+      deletingStatuses: ['DELETING'],
+      wrap: failure,
+    });
+    if (answer === 'gone') {
       if (context?.failedCreateOrphan === true) {
         this.logger.info(
           safeMsg`  FSx file system ${shownId} (${logicalId}), which a failed deploy created, is already gone; nothing to delete`
         );
-      } else {
-        this.logger.debug(
-          safeMsg`DescribeFileSystems confirmed FSx FileSystem ${shownId} is absent`
-        );
       }
       return;
-    }
-    if (status !== 'DELETING') {
-      // The contradicted miss can contain "does not exist", which would retry the delete.
-      const refusal = new ProvisioningError(
-        safeMsg`DeleteFileSystem reported no FSx file system for ${logicalId}, but DescribeFileSystems still reports ${shownId} as ${mask(status)}. Check its status in FSx and retry deletion.`,
-        resourceType,
-        logicalId,
-        physicalId,
-        error
-      );
-      throw markNotGone(markNonRetryable(markRedactedCause(refusal)));
     }
   }
 

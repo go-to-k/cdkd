@@ -3,7 +3,9 @@ import {
   isDynamicReferenceString,
   type PathSourceRules,
   TEMPLATE_DERIVED_RULES,
-  buildNeedleRegex,
+  buildNeedleSearch,
+  type MatchSpan,
+  type NeedleSearch,
 } from './rules.js';
 import { flattenDerivedSecretText } from './derived-secret-leaves.js';
 import {
@@ -96,7 +98,7 @@ function redactSecretsForStatePasses<T>(
       derived.inferred
     ) as T;
   }
-  const regex = buildNeedleRegex(substringNeedlesOf(secrets));
+  const search = buildNeedleSearch(substringNeedlesOf(secrets));
   const wholeValueExpr = (s: string): string | undefined => (s === '' ? undefined : secrets.get(s));
   const physicalNames = physicalNameCopiesOf.get(secrets);
 
@@ -108,7 +110,7 @@ function redactSecretsForStatePasses<T>(
   };
   // Spare matches strictly inside a resolvable {{resolve:}} span, not ones equal to or straddling
   // it. Scan the whole leaf: splitting by span misses straddlers.
-  const scanLeaf = (value: string, needles: RegExp): string => {
+  const scanLeaf = (value: string, needles: NeedleSearch): string => {
     const spans = isDynamicReferenceString(value)
       ? resolvableReferenceSpans(value, vouchedExpressions())
       : [];
@@ -129,10 +131,14 @@ function redactSecretsForStatePasses<T>(
         return overlapping;
       }
     }
-    return value.replace(needles, (match: string, offset: number) => {
-      if (kept(offset, offset + match.length)) return match;
-      return expressionFor(match);
-    });
+    let out = '';
+    let cursor = 0;
+    for (let m = needles(value, 0); m; m = needles(value, m.end)) {
+      const match = value.slice(m.start, m.end);
+      out += value.slice(cursor, m.start) + (kept(m.start, m.end) ? match : expressionFor(match));
+      cursor = m.end;
+    }
+    return out + value.slice(cursor);
   };
 
   const walk = (value: unknown): unknown => {
@@ -141,10 +147,8 @@ function redactSecretsForStatePasses<T>(
       const whole = wholeValueExpr(value);
       if (whole !== undefined) return whole;
       if (isSingleDynamicReferenceToken(value) && spanNamesResolvableService(value)) return value;
-      if (!regex) return value;
-      regex.lastIndex = 0;
-      if (!regex.test(value)) return value;
-      return scanLeaf(value, regex);
+      if (!search?.(value, 0)) return value;
+      return scanLeaf(value, search);
     }
     if (Array.isArray(value)) {
       return value.map(walk);
@@ -286,16 +290,9 @@ export function replaceWholeLeaves(
   return value;
 }
 
-type MatchSpan = { start: number; end: number };
-
-function everyMatch(value: string, needles: RegExp): MatchSpan[] {
+function everyMatch(value: string, needles: NeedleSearch): MatchSpan[] {
   const matches: MatchSpan[] = [];
-  needles.lastIndex = 0;
-  for (let m = needles.exec(value); m !== null; m = needles.exec(value)) {
-    matches.push({ start: m.index, end: m.index + m[0].length });
-    needles.lastIndex = m.index + 1;
-  }
-  needles.lastIndex = 0;
+  for (let m = needles(value, 0); m; m = needles(value, m.start + 1)) matches.push(m);
   return matches;
 }
 

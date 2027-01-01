@@ -1,3 +1,5 @@
+import { joinUnlessDatabaseGone } from '../../confirm-delete-miss.js';
+import { rethrowDeleteStarted } from '../../delete-started.js';
 import {
   type DBCluster,
   DeleteDBClusterCommand,
@@ -273,26 +275,43 @@ export async function deleteDBClusterOnce(
     } catch (deleteError) {
       // Join an in-flight delete; under a final snapshot only if it takes cdkd's, and never resend
       // without the snapshot.
-      if (
-        !(await joinsInFlightDelete(
+      const site = rdsFamilyClusterInFlightSite({
+        physicalId,
+        resourceType,
+        describe: () => this.describeDBCluster(physicalId),
+        isNotFound: isDbClusterGone,
+        describeSnapshots: (marker) =>
+          this.getClient().send(
+            new DescribeDBClusterSnapshotsCommand({
+              DBClusterIdentifier: physicalId,
+              ...(marker !== undefined ? { Marker: marker } : {}),
+            })
+          ),
+        sleep: (ms) => this.sleep(ms),
+      });
+      if (isDbClusterGone(deleteError)) {
+        await joinUnlessDatabaseGone(
+          this,
           deleteError,
-          finalSnapshotId,
-          rdsFamilyClusterInFlightSite({
+          {
+            logicalId,
             physicalId,
             resourceType,
-            describe: () => this.describeDBCluster(physicalId),
+            noun: 'RDS DBCluster',
+            deleteCall: 'DeleteDBCluster',
+            readCall: 'DescribeDBClusters',
+            readStatus: async () =>
+              ((await confirmIdentity()) ?? (await this.describeDBCluster(physicalId)))?.Status,
             isNotFound: isDbClusterGone,
-            describeSnapshots: (marker) =>
-              this.getClient().send(
-                new DescribeDBClusterSnapshotsCommand({
-                  DBClusterIdentifier: physicalId,
-                  ...(marker !== undefined ? { Marker: marker } : {}),
-                })
-              ),
-            sleep: (ms) => this.sleep(ms),
-          })
-        ))
-      ) {
+            takesFinalSnapshot:
+              finalSnapshotId === undefined
+                ? undefined
+                : () =>
+                    joinsInFlightDelete(deleteError, finalSnapshotId, { ...site, faults: 'any' }),
+          },
+          context
+        );
+      } else if (!(await joinsInFlightDelete(deleteError, finalSnapshotId, site))) {
         throw deleteError;
       }
       joinedInFlight = true;
@@ -312,7 +331,7 @@ export async function deleteDBClusterOnce(
       logicalId,
       physicalId,
       sdkWaitCapMs('AWS::RDS::DBCluster', RDS_DELETE_WAIT_MS)
-    );
+    ).catch(rethrowDeleteStarted);
     flip.deleteAccepted = true;
   } catch (error) {
     if (error instanceof RecordedIdentityError) {

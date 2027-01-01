@@ -15778,6 +15778,7 @@
         "cc-getatt-readback",
         "cc-kept-removal-omission",
         "cc-late-apply-rollback",
+        "cc-oversized-update",
         "cc-read-only-block-removals",
         "cc-removal-cfn-completes",
         "cc-to-sdk-reroute-cloudfront-distribution",
@@ -16022,6 +16023,9 @@
         "cc-late-apply-rollback": [
           "l1",
           "literal"
+        ],
+        "cc-oversized-update": [
+          "l1"
         ],
         "cc-read-only-block-removals": [
           "literal"
@@ -17749,6 +17753,7 @@
         "apigw-stage-props",
         "cc-datasync-object-storage-subdirectory",
         "cc-final-snapshot-handlers",
+        "cc-oversized-update",
         "cc-rds-instance-updates",
         "cc-rds-omissions",
         "cc-service-tags",
@@ -17813,6 +17818,9 @@
           "literal"
         ],
         "cc-final-snapshot-handlers": [
+          "l2"
+        ],
+        "cc-oversized-update": [
           "l2"
         ],
         "cc-rds-instance-updates": [

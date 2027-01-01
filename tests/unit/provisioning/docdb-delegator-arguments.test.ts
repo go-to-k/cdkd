@@ -110,7 +110,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['waitForClusterAvailable', 'wait', 'waitForClusterAvailable', 4],
   ['waitForClusterDeleted', 'wait', 'waitForClusterDeleted', 3],
   ['waitForInstanceAvailable', 'wait', 'waitForInstanceAvailable', 4],
-  ['waitForInstanceDeleted', 'wait', 'waitForInstanceDeleted', 2],
+  ['waitForInstanceDeleted', 'wait', 'waitForInstanceDeleted', 3],
   ['sleep', 'core', 'sleep', 1],
   ['getDriftUnknownPaths', 'read-state', 'getDriftUnknownPaths', 2],
   ['canonicalizeDriftPair', 'read-state', 'canonicalizeDriftPair', 4],

@@ -491,8 +491,9 @@ assert_eq "Phase 2f drift exit code after an edit of the description" "1" "${DRI
 assert_drifted "Phase 2f" Stage Description
 assert_eq "Phase 2f how drift lists the edited stage" '["Description","maskedEcho"]' "$(stage_in_drift)"
 drift --revert --yes
-assert_eq "Phase 2f drift --revert exit code" "0" "${DRIFT_RC}"
 assert_no_secret "Phase 2f drift --revert" "${DRIFT_OUT}"
+[ "${DRIFT_RC}" = 0 ] || printf '%s\n' "${DRIFT_OUT}" >&2
+assert_eq "Phase 2f drift --revert exit code" "0" "${DRIFT_RC}"
 assert_eq "Phase 2f live description after the revert" "as-is" "$(live_stage Description)"
 assert_stage_kept "after the revert"
 drift

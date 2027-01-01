@@ -9,6 +9,7 @@
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/final-snapshot/in-flight-delete.ts
      src/provisioning/final-snapshot/pre-delete.ts
+     src/provisioning/confirm-delete-miss.ts
      src/provisioning/providers/rds/instance-delete.ts
      src/provisioning/providers/rds/cluster-delete.ts
      src/provisioning/providers/neptune/cluster-delete.ts
@@ -48,11 +49,17 @@
                another change) fails with the refusal
      Miss      FSx DeleteFileSystem can report FileSystemNotFound even on
                a file system that still exists (ONTAP in CREATING, #9951).
-     Confirm   fsx-filesystem/delete.ts#deleteImpl checks the region, then queries that id.
+     Confirm   confirm-delete-miss.ts#confirmDeleteMiss checks the region, then
+               reads that id (#9951, #9955): FSx, and the RDS family and
+               ElastiCache through joinUnlessDatabaseGone, where a delete
+               under way is joined only with cdkd's own snapshot when one was
+               asked for (Kind = "atomic").
                lifecycle.ts#describeDeleteTarget requires an exact result.
-               Only a typed miss confirms absence, including in the wait.
+               Only a typed miss confirms absence, in the FSx wait too; the
+               database waits also take an empty answer, which AWS does not
+               give to a read by id.
                An unreadable response fails closed. The model assumes the
-               correct region and an authoritative DescribeFileSystems miss.
+               correct region and an authoritative miss from the read.
      Denied    Negative control for replacedDeleteFailureVerdict: refusing the
                initial request on a live or busy copy leaves that copy kept.
                Concurrent external deletion is outside this control.
@@ -161,7 +168,8 @@ Miss ==
 Confirm ==
   /\ phase = "confirm"
   /\ IF res = "gone" THEN phase' = "done" /\ result' = "absent"
-                     ELSE Refused
+     ELSE IF res = "deleting" THEN Refused
+     ELSE phase' = "done" /\ result' = "fail"
   /\ UNCHANGED <<res, inflight, snap, retries>>
 
 Denied ==

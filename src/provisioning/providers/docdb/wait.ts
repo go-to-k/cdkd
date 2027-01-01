@@ -309,6 +309,7 @@ export async function waitForInstanceAvailable(
 
 export async function waitForInstanceDeleted(
   this: DocDBProvider,
+  logicalId: string,
   dbInstanceIdentifier: string,
   maxWaitMs = sdkWaitCapMs('AWS::DocDB::DBInstance', 1_800_000)
 ): Promise<void> {
@@ -320,20 +321,19 @@ export async function waitForInstanceDeleted(
       const instance = await this.describeDBInstance(dbInstanceIdentifier);
       const status = instance?.DBInstanceStatus;
 
-      this.logger.debug(`DocDB DBInstance ${dbInstanceIdentifier} status: ${status}`);
+      this.logger.debug(`DocDB DBInstance ${logicalId} status: ${status}`);
 
       if (!instance) return;
     } catch (error) {
       if (isDbInstanceGone(error)) {
         return;
       }
-      if (!readsStatusAgain(error, this.logger, `DocDB DBInstance ${dbInstanceIdentifier}`))
-        throw error;
+      if (!readsStatusAgain(error, this.logger, `DocDB DBInstance ${logicalId}`)) throw error;
     }
 
     await this.sleep(delay);
     delay = Math.min(delay * 2, 10_000);
   }
 
-  throw new Error(`Timed out waiting for DocDB DBInstance ${dbInstanceIdentifier} to be deleted`);
+  throw new Error(`Timed out waiting for DocDB DBInstance ${logicalId} to be deleted`);
 }

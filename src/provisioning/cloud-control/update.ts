@@ -96,6 +96,7 @@ import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './update-steps.js';
 import { addHiddenSent, serviceStepOf, strippable, takeStepResult } from './service-steps.js';
+import { fitUpdate } from './oversized-update.js';
 import { applyRefusedUpdate, explainRefusedUpdate } from './service-tag-types.js';
 import { applyOmicsWorkflowUpdate } from './omics-workflow-update.js';
 import { noteRefusal, objectResendOf, stopInterruptedResend } from './whole-object-resend.js';
@@ -637,11 +638,10 @@ export async function applyUpdateInIdLogScope(
 
     await requireFeatureKeysModel(target, patch, cleanProperties, context, live, idLog);
     const submitOnce = async (ops: readonly JsonPatchOp[], marks: UpdateMarks) => {
-      const command = new UpdateResourceCommand({
-        TypeName: resourceType,
-        Identifier: target.physicalId,
-        PatchDocument: JSON.stringify(ops),
-      });
+      const fitted = await fitUpdate(ops, { ...instance, resourceType, physicalId: target.physicalId, context, region: () => this.cloudControlClient.config.region() }); // prettier-ignore
+      if ('applied' in fitted) return fitted.applied;
+      const ids = { TypeName: resourceType, Identifier: target.physicalId };
+      const command = new UpdateResourceCommand({ ...ids, PatchDocument: fitted.document });
       const response = await notingRequest(this.cloudControlClient.send(command), context);
       const token = response.ProgressEvent?.RequestToken;
       if (!token) {
