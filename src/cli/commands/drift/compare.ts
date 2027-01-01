@@ -68,7 +68,11 @@ import {
   withFailedTagCaptureUnread,
   withUnreadFromBaseline,
 } from '../../../provisioning/unread-keys.js';
-import { withUncapturedKeysUnread, withoutKeys } from '../../../provisioning/uncaptured-keys.js';
+import {
+  keysProviderCompletes,
+  withUncapturedKeysUnread,
+  withoutKeys,
+} from '../../../provisioning/uncaptured-keys.js';
 import { writeOnlyDriftPaths } from './baseline-keys.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
@@ -244,6 +248,20 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   const sentKeys = new Set(
     unreadBefore.filter((key) => hasOwnKey(resource.properties ?? {}, key) && !unreadNow.has(key))
   );
+  const notedUnread = unreadAtCaptureOf(tagsChecked);
+  // What the provider completes itself it also compares, a member only AWS holds included.
+  const providerKeys = new Set(
+    useObserved
+      ? await keysProviderCompletes(
+          provider,
+          resource,
+          withoutKeys(baseline, sentKeys),
+          aws,
+          [...sentKeys].filter((key) => !notedUnread.includes(key))
+        )
+      : []
+  );
+  const templateKeys = new Set([...sentKeys].filter((key) => !providerKeys.has(key)));
   const topLevelKey = (change: PropertyDrift): string =>
     String(change.keys?.[0] ?? change.path.split(/[.[]/, 1)[0]);
   const asRead = (sent: Record<string, unknown>): Record<string, unknown> =>
@@ -260,11 +278,13 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     })
   ).filter(
     (change) =>
-      !sentKeys.has(topLevelKey(change)) &&
+      !templateKeys.has(topLevelKey(change)) &&
       // Nothing says what AWS held at a key no one declared and the capture could not read.
-      (change.stateValue !== undefined || !unreadBefore.includes(topLevelKey(change)))
+      (change.stateValue !== undefined ||
+        providerKeys.has(topLevelKey(change)) ||
+        !unreadBefore.includes(topLevelKey(change)))
   );
-  if (sentKeys.size > 0) {
+  if (templateKeys.size > 0) {
     const againstTemplate = await computeDriftChanges({
       ...shared,
       againstTemplate: true,
@@ -276,7 +296,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
         writeOnlyPathsLookup: writeOnlyDriftPaths(resource.resourceType),
       }),
     });
-    allCompared.push(...againstTemplate.filter((change) => sentKeys.has(topLevelKey(change))));
+    allCompared.push(...againstTemplate.filter((change) => templateKeys.has(topLevelKey(change))));
   }
   const unreadKeys = [
     ...new Set([
@@ -490,6 +510,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       ...reported,
       ...(withheld && { withheld }),
       ...(recordedInstead.length > 0 && { recordedInstead }),
+      ...(providerKeys.size > 0 && { providerKeys: [...providerKeys] }),
       withoutStrayKeys: (path) => {
         const keys = path.split('.');
         const at = keys.findIndex((key, i) => i > 0 && isStrayName(keys[0]!, key));

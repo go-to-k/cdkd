@@ -43,7 +43,11 @@ import {
 import { reconcileWebhook, applyVisibility, update } from './codebuild/update.js';
 import { deleteImpl } from './codebuild/delete.js';
 import { readCurrentState, importImpl, readResourceAbsence } from './codebuild/read-state.js';
-import { canonicalizeDriftPair, canonicalizeDriftProperties } from './codebuild/drift.js';
+import {
+  canonicalizeDriftPair,
+  canonicalizeDriftProperties,
+  completeOlderBaseline,
+} from './codebuild/drift.js';
 import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 const PROJECT_READBACK_KEYS = [
@@ -299,6 +303,14 @@ export class CodeBuildProvider implements ResourceProvider {
     side: Record<string, unknown>
   ): Record<string, unknown> {
     return canonicalizeDriftProperties(resourceType, side);
+  }
+
+  completeOlderBaseline(
+    resourceType: string,
+    baseline: Record<string, unknown>,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return completeOlderBaseline(resourceType, baseline, properties);
   }
 
   getDriftLateReadPaths(_resourceType: string): readonly string[] {

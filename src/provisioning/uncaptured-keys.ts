@@ -1,3 +1,4 @@
+import type { ResourceProvider } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { acceptedRemovalsOf } from './cc-unset-at-capture.js';
@@ -53,4 +54,27 @@ export function withoutKeys(
   return keys.size === 0
     ? bag
     : Object.fromEntries(Object.entries(bag).filter(([key]) => !keys.has(key)));
+}
+
+/** Those of `keys` the provider's pair step adds to a baseline without them. */
+export async function keysProviderCompletes(
+  provider: ResourceProvider,
+  record: ResourceState,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  keys: readonly string[]
+): Promise<string[]> {
+  if (keys.length === 0 || !provider.canonicalizeDriftPair) return [];
+  const { resourceType, properties } = record;
+  const side = (bag: Record<string, unknown>): Record<string, unknown> =>
+    provider.canonicalizeDriftProperties?.(resourceType, bag) ?? bag;
+  const without = side(withoutKeys(baseline, new Set(keys)));
+  const pair = await provider.canonicalizeDriftPair(
+    resourceType,
+    without,
+    side(aws),
+    properties ?? {},
+    record
+  );
+  return keys.filter((key) => hasOwnKey(pair.baseline, key) && !hasOwnKey(without, key));
 }

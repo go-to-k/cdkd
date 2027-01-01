@@ -190,17 +190,21 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
   for (const id of otherPhysicalIds(report.state.resources, outcome.logicalId)) {
     recordPhysicalNameCopy(secrets, id);
   }
-  const revertBaseline = driftBaselineOf(
-    withUncapturedKeysUnread(
-      withFailedTagCaptureUnread(stateResource, outcome.awsProperties),
-      outcome.awsProperties
-    )
+  const providerKeys = new Set(outcome.providerKeys);
+  const revertBaseline = withoutKeys(
+    driftBaselineOf(
+      withUncapturedKeysUnread(
+        withFailedTagCaptureUnread(stateResource, outcome.awsProperties),
+        outcome.awsProperties
+      )
+    ),
+    providerKeys
   );
   const templateKeys = new Set(
     declaredKeysHeldByTemplate(
       withFailedTagCaptureUnread(stateResource, outcome.awsProperties),
       outcome.awsProperties
-    )
+    ).filter((key) => !providerKeys.has(key))
   );
   const unresolvedTokens = new Set<string>();
   const noteUnresolved = (tokens: string[]): void => {

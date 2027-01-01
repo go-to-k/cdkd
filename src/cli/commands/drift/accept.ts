@@ -274,7 +274,7 @@ export async function runAccept(
           outcome.logicalId,
           report.crossStackWriters?.siblings
         );
-        const newBaseline =
+        let newBaseline =
           existing.observedProperties === undefined
             ? structuredClone(outcome.awsProperties)
             : (JSON.parse(
@@ -296,6 +296,18 @@ export async function runAccept(
         const isRefused = (change: PropertyDrift): boolean =>
           withheldAcceptRefusal(change, outcome.withheld) !== undefined ||
           acceptRefusalReason(change, outcome.maskedPaths) !== undefined;
+        if (existing.observedProperties !== undefined) {
+          const { provider } = regionScope(report.region).registry.getProviderFor({
+            resourceType: outcome.resourceType,
+            provisionedBy: existing.provisionedBy,
+          });
+          newBaseline =
+            provider.completeOlderBaseline?.(
+              outcome.resourceType,
+              newBaseline,
+              existing.properties ?? {}
+            ) ?? newBaseline;
+        }
         // A path below a key the baseline lacks would record that member alone.
         for (const key of declaredKeysHeldByTemplate(existing, outcome.awsProperties)) {
           const changes = outcome.changes.filter(

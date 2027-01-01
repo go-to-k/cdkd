@@ -84,8 +84,9 @@ export type SettleBaseline = (
 ) => Promise<Record<string, unknown>>;
 
 export async function baselineHoldingExpected(
-  args: ExpectedBaselineArgs
+  given: ExpectedBaselineArgs
 ): Promise<ExpectedBaseline> {
+  const args = withOlderBaselineCompleted(given);
   const expected = await expectedBaselineOf(args);
   const { record, unsent, readContext } = args;
   const prior = args.against === 'template' ? undefined : record.observedProperties;
@@ -104,6 +105,20 @@ export async function baselineHoldingExpected(
   }
   if (args.settle === undefined) return expected;
   return { ...expected, baseline: await args.settle(expected.baseline) };
+}
+
+function withOlderBaselineCompleted(args: ExpectedBaselineArgs): ExpectedBaselineArgs {
+  const { provider, record, unsent } = args;
+  if (!provider?.completeOlderBaseline) return args;
+  const complete = (bag: Bag): Bag =>
+    provider.completeOlderBaseline!(record.resourceType, bag, record.properties ?? {});
+  return {
+    ...args,
+    ...(record.observedProperties && {
+      record: { ...record, observedProperties: complete(record.observedProperties) },
+    }),
+    ...(unsent && { unsent: complete(unsent) }),
+  };
 }
 
 async function expectedBaselineOf(args: ExpectedBaselineArgs): Promise<ExpectedBaseline> {

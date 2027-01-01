@@ -361,7 +361,7 @@ export function printRevertPlan(
           : declaredKeysHeldByTemplate(
               withFailedTagCaptureUnread(stateResource, o.awsProperties),
               o.awsProperties
-            )
+            ).filter((key) => o.providerKeys?.includes(key) !== true)
       );
       if (stateResource) {
         const tagBaseline: Record<string, unknown> = {

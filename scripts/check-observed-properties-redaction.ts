@@ -262,6 +262,14 @@ export const EXEMPTIONS: readonly Exemption[] = [
       "the comparator's in-memory copy of a record with the baseline to store, which is redacted when it is saved (#9714)",
   },
   {
+    file: 'src/deployment/expected-baseline.ts',
+    fn: 'withOlderBaselineCompleted',
+    count: 1,
+    reason:
+      'the stored baseline with members of the same record\'s stored properties added ' +
+      '(`completeOlderBaseline` gets no AWS read), on an in-memory copy for the comparator',
+  },
+  {
     file: 'src/deployment/unsent-baseline.ts',
     fn: 'keepUnsent',
     count: 1,
@@ -441,6 +449,13 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     count: 1,
     kind: 'stored-rewrite',
     reason: 'the baseline to store on an in-memory copy for the comparator, never saved (#9714)',
+  },
+  {
+    file: 'src/deployment/expected-baseline.ts',
+    fn: 'withOlderBaselineCompleted',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'the stored baseline with declared members an older cdkd never read, for the comparator',
   },
   {
     file: 'src/deployment/unsent-baseline.ts',

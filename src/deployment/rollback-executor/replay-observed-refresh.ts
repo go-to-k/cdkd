@@ -869,7 +869,15 @@ async function withNewestSnapshot(
     });
     if (seeded.length === 0) return record;
   }
-  const observed = { ...before };
+  const observed = {
+    ...(before &&
+      (refresh.provider?.completeOlderBaseline?.(
+        record.resourceType,
+        before,
+        record.properties ?? {}
+      ) ??
+        before)),
+  };
   for (const key of leftAlone) {
     // A block the revert keeps for Cloud Control was not declared before: no read model is copied.
     if (

@@ -90,6 +90,7 @@ import { STICKY_CC_MIGRATION_EXEMPT } from '../../../src/provisioning/provider-r
 import { getReadOnlyPropertyPathsWithoutLookup } from '../../../src/provisioning/read-only-properties.js';
 import { baselineHoldingExpected } from '../../../src/deployment/expected-baseline.js';
 import { keepUnsent } from '../../../src/deployment/unsent-baseline.js';
+import { ApiGatewayV2Provider } from '../../../src/provisioning/providers/apigatewayv2-provider.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
 type Bag = Record<string, unknown>;
@@ -509,3 +510,26 @@ describe('read-only properties a Cloud Control capture left in the baseline (#99
     expect((await report()).paths).toEqual(['EnvironmentId']);
   });
 });
+
+describe('a key the provider completes in an older baseline', () => {
+  const STAGE = 'AWS::ApiGatewayV2::Stage';
+  const withPair = () => {
+    const api = new ApiGatewayV2Provider();
+    return {
+      ...provider,
+      canonicalizeDriftPair: (...args: Parameters<typeof api.canonicalizeDriftPair>) =>
+        api.canonicalizeDriftPair(...args),
+    };
+  };
+
+  it('still reports a hand-added tag of a stage, and the revert removes it', async () => {
+    registry.provider = withPair();
+    live = { StageName: 's', Tags: { team: 'a', extra: '1' } };
+    record(STAGE, { StageName: 's', Tags: { team: 'a' } }, { observedProperties: { StageName: 's' } });
+    const [report] = JSON.parse(await runDrift(['--json']));
+    expect(report.drifted[0].changes.map((c: { path: string }) => c.path)).toEqual(['Tags.extra']);
+    await runDrift(['--revert', '--yes']);
+    expect(updates.at(-1)?.desired['Tags']).toEqual({ team: 'a' });
+  });
+});
+

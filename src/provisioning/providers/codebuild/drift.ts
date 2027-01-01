@@ -67,6 +67,16 @@ function withSecondaryAuthFromTemplate(
   return changed ? { ...bag, SecondarySources: completed } : bag;
 }
 
+/** State keeps a reference or a mask as the template's record spells it, so nothing is resolved. */
+export function completeOlderBaseline(
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  if (resourceType !== TYPE) return baseline;
+  return withSecondaryAuthFromTemplate(baseline, properties, properties);
+}
+
 function withTriggersFromTemplate(
   bag: Record<string, unknown>,
   template: Record<string, unknown>,
