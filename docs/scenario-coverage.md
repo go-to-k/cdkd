@@ -210,6 +210,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`cc-nat-secondary-count`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-nat-secondary-count/)
 - [`cc-nested-create-only-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-nested-create-only-update/)
 - [`cc-notification-rule-removals`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-notification-rule-removals/)
+- [`cc-oversized-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-oversized-update/)
 - [`cc-patch-absent-key`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-patch-absent-key/)
 - [`cc-patch-read-back-paths`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-patch-read-back-paths/)
 - [`cc-rds-instance-updates`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-rds-instance-updates/)

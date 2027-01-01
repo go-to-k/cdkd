@@ -6,6 +6,7 @@
 import { getCreateOnlyPropertyPaths } from './create-only-properties.js';
 import { ReplacementRulesRegistry } from '../analyzer/replacement-rules.js';
 import { dynamicReferenceTokens } from '../deployment/secret-redaction.js';
+import { textsBetween } from '../utils/regexp.js';
 import { isSecretDerivedValue, maskerOrIdentity, type MaskerFn } from './masked-retry-logger.js';
 
 const IDENTITY: MaskerFn = maskerOrIdentity(undefined);
@@ -105,14 +106,9 @@ function resolvesReference(desired: unknown, previous: string, mask: MaskerFn): 
     rest = rest.slice(at + token.length);
   }
   literals.push(rest);
-  const pattern = literals.map(escapeRegExp).join('[\\s\\S]*');
-  return new RegExp(`^${pattern}$`).test(desired);
+  return textsBetween(literals, desired, { min: 0 }) !== undefined;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

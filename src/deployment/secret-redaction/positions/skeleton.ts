@@ -50,6 +50,9 @@ export function intrinsicSkeletonPattern(
 export function anchoredSkeletonPattern(
   segments: ReadonlyArray<string | typeof UNKNOWN_PART>
 ): RegExp | undefined {
+  // No candidate is this long, and a RegExp of some 32,000 characters throws.
+  const literal = segments.reduce((sum, s) => sum + (s === UNKNOWN_PART ? 0 : s.length), 0);
+  if (literal > MAX_SKELETON_CANDIDATE_LENGTH) return undefined;
   const body = joinSkeletonSegments(
     segments.map((segment) =>
       segment === UNKNOWN_PART ? SKELETON_WILDCARD : escapeRegExp(segment)

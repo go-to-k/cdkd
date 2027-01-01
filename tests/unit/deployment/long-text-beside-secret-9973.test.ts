@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vite-plus/test';
+import { movedSecretTest } from '../../../src/deployment/secret-redaction/moved-secret.js';
+import { secretReferenceTest } from '../../../src/deployment/secret-redaction/off-template-echo/pairing.js';
+import { intrinsicSkeletonPattern } from '../../../src/deployment/secret-redaction.js';
+import { maskRenderedDefinition } from '../../../src/deployment/secret-redaction/rendered-definition.js';
+import { onlySecretReferencesDiffer } from '../../../src/provisioning/secret-reference-immutable.js';
+
+const REF = '{{resolve:secretsmanager:app:SecretString:k}}';
+const LONG = 'text (a+b) '.repeat(4000);
+const mask = (text: string): string => text.replaceAll('the-value', '***');
+
+describe('a text a RegExp is too short for (#9973)', () => {
+  it('is over the length that throws', () => {
+    expect(() => new RegExp(`^${LONG.replace(/[()+]/g, '\\$&')}$`).test(LONG)).toThrow('too large');
+  });
+
+  it('is compared with its record before an update', () => {
+    const recorded = `${LONG}${REF}`;
+    expect(onlySecretReferencesDiffer(`${LONG}the-value`, recorded, mask)).toBe(true);
+    expect(onlySecretReferencesDiffer(`${LONG}x the-value`, `${LONG}y ${REF}`, mask)).toBe(false);
+  });
+
+  it.each([REF, '***'])('is compared with AWS by drift, beside %s', (held) => {
+    const baseline = { Body: `${LONG}${held} end` };
+    const moved = movedSecretTest(
+      { baseline, properties: baseline, resolved: { Body: `${LONG}the-value end` } },
+      { Body: `${LONG}the-value end`, Other: 'x-the-value-y' },
+      secretReferenceTest()
+    );
+    expect(moved.name('Other', 'x-the-value-y')).toBe(held === REF);
+    expect(moved.name('Other', 'by-hand')).toBe(false);
+  });
+
+  it('is no secret reference itself', () => {
+    expect(intrinsicSkeletonPattern({ 'Fn::Join': ['', [LONG, { Ref: 'A' }]] })).toBeUndefined();
+  });
+
+  it('is masked in a definition when the secret is that long', () => {
+    const secret = LONG.trim();
+    const { bag } = maskRenderedDefinition(
+      { Definition: { a: secret, b: 'plain' } },
+      { DefinitionString: `{"a":"${REF}","b":"plain"}` },
+      { isSecretReference: (token) => token.includes(':secretsmanager:'), secretTexts: [secret] }
+    );
+    expect(JSON.stringify(bag)).not.toContain('text (a+b)');
+  });
+});

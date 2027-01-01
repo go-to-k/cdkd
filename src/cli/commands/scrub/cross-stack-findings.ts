@@ -1,7 +1,7 @@
 import { dynamicReferenceTokens } from '../../../deployment/secret-redaction.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import type { StateImportEntry, StateOutputReadEntry } from '../../../types/state.js';
-import { escapeRegExp } from '../../../utils/regexp.js';
+import { textsBetween } from '../../../utils/regexp.js';
 
 export interface CrossStackPrePassFindings {
   unverifiable: string[];
@@ -45,7 +45,7 @@ function crossStackNameFit(stored: unknown, currentRedacted: string): 'equal' | 
   if (typeof stored !== 'string') return 'no';
   const tokens = dynamicReferenceTokens(currentRedacted);
   if (tokens.length === 0) return stored === currentRedacted ? 'equal' : 'no';
-  // Check before the regex: its greedy groups can split a token containing a literal separator.
+  // Check before the match: its texts can split a token containing a literal separator.
   const storedTokens = dynamicReferenceTokens(stored);
   if (
     storedTokens.length === tokens.length &&
@@ -54,17 +54,16 @@ function crossStackNameFit(stored: unknown, currentRedacted: string): 'equal' | 
   ) {
     return storedTokens.every((t, i) => t === tokens[i]) ? 'equal' : 'no';
   }
-  let pattern = '^';
+  const around: string[] = [];
   let cursor = 0;
   for (const token of tokens) {
     const at = currentRedacted.indexOf(token, cursor);
-    pattern += `${escapeRegExp(currentRedacted.slice(cursor, at))}([\\s\\S]+)`;
+    around.push(currentRedacted.slice(cursor, at));
     cursor = at + token.length;
   }
-  pattern += `${escapeRegExp(currentRedacted.slice(cursor))}$`;
-  const match = new RegExp(pattern).exec(stored);
-  if (!match) return 'no';
-  const filled = match.slice(1).map((f) => f ?? '');
+  around.push(currentRedacted.slice(cursor));
+  const filled = textsBetween(around, stored, { min: 1, longest: true });
+  if (!filled) return 'no';
   const holdsText = filled.some((f) => {
     const inner = dynamicReferenceTokens(f);
     return !(inner.length === 1 && inner[0] === f);

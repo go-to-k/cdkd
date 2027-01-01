@@ -871,6 +871,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-oversized-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-patch-absent-key",
       "annotated": false,
       "scenarios": []
@@ -5881,6 +5886,7 @@
     "cc-nat-secondary-count",
     "cc-nested-create-only-update",
     "cc-notification-rule-removals",
+    "cc-oversized-update",
     "cc-patch-absent-key",
     "cc-patch-read-back-paths",
     "cc-rds-instance-updates",
