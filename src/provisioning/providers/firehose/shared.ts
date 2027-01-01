@@ -68,6 +68,8 @@ export function liveEncryptionAsCfn(
 
 export const ENCRYPTION_POLL_INTERVAL_MS = 5000;
 export const ENCRYPTION_POLL_MAX_ATTEMPTS = 120;
+/** Each re-send follows a full wait. More than one: a read ahead of AWS, or another switch. */
+export const SETTLE_RESENDS = 5;
 
 export const ACTIVE_POLL_INTERVAL_MS = 5000;
 export const ACTIVE_POLL_MAX_ATTEMPTS = 360;

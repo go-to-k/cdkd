@@ -30,6 +30,7 @@ import {
   CloudControlWaitAbandonedError,
   type AbandonedRequestOutcome,
   failedOutcome,
+  noteNamedEarlier,
   rememberHandlerText,
 } from './shared.js';
 import { describePollFailure, isTransientPollFailure } from './poll-failure.js';
@@ -231,17 +232,16 @@ export async function waitForOperation(
               displaySafe(rawFailureMessage)
           );
         }
-        throw rememberHandlerText(
-          new CloudControlOperationFailedError(
-            `${operation} failed for ${logicalId}: ${failureMessage}${handlerAuthFailureHint(failureMessage)}`,
-            progressEvent.TypeName || 'Unknown',
-            logicalId,
-            progressEvent.Identifier,
-            progressEvent.ErrorCode,
-            operation
-          ),
-          rawFailureMessage
+        const failure = new CloudControlOperationFailedError(
+          `${operation} failed for ${logicalId}: ${failureMessage}${handlerAuthFailureHint(failureMessage)}`,
+          progressEvent.TypeName || 'Unknown',
+          logicalId,
+          progressEvent.Identifier,
+          progressEvent.ErrorCode,
+          operation
         );
+        if (!progressEvent.Identifier && lastSeenIdentifier) noteNamedEarlier(failure);
+        throw rememberHandlerText(failure, rawFailureMessage);
       }
 
       case 'CANCEL_COMPLETE':

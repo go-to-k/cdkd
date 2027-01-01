@@ -1,3 +1,4 @@
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import type { FirehoseProvider } from '../firehose-provider.js';
 import {
@@ -37,6 +38,7 @@ export async function applyRedshiftDestinationUpdate(
       physicalId
     );
   }
+  throwIfDeadlineExpired();
   await this.getClient().send(
     new UpdateDestinationCommand({
       DeliveryStreamName: physicalId,
@@ -118,6 +120,7 @@ export async function applySplunkDestinationUpdate(
       physicalId
     );
   }
+  throwIfDeadlineExpired();
   await this.getClient().send(
     new UpdateDestinationCommand({
       DeliveryStreamName: physicalId,
@@ -223,6 +226,7 @@ export async function applyAmazonopensearchserviceDestinationUpdate(
       physicalId
     );
   }
+  throwIfDeadlineExpired();
   await this.getClient().send(
     new UpdateDestinationCommand({
       DeliveryStreamName: physicalId,
@@ -306,6 +310,7 @@ export async function applyAmazonOpenSearchServerlessDestinationUpdate(
       physicalId
     );
   }
+  throwIfDeadlineExpired();
   await this.getClient().send(
     new UpdateDestinationCommand({
       DeliveryStreamName: physicalId,
@@ -376,6 +381,7 @@ export async function applyHttpEndpointDestinationUpdate(
       physicalId
     );
   }
+  throwIfDeadlineExpired();
   await this.getClient().send(
     new UpdateDestinationCommand({
       DeliveryStreamName: physicalId,
@@ -457,6 +463,7 @@ export async function applyElasticsearchDestinationUpdate(
       physicalId
     );
   }
+  throwIfDeadlineExpired();
   await this.getClient().send(
     new UpdateDestinationCommand({
       DeliveryStreamName: physicalId,
@@ -537,6 +544,7 @@ export async function applyIcebergDestinationUpdate(
       physicalId
     );
   }
+  throwIfDeadlineExpired();
   await this.getClient().send(
     new UpdateDestinationCommand({
       DeliveryStreamName: physicalId,
@@ -651,6 +659,7 @@ export async function applySnowflakeDestinationUpdate(
       physicalId
     );
   }
+  throwIfDeadlineExpired();
   await this.getClient().send(
     new UpdateDestinationCommand({
       DeliveryStreamName: physicalId,

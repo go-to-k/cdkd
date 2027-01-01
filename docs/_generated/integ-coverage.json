@@ -10637,6 +10637,7 @@
         "export",
         "export-imported-bucket-notification",
         "failed-update-accepted-write",
+        "firehose-encryption-switch",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-kms-refused-create",
@@ -11070,6 +11071,9 @@
         ],
         "failed-update-accepted-write": [
           "l1"
+        ],
+        "firehose-encryption-switch": [
+          "l2"
         ],
         "firehose-iceberg-destination": [
           "l1"
@@ -12066,6 +12070,7 @@
         "create-only-resolved-move",
         "drift-nested-unset-members",
         "drift-revert-firehose",
+        "firehose-encryption-switch",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-kms-refused-create",
@@ -12094,6 +12099,10 @@
         ],
         "drift-revert-firehose": [
           "l1"
+        ],
+        "firehose-encryption-switch": [
+          "l1",
+          "literal"
         ],
         "firehose-iceberg-destination": [
           "l1",
@@ -14399,6 +14408,7 @@
         "event-driven",
         "export",
         "failed-update-accepted-write",
+        "firehose-encryption-switch",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-kms-refused-create",
@@ -14623,6 +14633,9 @@
         ],
         "failed-update-accepted-write": [
           "l1"
+        ],
+        "firehose-encryption-switch": [
+          "l2"
         ],
         "firehose-iceberg-destination": [
           "l1"

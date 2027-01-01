@@ -20,6 +20,7 @@ import {
   stringifyJsonProperties,
   stripNullValues,
   CloudControlOperationFailedError,
+  noteNamedEarlier,
   handlerTextOf,
 } from './shared.js';
 import {
@@ -58,6 +59,7 @@ import {
   refuseHeldCreateKey,
   unnamedReplayCollides,
 } from './create-held-key.js';
+import { resendOnConflict } from './update-conflict-resend.js';
 import { withCreateSlot } from './create-slot.js';
 import { STACK_SET_TYPE } from './stack-set-instances.js';
 import {
@@ -95,8 +97,17 @@ export async function create(
   const mask = maskerOrIdentity(context?.maskSecrets);
   const idLog = new IdScrubLog(this.logger, mask, holdsSecretDerivedLeaf(properties, mask));
   const send = (): Promise<ResourceCreateResult> =>
-    inIdLogScope(idLog, () =>
-      this.createInIdLogScope(logicalId, resourceType, properties, idLog, mask)
+    resendOnConflict(
+      () =>
+        inIdLogScope(idLog, () =>
+          this.createInIdLogScope(logicalId, resourceType, properties, idLog, mask)
+        ),
+      {
+        logicalId,
+        sleep: (ms) => this.sleep(ms),
+        info: (message) => this.logger.info(message),
+        create: { resourceType },
+      }
     );
   return withCreateSlot(
     logicalId,
@@ -199,6 +210,12 @@ export async function createInIdLogScope(
         true
       );
     } catch (waitError) {
+      if (
+        createResponse.ProgressEvent.Identifier &&
+        waitError instanceof CloudControlOperationFailedError
+      ) {
+        noteNamedEarlier(waitError);
+      }
       const adopted = await recoverFailedCreateIdentifier({
         logicalId,
         resourceType,

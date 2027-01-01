@@ -343,6 +343,18 @@ after 15 minutes or past the resource deadline. CloudFormation completes the
 same update. Before this, the failure handed the half-applied change to the
 rollback.
 
+A Cloud Control create refused with `ResourceConflict` because another operation
+is running is sent again too, in every mode. For example, AppConfig runs one
+deployment per environment at a time, so the second of two
+`AWS::AppConfig::Deployment` resources in one environment is refused until the
+first ends. cdkd says so, waits 4, 8, 17, 35 and 69 seconds between its tries,
+as CloudFormation does, and then fails. A create that named a
+resource before it failed is not sent again by this rule.
+
+Firehose refuses to update or delete a delivery stream while its server-side
+encryption switches, or while the stream is being created. cdkd waits in every
+mode until the stream settles and sends the call again. A destroy does the same.
+
 Deleting an `AWS::CloudFront::ContinuousDeploymentPolicy` waits in every mode
 while its staging distribution is still deploying: CloudFront refuses the
 delete until then. cdkd says so and sends the delete again every 15 seconds,
