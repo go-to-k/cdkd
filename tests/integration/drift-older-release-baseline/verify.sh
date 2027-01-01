@@ -112,6 +112,7 @@ cleanup() {
   set -eu
 }
 
+TOPIC_ARN=""
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM

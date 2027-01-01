@@ -693,7 +693,9 @@ function withOwnTagsOnly(
   const [live, sent] = [read[TAGS], declared[TAGS]];
   const keys = Array.isArray(sent)
     ? (sent as unknown[]).map((tag) => (isPlainRecord(tag) ? tag['Key'] : undefined))
-    : undefined;
+    : isPlainRecord(sent) && !isIntrinsic(sent)
+      ? Object.keys(sent)
+      : undefined;
   // A key only a deploy knows can be any of AWS's.
   if (!Array.isArray(live) || keys?.every((key) => typeof key === 'string') !== true) return read;
   const own = new Set<unknown>(keys);

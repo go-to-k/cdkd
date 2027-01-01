@@ -339,16 +339,19 @@ describe('a declared property the baseline does not hold (#9920)', () => {
   });
 
   it.each([
-    ['whose value', { Key: 'team', Value: { Ref: 'P' } }, [{ Key: 'team', Value: 'a' }]],
-    ['whose key', { Key: { Ref: 'P' }, Value: 'a' }, undefined],
-  ])('a new baseline beside a declared tag %s is unresolved', async (_, declared, expected) => {
+    ['list with an unresolved value', [{ Key: 'team', Value: { Ref: 'P' } }], [{ Key: 'team', Value: 'a' }]],
+    ['list with an unresolved key', [{ Key: { Ref: 'P' }, Value: 'a' }], undefined],
+    ['map', { team: 'a' }, [{ Key: 'team', Value: 'a' }]],
+    ['map with an unresolved value', { team: { Ref: 'P' } }, [{ Key: 'team', Value: 'a' }]],
+    ['unresolved whole', { Ref: 'P' }, undefined],
+  ])('a new baseline takes no tag added by hand beside a declared %s, where the keys are known', async (_, declared, expected) => {
     const Tags = [{ Key: 'team', Value: 'a' }, { Key: 'extra', Value: '1' }];
     const { baseline } = await baselineHoldingExpected({
       logicalId: 'R',
       record: {
         physicalId: 'id',
         resourceType: 'AWS::EC2::VPC',
-        properties: { CidrBlock: 'c', Tags: [declared] },
+        properties: { CidrBlock: 'c', Tags: declared },
         observedProperties: { CidrBlock: 'c' },
       } as ResourceState,
       read: { CidrBlock: 'c', Tags },

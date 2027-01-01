@@ -72,8 +72,8 @@
                key not sent keeps the earlier baseline where drift reports a
                difference, a declared key and an undeclared one that grants
                access alike (UndeclaredKept).  A declared key the earlier baseline
-               lacks takes the template's value there
-               (uncaptured-keys.ts#declaredKeysNotCaptured), the same claim
+               lacks or could not read takes the template's value there
+               (`byTemplate` there), the same claim
                as `baseClaim`.  A list of grants the write did
                send drops a member nothing accounts for
                (outside-members.ts), which has the same effect on `absorbed`
