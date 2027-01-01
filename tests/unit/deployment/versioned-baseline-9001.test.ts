@@ -26,7 +26,6 @@ const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 beforeEach(() => vi.clearAllMocks());
 
 interface Version {
-  lastModified?: number;
   resources: unknown;
   stackInstanceId?: string | undefined;
 }
@@ -75,7 +74,7 @@ const at = (record: unknown, more: Partial<Version> = {}, others: Records = {}):
 });
 
 /** The deploy after it, with nothing to update; `reads` counts the versions it asked for. */
-async function nextDeploy(setup: Setup, checkBefore?: (capture: ObservedCapture, current: ResourceState) => Promise<void>): Promise<{ record: ResourceState; reads: number; asked: number }> {
+async function nextDeploy(setup: Setup): Promise<{ record: ResourceState; reads: number; asked: number }> {
   const live = setup.live ?? { Description: 'two', [KEY]: blocked(false) };
   let failing = setup.failing ?? 0;
   const provider = {
@@ -121,7 +120,6 @@ async function nextDeploy(setup: Setup, checkBefore?: (capture: ObservedCapture,
     (setup.template ?? { Resources: {} }) as never
   );
   const loaded = structuredClone(resources);
-  await checkBefore?.(capture, loaded[ID]!);
   if (setup.updated !== undefined) {
     const { unsettledProperties: _settled, ...record } = resources[ID]!;
     resources[ID] = { ...record, properties: setup.updated };
@@ -186,105 +184,6 @@ const operation = (changeType: string, previousState: ResourceState, properties:
     timestamp: 1, runId: 'one', reason: 'no-rollback-failure', initialDeploy: false,
     operations: [{ logicalId: ID, changeType, resourceType: BUCKET, physicalId: 'r-1', previousState, properties }],
   }) as never;
-
-it.each(['OntapConfiguration', 'OpenZFSConfiguration'])(
-  'keeps only accepted %s routes when the baseline comes from an older version', async (key) => {
-    const resourceType = 'AWS::FSx::FileSystem';
-    const properties = (ids?: string[]) => ({
-      FileSystemType: key.replace('Configuration', '').toUpperCase(),
-      [key]: { DeploymentType: 'MULTI_AZ_1', ...(ids && { RouteTableIds: ids }) },
-    });
-    const prior = held({ resourceType, properties: properties(), observedProperties: properties(['rtb-a']) });
-    const now = missed({ resourceType, properties: properties() });
-    const { record, reads } = await nextDeploy({
-      now, versions: [at(missed({ resourceType, properties: properties(['rtb-b']) })), at(prior)],
-      live: properties(['rtb-b', 'rtb-c', 'rtb-a']),
-      segments: [{
-        ...operation('UPDATE', prior), operations: [],
-        failedOperations: [{ logicalId: ID, changeType: 'UPDATE', resourceType, physicalId: 'r-1',
-          attemptedProperties: properties(['rtb-c']) }],
-      }],
-    });
-    expect(reads).toBe(2);
-    expect(record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-b'] });
-    const newer = await nextDeploy({
-      now, savedAt: 60_000, live: properties(['rtb-a', 'rtb-b', 'rtb-c']),
-      versions: [at(missed({ resourceType, properties: properties(['rtb-b']) }), { lastModified: 2 }), at(prior)],
-      segments: [{
-        ...operation('UPDATE', prior),
-        operations: [{ logicalId: ID, resourceType, physicalId: 'r-1', changeType: 'UPDATE',
-          previousState: prior, properties: properties(['rtb-c']), provisionedBy: 'sdk' }],
-      }],
-    });
-    expect(newer.reads).toBe(2);
-    expect(newer.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-b'] });
-    const version = (id: string, lastModified: number) =>
-      at(missed({ resourceType, properties: properties([id]) }), { lastModified });
-    const sent = (old: ResourceState, id: string, timestamp: number) => ({
-      ...operation('UPDATE', old), timestamp,
-      operations: [{ logicalId: ID, resourceType, physicalId: 'r-1', changeType: 'UPDATE' as const,
-        previousState: old, properties: properties([id]), provisionedBy: 'sdk' as const }],
-    });
-    const b = missed({ resourceType, properties: properties(['rtb-b']) });
-    const unread = await nextDeploy({
-      now, versions: [version('rtb-b', 2000)],
-      live: properties(['rtb-b', 'rtb-c']),
-    });
-    expect(unread.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-b'] });
-    const latest = await nextDeploy({
-      now: missed({ resourceType, properties: properties(['rtb-c']) }),
-      updated: properties(), savedAt: 60_000, versions: [],
-      live: properties(['rtb-b', 'rtb-c']), segments: [sent(prior, 'rtb-b', 1000)],
-    });
-    expect(latest.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-c'] });
-    const newestJournal = await nextDeploy({
-      now, savedAt: 60_000, live: properties(['rtb-b', 'rtb-c']),
-      versions: [version('rtb-b', 2000), at(prior)],
-      segments: [sent(b, 'rtb-c', 3000)],
-    });
-    expect(newestJournal.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-c'] });
-    const laterOmission = sent(b, 'rtb-c', 3000);
-    laterOmission.operations[0]!.properties = properties();
-    for (const versions of [[version('rtb-b', 2000), at(prior)], []]) {
-      const next = await nextDeploy({
-        now, savedAt: 60_000, live: properties(['rtb-b', 'rtb-a']),
-        versions, segments: [laterOmission],
-      }, async (capture, current) => {
-        for (const ids of [[], ['rtb-c']]) {
-          const retained = await capture.history.retainedFsxRoutes(ID, current, properties(ids), capture.refreshTasks);
-          expect.soft(retained?.[key]).toMatchObject({ RouteTableIds: ['rtb-b'] });
-        }
-      });
-      expect(next.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-b'] });
-    }
-    const partial = await nextDeploy({
-      now, savedAt: 60_000, live: properties(['rtb-c', 'rtb-a']),
-      versions: [version('rtb-b', 4000), new Error('denied')],
-      segments: [sent(prior, 'rtb-b', 1000), {
-        ...operation('UPDATE', b), timestamp: 3000, operations: [],
-        failedOperations: [{ logicalId: ID, changeType: 'UPDATE', resourceType, physicalId: 'r-1',
-          previousState: b, attemptedProperties: properties(['rtb-c']), acceptedWrite: true }],
-      }],
-    });
-    expect(partial.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-c'] });
-    const accepted = await nextDeploy({
-      now, savedAt: 60_000, live: properties(['rtb-c', 'rtb-a']),
-      versions: [version('rtb-b', 4000), version('rtb-b', 2000), at(prior)],
-      segments: [sent(prior, 'rtb-b', 1000), {
-        ...operation('UPDATE', b), timestamp: 3000, operations: [],
-        failedOperations: [{ logicalId: ID, changeType: 'UPDATE', resourceType, physicalId: 'r-1',
-          previousState: b, attemptedProperties: properties(['rtb-c']), acceptedWrite: true }],
-      }],
-    });
-    expect(accepted.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-c'] });
-    const afterJournal = await nextDeploy({
-      now, savedAt: 60_000, live: properties(['rtb-d', 'rtb-a']),
-      versions: [version('rtb-d', 4000), version('rtb-c', 3000), version('rtb-b', 1000), at(prior)],
-      segments: [sent(b, 'rtb-c', 2000)],
-    });
-    expect(afterJournal.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-d'] });
-  }
-);
 
 describe('no earlier baseline is taken', () => {
   const roleWith = (RoleId?: string): Partial<ResourceState> => ({ resourceType: ROLE, attributes: RoleId === undefined ? {} : { RoleId } });

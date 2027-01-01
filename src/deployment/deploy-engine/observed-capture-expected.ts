@@ -17,11 +17,6 @@ import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { keysReadDifferently, unsentKeys, withLeftOutKeys } from '../unsent-baseline.js';
 import type { TagSend } from '../../provisioning/tag-sends.js';
-import {
-  type FsxRouteAttempts,
-  type RouteEvidence,
-  withSettledRoutes,
-} from '../../provisioning/fsx-route-tables.js';
 import { withoutUnreadAt } from '../../provisioning/unread-keys.js';
 import { changedTagKeys, withUnsentTags } from '../unsent-tags.js';
 import { changedMemberKeys, withSecretsResolved, withUnsentMembers } from '../unsent-members.js';
@@ -45,9 +40,7 @@ export async function installExpectedBaseline(
   keptInAws: readonly ResourceState[] = [],
   journaled?: JournaledBaseline,
   tagSends?: readonly TagSend[],
-  leftOut?: readonly string[],
-  routeAttempts?: FsxRouteAttempts,
-  history?: RouteEvidence
+  leftOut?: readonly string[]
 ): Promise<void> {
   let provider: ResourceProvider | undefined;
   try {
@@ -58,21 +51,12 @@ export async function installExpectedBaseline(
   } catch {
     // No route: the seeder answers the read itself.
   }
-  // A sibling change compares the live block, an unchanged block compares the old one.
-  const older = prior?.observedProperties === undefined ? journaled : undefined;
-  const routes =
-    target.resourceType === 'AWS::FSx::FileSystem' &&
-    withSettledRoutes(older?.record ?? prior, target, read, routeAttempts, history);
-  if (routes) read = routes(read);
   const readContext = buildReadCurrentStateContext({ resources: stateResources }, logicalId);
   const unsentSince = (since: ResourceState): Set<string> =>
     unsentKeys(target.resourceType, since.properties, target.properties);
   // An older snapshot may hold a member with a sibling's secret.
   const recordedOf = (since: ResourceState | undefined): Record<string, unknown> | undefined => {
-    const recorded =
-      routes && since?.observedProperties
-        ? routes(since.observedProperties)
-        : since?.observedProperties;
+    const recorded = since?.observedProperties;
     return (
       recorded &&
       withoutRedactedSiblingMembers(

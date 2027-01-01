@@ -22,9 +22,7 @@ import {
   toNumber,
 } from './shared.js';
 import { sdkWaitCapMs, sdkWaitDeadline } from '../../resource-timeout-registry.js';
-import { readRouteIds, routeIds } from '../../fsx-route-tables.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
-import { safeMsg } from '../../../utils/display-safe.js';
 
 type Config = Record<string, unknown>;
 
@@ -51,18 +49,9 @@ function variantInputs(
   next: Config,
   prev: Config,
   context?: UpdateContext
-): [desired: Config, previous: Config, routesUnknown?: boolean] {
+): [desired: Config, previous: Config] {
   if (context?.desiredFromAwsReadback) return [next, prev];
   const restored = context?.replayingState ? context.restoredObservedProperties?.[key] : undefined;
-  if (key === 'OntapConfiguration' || key === 'OpenZFSConfiguration') {
-    if (next['RouteTableIds'] !== undefined) {
-      if (routeIds(prev)) return [next, prev];
-      const ids = routeIds(context?.currentRecordObservedProperties?.[key]);
-      return [next, { ...prev, RouteTableIds: ids ?? [] }, !ids];
-    }
-    const ids = routeIds(restored);
-    if (ids && routeIds(prev)) return [{ ...next, RouteTableIds: ids }, prev];
-  }
   if (
     key !== 'WindowsConfiguration' ||
     next['AuditLogConfiguration'] !== undefined ||
@@ -138,76 +127,10 @@ export async function update(
   // sub-fields itself.
   const variantConfigKey = this.detectVariantConfigKey(properties, previousProperties);
   const desired = variantConfigKey ? ((properties[variantConfigKey] ?? {}) as Config) : {};
-  let previous = variantConfigKey ? ((previousProperties[variantConfigKey] ?? {}) as Config) : {};
-  const restoreIds =
-    context?.replayingState &&
-    !context.desiredFromAwsReadback &&
-    previous['RouteTableIds'] === undefined
-      ? routeIds(desired)
-      : undefined;
-  const resend = context?.fsxRouteResend;
-  const resendingRoutes =
-    resend &&
-    resend.key === variantConfigKey &&
-    !context?.replayingState &&
-    !context?.desiredFromAwsReadback;
-  const retryIds = resendingRoutes ? routeIds(desired) : undefined;
-  const retained = resend?.omitted
-    ? routeIds(context?.currentRecordObservedProperties?.[resend.key])
-    : undefined;
-  const deadline = sdkWaitDeadline(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs));
-  if (restoreIds?.length === 0) {
-    previous = { ...previous, RouteTableIds: [] };
-  } else if (
-    (restoreIds || resendingRoutes) &&
-    (variantConfigKey === 'OntapConfiguration' || variantConfigKey === 'OpenZFSConfiguration')
-  ) {
-    // A failed write may or may not have landed. Only reconcile associations we can account for.
-    let live: string[] | undefined;
-    try {
-      const settled = await this.waitForUpdateActionComplete(
-        physicalId,
-        logicalId,
-        resourceType,
-        'prior',
-        false,
-        deadline,
-        context?.maskSecrets
-      );
-      live = readRouteIds(settled[variantConfigKey]);
-    } catch (error) {
-      if (error instanceof ProvisioningError) throw error;
-      const cause = error instanceof Error ? error : undefined;
-      throw this.wrapCaughtError(
-        context?.maskSecrets,
-        error,
-        (text) =>
-          new ProvisioningError(
-            `Failed to read FSx route tables for ${logicalId}: ${text}. Retry the operation.`,
-            resourceType,
-            logicalId,
-            physicalId,
-            cause
-          )
-      );
-    }
-    if (!live)
-      throw new ProvisioningError(
-        `Cannot read FSx route tables for ${logicalId}. Check DescribeFileSystems access and retry the operation.`,
-        resourceType,
-        logicalId,
-        physicalId
-      );
-    if (restoreIds || retryIds) {
-      const known = new Set(
-        restoreIds ?? [...(retryIds ?? []), ...(routeIds(previous) ?? []), ...(retained ?? [])]
-      );
-      previous = { ...previous, RouteTableIds: live.filter((id) => known.has(id)) };
-    }
-  }
-  const [next, prev, routesUnknown] = variantConfigKey
+  const previous = variantConfigKey ? ((previousProperties[variantConfigKey] ?? {}) as Config) : {};
+  const [next, prev] = variantConfigKey
     ? variantInputs(variantConfigKey, desired, previous, context)
-    : ([{}, {}, false] as const);
+    : ([{}, {}] as const);
   const {
     diff: variantDiff,
     hasMutableDiff: variantHasMutableDiff,
@@ -225,11 +148,6 @@ export async function update(
     ...leftInPlace.map((key) => `${variantConfigKey}.${key}`),
   ];
   const warnLeftInPlace = (): void => {
-    if (routesUnknown || (retryIds && resend?.omitted && !retained)) {
-      this.logger.warn(
-        safeMsg`${logicalId} (AWS::FSx::FileSystem): the previous RouteTableIds are unknown. Check the route tables in FSx and remove any unwanted associations.`
-      );
-    }
     if (leftInPlaceNames.length === 0 || context?.desiredFromAwsReadback) return;
     this.logger.warn(
       leftInPlaceWarning(
@@ -290,6 +208,7 @@ export async function update(
   this.logger.debug(`Updating FSx FileSystem ${logicalId}: ${physicalId}`);
 
   try {
+    const deadline = sdkWaitDeadline(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs));
     const needsUpdateCall =
       variantHasMutableDiff ||
       storageCapacityChanged ||

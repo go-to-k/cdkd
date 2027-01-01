@@ -1,7 +1,6 @@
 import type { RollbackJournalSegment } from '../../types/rollback-journal.js';
 import { splitImportedOps } from '../../types/rollback-journal.js';
 import type { ResourceState, StackState } from '../../types/state.js';
-import { FsxRouteHistory } from '../../provisioning/fsx-route-tables.js';
 import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
@@ -23,7 +22,6 @@ export interface JournaledBaseline {
 }
 
 export interface JournalVerdicts {
-  fsxRoutes?: Map<string, FsxRouteHistory>;
   found: Map<string, JournaledBaseline>;
   /** Ids the journal decided, `found` or not: no other source may answer for them. */
   settled: ReadonlySet<string>;
@@ -48,23 +46,7 @@ export function journaledBaselines(
   const laterOf = new Map<string, Record<string, unknown>[]>();
   const overtaken = new Set<string>();
   const newest = new Map<string, { sent: Record<string, unknown> | undefined; at: number }>();
-  const verdicts: Omit<JournalVerdicts, 'complete'> = { found, settled, later: laterOf, overtaken };
-  const historyOf = (id: string, physicalId: string | undefined): FsxRouteHistory | undefined => {
-    const current = Object.hasOwn(state.resources, id) ? state.resources[id] : undefined;
-    if (
-      !current ||
-      current.resourceType !== 'AWS::FSx::FileSystem' ||
-      current.provisionedBy !== 'sdk' ||
-      current.physicalId !== physicalId ||
-      current.observedProperties ||
-      current.observedBaselineRefused ||
-      current.awsReadRecordedKeys
-    )
-      return undefined;
-    const history = (verdicts.fsxRoutes ??= new Map());
-    if (!history.has(id)) history.set(id, new FsxRouteHistory(current.physicalId));
-    return history.get(id);
-  };
+  const verdicts = { found, settled, later: laterOf, overtaken };
   // `undefined`: there is no journal. `null`: it could not be read.
   if (!Array.isArray(segments)) return { ...verdicts, complete: segments === undefined };
   const stamp = supersededJournalSegmentsOf(state);
@@ -101,13 +83,6 @@ export function journaledBaselines(
       if (oldDeleted || (op.changeType !== 'UPDATE' && !besideOld)) {
         settled.add(op.logicalId);
       } else if (!besideOld && !settled.has(op.logicalId)) {
-        if (op.resourceType === 'AWS::FSx::FileSystem' && op.acceptedWrite === true) {
-          historyOf(op.logicalId, op.physicalId)?.note(
-            op.attemptedProperties,
-            segment.timestamp,
-            'attempt'
-          );
-        }
         noteLater(op.logicalId, op.attemptedProperties);
       }
     }
@@ -117,20 +92,6 @@ export function journaledBaselines(
       const { logicalId, previousState: before } = op;
       if (settled.has(logicalId) || !Object.hasOwn(state.resources, logicalId)) continue;
       const record = state.resources[logicalId]!;
-      if (
-        op.resourceType === 'AWS::FSx::FileSystem' &&
-        op.changeType === 'UPDATE' &&
-        before?.physicalId === record.physicalId &&
-        before.resourceType === record.resourceType &&
-        before.provisionedBy === 'sdk' &&
-        !op.wasReplaced &&
-        !op.oldDeletedBeforeCreate &&
-        !before.observedBaselineRefused
-      ) {
-        const routes = historyOf(logicalId, op.physicalId);
-        routes?.note(op.properties, segment.timestamp, 'declaration');
-        routes?.before(before);
-      }
       if (!newest.has(logicalId)) {
         newest.set(logicalId, { sent: op.properties, at: segment.timestamp });
       }

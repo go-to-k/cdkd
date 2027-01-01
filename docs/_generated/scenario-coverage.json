@@ -2330,11 +2330,6 @@
       "scenarios": []
     },
     {
-      "name": "fsx-route-tables",
-      "annotated": false,
-      "scenarios": []
-    },
-    {
       "name": "fsx-windows",
       "annotated": true,
       "scenarios": []
@@ -6061,7 +6056,6 @@
     "force-delete-options",
     "foreign-holder-creates",
     "frauddetector-detector",
-    "fsx-route-tables",
     "gamelift-game-server-group",
     "gamelift-realtime-fleet-ports",
     "generated-name-security-group",

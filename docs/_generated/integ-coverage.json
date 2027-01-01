@@ -4618,7 +4618,6 @@
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
-        "fsx-route-tables",
         "fsx-windows",
         "generated-name-lifecycle",
         "getatt-asg-arn-rule-name",
@@ -4918,9 +4917,6 @@
         ],
         "fsx-openzfs": [
           "l2"
-        ],
-        "fsx-route-tables": [
-          "l1"
         ],
         "fsx-windows": [
           "l2"
@@ -5753,7 +5749,6 @@
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
-        "fsx-route-tables",
         "fsx-windows",
         "generated-name-lifecycle",
         "getatt-asg-arn-rule-name",
@@ -6125,9 +6120,6 @@
         ],
         "fsx-openzfs": [
           "l2"
-        ],
-        "fsx-route-tables": [
-          "l1"
         ],
         "fsx-windows": [
           "l2"
@@ -7122,7 +7114,6 @@
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
-        "fsx-route-tables",
         "fsx-windows",
         "generated-name-lifecycle",
         "generated-name-security-group",
@@ -7568,9 +7559,6 @@
         "fsx-openzfs": [
           "l2",
           "literal"
-        ],
-        "fsx-route-tables": [
-          "l1"
         ],
         "fsx-windows": [
           "l2",
@@ -9891,7 +9879,6 @@
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
-        "fsx-route-tables",
         "fsx-windows",
         "stack-copy-create-tokens"
       ],
@@ -9903,9 +9890,6 @@
           "literal"
         ],
         "fsx-openzfs": [
-          "literal"
-        ],
-        "fsx-route-tables": [
           "literal"
         ],
         "fsx-windows": [
@@ -15781,7 +15765,6 @@
         "export",
         "export-common-shapes",
         "fifo-sqs-event-source",
-        "fsx-route-tables",
         "full-stack-demo",
         "generated-name-lifecycle",
         "getstackoutput-crossregion",
@@ -16177,9 +16160,6 @@
         "fifo-sqs-event-source": [
           "l2",
           "literal"
-        ],
-        "fsx-route-tables": [
-          "l1"
         ],
         "full-stack-demo": [
           "l2"

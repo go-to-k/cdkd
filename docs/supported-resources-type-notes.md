@@ -174,11 +174,6 @@ cannot manage it, so cdkd's SDK provider is the only path for it.
   aliases read back as declared. A change to a property that cannot change is rejected, and the
   error points to `--replace`. That includes Windows `ActiveDirectoryId` and
   `PreferredSubnetId`, which no FSx API can change.
-- **Route tables.** If you omit `RouteTableIds` on ONTAP or OpenZFS, the
-  existing associations stay in place. Specify `[]` to clear them. When you
-  declare a list again after omitting it, cdkd calculates the changes from
-  the last observed list. If that observation is missing, cdkd can add the
-  requested routes but cannot identify old associations to remove.
 - **Windows auditing.** Removing `WindowsConfiguration.AuditLogConfiguration`
   disables file and file share auditing and clears the log destination if
   the saved template declared both audit levels. An imported value or a

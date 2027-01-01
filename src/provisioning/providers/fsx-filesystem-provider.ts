@@ -506,7 +506,7 @@ export class FSxFileSystemProvider implements ResourceProvider {
     fileSystemId: string,
     logicalId: string,
     resourceType: string,
-    actionThresholdMs: number | 'prior',
+    actionThresholdMs: number,
     requireActionObservation: boolean,
     deadline: SdkWaitDeadline,
     mask?: MaskerFn

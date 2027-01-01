@@ -334,16 +334,9 @@ the model changed so that an invariant that held on main no longer does.
 | `observed-restore/LL-prefix` | as LL with `LevelLessPrefersSnapshot = FALSE` (#7712's first shape: the revert sends the declared OFF) | RollbackRestoresPreDeploy | **violated: #7712's rollback arm**, pre-fix witness |
 | `observed-restore/RX` | as R with `LiveReadOnAbsent = FALSE`, `ImmutableReadd = TRUE` (a Cloud Control `omitRemoval` key whose handler refuses any re-send; a template only keeps or removes it) and `SkipUnsentReadd = TRUE` | RemovalKeepsLive, RollbackRestoresPreDeploy, RevertCompletes | holds (CI) |
 | `observed-restore/RX-prefix` | as RX with `SkipUnsentReadd = FALSE` (main before #8765: the revert re-adds the key the forward update never removed) | RevertCompletes | **violated: #8765**, pre-fix witness |
-| `observed-restore/Routes` | FSx rollback after omitted routes were kept or detached, and an audit retry with or without a prior declaration | RollbackRestoresPreDeploy, RemovalKeepsLive, DeclaredIsApplied | holds (CI) |
-| `observed-restore/RouteOmit-prefix` | carry the pre-attempt routes through an omission and miss a subsequent clear | DeclaredIsApplied | **violated: #9925**, pre-fix witness |
-| `observed-restore/RouteOutside-prefix` | adopt an outside route on a sibling update and detach it on clear | RemovalKeepsLive | **violated: #9925**, pre-fix witness |
-| `observed-restore/RouteOlder-prefix` | prefer an old association over the declaration that released it | RemovalKeepsLive | **violated: #9925**, pre-fix witness |
-| `observed-restore/RouteHistory-prefix` | adopt outside routes after a missed readback | RemovalKeepsLive | **violated: #9925**, pre-fix witness |
-| `observed-restore/RouteDirect-prefix` | clear retained routes before the next refresh | DeclaredIsApplied | **violated: #9925**, pre-fix witness |
-| `observed-restore/RoutePending-prefix` | read routes before the previous update has settled | DeclaredIsApplied | **violated: #9925**, pre-fix witness |
-| `observed-restore/RouteRetry-prefix` | forget an observed route when retrying a failed re-declaration | DeclaredIsApplied | **violated: #9925**, pre-fix witness |
+| `observed-restore/Audit` | Retry an omitted FSx Windows audit setting after an interrupted update | RemovalKeepsLive, DeclaredIsApplied | holds (CI) |
+| `observed-restore/Audit-prefix` | treat a failed audit update as a declaration | RemovalKeepsLive | **violated: #9934**, pre-fix witness |
 | `observed-restore/AuditRetry-prefix` | treat a failed audit disable attempt as applied | DeclaredIsApplied | **violated: #9934**, pre-fix witness |
-| `observed-restore/Routes-prefix`, `Audit-prefix` | assume all omissions kept routes, or treat an attempted audit update as a declaration | RollbackRestoresPreDeploy, RemovalKeepsLive | **violated: #9925, #9934**, pre-fix witnesses |
 | `observed-restore/L` | `Lag = TRUE`: a readback right after a write may show the old value | UnsettledRetryNeverInvents | violated: assumption config — the snapshot is trusted as read-after-write |
 | `create-settle/S` | `Bound = 2` ticks of propagation, `RecreateBudget = 2` (main: `PIPE_ROLE_PROPAGATION_RECREATES`), up to `ReadLimit = 3` unanswered status reads, `RereadsThrottled = TRUE` | NoPropagationFailureSurfaced, NoThrottleFailsCreate, NoCreateOverHeldName, NoUnrecordedPipe, FailLeavesNothing | holds (CI) — #7652 and #9884 fixed |
 | `create-settle/S-prefix` | as S with `RecreateBudget = 0` (main before #7652: a CREATE_FAILED settle was final) | NoPropagationFailureSurfaced | **violated: #7652**, pre-fix witness |

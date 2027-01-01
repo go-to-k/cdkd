@@ -24,35 +24,21 @@ export function recordObservedContext(
 ): {
   currentRecordObservedProperties?: Readonly<Record<string, unknown>>;
   recordedFsxAudit?: UpdateContext['recordedFsxAudit'];
-  fsxRouteResend?: UpdateContext['fsxRouteResend'];
   observedBeforeUpdate?: Readonly<Record<string, unknown>>;
   readModelOmittedKeys?: readonly string[];
 } {
-  // FSx needs observed routes for its deltas and declaration evidence before disabling audits.
+  // Only a declared audit setting may be disabled on removal.
   if (
     currentResource.resourceType === 'AWS::FSx::FileSystem' &&
     currentResource.provisionedBy !== 'cc-api'
   ) {
-    const { observedProperties, awsReadRecordedKeys } = currentResource;
+    const { awsReadRecordedKeys } = currentResource;
     const windows = currentResource.properties?.['WindowsConfiguration'] as
       | Record<string, unknown>
       | undefined;
     const audit = windows?.['AuditLogConfiguration'] as Record<string, unknown> | undefined;
-    const routeKey = resendKeys?.has('OntapConfiguration')
-      ? 'OntapConfiguration'
-      : resendKeys?.has('OpenZFSConfiguration')
-        ? 'OpenZFSConfiguration'
-        : undefined;
     return {
-      ...(routeKey && {
-        fsxRouteResend: {
-          key: routeKey,
-          omitted: !Object.hasOwn(currentResource.properties?.[routeKey] ?? {}, 'RouteTableIds'),
-        },
-      }),
-      ...(observedProperties !== undefined && {
-        currentRecordObservedProperties: observedProperties,
-      }),
+      ...unsettledObservedContext(unsettled, currentResource),
       recordedFsxAudit:
         audit && !awsReadRecordedKeys?.includes('WindowsConfiguration')
           ? {

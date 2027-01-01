@@ -204,15 +204,15 @@ export async function waitForFileSystemAvailable(
 }
 
 /**
- * Describe may lag. A new write may need proof its action started, while a prior
- * write only needs to settle, even if it failed.
+ * Ignore STORAGE_OPTIMIZATION and actions before the threshold. Describe may lag, so
+ * `requireActionObservation` insists on seeing a new action.
  */
 export async function waitForUpdateActionComplete(
   this: FSxFileSystemProvider,
   fileSystemId: string,
   logicalId: string,
   resourceType: string,
-  actionThresholdMs: number | 'prior',
+  actionThresholdMs: number,
   requireActionObservation: boolean,
   deadline: SdkWaitDeadline,
   mask?: MaskerFn
@@ -227,13 +227,11 @@ export async function waitForUpdateActionComplete(
       const updateActions = (fs.AdministrativeActions ?? []).filter(
         (a) =>
           a.AdministrativeActionType === 'FILE_SYSTEM_UPDATE' &&
-          (actionThresholdMs === 'prior' ||
-            a.RequestTime === undefined ||
-            a.RequestTime.getTime() >= actionThresholdMs)
+          (a.RequestTime === undefined || a.RequestTime.getTime() >= actionThresholdMs)
       );
       if (updateActions.length > 0) seenTrackedAction = true;
       const failed = updateActions.find((a) => a.Status === 'FAILED');
-      if (failed && actionThresholdMs !== 'prior') {
+      if (failed) {
         throw this.wrapStatusReasonError(
           mask,
           failed.FailureDetails?.Message,

@@ -598,154 +598,32 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-\* One FSx association, or one Windows audit level. An interrupted update
-\* leaves the member absent in the template that the next command sees.
-\* The two possible route readings span journals on either side of #9925.
+\* A failed audit change may have reached AWS. Only a previously declared
+\* audit configuration can justify a reset on removal (#9934).
 FsxInit ==
   /\ n = 0 /\ oob = 0 /\ drift = FALSE /\ preAttempt = None
   /\ ev = Ev("init")
   /\ \E v \in Vals \ {Default} :
-      \/ /\ phase = "noRb" /\ live \in {v, Default}
-         /\ rec = Rec(None, None, FALSE)
-         /\ seg = [NoSeg EXCEPT !.prev = Rec(v, v, FALSE), !.pre = v]
       \/ /\ phase = "retry" /\ live \in Vals
          /\ rec = Rec(None, live, FALSE)
          /\ seg = [NoSeg EXCEPT !.failedDecl = v]
       \/ /\ phase = "retry" /\ live \in Vals
          /\ rec = Rec(v, live, FALSE)
          /\ seg = [NoSeg EXCEPT !.failedDecl = Default]
-      \/ /\ phase = "routes" /\ live \in {v, Default}
-         /\ rec = Rec(None, v, FALSE)
-         /\ seg = [NoSeg EXCEPT !.failedDecl = Default]
-      \/ /\ phase \in {"pending", "omit"} /\ live = Default
-         /\ rec = Rec(None, Default, FALSE)
-         /\ seg = [NoSeg EXCEPT !.failedDecl = v]
-      \/ /\ phase \in {"sibling", "refresh"} /\ live = v
-         /\ rec \in {Rec(None, Default, FALSE), Rec(None, None, FALSE)}
-         /\ seg \in {[NoSeg EXCEPT !.failedDecl = Default],
-                     [NoSeg EXCEPT !.prev = Rec(None, Default, FALSE)]}
-      \/ /\ phase = "readded" /\ live = v
-         /\ rec = Rec(None, None, FALSE)
-         /\ seg = [NoSeg EXCEPT !.prev = Rec(None, v, FALSE)]
-      \/ /\ phase = "interrupted" /\ live = v
-         /\ rec = Rec(None, None, FALSE)
-         /\ \E held \in {v, Default} : seg = [NoSeg EXCEPT !.pre = held]
-
-\* The successful omission has no readback yet. The same retained list
-\* governs a direct clear, undo, and a refresh followed by clear.
-FsxInterrupted(fault) ==
-  \/ /\ phase = "interrupted"
-     /\ \/ /\ phase' = "clearAfterRead" /\ UNCHANGED <<ev, live>>
-           /\ rec' = Rec(None, IF fault = "history" THEN live ELSE seg.pre, FALSE)
-        \/ /\ phase' = "undoClear" /\ UNCHANGED rec
-           /\ live' = IF fault # "direct" /\ seg.pre = live THEN Default ELSE live
-           /\ ev' = [Ev("deploy") EXCEPT !.fwdDone = TRUE, !.before = live,
-                        !.mid = live', !.t = IF seg.pre = live THEN Default ELSE None]
-     /\ UNCHANGED <<seg, n, oob, drift, preAttempt>>
-  \/ /\ phase = "clearAfterRead" /\ phase' = "undoClear"
-     /\ live' = IF rec.obs = live THEN Default ELSE live
-     /\ ev' = [Ev("deploy") EXCEPT !.fwdDone = TRUE, !.before = live,
-                  !.mid = live', !.t = IF seg.pre = live THEN Default ELSE None]
-     /\ UNCHANGED <<rec, seg, n, oob, drift, preAttempt>>
-  \/ /\ phase = "undoClear" /\ phase' = "afterUndo"
-     /\ live' = IF seg.pre = Default THEN live ELSE seg.pre
-     /\ rec' = Rec(None, IF fault = "history" THEN live' ELSE seg.pre, FALSE)
-     /\ ev' = [Ev("rollback") EXCEPT !.rb = TRUE, !.before = ev.before,
-                                  !.after = live', !.rbFrom = live]
-     /\ UNCHANGED <<seg, n, oob, drift, preAttempt>>
-  \/ /\ phase = "afterUndo" /\ phase' = "idle"
-     /\ live' = IF rec.obs = live THEN Default ELSE live
-     /\ ev' = [Ev("deploy") EXCEPT !.fwdDone = TRUE, !.before = live,
-                  !.mid = live', !.t = IF seg.pre = live THEN Default ELSE None]
-     /\ UNCHANGED <<rec, seg, n, oob, drift, preAttempt>>
-
-\* Track just the outside route. A change to maintenance time sends no
-\* route delta. Clearing managed routes later must leave this one alone.
-FsxOutside(fault) ==
-  \/ /\ phase \in {"sibling", "refresh", "readded"} /\ phase' = "clearOwned"
-     \* A completed declaration removed this route after the old snapshot.
-     /\ LET held == IF phase = "readded" /\ fault # "older" THEN Default
-                    ELSE IF rec.obs # None THEN rec.obs ELSE seg.prev.obs
-        IN rec' = Rec(None, IF fault = "outside" THEN live ELSE held, FALSE)
-     /\ UNCHANGED <<live, seg, n, oob, drift, preAttempt, ev>>
-  \/ /\ phase = "clearOwned" /\ phase' = "idle"
-     /\ live' = IF rec.obs = live THEN Default ELSE live
-     /\ ev' = [Ev("deploy") EXCEPT !.before = live, !.mid = live', !.t = None]
-     /\ UNCHANGED <<rec, seg, n, oob, drift, preAttempt>>
-
-\* Omission keeps B. The next explicit clear needs that settled observation.
-FsxOmission(keepOld) ==
-  \/ /\ phase = "omit" /\ phase' = "clear"
-     /\ live' = seg.failedDecl
-     /\ rec' = Rec(None, IF keepOld THEN rec.obs ELSE live', FALSE)
-     /\ UNCHANGED <<seg, n, oob, drift, preAttempt, ev>>
-  \/ /\ phase = "clear" /\ phase' = "idle"
-     /\ live' = IF rec.obs = live THEN Default ELSE live
-     /\ ev' = [Ev("deploy") EXCEPT !.fwdDone = TRUE, !.before = live, !.mid = live',
-                                  !.t = Default]
-     /\ UNCHANGED <<rec, seg, n, oob, drift, preAttempt>>
-
-\* The prior write is still adding B. The next template excludes B.
-FsxPending(wait) ==
-  /\ phase = "pending"
-  /\ LET settled == seg.failedDecl
-         read == IF wait THEN settled ELSE live
-         remove == read = seg.failedDecl
-     IN live' = IF remove THEN Default ELSE settled
-  /\ ev' = [Ev("deploy") EXCEPT !.fwdDone = TRUE, !.before = live, !.mid = live',
-                               !.t = Default]
-  /\ phase' = "idle"
-  /\ UNCHANGED <<rec, seg, n, oob, drift, preAttempt>>
-
-\* Re-declaring B should remove A, whether the first attempt removed it or not.
-FsxRouteRetry(ignoreObserved) ==
-  /\ phase = "routes"
-  /\ LET known == {seg.failedDecl} \cup (IF ignoreObserved THEN {} ELSE {rec.obs})
-         remove == known \ {seg.failedDecl}
-     IN live' = IF live \in remove THEN Default ELSE live
-  /\ ev' = [Ev("deploy") EXCEPT !.fwdDone = TRUE, !.before = live, !.mid = live',
-                               !.t = Default]
-  /\ phase' = "idle"
-  /\ UNCHANGED <<rec, seg, n, oob, drift, preAttempt>>
 
 FsxRecover(trustAttempt) ==
-  /\ phase \in {"noRb", "retry"}
-  /\ IF phase = "noRb"
-     \* An omitted list alone proves neither that a route is gone nor that
-     \* it remains. Compare the old declaration against its live membership.
-     THEN LET previous == IF SkipUnsentReadd THEN None ELSE live
-              rv == Revert(seg.prev, previous, FALSE, live)
-          IN /\ live' = rv[1]
-             /\ ev' = [Ev("rollback") EXCEPT !.rb = TRUE, !.before = seg.pre,
-                                              !.after = rv[1], !.rbFrom = live]
-     \* A retry's synthetic previous value includes the attempt, even when
-     \* the last successful template never declared the audit block (#9934).
-     ELSE LET prior == IF BlindUnsettledReset THEN seg.failedDecl ELSE rec.decl
-              \* The last attempt may not have reached AWS.
-              skip == trustAttempt /\ seg.failedDecl = Default
-          IN /\ live' = IF prior = None \/ skip THEN live ELSE Default
-             /\ ev' = [Ev("deploy") EXCEPT !.fwdDone = TRUE, !.before = live, !.mid = live',
-                        !.t = IF rec.decl = None THEN None ELSE Default]
+  /\ phase = "retry"
+  /\ LET prior == IF BlindUnsettledReset THEN seg.failedDecl ELSE rec.decl
+         \* The last attempt may not have reached AWS.
+         skip == trustAttempt /\ seg.failedDecl = Default
+     IN /\ live' = IF prior = None \/ skip THEN live ELSE Default
+        /\ ev' = [Ev("deploy") EXCEPT !.fwdDone = TRUE, !.before = live, !.mid = live',
+                   !.t = IF rec.decl = None THEN None ELSE Default]
   /\ phase' = "idle"
   /\ UNCHANGED <<rec, seg, n, oob, drift, preAttempt>>
 
-FsxNext(fault) ==
-  \/ FsxRecover(fault = "audit")
-  \/ FsxRouteRetry(fault = "routes")
-  \/ FsxPending(fault # "pending")
-  \/ FsxOmission(fault = "omit")
-  \/ FsxOutside(fault)
-  \/ FsxInterrupted(fault)
-
-FsxSpec == FsxInit /\ [][FsxNext("fixed")]_vars
-FsxRetryPrefixSpec == FsxInit /\ [][FsxNext("audit")]_vars
-FsxRouteRetryPrefixSpec == FsxInit /\ [][FsxNext("routes")]_vars
-FsxPendingPrefixSpec == FsxInit /\ [][FsxNext("pending")]_vars
-FsxOmitPrefixSpec == FsxInit /\ [][FsxNext("omit")]_vars
-FsxOutsidePrefixSpec == FsxInit /\ [][FsxNext("outside")]_vars
-FsxOlderPrefixSpec == FsxInit /\ [][FsxNext("older")]_vars
-FsxHistoryPrefixSpec == FsxInit /\ [][FsxNext("history")]_vars
-FsxDirectPrefixSpec == FsxInit /\ [][FsxNext("direct")]_vars
+FsxSpec == FsxInit /\ [][FsxRecover(FALSE)]_vars
+FsxRetryPrefixSpec == FsxInit /\ [][FsxRecover(TRUE)]_vars
 
 \* ------------------------------------------------- properties
 TypeOK ==

@@ -102,13 +102,8 @@ export const routeTableDelta = (
   next: unknown,
   prev: unknown
 ): { add?: string[]; remove?: string[] } => {
-  if (!Array.isArray(next) || next.some((id) => typeof id !== 'string' || !id)) {
-    throw new Error(
-      'RouteTableIds must be a list of route table IDs. Use [] to remove all associations.'
-    );
-  }
-  const nextIds = new Set<string>(next);
-  const prevIds = new Set<string>(Array.isArray(prev) ? prev : []);
+  const nextIds = new Set((next as string[] | undefined) ?? []);
+  const prevIds = new Set((prev as string[] | undefined) ?? []);
   const add = [...nextIds].filter((id) => !prevIds.has(id));
   const remove = [...prevIds].filter((id) => !nextIds.has(id));
   return {
@@ -232,17 +227,6 @@ const CFN_KEEPS_ON_REMOVAL_FOR_SHAPE: ReadonlyMap<
   string,
   (shape: RemovalClaimShape, removed: readonly string[]) => boolean
 > = new Map([
-  [
-    'OntapConfiguration.RouteTableIds',
-    (shape, removed) =>
-      removed.length === 1 &&
-      shape.fileSystemType === 'ONTAP' &&
-      shape.deploymentTypes.every((type) => type === 'MULTI_AZ_1'),
-  ],
-  [
-    'OpenZFSConfiguration.RouteTableIds',
-    (shape, removed) => removed.length === 1 && isOpenZfsMultiAz1(shape),
-  ],
   [
     'OpenZFSConfiguration.ThroughputCapacity',
     (shape: RemovalClaimShape, removed: readonly string[]) =>

@@ -57,7 +57,7 @@ BUG_CONFIGS="$BUG_CONFIGS cognito-removals/C-prefix:NoStaleText cognito-removals
 BUG_CONFIGS="$BUG_CONFIGS cognito-removals/R-prefix:NoUnrelatedRestore cognito-removals/D-prefix:NoSiblingLoss"
 # observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
 CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1 observed-restore/LL observed-restore/RX"
-CI_CONFIGS="$CI_CONFIGS observed-restore/Routes"
+CI_CONFIGS="$CI_CONFIGS observed-restore/Audit"
 CI_CONFIGS="$CI_CONFIGS create-settle/S"
 # capture-baseline/CdkdCaptureBaseline.tla (#8569, #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141, #9184, #9606, #9673, #9789).
 CI_CONFIGS="$CI_CONFIGS capture-baseline/B"
@@ -195,15 +195,7 @@ observed-restore/K1-prefix:DeclaredIsApplied observed-restore/K2:RollbackRestore
 observed-restore/L:UnsettledRetryNeverInvents
 observed-restore/LL-prefix:RollbackRestoresPreDeploy
 observed-restore/RX-prefix:RevertCompletes
-observed-restore/Routes-prefix:RollbackRestoresPreDeploy
 observed-restore/Audit-prefix:RemovalKeepsLive
-observed-restore/RouteOmit-prefix:DeclaredIsApplied
-observed-restore/RouteOutside-prefix:RemovalKeepsLive
-observed-restore/RouteOlder-prefix:RemovalKeepsLive
-observed-restore/RouteHistory-prefix:RemovalKeepsLive
-observed-restore/RouteDirect-prefix:DeclaredIsApplied
-observed-restore/RoutePending-prefix:DeclaredIsApplied
-observed-restore/RouteRetry-prefix:DeclaredIsApplied
 observed-restore/AuditRetry-prefix:DeclaredIsApplied"
 # late-apply/CdkdLateApply.tla (#8098; SR: #8453; removals: #8464, #8493, #8509; DR: #8610; LV: #9108).
 CI_CONFIGS="$CI_CONFIGS late-apply/LA late-apply/SR late-apply/DR late-apply/DR-add late-apply/LV"
