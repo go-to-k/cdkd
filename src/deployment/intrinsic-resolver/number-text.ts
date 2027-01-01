@@ -56,7 +56,7 @@ function textOfNode(context: ResolverContext, node: unknown, depth = 0): unknown
         const items = list
           .map((item) => takenArm(context, item))
           .filter((item) => (item as { Ref?: unknown } | null)?.Ref !== 'AWS::NoValue');
-        return textOfNode(context, items[at], depth + 1);
+        return textOfNode(context, items.at(at), depth + 1);
       }
       const texts = textOfNode(context, list, depth + 1);
       return Array.isArray(texts) ? texts.at(at) : undefined;
