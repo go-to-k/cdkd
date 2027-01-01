@@ -1,3 +1,4 @@
+import type { FailedOperation } from './types.js';
 import {
   newerReaderHits,
   type NewerReaderArgs,
@@ -31,9 +32,20 @@ export function segmentHolds(
   const opIds = new Set([...completedIds, ...args.failedOperations.map((op) => op.logicalId)]);
   const after = new Map<string, Set<string>>();
   const view = replayRunView(args.moves, () => []);
+  // The failed pass restores a failed update's old record first: the run orders by what it reads too.
+  const ordered = { ...stateResources };
+  for (const op of args.failedOperations) {
+    const record = ordered[op.logicalId];
+    if (op.changeType !== 'UPDATE' || op.previousState === undefined || record === undefined)
+      continue;
+    const deps = [...stringDependencies(record.dependencies)];
+    for (const dep of stringDependencies(op.previousState.dependencies))
+      if (!deps.includes(dep)) deps.push(dep);
+    ordered[op.logicalId] = { ...record, dependencies: deps };
+  }
   replaySteps(
-    replayRunOperations(args.operations, stateResources, view),
-    stateResources,
+    replayRunOperations(args.operations, ordered, view),
+    ordered,
     new Set(args.orphanLogicalIds),
     undefined,
     view,
@@ -69,4 +81,43 @@ export function segmentHolds(
     if (held.size === before) break;
   }
   return { hits, held };
+}
+
+/**
+ * Records the replay order's edges the run itself takes; `held()` is the held set closed over them:
+ * every op an edge puts after a held one waits too. The same set when nothing is held.
+ */
+export function heldOrder(held: ReadonlySet<string> | undefined): {
+  onEdge: (first: string, then: string) => void;
+  held: () => ReadonlySet<string> | undefined;
+} {
+  const edges: [string, string][] = [];
+  return {
+    onEdge: (first, then) => {
+      edges.push([first, then]);
+    },
+    held: () => {
+      if (held === undefined || held.size === 0) return held;
+      const out = new Set(held);
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const [first, then] of edges) {
+          if (out.has(first) && !out.has(then)) {
+            out.add(then);
+            grew = true;
+          }
+        }
+      }
+      return out;
+    },
+  };
+}
+
+/** A held failed op's copy stays live unreplayed: it is seeded as the failed pass would seed it. */
+export function heldFailedSeeds(
+  failedOperations: readonly FailedOperation[] | undefined,
+  held: ReadonlySet<string> | undefined
+): { failed: FailedOperation[]; alongside: FailedOperation[] | undefined } {
+  const failed = (failedOperations ?? []).filter((op) => held?.has(op.logicalId) === true);
+  return { failed, alongside: failedOperations?.filter((op) => !failed.includes(op)) };
 }

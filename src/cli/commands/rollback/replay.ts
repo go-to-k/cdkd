@@ -155,7 +155,7 @@ import {
   carryCopiesDown,
   copiesBeside,
 } from '../../../deployment/rollback-executor/newer-readers-preflight.js';
-import { heldLine, heldStopError, startSegment } from './segment-finish.js';
+import { heldLine, heldStopError, ranPart, startSegment } from './segment-finish.js';
 import type { SegmentHolds } from '../../../deployment/rollback-executor/segment-holds.js';
 import {
   retryStateSaveOverOwnWrite,
@@ -718,6 +718,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     awaits,
                   } = start.passes;
                   const heldForNewer = start.holds.held;
+                  const leftAlone = new Set([...orphanLogicalIds, ...heldForNewer]);
                   if (heldForNewer.size > 0) {
                     segmentHeld = start.holds;
                     logger.warn(safeMsg`  ${asIsMessage(heldLine(start.holds))}`);
@@ -748,7 +749,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     inlinePolicyWriters,
                     revisionMoves,
                     ...journalStamps(failedJournal, setup.stateBackend),
-                    ...resolversBeforeCompleted(completedOps, stateResources, orphanLogicalIds),
+                    ...resolversBeforeCompleted(completedOps, stateResources, leftAlone),
                     orphanLogicalIds,
                   };
                   if (failedToReplay.length > 0) {
@@ -886,7 +887,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           );
           break;
         }
-        if (!(await keepRetained(segment))) {
+        if (!(await keepRetained(ranPart(segment, segmentHeld)))) {
           totalFailures++;
           break;
         }
@@ -971,7 +972,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       );
     }
     if (segmentHeld !== undefined) {
-      throw heldStopError(segmentHeld, stackName, journal.segments.length - 1);
+      throw heldStopError(segmentHeld, stackName, journal.segments.length - 1, totalWarnings);
     }
     if (totalWarnings > 0) {
       throw new PartialFailureError(

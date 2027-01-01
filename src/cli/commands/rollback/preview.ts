@@ -268,7 +268,11 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
           logger.info(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
           break;
         }
-        const sure = holdsBy(newerIds);
+        // Only a reader that cannot settle holds for sure; the others are the possible line's.
+        const settles = (reader: string): boolean =>
+          mayYetSettle(planStateView, reader, options.revertFailed ? popped.failed : []) ||
+          (!walk.recording && mayYetSettle(planStateView, reader, strippable));
+        const sure = holdsBy(new Set([...newerIds].filter((id) => !settles(id))));
         heldHere = sure.held;
         logger.info(safeMsg`    ${asIsMessage(heldLine(sure))}`);
         const unheld = (op: { logicalId: string }) => !sure.held.has(op.logicalId);
@@ -347,7 +351,9 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
         for (const [i, item] of failedPlan.entries()) {
           const reader = repoints.reaches(item.op, startView[item.op.logicalId]);
           if (reader !== undefined) failedReaders.push(reader);
-          if (rowTail(item.op.logicalId) || failedHeld.has(item)) {
+          // Unrechecked, a mismatched failed create is the run's to prove and maybe delete.
+          const unchecked = guessed && item.action === 'skip-failed-mismatch';
+          if (rowTail(item.op.logicalId) || failedHeld.has(item) || unchecked) {
             logger.info(undecidedLabel(item.op));
             // What the plan knows of the row stays shown, bar a skip a move makes false.
             if (reader === undefined || !repointReplacesLabel(item.action)) {

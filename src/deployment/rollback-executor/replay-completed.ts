@@ -68,6 +68,7 @@ import {
   replaySteps,
   revertReferences,
 } from './plan.js';
+import { heldFailedSeeds, heldOrder } from './segment-holds.js';
 import { isReplacementOp } from './plan/classify.js';
 import { warnOfUnmatchableMove } from './unmatchable-move-warning.js';
 import { noteJournaledDeletedCopies, warnReaderOfDeletedCopy } from './delete-first-readers.js';
@@ -205,14 +206,9 @@ export async function replayRollbackUnbound(
   const movedIdCleanups =
     options.movedIdCleanups ?? newMovedIdCleanupQueue({ ...options, onSuperseded });
   movedIdCleanups.records = stateResources;
-  // A held failed op's copy stays live unreplayed: seed it as the failed pass would have.
-  const heldFailed = (options.failedOperations ?? []).filter(
-    (op) => options.heldForNewer?.has(op.logicalId) === true
-  );
   seedMayBeLive(movedIdCleanups, stateResources, {
     completed: journaled,
-    failed: heldFailed,
-    alongside: options.failedOperations?.filter((op) => !heldFailed.includes(op)),
+    ...heldFailedSeeds(options.failedOperations, options.heldForNewer),
   });
   const copyStamps = copyDeletedStamps(movedIdCleanups, journaled, options.recordCopyDeleted);
   closing.push(copyStamps.close);
@@ -259,7 +255,10 @@ export async function replayRollbackUnbound(
   const { createOps } = partitionOps(operations);
   const createdInSegment = new Set(createOps.map((o) => o.logicalId));
 
-  const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger, movedView);
+  const order = heldOrder(options.heldForNewer);
+  const stepArgs = [operations, stateResources, orphanLogicalIds, ctx.logger, movedView] as const;
+  const steps = replaySteps(...stepArgs, order.onEdge);
+  const heldForNewer = order.held();
   // Read before any op rewrites a record.
   const discardedProducers = discardedNoEchoProducers(operations, stateResources);
   const masked = maskedUpdatesOf(operations, ctx.forwardRecords ?? stateResources);
@@ -657,7 +656,7 @@ export async function replayRollbackUnbound(
     const leftForRerun = new Set([
       ...[...failedOps].filter((f) => !supersededSkips.has(f)).map((failed) => failed.logicalId),
       ...(options.heldReaders ?? []),
-      ...(options.heldForNewer ?? []),
+      ...(heldForNewer ?? []),
     ]);
     const { repoint, ambiguous, nested } = readersToRepoint(
       stateResources,
@@ -772,7 +771,7 @@ export async function replayRollbackUnbound(
       result.interrupted = true;
       break;
     }
-    if (options.heldForNewer?.has(op.logicalId) === true) continue;
+    if (heldForNewer?.has(op.logicalId) === true) continue;
     await runReadyLate(false);
     if (result.interrupted) break;
     await sweepReaders();
@@ -954,9 +953,10 @@ export async function replayRollbackUnbound(
     ),
     leftAlone: new Set([
       ...orphanLogicalIds,
+      ...(heldForNewer ?? []),
       ...[...failedOps].map((op) => op.logicalId).filter((id) => !failedResolvers.has(id)),
     ]),
-    leaveNestedStacks: orphanLogicalIds,
+    leaveNestedStacks: new Set([...orphanLogicalIds, ...(heldForNewer ?? [])]),
     previousRecords: failedResolvers,
     unrestoredSecrets,
     stateResources,

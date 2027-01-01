@@ -29,10 +29,6 @@ export type SegmentStart =
   | { kind: 'refused'; refusal: CdkdError }
   | { kind: 'run'; passes: FailedPasses; holds: SegmentHolds };
 
-/**
- * Before a segment runs: hold what a record that stays reads, run the rest. Inside a nested child
- * the whole segment is refused, as before: only a top-level deploy converges it.
- */
 /** The one hold predicate the run and the plan call: the failed ops as the run's passes split them. */
 export function holdsFor(
   args: Omit<NewerReaderArgs, 'failedOperations'>,
@@ -53,6 +49,10 @@ export function failedPasses(
   return splitDeferredReaders(failedToReplay, stateResources, completedOps);
 }
 
+/**
+ * Before a segment runs: hold what a record that stays reads, run the rest. Inside a nested child
+ * the whole segment is refused, as before: only a top-level deploy converges it.
+ */
 export function startSegment(
   args: Omit<NewerReaderArgs, 'failedOperations'>,
   failedToReplay: readonly FailedOperation[],
@@ -62,6 +62,10 @@ export function startSegment(
   const holds = holdsFor(args, passes);
   if (holds.hits.length > 0 && isNestedRecordName(stackName)) {
     return { kind: 'refused', refusal: newerReaderRefusal(holds.hits[0]!, stackName, true) };
+  }
+  // A hit always holds its target; should none be held, refuse the segment as before.
+  if (holds.hits.length > 0 && holds.held.size === 0) {
+    return { kind: 'refused', refusal: newerReaderRefusal(holds.hits[0]!, stackName, false) };
   }
   if (holds.held.size === 0) return { kind: 'run', passes, holds };
   const unheld = (op: FailedOperation): boolean => !holds.held.has(op.logicalId);
@@ -93,7 +97,8 @@ export function heldLine(holds: SegmentHolds): string {
 export function heldStopError(
   holds: SegmentHolds,
   stackName: string,
-  olderSegments: number
+  olderSegments: number,
+  warnings = 0
 ): Error {
   const deploy = proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`');
   const rerun = proseQuoted(cdkdRemedy('cdkd rollback', stackName), '`');
@@ -105,11 +110,26 @@ export function heldStopError(
       `. ` +
       (copyHeld
         ? safeMsg`A copy a newer rollback left in AWS holds them, which a re-run never clears: run ${deploy} to converge the stack; its success sets the journal aside.`
-        : safeMsg`Run ${deploy} to converge the stack (its success sets the journal aside), or run ${rerun} again once nothing the newer deploy wrote reads them.`)
+        : safeMsg`Run ${deploy} to converge the stack (its success sets the journal aside), or run ${rerun} again once nothing the newer deploy wrote reads them.`) +
+      (warnings > 0
+        ? ` ${warnings} other operation(s) were skipped or could not be recovered (see warnings above).`
+        : '')
   );
 }
 
 /** The plan's line for the segments behind one that holds: the run stops there too. */
 export function olderNotRun(olderSegments: number, held: number): string {
   return `\n  Segments 1-${olderSegments}: not run: a newer segment still holds ${held} operation(s).`;
+}
+
+/** The segment as far as it ran: a held op's old copy stays the journal's to record. */
+export function ranPart<T extends { operations: readonly { logicalId: string }[] }>(
+  segment: T,
+  holds: SegmentHolds | undefined
+): T {
+  if (holds === undefined) return segment;
+  return {
+    ...segment,
+    operations: segment.operations.filter((op) => !holds.held.has(op.logicalId)),
+  };
 }
