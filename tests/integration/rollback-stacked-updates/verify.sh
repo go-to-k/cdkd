@@ -184,7 +184,7 @@ held_rollback() { # usage: held_rollback <label> [rollback flag...]
   [ "$(raw_delivery top)" = "true" ] || fail_log "${label}: the newer subscription was changed"
   [ "$(journal_segments)" = "1" ] || fail_log "${label}: the held segment did not stay in the journal"
   # The second policy writes the held first policy's name on the same role: it is held with it.
-  [ "$(grep -cE '^ *HELD .*SharedPolicySecond' "${LOG}")" -ge 2 ] ||
+  [ "$(grep -cE '^ *(May be )?HELD .*SharedPolicySecond' "${LOG}")" -ge 2 ] ||
     fail_log "${label}: the plan and the run did not both hold the policy sharing the held policy's name"
   [ "$(shared_policy_action)" = "sqs:GetQueueUrl" ] ||
     fail_log "${label}: the inline policy the held records name was removed or rewritten"

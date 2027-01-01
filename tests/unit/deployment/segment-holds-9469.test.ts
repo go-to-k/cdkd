@@ -410,5 +410,36 @@ describe('segmentHolds shared names (#9469)', () => {
     expect(run(true)).toEqual(['B', 'W']);
     expect(run(false)).toEqual(['W']);
   });
+
+  it('holds the CREATE of the queue, topic or bucket a held policy names, whose delete takes it', () => {
+    const cases = [
+      ['AWS::SQS::QueuePolicy', { Queues: ['u1'] }, 'AWS::SQS::Queue', 'u1', 'u2'],
+      ['AWS::SNS::TopicPolicy', { Topics: ['t1'] }, 'AWS::SNS::Topic', 't1', 't2'],
+      ['AWS::S3::BucketPolicy', { Bucket: 'b1' }, 'AWS::S3::Bucket', 'b1', 'b2'],
+    ] as const;
+    for (const [policyType, props, parentType, same, other] of cases) {
+      const w = record(policyType, { ...props, PolicyDocument: doc }, 'pid');
+      const parent = (id: string) => record(parentType, {}, id);
+      expect(heldWith(w, parent(same), created('X', parentType, same))).toEqual(['W', 'X']);
+      expect(heldWith(w, parent(other), created('X', parentType, other))).toEqual(['W']);
+    }
+  });
+
+  it('holds an op rewriting the managed policy attachment a held managed policy writes', () => {
+    const arn = 'arn:aws:iam::123456789012:policy/m';
+    const w = record('AWS::IAM::ManagedPolicy', { Roles: ['a'], PolicyDocument: doc }, arn);
+    const roleOp = (id: string): CompletedOperation => ({
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::IAM::Role',
+      physicalId: id,
+      previousState: record('AWS::IAM::Role', { ManagedPolicyArns: [] }, id),
+    });
+    const role = (id: string) => record('AWS::IAM::Role', { ManagedPolicyArns: [arn] }, id);
+    expect(heldWith(w, role('a'), roleOp('a'))).toEqual(['W', 'X']);
+    expect(heldWith(w, role('b'), roleOp('b'))).toEqual(['W']);
+    const otherArn = record('AWS::IAM::Role', { ManagedPolicyArns: [`${arn}2`] }, 'a');
+    expect(heldWith(w, otherArn, roleOp('a'))).toEqual(['W']);
+  });
 });
 

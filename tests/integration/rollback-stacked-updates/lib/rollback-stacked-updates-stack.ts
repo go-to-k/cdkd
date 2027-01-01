@@ -26,16 +26,17 @@ export class RollbackStackedUpdatesStack extends cdk.Stack {
     const nested = new cdk.NestedStack(this, 'Child');
     addPair(nested, 'child');
 
-    // Two policies write one inline policy name on one role; the subscription reads the first.
+    // Two policies write one inline policy name on one role; the subscription reads the first. The
+    // role predates the failed deploys, so only the policies' shared name can hold the second.
+    const role = new iam.CfnRole(this, 'SharedRole', {
+      roleName: 'cdkd-integ-9601-role',
+      assumeRolePolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [{ Effect: 'Allow', Principal: { Service: 'sns.amazonaws.com' }, Action: 'sts:AssumeRole' }],
+      },
+    });
     const shared: cdk.CfnResource[] = [];
     if (process.env.CDKD_TEST_POLICY === '1') {
-      const role = new iam.CfnRole(this, 'SharedRole', {
-        roleName: 'cdkd-integ-9601-role',
-        assumeRolePolicyDocument: {
-          Version: '2012-10-17',
-          Statement: [{ Effect: 'Allow', Principal: { Service: 'sns.amazonaws.com' }, Action: 'sts:AssumeRole' }],
-        },
-      });
       const statement = (action: string) => ({
         Version: '2012-10-17',
         Statement: [{ Effect: 'Allow', Action: action, Resource: '*' }],

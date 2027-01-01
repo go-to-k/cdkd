@@ -1,6 +1,11 @@
 import type { ResourceState } from '../../types/state.js';
 import { recordInlinePolicyKeys } from '../inline-policy-claims.js';
-import { nameKey, PRINCIPAL_NAME_FIELDS, principalKindOf } from '../inline-policy-claims/names.js';
+import {
+  nameKey,
+  POLICY_LIST_FIELDS,
+  PRINCIPAL_NAME_FIELDS,
+  principalKindOf,
+} from '../inline-policy-claims/names.js';
 import { isReplacementOp } from './plan/classify.js';
 import type { CompletedOperation } from './types.js';
 import { recordSetKey } from '../../provisioning/providers/route53/record-set-key.js';
@@ -84,10 +89,33 @@ function slotKeys(record: ResourceState | undefined): string[][] {
       return [['subnet-nacl', readable(props['SubnetId'])]];
     case 'AWS::EC2::SubnetRouteTableAssociation':
       return [['subnet-route-table', readable(props['SubnetId'])]];
-    default:
-      return [];
+    case 'AWS::IAM::ManagedPolicy': {
+      const arn = readable(record.physicalId);
+      return (['role', 'group', 'user'] as const).flatMap((kind) => {
+        const listed = props[POLICY_LIST_FIELDS[kind]];
+        if (listed === undefined || listed === null) return [];
+        const principals = Array.isArray(listed) ? (listed as unknown[]) : [undefined];
+        return principals.map((p) => ['managed', kind, nameKey(p), arn]);
+      });
+    }
+    default: {
+      const kind = principalKindOf(record.resourceType);
+      const arns = props['ManagedPolicyArns'];
+      if (kind === undefined || arns === undefined || arns === null) return [];
+      const principal = nameKey(record.physicalId);
+      return Array.isArray(arns)
+        ? arns.map((a) => ['managed', kind, principal, readable(a)])
+        : [['managed', kind, principal, ANY]];
+    }
   }
 }
+
+/** The slot family whose objects a delete of this type takes with it. */
+const PARENT_SLOTS: Readonly<Record<string, string>> = {
+  'AWS::SQS::Queue': 'sqs-policy',
+  'AWS::SNS::Topic': 'sns-policy',
+  'AWS::S3::Bucket': 's3-policy',
+};
 
 function recordKeys(record: ResourceState | undefined): string[][] {
   return [
@@ -110,24 +138,32 @@ function opKeys(op: Op, stateResources: Readonly<Record<string, ResourceState>>)
         } as ResourceState)
       : undefined;
   const keys = [...recordKeys(current), ...recordKeys(op.previousState), ...recordKeys(attempted)];
-  // Deleting a principal deletes every inline policy on it, listed or not.
-  const kind = principalKindOf(op.resourceType ?? current?.resourceType ?? '');
-  if (kind !== undefined && principalDeleted(op, current)) {
+  // Deleting a principal or a parent deletes what is written on it, listed or not.
+  const type = op.resourceType ?? current?.resourceType ?? '';
+  const kind = principalKindOf(type);
+  const parent = PARENT_SLOTS[type];
+  if ((kind !== undefined || parent !== undefined) && replayDeletes(op, current)) {
     const named = [op.physicalId, current?.physicalId].filter(
       (id): id is string => typeof id === 'string' && id !== ''
     );
-    for (const id of new Set(named)) keys.push([kind, nameKey(id), ANY]);
     // A failed CREATE with no id: the name it asked for, or any when unreadable.
-    if (named.length === 0 && op.attemptedProperties !== undefined) {
-      const asked = readable(op.attemptedProperties[PRINCIPAL_NAME_FIELDS[kind]]);
-      keys.push([kind, asked === ANY ? ANY : nameKey(asked), ANY]);
+    const asked =
+      named.length === 0 && op.attemptedProperties !== undefined && kind !== undefined
+        ? [readable(op.attemptedProperties[PRINCIPAL_NAME_FIELDS[kind]])]
+        : [];
+    if (named.length === 0 && op.attemptedProperties !== undefined && parent !== undefined)
+      keys.push([parent, ANY]);
+    for (const id of new Set([...named, ...asked])) {
+      if (parent !== undefined) keys.push([parent, readable(id)]);
+      if (kind !== undefined)
+        keys.push([kind, nameKey(id), ANY], ['managed', kind, nameKey(id), ANY]);
     }
   }
   return keys;
 }
 
-/** Whether the op's replay deletes the principal: a CREATE it takes back, or a replacement. */
-function principalDeleted(op: Op, current: ResourceState | undefined): boolean {
+/** Whether the op's replay deletes its resource: a CREATE it takes back, or a replacement. */
+function replayDeletes(op: Op, current: ResourceState | undefined): boolean {
   if (op.changeType === 'CREATE')
     return current !== undefined || op.attemptedProperties !== undefined;
   return op.attemptedProperties === undefined
