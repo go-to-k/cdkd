@@ -4,6 +4,7 @@ import { TemplateParser } from './template-parser.js';
 import { literalUsersOfAccessKey } from './access-key-user-edge.js';
 import { movedAttrReaderEdges } from './moved-attr-reader-edges.js';
 import { extractLambdaVpcDeleteDeps } from './lambda-vpc-deps.js';
+import { poolDefaultEdges } from './pool-default-edges.js';
 import { defensiveDependsOnToSkip } from './cdk-defensive-deps.js';
 import { displayIdent, safeMsg } from '../utils/display-safe.js';
 import { getLogger } from '../utils/logger.js';
@@ -185,6 +186,8 @@ export class DagBuilder {
     edgeCount += this.addWaitConditionSignallerEdges(graph, template);
 
     edgeCount += this.addAccessKeyUserEdges(graph, template);
+
+    edgeCount += this.addPoolDefaultEdges(graph, template);
 
     // Last: an implicit edge added later could close a cycle this one was checked against.
     edgeCount += this.addMovedAttrReaderEdges(graph, template);
@@ -388,6 +391,25 @@ export class DagBuilder {
         graph.setEdge(userId, keyId);
         added++;
       }
+    }
+    return added;
+  }
+
+  private addPoolDefaultEdges(graph: GraphType, template: CloudFormationTemplate): number {
+    let added = 0;
+    for (const { clientId, defaultId } of poolDefaultEdges(template, this.parser)) {
+      if (graph.hasEdge(clientId, defaultId)) continue;
+      if (this.getAllDependents(graph, defaultId).has(clientId)) {
+        this.logger.debug(
+          safeMsg`Skipped implicit edge (pool default) from ${displayIdent(clientId)} to ${displayIdent(defaultId)}: it would close a cycle`
+        );
+        continue;
+      }
+      graph.setEdge(clientId, defaultId);
+      added++;
+      this.logger.debug(
+        safeMsg`Added implicit edge (pool default) from ${displayIdent(clientId)} to ${displayIdent(defaultId)}`
+      );
     }
     return added;
   }

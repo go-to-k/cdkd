@@ -125,6 +125,9 @@ BUG_CONFIGS="$BUG_CONFIGS late-default/LD-prefix:NoPhantomDrift"
 # late-supplier/CdkdLateSupplier.tla (#9507).
 CI_CONFIGS="$CI_CONFIGS late-supplier/LS"
 BUG_CONFIGS="$BUG_CONFIGS late-supplier/LS-prefix:NoReadBeforeSupply"
+# pool-default/CdkdPoolDefault.tla (#9979).
+CI_CONFIGS="$CI_CONFIGS pool-default/PD"
+BUG_CONFIGS="$BUG_CONFIGS pool-default/PD-prefix:NoRefusedClient"
 # sibling-derived/CdkdSiblingDerived.tla (#9426).
 CI_CONFIGS="$CI_CONFIGS sibling-derived/SD"
 BUG_CONFIGS="$BUG_CONFIGS sibling-derived/SD-prefix:NoPhantomDrift"
@@ -435,6 +438,7 @@ module_for() {
     reboot-busy) echo CdkdRebootBusy.tla ;;
     late-default) echo CdkdLateDefault.tla ;;
     late-supplier) echo CdkdLateSupplier.tla ;;
+    pool-default) echo CdkdPoolDefault.tla ;;
     sibling-derived) echo CdkdSiblingDerived.tla ;;
     late-fill) echo CdkdLateFill.tla ;;
     late-role-refusal) echo CdkdLateRoleRefusal.tla ;;
