@@ -158,7 +158,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['waitForClusterAvailable', 'waits', 'waitForClusterAvailable', 5],
   ['waitForClusterDeleted', 'waits', 'waitForClusterDeleted', 3],
   ['waitForInstanceAvailable', 'waits', 'waitForInstanceAvailable', 4],
-  ['waitForInstanceDeleted', 'waits', 'waitForInstanceDeleted', 2],
+  ['waitForInstanceDeleted', 'waits', 'waitForInstanceDeleted', 3],
   ['sleep', 'waits', 'sleep', 1],
   ['getDriftUnknownPaths', 'read-state', 'getDriftUnknownPaths', 2],
   ['canonicalizeDriftPair', 'read-state', 'canonicalizeDriftPair', 3],
@@ -193,7 +193,7 @@ const DEFAULTED: ReadonlyArray<readonly [string, Module, number, readonly unknow
   ['waitForClusterAvailable', 'waits', 2, ['being created', undefined, undefined]],
   ['waitForClusterDeleted', 'waits', 2, [undefined]],
   ['waitForInstanceAvailable', 'waits', 2, [undefined, undefined]],
-  ['waitForInstanceDeleted', 'waits', 1, [undefined]],
+  ['waitForInstanceDeleted', 'waits', 2, [undefined]],
 ];
 
 describe('NeptuneProvider delegators hand off to their companion functions', () => {

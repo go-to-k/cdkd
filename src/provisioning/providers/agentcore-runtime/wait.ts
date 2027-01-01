@@ -168,6 +168,19 @@ export async function waitForRuntimeSettledBeforeDelete(
   }
 }
 
+/** AWS denies the delete of a missing runtime, to an administrator too; only a read tells. */
+export async function runtimeReadsAsGone(
+  deps: RuntimeWaitDeps,
+  agentRuntimeId: string
+): Promise<boolean> {
+  try {
+    await deps.client.send(new GetAgentRuntimeCommand({ agentRuntimeId }));
+    return false;
+  } catch (error) {
+    return error instanceof ResourceNotFoundException;
+  }
+}
+
 export const RUNTIME_DELETE_MAX_WAIT_MS = 10 * 60_000;
 
 /**

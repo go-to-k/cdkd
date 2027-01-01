@@ -20,6 +20,9 @@ const inLoop = (n: ts.Node, fn: Fn): boolean => {
 };
 const inPackages = (d: ts.Node): boolean => d.getSourceFile().fileName.includes('node_modules');
 
+/** One program for every `reachedWaits`. A `whole` walk is not kept: two at once exhaust a worker. */
+let shared: ts.Program | undefined;
+
 export interface Reached {
   /** Functions holding a sleep or a poll, by `file#name`. */
   readonly waits: Map<string, Fn>;
@@ -79,7 +82,10 @@ export function walkProviders(
         : text;
     };
   }
-  const program = ts.createProgram([entry], options, host);
+  const program =
+    whole || edit
+      ? ts.createProgram([entry], options, host)
+      : (shared ??= ts.createProgram([entry], options, host));
   const checker = program.getTypeChecker();
   const real = (s: ts.Symbol | undefined): ts.Symbol | undefined =>
     s && s.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s;

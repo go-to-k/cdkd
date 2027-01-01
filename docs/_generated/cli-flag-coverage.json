@@ -4166,6 +4166,7 @@
         "firehose-throttled-create",
         "fsx-lustre",
         "getatt-cache-kinesis-lambda-ec2",
+        "getatt-rds-docdb-attributes",
         "globaltable-fix-forward-orphan",
         "globaltable-stream-view-type",
         "glue-update-hardening",
