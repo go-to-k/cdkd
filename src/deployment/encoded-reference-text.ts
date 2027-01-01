@@ -1,6 +1,7 @@
 /** What a property holds where an earlier cdkd encoded the text of a reference, not its value. */
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { selectIndexPosition } from './intrinsic-resolver/context/refusals.js';
+import { subVariableText } from '../utils/json-text-mark.js';
 import { dynamicReferenceTokens } from './secret-redaction.js';
 import { mentionsDynamicReference } from './secret-redaction/recorded-secrecy.js';
 
@@ -112,7 +113,7 @@ export async function textForm(node: unknown, from: ReferenceTextSources): Promi
           ? await textForm(own[name], from)
           : await named(name, { 'Fn::Sub': match[0] }, from);
         encoded ||= part.encoded;
-        parts.push(text(part.value));
+        parts.push(subVariableText(name, text(part.value)));
       }
       return { value: await sentText(parts.join('') + source.slice(cursor), from), encoded };
     }

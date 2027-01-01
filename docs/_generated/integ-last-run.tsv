@@ -344,7 +344,7 @@ export	2026-12-31T12:21:35Z	PASS	881	verify.sh	PR 9841 at 1d4310c418: rc ok, orp
 export-common-shapes	2026-12-25T05:14:39Z	PASS	323	verify.sh	PR 9271 at ef5df7b901: rc ok, orph clean
 export-composite-identifiers	2026-12-30T16:17:19Z	PASS	327	verify.sh	rc ok, orph clean; incl. a path-less base path mapping and a Cloud Control HTTP API route
 export-imported-bucket-notification	2026-12-01T10:33:57Z	PASS	200	verify.sh	rc ok, orph clean; foreign rule asserted as config only
-export-nested-stack	2026-12-28T07:24:03Z	PASS	315	verify.sh	PR 9546: rc ok, orph clean
+export-nested-stack	2027-01-01T00:08:34Z	PASS	358	verify.sh	PR 9913: rc ok, orph clean
 export-stale-import	2026-12-24T22:49:04Z	PASS	536	verify.sh	PR 9192: rc ok, orph clean
 failed-update-accepted-write	2026-12-28T15:50:43Z	PASS	922	verify.sh	PR for #9599 at 4800eb7b78: rc ok, orph clean
 fallback-recreate-children	2026-12-29T12:48:47Z	PASS	160	verify.sh	PR 9671 at 7b1feefa20: rc ok, orph clean
@@ -478,7 +478,7 @@ lambda-versioning	2026-12-15T12:28:41Z	PASS	60	standard	67ae2269a deploy + destr
 lambda-vpc-pending-consumers	2026-11-30T11:57:59Z	PASS	341	verify.sh	rc ok, orph clean
 lambda-vpc-update-while-pending	2026-12-08T15:52:50Z	PASS	332	verify.sh	rc ok, orph clean; #7888 non-VPC HookFn destroy ok, probe w/ old pairs fails Circular
 lambda-web-function-revision-replace	2026-12-31T06:24:49Z	PASS	511	verify.sh	PR 9892 at da8d061aa7; rc ok, orph clean
-language-extensions	2026-12-31T10:55:03Z	PASS	252	verify.sh	PR 9903: rc ok, orph clean
+language-extensions	2026-12-31T23:50:35Z	PASS	581	verify.sh	PR 9913: rc ok, orph clean
 launchtemplate-asg-inplace	2026-12-24T17:42:24Z	PASS	382	verify.sh	us-east-1, PR #9155; rc ok, orph clean
 legacy-bucket-name-fallback	2026-11-29T13:02:39Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
 legacy-state-migration	2026-11-29T13:02:31Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
@@ -538,8 +538,8 @@ logs-integration-companions	2026-12-25T04:11:47Z	PASS	897	verify.sh	PR 9272: rc 
 logs-loggroup-fix-forward-orphan	2026-12-10T06:11:16Z	PASS	150	verify.sh	rc ok, orph clean, SNS arm #7977
 logs-resource-policy-drift-order	2026-11-29T08:14:03Z	PASS	572	verify.sh	#7264 sha ab2096ecc; 7/9 policy and 6/9 log group reads reordered, all clean; rc ok, orph clean (verify.sh asserts)
 lost-child-after-failed-deploy	2026-12-01T16:27:26Z	PASS	90	verify.sh	rc ok, orph clean (#7523, own bucket)
-macro-expansion	2026-12-31T10:35:52Z	PASS	110	verify.sh	PR 9903: rc ok, orph clean
-macro-include-asset	2026-12-31T10:31:36Z	PASS	146	verify.sh	PR 9903: rc ok, orph clean
+macro-expansion	2027-01-01T00:16:38Z	PASS	110	verify.sh	PR 9913: rc ok, orph clean
+macro-include-asset	2026-12-31T23:55:45Z	PASS	137	verify.sh	PR 9913: rc ok, orph clean
 microservices	2026-12-31T12:33:14Z	PASS	71	standard	PR 9841 at 1d4310c418: rc ok, orph clean
 migrate-from-cfn	2026-12-28T13:30:07Z	PASS	757	verify.sh	rc ok, orph clean
 monitoring	2026-11-29T01:27:38Z	PASS	40	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
@@ -563,8 +563,8 @@ nested-stack-deep	2026-12-28T18:03:08Z	PASS	144	verify.sh	PR 9644: rc ok, orph c
 nested-stack-move-holder	2026-12-30T05:51:38Z	PASS	977	verify.sh	rc ok, orph clean
 nested-stack-replace-guard	2026-12-23T18:18:05Z	PASS	75	verify.sh	#9050 shared diff walk, orph clean
 nested-stack-rollback	2026-12-31T13:48:40Z	PASS	661	verify.sh	PR 9841 at 318135f482: rc ok, orph clean
-nested-stack-secret	2026-12-31T03:28:37Z	PASS	300	verify.sh	PR 9824 at cabe691b37: rc ok, orph clean
-nested-stack-transform	2026-12-31T10:32:15Z	PASS	180	verify.sh	PR 9903: rc ok, orph clean
+nested-stack-secret	2027-01-01T00:02:36Z	PASS	411	verify.sh	PR 9913: rc ok, orph clean
+nested-stack-transform	2026-12-31T23:53:28Z	PASS	173	verify.sh	PR 9913: rc ok, orph clean
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
 network-firewall-rule-group-drop	2026-12-31T06:34:15Z	PASS	464	verify.sh	PR 9893 at d5bd00b904: rc ok, orph clean
 networkmanager-nat-gateway-removal	2026-12-23T21:04:35Z	PASS	1970	verify.sh	#9041 PR #9044, us-west-2; rc ok, orph clean; RED at the merge base (refused at plan)

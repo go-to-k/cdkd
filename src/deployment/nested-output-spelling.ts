@@ -1,3 +1,4 @@
+import { subVariableText } from '../utils/json-text-mark.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
 import { boundParameterText } from '../utils/parameter-types.js';
@@ -200,8 +201,13 @@ function subParts(argument: unknown, scope: Scope): Parts | undefined {
     cursor = match.index + match[0].length;
     const name = match[2]!;
     if (match[1] !== undefined) all.push([`\${${name}}`]);
-    else if (Object.hasOwn(variables, name)) all.push(partsOf(variables[name], scope));
-    else all.push(name.includes('.') ? attributeParts(name, scope) : refParts(name, scope));
+    else if (Object.hasOwn(variables, name)) {
+      all.push(
+        partsOf(variables[name], scope)?.map((part) =>
+          part === GAP ? part : subVariableText(name, part)
+        )
+      );
+    } else all.push(name.includes('.') ? attributeParts(name, scope) : refParts(name, scope));
   }
   all.push([text.slice(cursor)]);
   return joined(all, scope);

@@ -1,4 +1,5 @@
 /** Two spellings of an output that give the same value have one form here. */
+import { jsonTextDepth, subVariableText } from '../utils/json-text-mark.js';
 import { selectIndexPosition } from './intrinsic-resolver/context/refusals.js';
 
 type Bag = Record<string, unknown>;
@@ -128,7 +129,9 @@ function subText(operand: unknown, encode: boolean): unknown {
     }
     const from = named.find((names) => Object.hasOwn(names as Bag, name)) as Bag | undefined;
     if (from === undefined) return undefined;
-    parts.push(foldedForm(from[name], encode));
+    const form = foldedForm(from[name], encode);
+    if (isScalar(form)) parts.push(subVariableText(name, String(form)));
+    else parts.push(jsonTextDepth(name) > 0 ? { [name]: form } : form);
   }
   return textOf([...parts, text.slice(cursor)]);
 }

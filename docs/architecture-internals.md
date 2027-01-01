@@ -742,9 +742,86 @@ changeset does not hold the stack's own name and ID, a `NoEcho` value, or what
 a parent stack passes. `src/synthesis/hidden-decisions.ts` keeps each choice
 that reads one of those out of the transform, and the deploy resolves it with
 the real value. What only the transform can evaluate (an `Fn::ForEach`
-collection, `Fn::Length`, a function other than `Fn::If`, `Fn::Join` or
-`Fn::Sub` inside `Fn::ToJsonString`) works when the parent passes a literal, and
-is refused otherwise.
+collection, `Fn::Length`, a list, or a number or boolean picked by
+`Fn::Select` or `Fn::FindInMap` inside `Fn::ToJsonString`, or a `{{resolve:...}}`
+reference picked there) works when the parent passes a literal, and is refused
+otherwise. A choice counts as a possible number or boolean unless every value it
+can yield is text, a mapping's `DefaultValue` included. A loop over the
+top-level stack's own name is settled, because that name is known.
+
+A value that `Fn::ToJsonString` places inside a JSON string and that only the
+deploy knows is escaped when the deploy resolves it, and the escaped spelling of
+a secret is masked like the secret. As in CloudFormation, a `NoEcho` parameter
+and a resource's attribute are inserted without escaping. cdkd refuses a
+document when a condition that combines a `NoEcho` parameter with others through
+`Fn::And` or `Fn::Or` decides what is escaped in it, unless the parent passes
+literals for the document's other parameters.
+
+State keeps a JSON document with the secret references in it, but not whether
+`Fn::ToJsonString` wrote it. So `cdkd drift`, a rollback and a cross-stack read
+refuse to fill such a document, or one inside a longer text, with
+[a value that needs escaping](cli-drift-secrets.md#a-rotated-secret-inside-a-json-document),
+unless it is the version the deploy used. `cdkd export` refuses
+[a template that still holds a value cdkd escapes itself](cli-export-blocks.md#a-value-cdkd-escapes-inside-json-text).
+
+Every transform receives the literal values a parent stack passes. A value cdkd
+does not know goes as a stand-in, under a declaration without the constraints
+that would refuse it. An SSM parameter type is looked up during the expansion
+only when the deploy uses the same name: the template's own `Default`. A name
+from a parent stack is read when the child deploys.
+
+When another transform runs with `AWS::LanguageExtensions`, it sees what
+CloudFormation shows it. One that runs first receives the template as written.
+For one that runs later, the top-level stack name is known, so a condition on it
+is settled before `AWS::Serverless` reads the template. A decision on a value
+passed by a parent stack cannot be settled there unless it is a literal: the
+transform gets a stand-in for it, and if it refuses that, the error names the
+value. When the transform accepts the stand-in, it may still have generated
+something else than it would for the real value. So cdkd warns when a custom
+macro met one, or when `AWS::Serverless` met one in a property it reads to choose
+what it generates or to name it, such as `Tracing`, `DeploymentPreference.Type`
+or a layer's `LayerName`. A value that is only copied
+gives no warning. A stand-in is also refused when transforms run on both sides of
+`AWS::LanguageExtensions`.
+
+A stand-in could make `AWS::Serverless` leave an endpoint open. So cdkd refuses
+one, and a `NoEcho` parameter, at `FunctionUrlConfig.AuthType` and under `Auth`
+of an API, of a function's event or of `Globals`. Pass a literal from the parent
+stack to a parameter without `NoEcho`, or write the value in the template. A
+function or an `AWS::Include` snippet above these settings, a computed `Ref` in them, or a
+key `Fn::ForEach` writes that can be one of them, is refused the same way when it
+can bring such a value in. A `NoEcho` parameter does not count for a snippet:
+CloudFormation hides it from the snippet too.
+
+Members under `Auth` that `AWS::Serverless` only copies take any value, so an
+authorizer can name a user pool or function the parent stack creates in the same
+deploy: `UserPoolArn`, `FunctionArn`, `FunctionInvokeRole`, `IdentitySource`,
+`InvokeRole`, `JwtConfiguration`, `Identity.Header`, `ValidationExpression`,
+`ReauthorizeEvery`, scopes, the entries of `ResourcePolicy` lists other than
+`SourceVpcWhitelist` and `SourceVpcBlacklist`, custom policy statements, the
+name, tags and numbers of a usage plan, and the user pool, issuer or function of
+a GraphQL API. A whole list passed through one parameter, and the `Headers` or
+`QueryStrings` of an `Identity`, work where `AWS::Serverless` is the first
+transform. A condition on an unknown value may choose between two values of such
+a member, not whether the member is there.
+
+`AWS::Serverless` derives the logical ID of an API deployment or a published
+version from what it reads. The stand-in for a parameter differs on each run, so
+such an ID differs too: a nested stack that puts a value only the deploy knows
+into a function's code location publishes a version on each deploy (as does one
+in its `Environment`, `MemorySize` or `SnapStart` where another transform runs
+before `AWS::Serverless`; cdkd warns of both), and never
+keeps an old one live. Pass a literal from the parent stack to publish only on a
+change. The stack's own name and ID never change, and neither does an ID derived
+from them.
+
+A custom domain and its Route 53 records must outlive a deploy, so what
+`AWS::Serverless` reads under `Domain` of an API gets a stand-in that is the same
+on every run. The logical IDs stay, and a new `HostedZoneId` or certificate
+reaches the resource as an ordinary property change. `BasePath` is the exception:
+`AWS::Serverless` would map the API to the root of the domain, or name a resource
+after the stand-in, so cdkd refuses an unknown value there. Pass a literal value
+from the parent stack.
 
 ### Nested stacks
 

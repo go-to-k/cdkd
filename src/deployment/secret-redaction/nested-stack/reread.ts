@@ -1,3 +1,4 @@
+import { subVariableText } from '../../../utils/json-text-mark.js';
 import { mentionsDynamicReference } from '../recorded-secrecy.js';
 import { resolvedPlaintextOf, type RecordedSecretValues } from '../pairs.js';
 import { isPlainObject } from '../rules.js';
@@ -168,7 +169,7 @@ function evaluatePureSub(
     let replacement: string;
     if (match[1] === '!') replacement = `\${${name}}`;
     else if (name === '') replacement = match[0];
-    else if (bound.has(name)) replacement = bound.get(name)!;
+    else if (bound.has(name)) replacement = subVariableText(name, bound.get(name)!);
     else {
       if (name.includes('.')) return undefined;
       const value = bindReadName(name, bind, pseudo);

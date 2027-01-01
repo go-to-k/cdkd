@@ -1,6 +1,7 @@
 import {
   addDerivedSecretText,
   derivedSecretTextOf,
+  escapesSecret,
   hasSecretStamps,
   secretReferencesConsumedBy,
 } from './consumed-references.js';
@@ -12,6 +13,7 @@ import {
   type RecordedSecretValues,
 } from './pairs.js';
 import { recordPrintOnlyValue } from './log-only.js';
+import { wholeStringLeavesOf } from './mask-only.js';
 import { MIN_NEEDLE_LENGTH, isSingleDynamicReferenceToken } from './rules.js';
 import {
   isMarkedCoordinate,
@@ -55,8 +57,9 @@ function intrinsicKeyOf(value: object): string | undefined {
 }
 
 export function derivesTransformedSecret(source: unknown, secrets: RecordedSecretValues): boolean {
-  if (!hasSecretStamps(secrets)) return false;
   if (source === null || typeof source !== 'object' || Array.isArray(source)) return false;
+  if (escapesSecret(secrets, source)) return true;
+  if (!hasSecretStamps(secrets)) return false;
   if (intrinsicKeyOf(source) === undefined) return false;
   const seen = new Set<object>();
   const walk = (node: unknown): boolean => {
@@ -79,7 +82,6 @@ export function derivesTransformedSecret(source: unknown, secrets: RecordedSecre
 }
 
 export function holdsDerivedSecret(node: unknown, secrets: RecordedSecretValues): boolean {
-  if (!hasSecretStamps(secrets)) return false;
   const walk = (n: unknown): boolean => {
     if (n === null || typeof n !== 'object') return false;
     if (Array.isArray(n)) return n.some(walk);
@@ -115,6 +117,11 @@ export function recordDerivedSecretText(
   publicInputs: () => readonly string[] = () => []
 ): void {
   if (!outermost) return;
+  if (escapesSecret(secrets, node)) {
+    for (const leaf of wholeStringLeavesOf(result)) {
+      if (leaf !== '') addDerivedSecretText(secrets, leaf);
+    }
+  }
   const stamped = hasSecretStamps(secrets);
   const noEcho = noEchoParameters();
   if (!stamped && noEcho.size === 0) return;

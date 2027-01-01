@@ -30,8 +30,8 @@ function resolveJoin(node: unknown, env: Record<string, string>): unknown {
 describe('restoreTransientValues — every placement of every transient value', () => {
   const token = newSentinelToken();
   const values: TransientValue[] = [
-    { sentinel: stringSentinel(token, 0), ref: 'A' },
-    { sentinel: stringSentinel(token, 10), ref: 'B' },
+    { sentinel: stringSentinel(token, '0'), ref: 'A' },
+    { sentinel: stringSentinel(token, '10'), ref: 'B' },
     { sentinel: numberSentinel(token, 1), ref: 'N' },
   ];
   const transient: Record<string, string> = {
@@ -110,7 +110,7 @@ describe('restoreTransientValues — every placement of every transient value', 
     for (let i = 0; i < 200; i++) {
       for (const j of [i + 1, i * 10, i * 10 + 1]) {
         if (j === i) continue;
-        expect(stringSentinel(token, j)).not.toContain(stringSentinel(token, i));
+        expect(stringSentinel(token, String(j))).not.toContain(stringSentinel(token, String(i)));
         expect(numberSentinel(token, j)).not.toContain(numberSentinel(token, i));
       }
     }

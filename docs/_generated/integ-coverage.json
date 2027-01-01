@@ -247,6 +247,7 @@
         "cc-to-sdk-reroute-common-types-7",
         "drift-nested-unset-members",
         "drift-sdk-unset-keys",
+        "language-extensions",
         "sdk-to-cc-identifier",
         "superseded-stage-equal-id"
       ],
@@ -301,6 +302,9 @@
         ],
         "drift-sdk-unset-keys": [
           "l1"
+        ],
+        "language-extensions": [
+          "literal"
         ],
         "sdk-to-cc-identifier": [
           "l1",
@@ -460,6 +464,7 @@
         "drift-nested-unset-members",
         "drift-sdk-unset-keys",
         "drift-unread-properties",
+        "language-extensions",
         "local-invoke-nested-stack-from-state",
         "local-start-api-user-pool-authorizer",
         "nested-stack-move-holder",
@@ -537,6 +542,9 @@
         "drift-unread-properties": [
           "l1"
         ],
+        "language-extensions": [
+          "literal"
+        ],
         "local-invoke-nested-stack-from-state": [
           "literal"
         ],
@@ -588,6 +596,7 @@
         "drift-dependent-readers",
         "drift-nested-unset-members",
         "drift-sdk-unset-keys",
+        "language-extensions",
         "superseded-stage-equal-id"
       ],
       "signals": {
@@ -637,6 +646,9 @@
         ],
         "drift-sdk-unset-keys": [
           "l1"
+        ],
+        "language-extensions": [
+          "literal"
         ],
         "superseded-stage-equal-id": [
           "l1",
@@ -1912,6 +1924,7 @@
         "export-composite-identifiers",
         "import-attribute-readback-final",
         "import-migrate-cfn-drift",
+        "language-extensions",
         "local-start-alb-cognito-from-state",
         "local-start-api-user-pool-authorizer",
         "propagation-races-2",
@@ -2009,6 +2022,10 @@
           "l1"
         ],
         "import-migrate-cfn-drift": [
+          "l2",
+          "literal"
+        ],
+        "language-extensions": [
           "l2",
           "literal"
         ],
@@ -9726,6 +9743,7 @@
         "getatt-asg-arn-rule-name",
         "iam-propagation-stress",
         "import-rule-event-bus",
+        "language-extensions",
         "migrate-from-cfn",
         "nested-cleanup-at-root",
         "nested-stack-secret",
@@ -9777,6 +9795,9 @@
         ],
         "import-rule-event-bus": [
           "l1",
+          "literal"
+        ],
+        "language-extensions": [
           "literal"
         ],
         "migrate-from-cfn": [
@@ -12285,6 +12306,7 @@
         "lambda-versioning",
         "lambda-vpc-pending-consumers",
         "lambda-vpc-update-while-pending",
+        "language-extensions",
         "legacy-synthesizer-assets",
         "local-aws-emulator",
         "local-engine-role-identity",
@@ -12742,6 +12764,9 @@
         ],
         "lambda-vpc-update-while-pending": [
           "l2",
+          "literal"
+        ],
+        "language-extensions": [
           "literal"
         ],
         "legacy-synthesizer-assets": [
@@ -17567,6 +17592,7 @@
         "import-secret-observed",
         "lambda-esm-documentdb",
         "lambda-esm-self-managed-kafka",
+        "language-extensions",
         "local-aws-emulator",
         "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-from-state",
@@ -17688,6 +17714,10 @@
         ],
         "lambda-esm-self-managed-kafka": [
           "l2",
+          "literal"
+        ],
+        "language-extensions": [
+          "l1",
           "literal"
         ],
         "local-aws-emulator": [
@@ -18343,6 +18373,7 @@
     "AWS::SecretsManager::SecretTargetAttachment",
     "AWS::SecurityAgent::AgentSpace",
     "AWS::SecurityAgent::TargetDomain",
+    "AWS::Serverless::Api",
     "AWS::Serverless::Function",
     "AWS::ServiceCatalog::CloudFormationProduct",
     "AWS::ServiceCatalog::CloudFormationProvisionedProduct",

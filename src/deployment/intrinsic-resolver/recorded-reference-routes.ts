@@ -1,7 +1,7 @@
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { displayMasked, logOperand } from './masking-display.js';
-import { resolveDynamicReferences } from './dynamic-refs.js';
+import { refuseUnescapedReference, resolveDynamicReferences } from './dynamic-refs.js';
 import { reresolveCrossStackValue } from './cross-stack.js';
 import type { ReferenceProvenance } from '../../types/state.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -203,7 +203,7 @@ export async function reresolveByRecordedRoutes(
       sourceKey
     );
   }
-  return await rebuildByToken(value, async (token) =>
+  return await rebuildByToken(value, pins, async (token) =>
     String(
       await reresolveCrossStackValue(
         resolver,
@@ -258,6 +258,7 @@ async function readsPinnedVersion(
 
 async function rebuildByToken(
   value: unknown,
+  pins: ReadonlyMap<string, string>,
   resolveToken: (token: string) => Promise<string>
 ): Promise<unknown> {
   if (typeof value === 'string') {
@@ -273,17 +274,19 @@ async function rebuildByToken(
       out += value.slice(cursor, at) + (await resolveToken(token));
       cursor = at + token.length;
     }
-    return out + value.slice(cursor);
+    return refuseUnescapedReference(value, out + value.slice(cursor), pins);
   }
   if (Array.isArray(value)) {
     const out: unknown[] = new Array(value.length) as unknown[];
-    for (let i = 0; i < value.length; i++) out[i] = await rebuildByToken(value[i], resolveToken);
+    for (let i = 0; i < value.length; i++)
+      out[i] = await rebuildByToken(value[i], pins, resolveToken);
     return out;
   }
   if (value !== null && typeof value === 'object') {
     // Null prototype: a JSON-parsed record can hold an own __proto__ key.
     const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-    for (const [k, v] of Object.entries(value)) out[k] = await rebuildByToken(v, resolveToken);
+    for (const [k, v] of Object.entries(value))
+      out[k] = await rebuildByToken(v, pins, resolveToken);
     return out;
   }
   return value;

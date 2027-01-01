@@ -1,3 +1,4 @@
+import { subVariableText } from '../../utils/json-text-mark.js';
 import { isNestedRecordName } from '../../state/nested-stack-name.js';
 import { readFileSync } from 'node:fs';
 import { InvalidArgumentError } from 'commander';
@@ -305,7 +306,8 @@ function evaluate(node: unknown, stack: DeployedShapeContext): Evaluated {
           out.push(`\${${name.slice(1)}}`);
           continue;
         }
-        const parts = Object.hasOwn(vars, name)
+        const own = Object.hasOwn(vars, name);
+        const parts = own
           ? evaluate((vars as Record<string, unknown>)[name], stack)
           : name.includes('.')
             ? attributeOf(
@@ -316,7 +318,13 @@ function evaluate(node: unknown, stack: DeployedShapeContext): Evaluated {
             : reference(name, stack);
         if (parts === undefined) return undefined;
         if (parts === MISSING) missing = true;
-        else out.push(...parts);
+        else {
+          out.push(
+            ...parts.map((part) =>
+              own && typeof part === 'string' ? subVariableText(name, part) : part
+            )
+          );
+        }
       }
       out.push(text.slice(last));
       return missing ? MISSING : out;
