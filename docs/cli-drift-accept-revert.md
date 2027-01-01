@@ -336,6 +336,13 @@ value out of band, reverting, and reading it back.
   CloudWatch alarm statistics, thresholds and metric queries. When EC2
   reports both an instance and its network interface for a route, cdkd
   restores the one the template specified if it matches the recorded value.
+- When someone switched a resource to another mode outside cdkd, the revert
+  switches it back and leaves out the settings that exist only in the other
+  mode. This covers a DynamoDB table's billing mode, a Kinesis stream's
+  capacity mode, an SQS queue's encryption, an EFS file system's throughput
+  mode, an Auto Scaling group's launch template or mixed instances policy, and
+  an EventBridge rule's schedule or event pattern. The mode is the one your
+  template's properties name.
 - Any other such property has not been measured yet, and the revert refuses
   the whole resource before any update. It marks it
   `⊘ ... NOT reverted` in the plan, names the property and reports it

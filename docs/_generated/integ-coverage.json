@@ -1769,6 +1769,7 @@
         "deep-getatt-chains",
         "drift-cc-unset-keys",
         "drift-nested-unset-members",
+        "drift-revert-exclusive-modes",
         "drift-sdk-unset-keys",
         "ecs-service-update-props",
         "full-stack-demo",
@@ -1800,6 +1801,10 @@
         ],
         "drift-nested-unset-members": [
           "l1"
+        ],
+        "drift-revert-exclusive-modes": [
+          "l1",
+          "literal"
         ],
         "drift-sdk-unset-keys": [
           "l1"
@@ -2339,6 +2344,7 @@
         "destroy-force-quit-inflight",
         "drift-revert",
         "drift-revert-autoscaling",
+        "drift-revert-exclusive-modes",
         "drift-revert-readback-placeholders",
         "drift-unapplied-update",
         "drift-unread-properties",
@@ -2413,6 +2419,10 @@
           "l2"
         ],
         "drift-revert-autoscaling": [
+          "l2",
+          "literal"
+        ],
+        "drift-revert-exclusive-modes": [
           "l2",
           "literal"
         ],
@@ -9793,6 +9803,7 @@
         "declared-default-in-place",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
+        "drift-revert-exclusive-modes",
         "ecs-schedule-targets",
         "eventbridge",
         "eventbridge-api-destination",
@@ -9826,6 +9837,10 @@
         ],
         "drift-revert-arrays": [
           "l1"
+        ],
+        "drift-revert-exclusive-modes": [
+          "l1",
+          "literal"
         ],
         "ecs-schedule-targets": [
           "l2"
@@ -10660,6 +10675,7 @@
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert",
+        "drift-revert-exclusive-modes",
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
         "drift-revert-untouched-list-entries",
@@ -11048,6 +11064,10 @@
         ],
         "drift-revert": [
           "l2"
+        ],
+        "drift-revert-exclusive-modes": [
+          "l1",
+          "literal"
         ],
         "drift-revert-firehose": [
           "l2"
@@ -11989,6 +12009,7 @@
         "create-only-resolved-move",
         "destroy-force-quit-inflight",
         "destroy-nested-cross-region",
+        "drift-revert-exclusive-modes",
         "drift-revert-firehose",
         "dynamodb-globaltable-replica-settings",
         "dynamodb-ondemand",
@@ -12028,6 +12049,10 @@
           "l2"
         ],
         "destroy-nested-cross-region": [
+          "l2",
+          "literal"
+        ],
+        "drift-revert-exclusive-modes": [
           "l2",
           "literal"
         ],
@@ -15784,6 +15809,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-create-only",
+        "drift-revert-exclusive-modes",
         "drift-revert-readback-placeholders",
         "drift-s3-fresh-bucket-baseline",
         "drift-sdk-unset-keys",
@@ -16128,6 +16154,10 @@
         ],
         "drift-revert-create-only": [
           "l1"
+        ],
+        "drift-revert-exclusive-modes": [
+          "l2",
+          "literal"
         ],
         "drift-revert-readback-placeholders": [
           "l2"

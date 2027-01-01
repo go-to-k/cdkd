@@ -24,6 +24,7 @@ import {
   measuredUnsetRevertVerdict,
 } from '../../../provisioning/unset-revert-verdicts.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
+import { settingsOfAnotherMode } from '../../../provisioning/exclusive-modes.js';
 import { undeclaredGrantDriftKeys } from '../../../analyzer/drift-undeclared-grants.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import {
@@ -226,7 +227,13 @@ function displacedSdkKeys(
       });
     }
     default:
-      return [];
+      return settingsOfAnotherMode(
+        resourceType,
+        observed,
+        record.properties ?? {},
+        aws,
+        new Set(changes.map((change) => change.path.split('.', 1)[0]!))
+      );
   }
 }
 
@@ -312,6 +319,29 @@ export function narrowSdkRouteRevert(
     return narrowRevertRouteTargets(single, aws);
   }
   return narrowRevertRouteTargets(overlay, aws);
+}
+
+/** Drops what AWS set for the mode being undone, which no recorded list of unset keys need name. */
+export function withoutOtherMode(
+  resourceType: string,
+  record: Pick<ResourceState, 'observedProperties' | 'properties'>,
+  changes: readonly PropertyDrift[],
+  overlay: Record<string, unknown>,
+  aws: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  const declared = record.properties ?? {};
+  const recorded = record.observedProperties ?? {};
+  // A snapshot can lack a declared key, which is then restored from the template.
+  const baseline = { ...declared, ...recorded };
+  const restored = new Set(changes.map((change) => change.path.split('.', 1)[0]!));
+  const otherThan = (bag: Record<string, unknown>): string[] =>
+    settingsOfAnotherMode(resourceType, bag, declared, aws, restored).filter(
+      (key) => !hasOwnKey(bag, key) && !(hasOwnKey(declared, key) && restored.has(key))
+    );
+  const byRecord = otherThan(recorded);
+  const other = byRecord.length > 0 ? byRecord : otherThan(baseline);
+  if (other.length === 0) return overlay;
+  return Object.fromEntries(Object.entries(overlay).filter(([key]) => !other.includes(key)));
 }
 
 export function unsetKeyRevertRefusal(
