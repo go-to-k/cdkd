@@ -256,7 +256,7 @@ export function renderChangeLines(
           );
         } else if (change.nestedChildOutsideRead === true) {
           logFn(
-            '      - [nested stack deployed again: a value it reads from outside the stack may have changed]'
+            '      - [nested stack deployed again: a value it reads from outside the stack may have changed, or an earlier cdkd published a Number parameter in another spelling]'
           );
         } else if (change.nestedChildMaskedRead === true) {
           logFn(

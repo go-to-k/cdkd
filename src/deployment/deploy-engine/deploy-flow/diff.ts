@@ -68,6 +68,7 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import {
   numberSpellingReplacementRefusal,
   numberSpellingsOf,
+  withChildSpellings,
 } from '../../number-spelling-refusal.js';
 import { givenNumberTexts } from '../../scalar-spelling.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
@@ -495,10 +496,14 @@ export async function calculateDeployDiff(
     if (changeType === 'NO_CHANGE')
       await earlier?.warnOfHiddenText?.(currentState.resources, logicalId);
   }
-  engine.replacementRun.numberSpellings = numberSpellingsOf(
-    givenNumberTexts(effectiveTemplate, parameterValues, engine.options.parameters),
-    engine.options.inheritedNumberRespellings,
-    Object.keys(effectiveTemplate.Parameters ?? {})
+  engine.replacementRun.numberSpellings = withChildSpellings(
+    numberSpellingsOf(
+      givenNumberTexts(effectiveTemplate, parameterValues, engine.options.parameters),
+      engine.options.inheritedNumberRespellings,
+      Object.keys(effectiveTemplate.Parameters ?? {})
+    ),
+    effectiveTemplate,
+    engine.secretsRun.fingerprintChildTemplates
   );
   const respelled = numberSpellingReplacementRefusal(
     stackName,

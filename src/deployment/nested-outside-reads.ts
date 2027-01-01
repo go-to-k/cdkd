@@ -16,6 +16,12 @@ import { IntrinsicFunctionResolver } from './intrinsic-function-resolver.js';
 import type { ChildTemplateLoader, NestedTemplate } from './masked-property-fingerprints.js';
 import { declaresUnsentProperty, mayBeUnsentProperty } from './nested-unsent-properties.js';
 import { mayForceNestedRow, type NestedRecordReader } from './nested-ssm-name-check.js';
+import { exportNameText } from './intrinsic-resolver/number-text.js';
+import {
+  differsOnlyInNumberText,
+  numberSpellingsOf,
+  readsInputs,
+} from './number-spelling-refusal.js';
 import { numberParameterText } from './scalar-coerce.js';
 import { givenNumberTexts } from './scalar-spelling.js';
 import {
@@ -176,7 +182,8 @@ async function rowVerdict(
     ? declaresUnsentProperty(child.template, check.allowedUnsupportedProperties, state.resources)
       ? (): boolean => false
       : undefined
-    : outsideReadsOf(child.template, passed);
+    : (outsideReadsOf(child.template, passed) ??
+      (publishesGivenNumber(child.template, passed) ? (): boolean => false : undefined));
   let own: Verdict = 'same';
   if (reads !== undefined) {
     const recorded = state;
@@ -206,7 +213,8 @@ function subjectBelow(
   const own =
     check.subject === 'unsent'
       ? declaresUnsentProperty(child.template, check.allowedUnsupportedProperties)
-      : outsideReadsOf(child.template, record && passedParameters(record)) !== undefined;
+      : outsideReadsOf(child.template, record && passedParameters(record)) !== undefined ||
+        publishesGivenNumber(child.template, record && passedParameters(record));
   if (own) return true;
   return Object.entries(child.template.Resources ?? {}).some(([id, resource]) => {
     if (resource?.Type !== NESTED_STACK_TYPE) return false;
@@ -318,6 +326,51 @@ export function outsideReadsOf(
       reads({ Condition: r?.Condition, Properties: r?.Properties })
     ) || reads(template.Outputs);
   return read ? reads : undefined;
+}
+
+/** Whether an output reads a Number parameter whose text may not be its number's. */
+function publishesGivenNumber(
+  template: CloudFormationTemplate,
+  passed?: Readonly<Record<string, unknown>>
+): boolean {
+  const names = new Set(
+    Object.entries(template.Parameters ?? {}).flatMap(([name, definition]) => {
+      const { Type, Default } = (definition ?? {}) as { Type?: unknown; Default?: unknown };
+      if (Type !== 'Number' && Type !== 'List<Number>') return [];
+      if (passed === undefined) return [name];
+      const text = String((Object.hasOwn(passed, name) ? passed[name] : Default) ?? '');
+      return text.split(',').some((item) => String(Number(item)) !== item) ? [name] : [];
+    })
+  );
+  return names.size > 0 && readsInputs(template.Outputs, names);
+}
+
+/**
+ * Whether the record holds an output an earlier cdkd published with a Number parameter's number in
+ * place of its text, so the child runs once to publish the text.
+ */
+async function publishesEarlierNumber(
+  context: LevelContext,
+  state: StackState,
+  holds: ConditionVerdict,
+  resolve: (node: unknown) => Promise<unknown>
+): Promise<boolean> {
+  const spellings = numberSpellingsOf(context.givenNumberTexts ?? new Map(), undefined, []);
+  if (spellings.respellings.size === 0 || !isReadableBag(state.outputs)) return false;
+  for (const [name, output] of Object.entries(context.template.Outputs ?? {})) {
+    if (!readsInputs(output?.Value, spellings.readers) || holds(output.Condition) !== true)
+      continue;
+    const recorded = Object.hasOwn(state.outputs ?? {}, name) ? state.outputs?.[name] : undefined;
+    if (recorded === undefined || mentionsMask(recorded)) continue;
+    const now = await resolve(output.Value).catch(() => undefined);
+    if (
+      now !== undefined &&
+      differsOnlyInNumberText(outputText(recorded), outputText(now), spellings.respellings)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function substituted(text: string): string[] {
@@ -487,6 +540,8 @@ async function ownReadsVerdict(
   let unproven = false;
   const resolve = (node: unknown): Promise<unknown> =>
     resolver.resolve(structuredClone(node), context);
+  const publish = (node: unknown): Promise<unknown> =>
+    resolver.resolve(structuredClone(node), { ...context, publishes: true });
 
   const resources: CloudFormationTemplate['Resources'] = {};
   const records: Record<string, ResourceState> = {};
@@ -535,8 +590,10 @@ async function ownReadsVerdict(
       properties: picked(record.properties, keys),
     } as ResourceState;
   }
-  const outputs = await outputsVerdict(template, state, reads, holds, resolve);
+  const outputs = await outputsVerdict(template, state, reads, holds, publish);
   if (outputs === 'moved') return outputs;
+  if (check.subject !== 'unsent' && (await publishesEarlierNumber(context, state, holds, publish)))
+    return 'moved';
   const settled: Verdict = unproven ? 'unproven' : outputs;
   if (Object.keys(resources).length === 0) return settled;
 
@@ -630,7 +687,7 @@ async function outputsVerdict(
     if (reads(exported) && selectsByUnknown(exported, holds)) {
       verdict = 'unproven';
     } else if (reads(exported)) {
-      const now = await resolve(exported);
+      const now = exportNameText(await resolve(exported));
       // Two exports may have swapped their names.
       if (
         typeof now === 'string' &&

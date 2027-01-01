@@ -58,7 +58,11 @@ import { withLogMuted } from '../../../utils/log-mute.js';
 import { changesSinceEarlier, comparingQuietly } from '../../../deployment/earlier-comparison.js';
 import { mayBindPadded } from '../../../deployment/untrimmed-bindings.js';
 import { paddingBetween } from '../../../deployment/padded-comparison.js';
-import { numberSpellingsOf } from '../../../deployment/number-spelling-refusal.js';
+import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
+import {
+  numberSpellingsOf,
+  withChildSpellings,
+} from '../../../deployment/number-spelling-refusal.js';
 import {
   asLoadedOf,
   comparedAroundPadding,
@@ -707,10 +711,14 @@ async function stackDiffOf(
     { conditions: knownConditions, options, stateBackend, region, logger }
   );
   blocking = [...blocking, ...planned.blocking];
-  const spellings = numberSpellingsOf(
-    givenTexts ?? new Map(),
-    options.inheritedInputs?.numberRespellings,
-    Object.keys(effectiveTemplate.Parameters ?? {})
+  const spellings = withChildSpellings(
+    numberSpellingsOf(
+      givenTexts ?? new Map(),
+      options.inheritedInputs?.numberRespellings,
+      Object.keys(effectiveTemplate.Parameters ?? {})
+    ),
+    effectiveTemplate,
+    childTemplateLoader(options.nestedTemplates)
   );
   const respelling = respellings(stackName, planned, effectiveTemplate, spellings, conditionScope);
   for (const line of respelling.warnings) warnOfRefusal(logger, stackName, printing.mask(line));
@@ -870,7 +878,8 @@ async function stackDiffOf(
     preview: crossStackPreview,
     record: recordCrossStackPreview,
     region,
-    resolve: resolveFn,
+    // Resolves export names only.
+    resolve: notingMasks(resolveRecordingInto, diffSecrets)(diffSecrets),
     secretFedNames,
     storedExportNames: currentState.exportNames,
   });

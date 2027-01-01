@@ -1,4 +1,4 @@
-/** An output or an export name that reads a Number parameter publishes its given text (#9969). */
+/** An output or an export name that reads a Number parameter publishes its given text. */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 vi.mock('../../../src/utils/logger.js', async () =>
@@ -24,6 +24,7 @@ vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 import { logged, resetDoubles } from './_held-reference-doubles.js';
 import type { Bag } from './_held-reference-harness.js';
 import { REGION, World } from './_held-reference-world.js';
+import { resolvedExportNames } from '../../../src/analyzer/cross-stack-preview.js';
 import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
 import {
   numberSpellingExportHint,
@@ -44,6 +45,18 @@ const WRAPS: Record<string, (node: unknown) => unknown> = {
   bare: (node) => node,
   'Fn::If': (node) => ({ 'Fn::If': ['Yes', node, 'other'] }),
   'Fn::Select over a literal list': (node) => ({ 'Fn::Select': [1, ['x', node]] }),
+  'Fn::Select over a list an Fn::If takes': (node) => ({
+    'Fn::Select': ['0', { 'Fn::If': ['Yes', [node], ['z']] }],
+  }),
+  'Fn::Select past a dropped AWS::NoValue': (node) => ({
+    'Fn::Select': [1, [{ 'Fn::If': ['Yes', { Ref: 'AWS::NoValue' }, 'n'] }, 'x', node]],
+  }),
+  'Fn::Select at a mapped index': (node) => ({
+    'Fn::Select': [{ 'Fn::FindInMap': ['M', 'a', 'one'] }, ['x', node]],
+  }),
+  'Fn::Select at a String parameter index': (node) => ({
+    'Fn::Select': [{ Ref: 'One' }, ['x', node]],
+  }),
   'Fn::Sub': (node) => ({ 'Fn::Sub': ['${V}', { V: node }] }),
   'Fn::Join': (node) => ({ 'Fn::Join': ['', [node]] }),
 };
@@ -58,7 +71,8 @@ const QUEUE = { Type: 'AWS::SQS::Queue', Properties: { DelaySeconds: 1 } };
 
 function templateOf(w: World, level: (typeof LEVELS)[number], type: string, given: string, value: unknown): Bag {
   const own = {
-    Parameters: { P: { Type: type, Default: given } },
+    Parameters: { P: { Type: type, Default: given }, One: { Type: 'String', Default: '1' } },
+    Mappings: { M: { a: { one: 1 } } },
     Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
     Resources: { Q: QUEUE },
     Outputs: { O: { Value: value } },
@@ -122,6 +136,18 @@ describe.each(
   });
 });
 
+it('a canonical item of a respelled list stays as recorded, so its export does not change', async () => {
+  const w = new World();
+  const template = (ports: string) => ({
+    Parameters: { P: { Type: 'List<Number>', Default: ports } },
+    Resources: { Q: QUEUE },
+    Outputs: { O: { Value: { 'Fn::Select': [0, { Ref: 'P' }] }, Export: { Name: 'exported' } } },
+  });
+  expect(await w.deploy(template('5,7'))).toBeUndefined();
+  importedBy(w);
+  expect(await w.deploy(template('5,007'))).toBeUndefined();
+});
+
 describe('an export name that reads a Number parameter', () => {
   it.each([
     ['007', '007'],
@@ -174,6 +200,98 @@ describe('over a record an earlier cdkd wrote with the number', () => {
     const asPublished = { ...template, Parameters: { P: { Type: 'Number', Default: '15.1' } } };
     expect(await w.deploy(asPublished)).toBeUndefined();
     expect(outputsOf(w)).toEqual({ O: 15.1, exported: 15.1 });
+  });
+});
+
+describe('over a nested record an earlier cdkd wrote with the number', () => {
+  const child = {
+    Parameters: { P: { Type: 'Number', Default: '15.10' } },
+    Resources: { Q: QUEUE },
+    Outputs: { O: { Value: { Ref: 'P' } } },
+  };
+  const upgraded = async (reader: Bag): Promise<{ w: World; template: Bag }> => {
+    const w = new World();
+    const template = {
+      Resources: { C: w.nested(child), ...reader },
+      Outputs: { O: { Value: { 'Fn::GetAtt': ['C', 'Outputs.O'] } } },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    const earlier = (node: unknown): unknown =>
+      JSON.parse(JSON.stringify(node).replaceAll('"15.10"', '15.1').replaceAll('v15.10', 'v15.1'));
+    for (const [name, state] of w.states) w.states.set(name, earlier(state) as never);
+    for (const [id, live] of w.live) w.live.set(id, earlier(live) as Bag);
+    return { w, template };
+  };
+
+  it('the deploy runs the child once, and then diff and deploy change nothing', async () => {
+    const { w, template } = await upgraded({});
+    expect((await w.diff(template)).changed).toEqual(['R/C']);
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(outputsOf(w)).toEqual({ O: '15.10' });
+    expect(w.states.get('R~C')!.outputs).toEqual({ O: '15.10' });
+    const after = await w.diff(template);
+    expect(after.changed).toEqual([]);
+    expect(outputRows(after.json)).toEqual([]);
+  });
+
+  it('refuses to replace a parent resource over the spelling', async () => {
+    const { w, template } = await upgraded({
+      L: {
+        Type: 'AWS::AutoScaling::LaunchConfiguration',
+        Properties: {
+          ImageId: 'ami-1',
+          UserData: { 'Fn::Join': ['', ['v', { 'Fn::GetAtt': ['C', 'Outputs.O'] }]] },
+        },
+      },
+    });
+    const outcome = await w.deploy(template);
+    const messages: string[] = [];
+    for (let e = outcome as Error | undefined; e; e = e.cause as Error | undefined) messages.push(e.message);
+    expect(messages.join('\n')).toMatch(/cdkd refuses to replace L: UserData differs/);
+    expect(w.sent.filter((s) => s.id === 'L')).toEqual([]);
+  });
+});
+
+describe('an importer that names the export by a Number parameter', () => {
+  it.each(['007', '7'])('reads the export %s', async (name) => {
+    const w = new World();
+    w.states.set('Producer', {
+      version: 19,
+      stackName: 'Producer',
+      region: REGION,
+      resources: {},
+      outputs: { O: 'v', [name]: 'v' },
+      exportNames: [name],
+      lastModified: 0,
+    } as never);
+    const template = {
+      Parameters: { P: { Type: 'Number', Default: name } },
+      Resources: { Q: QUEUE },
+      Outputs: { Read: { Value: { 'Fn::ImportValue': { Ref: 'P' } } } },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(outputsOf(w)).toEqual({ Read: 'v' });
+  });
+});
+
+it('refuses to move an imported export under the name of a NoEcho Number parameter', async () => {
+  const w = new World();
+  const template = (name: unknown) => ({
+    ...(typeof name !== 'string' && {
+      Parameters: { P: { Type: 'Number', NoEcho: true, Default: '7' } },
+    }),
+    Resources: { Q: QUEUE },
+    Outputs: { O: { Value: 'v', Export: { Name: name } } },
+  });
+  expect(await w.deploy(template('7'))).toBeUndefined();
+  importedBy(w, '7');
+  expect(await w.deploy(template({ Ref: 'P' }))).toMatchObject({ code: 'EXPORT_IN_USE' });
+});
+
+describe('resolvedExportNames', () => {
+  it('previews an export that a canonical Number parameter names', async () => {
+    const template = { Outputs: { O: { Value: 'v', Export: { Name: { Ref: 'P' } } } } } as never;
+    expect(await resolvedExportNames(template, async () => 7)).toEqual(new Map([['O', '7']]));
   });
 });
 

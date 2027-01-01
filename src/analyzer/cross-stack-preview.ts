@@ -1,4 +1,5 @@
 /** Display only: nothing here may be persisted or sent. */
+import { exportNameText } from '../deployment/intrinsic-resolver/number-text.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResourceChange, StackState } from '../types/state.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
@@ -365,7 +366,8 @@ export async function resolvedExportNames(
     const exportName = (definition as { Export?: { Name?: unknown } } | undefined)?.Export?.Name;
     if (exportName === undefined) continue;
     try {
-      const resolved = typeof exportName === 'string' ? exportName : await resolve(exportName);
+      const resolved =
+        typeof exportName === 'string' ? exportName : exportNameText(await resolve(exportName));
       if (typeof resolved === 'string') names.set(outputName, resolved);
     } catch {
       // Unresolvable: previews nothing for this output's export.

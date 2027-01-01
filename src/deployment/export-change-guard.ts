@@ -30,6 +30,8 @@ import {
   ANOMALY_DETECTOR_TYPE,
 } from '../provisioning/anomaly-detector-id.js';
 import { takenFnIfArms } from './recreate-target-readers.js';
+import { declaresNoEcho } from './noecho-declared.js';
+import { exportNameNoEchoParameters } from './outputs-export-alias.js';
 import { exportNameText } from './intrinsic-resolver/number-text.js';
 import { heldVersionSources, holdVersion } from './same-content-versions.js';
 import { importableOutputKeys } from '../types/state.js';
@@ -112,6 +114,11 @@ export async function findAffectedExports({
   if (published.length === 0) return [];
   const publishedSet = new Set(published);
 
+  const noEcho = new Set(
+    Object.entries(template.Parameters ?? {}).flatMap(([name, definition]) =>
+      declaresNoEcho(definition) ? [name] : []
+    )
+  );
   const declared = new Map<string, TemplateOutput>();
   const legacy = currentState.exportNames === undefined;
   for (const [outputKey, output] of Object.entries(template.Outputs ?? {})) {
@@ -123,6 +130,10 @@ export async function findAffectedExports({
     let name: unknown = exportName;
     if (typeof name !== 'string') {
       if (holdsDynamicReference(exportName)) continue;
+      // The deploy refuses to publish under such a name.
+      if (exportNameNoEchoParameters(exportName, { parameters: noEcho, conditions }).length > 0) {
+        continue;
+      }
       try {
         name = exportNameText(await resolve(exportName));
       } catch {

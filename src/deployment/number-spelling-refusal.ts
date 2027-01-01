@@ -7,6 +7,8 @@ import type { CloudFormationTemplate } from '../types/resource.js';
 import { CdkdError } from '../utils/error-handler.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { declaresNoEcho } from './noecho-declared.js';
+import type { ChildTemplateLoader } from './masked-property-fingerprints.js';
 import { plainTextOf } from './padded-comparison.js';
 import { exportNameText } from './intrinsic-resolver/number-text.js';
 
@@ -108,6 +110,46 @@ export function numberSpellingsOf(
     respellings: new Map([...(inherited ?? []), ...numberRespellingsOf(givenTexts)]),
     readers: new Set([...givenTexts.keys(), ...(handed ? parameterNames : [])]),
   };
+}
+
+/**
+ * `spellings` with those of the Number parameters declared below: an output of a nested stack
+ * brings their text into this stack.
+ */
+export function withChildSpellings(
+  spellings: NumberSpellings,
+  template: CloudFormationTemplate,
+  loader: ChildTemplateLoader | undefined
+): NumberSpellings {
+  const texts = new Map<string, string>();
+  const walk = (
+    parent: CloudFormationTemplate,
+    load: ChildTemplateLoader,
+    chain: ReadonlySet<string>
+  ): void => {
+    for (const [logicalId, resource] of Object.entries(parent.Resources ?? {})) {
+      if (resource?.Type !== 'AWS::CloudFormation::Stack') continue;
+      const child = load(logicalId);
+      if (child === undefined || chain.has(child.identity)) continue;
+      const passed = (resource.Properties?.['Parameters'] ?? {}) as Record<string, unknown>;
+      for (const [name, definition] of Object.entries(child.template.Parameters ?? {})) {
+        const { Type, Default } = (definition ?? {}) as { Type?: unknown; Default?: unknown };
+        if ((Type !== 'Number' && Type !== 'List<Number>') || declaresNoEcho(definition)) continue;
+        const given = Object.hasOwn(passed, name) ? passed[name] : Default;
+        if (typeof given !== 'string') continue;
+        for (const item of given.split(',')) {
+          const text = item.trim();
+          if (text !== '' && Number.isFinite(Number(text))) texts.set(text, text);
+        }
+      }
+      walk(child.template, child.childTemplate, new Set(chain).add(child.identity));
+    }
+  };
+  if (loader !== undefined) walk(template, loader, new Set());
+  const below = numberRespellingsOf(texts);
+  return below.size === 0
+    ? spellings
+    : { ...spellings, respellings: new Map([...below, ...spellings.respellings]) };
 }
 
 /** The replacing rows of `change` that only a Number's spelling causes. */
