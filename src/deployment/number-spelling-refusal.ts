@@ -3,10 +3,12 @@
  * (`1.5` for `1.50`). A replacement that only that spelling causes is refused, never made.
  */
 import type { ResourceChange } from '../types/state.js';
+import type { CloudFormationTemplate } from '../types/resource.js';
 import { CdkdError } from '../utils/error-handler.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { plainTextOf } from './padded-comparison.js';
+import { exportNameText } from './intrinsic-resolver/number-text.js';
 
 function textOf(value: unknown, map: (leaf: string) => string): string {
   return (
@@ -135,6 +137,56 @@ export function numberSpellingRefusal(
       'and 007 as 7, where CloudFormation writes the text given). Nothing was changed. Give the ' +
       'parameter in the form the resource holds (1.5, 7), or declare it String.',
     'NUMBER_SPELLING_REPLACEMENT'
+  );
+}
+
+/**
+ * Names the outputs an export refusal finds changed only because an earlier cdkd published a Number
+ * parameter as its number. Published as a number or as text built from one.
+ */
+export async function numberSpellingExportHint({
+  stackName,
+  outputs,
+  published,
+  refusedExports,
+  resolve,
+  spellings,
+}: {
+  stackName: string;
+  outputs: CloudFormationTemplate['Outputs'];
+  published: Readonly<Record<string, unknown>>;
+  refusedExports: ReadonlySet<string>;
+  resolve: (value: unknown) => Promise<unknown>;
+  spellings: NumberSpellings;
+}): Promise<string | undefined> {
+  if (spellings.respellings.size === 0) return undefined;
+  const respelled: string[] = [];
+  for (const [key, output] of Object.entries(outputs ?? {})) {
+    const name = (output as { Export?: { Name?: unknown } } | null)?.Export?.Name;
+    if (name === undefined || !readsInputs(output.Value, spellings.readers)) continue;
+    try {
+      const exportName = exportNameText(typeof name === 'string' ? name : await resolve(name));
+      if (typeof exportName !== 'string' || !refusedExports.has(exportName)) continue;
+      const recorded = Object.hasOwn(published, exportName) ? published[exportName] : undefined;
+      if (
+        differsOnlyInNumberText(
+          typeof recorded === 'number' ? String(recorded) : recorded,
+          await resolve(output.Value),
+          spellings.respellings
+        )
+      ) {
+        respelled.push(key);
+      }
+    } catch {
+      continue;
+    }
+  }
+  if (respelled.length === 0) return undefined;
+  return (
+    safeMsg`${stackName}: output ${respelled.join(', ')} differs from the published value only by how ` +
+    'a Number parameter is spelled: an earlier cdkd published 1.50 as 1.5 and 007 as 7, where ' +
+    'CloudFormation publishes the text given. To keep the published value, give the parameter in ' +
+    'that form (1.5, 7). To publish the text given, deploy the importing stacks together with this one.'
   );
 }
 

@@ -82,6 +82,8 @@ export interface ResolverContext {
   heldParameterTexts?: ReadonlyMap<string, string | readonly string[]>;
   /** What `Fn::Join` / `Fn::Sub` write for a Number parameter: absent writes its number. */
   givenNumberTexts?: ReadonlyMap<string, string | readonly string[]>;
+  /** Resolves what the stack publishes (an output, an export name), which CloudFormation holds as text. */
+  publishes?: true;
   /** Set inside an `Fn::Select` index a secret can reach: `Ref` serves the bound number, not its text. */
   servesBoundNumbers?: true;
   /** Set by Conditions: each `Fn::Select` node's validated index, for `heldParameterTexts`. */

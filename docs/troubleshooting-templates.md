@@ -281,6 +281,13 @@ value you supply and for a `Default` written as a string; a numeric
 `"Default": 2.0` is already the number `2` once the template is parsed, so it is
 sent as `"2"`.
 
+An output, and an export name, that reads a `Number` parameter publishes the
+given text too. cdkd up to 0.389.2 published the number (`15.1` for `15.10`), so
+the next deploy changes such an output. Where another stack imports it, that
+deploy is refused with `EXPORT_IN_USE`: give the parameter as the published
+number to keep the value, or deploy the importing stacks together with this one
+to take the text.
+
 ## "The following custom resources pass a secure dynamic reference"
 
 ```

@@ -1,6 +1,6 @@
 /**
- * CloudFormation writes a Number / List<Number> parameter into `Fn::Join` and `Fn::Sub`, and reads one
- * as an `Fn::FindInMap` key, as the text it was given (`1.50`, `007`), not as its number.
+ * CloudFormation writes a Number / List<Number> parameter into `Fn::Join`, `Fn::Sub` and an output,
+ * and reads one as an `Fn::FindInMap` key, as the text it was given (`1.50`, `007`), not as its number.
  */
 import type { ResolverContext } from './context.js';
 
@@ -32,10 +32,10 @@ function textOfNode(context: ResolverContext, node: unknown, depth = 0): unknown
           : typeof ref === 'string'
             ? parameters.get(ref)
             : index;
+      if (typeof at !== 'number' || !Number.isInteger(at) || at < 0) return undefined;
+      if (Array.isArray(list)) return textOfNode(context, list[at], depth + 1);
       const items = textOfNode(context, list, depth + 1);
-      return typeof at === 'number' && Number.isInteger(at) && at >= 0 && Array.isArray(items)
-        ? items.at(at)
-        : undefined;
+      return Array.isArray(items) ? items.at(at) : undefined;
     }
     default:
       return undefined;
@@ -64,4 +64,9 @@ export function givenNumberTexts(
   return values.every((value, i) => typeof value === 'number' && Number(texts[i]) === value)
     ? [...(texts as string[])]
     : undefined;
+}
+
+/** An export name is text: a Number parameter of plain digits resolves to a number. */
+export function exportNameText(name: unknown): unknown {
+  return typeof name === 'number' ? String(name) : name;
 }

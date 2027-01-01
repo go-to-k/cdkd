@@ -30,6 +30,7 @@ import {
   ANOMALY_DETECTOR_TYPE,
 } from '../provisioning/anomaly-detector-id.js';
 import { takenFnIfArms } from './recreate-target-readers.js';
+import { exportNameText } from './intrinsic-resolver/number-text.js';
 import { heldVersionSources, holdVersion } from './same-content-versions.js';
 import { importableOutputKeys } from '../types/state.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
@@ -123,7 +124,7 @@ export async function findAffectedExports({
     if (typeof name !== 'string') {
       if (holdsDynamicReference(exportName)) continue;
       try {
-        name = await resolve(exportName);
+        name = exportNameText(await resolve(exportName));
       } catch {
         continue;
       }

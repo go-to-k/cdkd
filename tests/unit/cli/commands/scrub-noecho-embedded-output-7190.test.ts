@@ -104,6 +104,13 @@ describe('cdkd scrub - an output embedding a NoEcho value is stored *** whole (#
     attributeIsNoEcho: (id: string, attribute: string) => id === 'Tok' && attribute === 'Token',
   };
 
+  it.each(['007', '7'])('keeps and masks the export a Number parameter names %s (#9969)', async (name) => {
+    const tpl = template({ Emb: { Value: JOIN, Export: { Name: { Ref: 'Num' } } } });
+    tpl.Parameters!['Num'] = { Type: 'Number', Default: name };
+    const saved = await scrub(stateWith({ Emb: 'token=plain;', [name]: 'token=plain;' }), tpl);
+    expect(saved?.outputs).toEqual({ Emb: '***', [name]: '***' });
+  });
+
   it('leaves an output already stored *** alone, and the diff is clean', async () => {
     const tpl = template({ Emb: { Value: JOIN } });
     const state = stateWith({ Emb: '***', Gone: 'stale' });

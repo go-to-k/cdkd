@@ -1,0 +1,239 @@
+/** An output or an export name that reads a Number parameter publishes its given text (#9969). */
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+
+vi.mock('../../../src/utils/logger.js', async () =>
+  (await import('./_held-reference-doubles.js')).loggerModule()
+);
+vi.mock('../../../src/utils/aws-clients.js', async () =>
+  (await import('./_held-reference-doubles.js')).awsClientsModule()
+);
+vi.mock('@aws-sdk/client-cloudformation', async (actual) =>
+  (await import('./_held-reference-doubles.js')).cloudFormationModule(await actual<object>())
+);
+vi.mock('@aws-sdk/client-secrets-manager', async (actual) =>
+  (await import('./_held-reference-doubles.js')).secretsManagerModule(await actual<object>())
+);
+vi.mock('@aws-sdk/client-ssm', async (actual) =>
+  (await import('./_held-reference-doubles.js')).ssmModule(await actual<object>())
+);
+vi.mock('@aws-sdk/client-kms', async (actual) =>
+  (await import('./_held-reference-doubles.js')).kmsModule(await actual<object>())
+);
+vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
+
+import { logged, resetDoubles } from './_held-reference-doubles.js';
+import type { Bag } from './_held-reference-harness.js';
+import { REGION, World } from './_held-reference-world.js';
+import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
+import {
+  numberSpellingExportHint,
+  numberSpellingsOf,
+} from '../../../src/deployment/number-spelling-refusal.js';
+
+/** [parameter type, given text]. */
+const SPELLINGS: ReadonlyArray<readonly [string, string]> = [
+  ['Number', '1.50'],
+  ['Number', '007'],
+  ['Number', '+1'],
+  ['Number', '1e3'],
+  ['Number', '7'],
+  ['List<Number>', '5,1.50'],
+  ['List<Number>', '5,007'],
+];
+const WRAPS: Record<string, (node: unknown) => unknown> = {
+  bare: (node) => node,
+  'Fn::If': (node) => ({ 'Fn::If': ['Yes', node, 'other'] }),
+  'Fn::Select over a literal list': (node) => ({ 'Fn::Select': [1, ['x', node]] }),
+  'Fn::Sub': (node) => ({ 'Fn::Sub': ['${V}', { V: node }] }),
+  'Fn::Join': (node) => ({ 'Fn::Join': ['', [node]] }),
+};
+const LEVELS = ['the stack', 'a child, read by its parent'] as const;
+
+const readOf = (type: string): unknown =>
+  type === 'Number' ? { Ref: 'P' } : { 'Fn::Select': [1, { Ref: 'P' }] };
+const textOf = (type: string, given: string): string =>
+  type === 'Number' ? given : given.split(',')[1]!;
+
+const QUEUE = { Type: 'AWS::SQS::Queue', Properties: { DelaySeconds: 1 } };
+
+function templateOf(w: World, level: (typeof LEVELS)[number], type: string, given: string, value: unknown): Bag {
+  const own = {
+    Parameters: { P: { Type: type, Default: given } },
+    Conditions: { Yes: { 'Fn::Equals': ['a', 'a'] } },
+    Resources: { Q: QUEUE },
+    Outputs: { O: { Value: value } },
+  };
+  if (level === 'the stack') {
+    return { ...own, Outputs: { O: { Value: value, Export: { Name: 'exported' } } } };
+  }
+  return {
+    Resources: { C: w.nested(own) },
+    Outputs: { O: { Value: { 'Fn::GetAtt': ['C', 'Outputs.O'] } } },
+  };
+}
+
+/** Every output change of a `cdkd diff --json` document, nested stacks included. */
+function outputRows(json: string): unknown[] {
+  const rows: unknown[] = [];
+  JSON.parse(json, (key, value: unknown) => {
+    if (key === 'outputChanges') rows.push(...(value as unknown[]));
+    return value;
+  });
+  return rows;
+}
+
+/** Another stack imports the export `name` of `R`. */
+function importedBy(w: World, name = 'exported'): void {
+  w.states.set('Consumer', {
+    ...w.states.get('R')!,
+    stackName: 'Consumer',
+    resources: {},
+    outputs: {},
+    exportNames: [],
+    imports: [{ sourceStack: 'R', sourceRegion: REGION, exportName: name }],
+  } as never);
+}
+
+const outputsOf = (w: World): Bag => w.states.get('R')!.outputs as Bag;
+
+beforeEach(resetDoubles);
+
+describe.each(
+  SPELLINGS.flatMap(([type, given]) =>
+    Object.keys(WRAPS).flatMap((wrap) =>
+      LEVELS.map((level) => [`${type} ${given}, ${wrap}, ${level}`, { type, given, wrap, level }] as const)
+    )
+  )
+)('%s', (_name, { type, given, wrap, level }) => {
+  it('publishes the given text, and the next diff and deploy change nothing', async () => {
+    const w = new World();
+    const template = templateOf(w, level, type, given, WRAPS[wrap]!(readOf(type)));
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(String(outputsOf(w)['O'])).toBe(textOf(type, given));
+    if (level === 'the stack') expect(String(outputsOf(w)['exported'])).toBe(textOf(type, given));
+    const before = structuredClone(outputsOf(w));
+    expect(outputRows((await w.diff(template)).json)).toEqual([]);
+    importedBy(w);
+    const approveDeployment = vi.fn(async () => undefined);
+    expect(await w.deploy(template, { requireApproval: 'any-change', approveDeployment })).toBeUndefined();
+    expect(approveDeployment).not.toHaveBeenCalled();
+    expect(w.sent).toEqual([]);
+    expect(outputsOf(w)).toEqual(before);
+  });
+});
+
+describe('an export name that reads a Number parameter', () => {
+  it.each([
+    ['007', '007'],
+    ['7', '7'],
+  ])('%s is exported as %s', async (given, name) => {
+    const w = new World();
+    const template = {
+      Parameters: { P: { Type: 'Number', Default: given } },
+      Resources: { Q: QUEUE },
+      Outputs: { O: { Value: 'v', Export: { Name: { Ref: 'P' } } } },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(outputsOf(w)).toEqual({ O: 'v', [name]: 'v' });
+    expect(w.states.get('R')!.exportNames).toEqual([name]);
+    expect(outputRows((await w.diff(template)).json)).toEqual([]);
+    importedBy(w, name);
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(outputsOf(w)).toEqual({ O: 'v', [name]: 'v' });
+  });
+});
+
+describe('over a record an earlier cdkd wrote with the number', () => {
+  const template = {
+    Parameters: { P: { Type: 'Number', Default: '15.10' } },
+    Resources: { Q: QUEUE },
+    Outputs: { O: { Value: { Ref: 'P' }, Export: { Name: 'exported' } } },
+  };
+  const upgraded = async (): Promise<World> => {
+    const w = new World();
+    expect(await w.deploy(template)).toBeUndefined();
+    const state = w.states.get('R')!;
+    w.states.set('R', { ...state, outputs: { O: 15.1, exported: 15.1 } as never });
+    return w;
+  };
+
+  it('diff shows the move and the deploy takes the text, touching no resource', async () => {
+    const w = await upgraded();
+    expect(outputRows((await w.diff(template)).json)).not.toEqual([]);
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(outputsOf(w)).toEqual({ O: '15.10', exported: '15.10' });
+    expect(w.sent).toEqual([]);
+  });
+
+  it('refuses the move while another stack imports it, saying why, until the parameter is the number', async () => {
+    const w = await upgraded();
+    importedBy(w);
+    expect(await w.deploy(template)).toMatchObject({ code: 'EXPORT_IN_USE' });
+    expect(logged.warn.join('\n')).toMatch(/output O differs from the published value only by/);
+    expect(outputsOf(w)).toEqual({ O: 15.1, exported: 15.1 });
+    const asPublished = { ...template, Parameters: { P: { Type: 'Number', Default: '15.1' } } };
+    expect(await w.deploy(asPublished)).toBeUndefined();
+    expect(outputsOf(w)).toEqual({ O: 15.1, exported: 15.1 });
+  });
+});
+
+describe('a deploy whose every change is allowed', () => {
+  it('asks no approval for an output that reads a Number parameter', async () => {
+    const w = new World();
+    const template = (delay: number) => ({
+      Parameters: { P: { Type: 'Number', Default: '15.10' } },
+      Resources: { Q: { Type: 'AWS::SQS::Queue', Properties: { DelaySeconds: delay } } },
+      Outputs: { O: { Value: { Ref: 'P' }, Export: { Name: { Ref: 'P' } } } },
+    });
+    expect(await w.deploy(template(1))).toBeUndefined();
+    const approveDeployment = vi.fn(async () => true);
+    const allowChange = new ChangeAllowance(['AWS::SQS::Queue']);
+    expect(
+      await w.deploy(template(2), { requireApproval: 'any-change', approveDeployment, allowChange })
+    ).toBeUndefined();
+    expect(w.sent.map((s) => s.op)).toEqual(['update']);
+    expect(approveDeployment).not.toHaveBeenCalled();
+  });
+});
+
+describe('an export compared after an update', () => {
+  it('a Number parameter beside a changed attribute still equals what was published', async () => {
+    const w = new World();
+    const template = (delay: number) => ({
+      Parameters: { P: { Type: 'Number', Default: '15.10' } },
+      Resources: {
+        Q: { Type: 'Custom::Thing', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h', Delay: delay } },
+      },
+      Outputs: {
+        O: {
+          Value: { 'Fn::Select': [1, [{ Ref: 'Q' }, { Ref: 'P' }]] },
+          Export: { Name: 'exported' },
+        },
+      },
+    });
+    expect(await w.deploy(template(1))).toBeUndefined();
+    importedBy(w);
+    expect(await w.deploy(template(2))).toBeUndefined();
+    expect(outputsOf(w)['exported']).toBe('15.10');
+  });
+});
+
+describe('numberSpellingExportHint', () => {
+  const hint = (published: unknown, now: unknown, refused = ['exported']) =>
+    numberSpellingExportHint({
+      stackName: 'R',
+      outputs: { O: { Value: { Ref: 'P' }, Export: { Name: 'exported' } } } as never,
+      published: { exported: published },
+      refusedExports: new Set(refused),
+      resolve: async () => now,
+      spellings: numberSpellingsOf(new Map([['P', '15.10']]), undefined, ['P']),
+    });
+
+  it('names the output whose only move is the spelling', async () => {
+    expect(await hint(15.1, '15.10')).toMatch(/^R: output O differs from the published value only by/);
+  });
+  it('says nothing of a real move, or of an export not refused', async () => {
+    expect(await hint(15.2, '15.10')).toBeUndefined();
+    expect(await hint(15.1, '15.10', ['other'])).toBeUndefined();
+  });
+});

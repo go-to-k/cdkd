@@ -130,6 +130,23 @@ export class ConditionsStack extends cdk.Stack {
       });
     }
 
+    // An output and an export name that read a Number parameter publish its given text (#9969).
+    new cdk.CfnOutput(this, 'NumberText', {
+      value: ratioParam.valueAsString,
+      exportName: `${this.stackName}-ratio`,
+    });
+    new cdk.CfnOutput(this, 'SelectedNumberText', {
+      value: cdk.Fn.select(1, weightsParam.valueAsList),
+    });
+    const exportNumberParam = new cdk.CfnParameter(this, 'ExportNumber', {
+      type: 'Number',
+      default: '0099690',
+    });
+    new cdk.CfnOutput(this, 'NumberNamed', {
+      value: 'named',
+      exportName: exportNumberParam.valueAsString,
+    });
+
     // An Fn::Select at a computed index picks a NoEcho Number's text, which equals its bare Ref.
     const padSlotParam = new cdk.CfnParameter(this, 'PadSlot', { type: 'String', default: '0' });
     const secretSelected = new cdk.CfnCondition(this, 'SecretSelected', {

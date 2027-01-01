@@ -437,7 +437,7 @@ async function executeDeploymentBody(
           },
           stackName
         );
-        return engine.resolver.resolve(value, context);
+        return engine.resolver.resolve(value, { ...context, publishes: true });
       },
     });
   } catch (error) {
