@@ -46,11 +46,13 @@ describe('a Cloud Control update is noted apart, for a force-quit only (go-to-k/
     });
     return { ...made, replacementRun };
   };
+  const lost = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
   const refused = Object.assign(new Error('no'), { $metadata: { httpStatusCode: 400 } });
 
   it.each([
     ['its request', (n: ReturnType<typeof noter>) => n.noteRequest?.(), ['R']],
     ["a service's own call", (n: ReturnType<typeof noter>) => n.note?.('TagResourceCommand'), ['R']],
+    ['a call whose answer was lost', (n: ReturnType<typeof noter>) => n.note?.('TagResourceCommand', lost), ['R']],
     ['a refused call', (n: ReturnType<typeof noter>) => n.note?.('TagResourceCommand', refused), []],
     [
       'a call to the copy that replaces it',

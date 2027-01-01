@@ -49,6 +49,7 @@ import { CloudControlProvider } from '../../../src/provisioning/cloud-control-pr
 import { ccProtectionProperty } from '../../../src/provisioning/cc-protection-properties.js';
 import { MAX_RUNNING_OPERATION_WAITS } from '../../../src/provisioning/cloud-control/running-operation.js';
 import { runningOperationToken } from '../../../src/provisioning/running-operation-token.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 
 const RUNNING = '68123b24-5f1e-4f6c-9d1b-0a1b2c3d4e5f';
@@ -121,6 +122,7 @@ describe('a call Cloud Control refuses because an earlier operation still runs (
   beforeEach(() => {
     vi.clearAllMocks();
     interrupted.value = false;
+    identityCheck.mockReset();
     mockCloudFormationSend.mockResolvedValue({ Schema: JSON.stringify({}) });
     provider = new CloudControlProvider();
     vi.spyOn(provider, 'sleep').mockResolvedValue(undefined);
@@ -142,6 +144,48 @@ describe('a call Cloud Control refuses because an earlier operation still runs (
     const calls = wire('SUCCESS');
     await provider.delete('Rg', 'rg-1', TYPE, {});
     expect(calls).toEqual(['DeleteResourceCommand', 'poll', 'poll', 'poll', 'DeleteResourceCommand']);
+  });
+
+  it('compares the recorded identity again before the delete it sends after a wait', async () => {
+    const calls = wire('SUCCESS');
+    identityCheck.mockImplementation(() => void calls.push('identity'));
+    await provider.delete('Rg', 'rg-1', TYPE, {});
+    expect(calls.slice(-2)).toEqual(['identity', 'DeleteResourceCommand']);
+  });
+
+  it('gives up on a delete too when other callers keep the resource busy', async () => {
+    const calls = wire('SUCCESS', { refusals: Infinity, polls: 0 });
+    await expect(provider.delete('Rg', 'rg-1', TYPE, {})).rejects.toThrow(
+      /Concurrent operation found/
+    );
+    expect(calls.filter((c) => c === 'DeleteResourceCommand')).toHaveLength(
+      MAX_RUNNING_OPERATION_WAITS + 1
+    );
+  });
+
+  it('sends nothing once the resource deadline passed during the wait', async () => {
+    let late: Promise<unknown> = Promise.resolve();
+    const calls = wire('SUCCESS');
+    vi.spyOn(provider, 'waitForOperation').mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 40));
+      return undefined as never;
+    });
+    await expect(
+      withResourceDeadline(() => (late = update()), {
+        warnAfterMs: 5,
+        timeoutMs: 15,
+        onTimeout: () => new Error('deadline'),
+      } as never)
+    ).rejects.toThrow('deadline');
+    await late.catch(() => undefined);
+    expect(calls.filter((c) => c === 'UpdateResourceCommand')).toHaveLength(1);
+  });
+
+  it('keeps the refusal when a later read of the running operation fails', async () => {
+    const calls = wire('SUCCESS');
+    vi.spyOn(provider, 'waitForOperation').mockRejectedValue(new Error('no answer'));
+    await expect(update()).rejects.toThrow(/Concurrent operation found/);
+    expect(calls.filter((c) => c === 'UpdateResourceCommand')).toHaveLength(1);
   });
 
   it('notes the request once it is accepted, never for the refused one', async () => {
@@ -262,10 +306,11 @@ describe('a call Cloud Control refuses because an earlier operation still runs (
   });
 
   it.each([
-    ['turned it on', false, true, true],
-    ['turned it off', true, false, false],
-    ['left it unreadable', false, undefined, true],
-  ])('records the protection the operation it waited for left: %s', async (_, first, then, off) => {
+    ['turned it on', false, false, true, true],
+    ['turned it off', false, true, false, false],
+    ['left it unreadable', false, false, undefined, true],
+    ['left it off, as an earlier attempt of this delete had', true, false, false, true],
+  ])('records the protection the operation it waited for left: %s', async (_, earlier, first, then, off) => {
     const DSQL = 'AWS::DSQL::Cluster';
     let guarded: boolean | undefined = first;
     wire('SUCCESS', { onEnd: () => void (guarded = then) });
@@ -274,7 +319,7 @@ describe('a call Cloud Control refuses because an earlier operation still runs (
         ? Promise.reject(new Error('throttled'))
         : Promise.resolve({ DeletionProtectionEnabled: guarded })
     );
-    const flip = { flippedOffByThisRun: false };
+    const flip = { flippedOffByThisRun: earlier };
     await provider.observeThenDisableCcProtection(
       'Db',
       'db-1',

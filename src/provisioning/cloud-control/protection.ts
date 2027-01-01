@@ -150,6 +150,7 @@ export async function observeThenDisableCcProtection(
   };
   // The operation waited out may have turned the protection on since the first read.
   let onAfterWait = false;
+  const offFromEarlierAttempt = flip.flippedOffByThisRun;
   const waits: RunningOperationWaits = {
     count: 0,
     onEnded: async () => {
@@ -171,7 +172,7 @@ export async function observeThenDisableCcProtection(
         }
       },
     });
-    if (waits.count > 0) flip.flippedOffByThisRun = onAfterWait;
+    if (waits.count > 0) flip.flippedOffByThisRun = offFromEarlierAttempt || onAfterWait;
   } catch (error) {
     if (waits.deleted === true) return 'deleted';
     if (isInterruptedWaitError(error) || runningOperationToken(error) !== undefined) throw error;

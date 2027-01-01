@@ -143,7 +143,8 @@ async function undo(
   declared: unknown,
   live: unknown,
   refusedAs: string | Error = 'Invalid',
-  unread: string[] = []
+  unread: string[] = [],
+  ifNoneHeld: string | null = 'nothing'
 ) {
   const refusal = typeof refusedAs === 'string' ? refused(refusedAs) : refusedAs;
   const send = vi.fn(async (_previous: Props): Promise<string> => {
@@ -164,7 +165,7 @@ async function undo(
       previous: bag(sent),
       desired: bag(declared),
       keys: new Set(['P']),
-      ifNoneHeld: 'nothing',
+      ...(ifNoneHeld !== null && { ifNoneHeld }),
       mayResend: () => true,
       warn,
     },
@@ -176,6 +177,9 @@ async function undo(
   return result === 'nothing' ? 'finishes' : 'refused';
 }
 
+const undoKnownAccepted = (sent: unknown, declared: unknown, live: unknown, error: Error) =>
+  undo(sent, declared, live, error, [], null);
+
 describe('no undo is sent for what AWS holds after a refused update (#9599)', () => {
   it('never finishes on a refusal that says another operation still runs (#9940)', async () => {
     const running = Object.assign(
@@ -185,6 +189,8 @@ describe('no undo is sent for what AWS holds after a refused update (#9599)', ()
       { name: 'ConcurrentOperationException', $metadata: { httpStatusCode: 400 } }
     );
     expect(await undo(7200, 3600, 3600, running)).toBe('refused');
+    // Where a call is known accepted, AWS may be sent more.
+    expect(await undoKnownAccepted(7200, 3600, 3600, running)).toBe('refused');
   });
 
   const kms = (KeyId: string): Props => ({ EncryptionType: 'KMS', KeyId });

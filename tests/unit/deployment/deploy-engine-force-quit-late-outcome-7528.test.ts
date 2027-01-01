@@ -52,8 +52,17 @@ const STACK = 'force-quit-late-outcome-test';
 const FAST = 'Fast';
 const SLOW = 'Slow';
 
+const old: ResourceState = {
+  physicalId: 'phys-old',
+  resourceType: TYPE,
+  properties: {},
+  attributes: {},
+  dependencies: [],
+  provisionedBy: 'sdk',
+};
+
 /** What SLOW's create call does once the flush's journal write is under way. */
-type LateOutcome = 'marked-failure' | 'completes' | 'none';
+type LateOutcome = 'marked-failure' | 'completes' | 'accepted' | 'none';
 
 describe('force-quit: an op settling during the flush journal write (go-to-k/cdkd#7528)', () => {
   let segments: RollbackJournalSegment[];
@@ -77,14 +86,14 @@ describe('force-quit: an op settling during the flush journal write (go-to-k/cdk
         }
         return new Promise((resolve, reject) => (settleSlow = { resolve, reject }));
       }),
-      update: vi.fn(),
+      update: vi.fn(() => new Promise((resolve, reject) => (settleSlow = { resolve, reject }))),
       delete: vi.fn().mockResolvedValue(undefined),
     };
     const currentState: StackState = {
       version: 8,
       stackName: STACK,
       region: 'us-east-1',
-      resources: {},
+      resources: late === 'accepted' ? { [SLOW]: old } : {},
       outputs: {},
       lastModified: Date.now(),
     };
@@ -98,6 +107,8 @@ describe('force-quit: an op settling during the flush journal write (go-to-k/cdk
           );
         } else if (late === 'completes') {
           settleSlow?.resolve({ physicalId: 'phys-late', attributes: {} });
+        } else if (late === 'accepted') {
+          engine.replacementRun.acceptedCcUpdates.add(SLOW);
         }
         await new Promise((r) => setTimeout(r, 5));
         segments.push(JSON.parse(JSON.stringify(segment)));
@@ -121,14 +132,17 @@ describe('force-quit: an op settling during the flush journal write (go-to-k/cdk
         id,
         {
           logicalId: id,
-          changeType: 'CREATE',
+          changeType: late === 'accepted' && id === SLOW ? 'UPDATE' : 'CREATE',
           resourceType: TYPE,
-          desiredProperties: {},
-          propertyChanges: [],
+          currentProperties: {},
+          desiredProperties: { Name: 'n' },
+          propertyChanges: [
+            { path: 'Name', oldValue: undefined, newValue: 'n', requiresReplacement: false },
+          ],
         } as unknown as ResourceChange,
       ])
     );
-    const engine = new DeployEngine(
+    const engine: DeployEngine = new DeployEngine(
       {
         getState: vi.fn().mockResolvedValue({ state: currentState, etag: 'e0' }),
         saveState: vi.fn().mockResolvedValue('etag'),
@@ -232,6 +246,14 @@ describe('force-quit: an op settling during the flush journal write (go-to-k/cdk
     ]);
   });
 
+  it('an update Cloud Control accepts during the write: the segment says so (#9940)', async () => {
+    const failed = await forceQuitWithSlowInFlight('accepted');
+    expect(failed.filter((o) => o['logicalId'] === SLOW)).toEqual([
+      expect.objectContaining({ changeType: 'UPDATE', acceptedWrite: true }),
+    ]);
+    expect(setFailed).toHaveBeenCalledOnce();
+  });
+
   it('nothing settling during the write: no second journal write', async () => {
     const failed = await forceQuitWithSlowInFlight('none');
     expect(failed.filter((o) => o['logicalId'] === SLOW)).toEqual([
@@ -276,14 +298,6 @@ describe('journaledFailedOperations (go-to-k/cdkd#7528)', () => {
     } as never;
   }
 
-  const old: ResourceState = {
-    physicalId: 'phys-old',
-    resourceType: TYPE,
-    properties: {},
-    attributes: {},
-    dependencies: [],
-    provisionedBy: 'sdk',
-  };
 
   it.each([
     ['still running', false],
@@ -311,6 +325,18 @@ describe('journaledFailedOperations (go-to-k/cdkd#7528)', () => {
       expect(after).toEqual([expect.objectContaining({ logicalId: SLOW, acceptedWrite: true })]);
     }
   );
+
+  it('leaves out an accepted update that had failed before the force-quit (#9940)', async () => {
+    const { journaledFailedOperations } = await import(
+      '../../../src/deployment/deploy-engine/execute/force-quit-flush.js'
+    );
+    const run = fakeRun([{ logicalId: SLOW, changeType: 'UPDATE', resourceType: TYPE }], []);
+    (
+      run as { engine: { replacementRun: { acceptedCcUpdates: Set<string> } } }
+    ).engine.replacementRun.acceptedCcUpdates.add(SLOW);
+    const [op] = await journaledFailedOperations(run, [], new Set());
+    expect(op!.acceptedWrite).toBeUndefined();
+  });
 
   it("settles a deadline-failed create's provider report on a copy, leaving the engine's op as it was", async () => {
     const { journaledFailedOperations } = await import(

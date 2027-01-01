@@ -540,7 +540,10 @@ async function deleteUnheld(
         );
       }
       try {
-        if (earlier === 'deleted') return;
+        if (earlier === 'deleted') {
+          result = withIndeterminateGuard(undefined, indeterminateGuard);
+          return;
+        }
         if (earlier === 'waited') {
           await assertRecordedIdentityBeforeCcDelete.call(
             this,
