@@ -151,6 +151,9 @@ vars == <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, newI
 fixed == <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, gate, seeded,
   unplanned, staticRefusal, kFlips, kDeletes, selfReads, copyReads, noNewer, uKind, xCompleted>>
 
+\* The plan's newer ids are empty: a failed-only custom X and no newer J.  The run's are then empty
+\* too (`noNewer`), and the check the registry or K's record would refuse from never runs.
+PlanSetEmpty == origin = "bare-custom" /\ ~xCompleted /\ where \in {"older", "failed", "none"}
 \* A revision X mints leaves X's own record unproven, so X stays a newer resource; a custom X
 \* only when its op completed in a newer segment (`xCompleted`): a failed-only X is in neither
 \* newer-id set.
@@ -161,7 +164,7 @@ SelfUnproven(o) == o \in {"revision", "bare-revision"} \/ (o = "bare-custom" /\ 
 MainRefuses ==
   (refusalReal /\ newId = "fresh" /\ "J" \in repointed /\
    (jKind = "custom" \/ (~noNewer /\ where # "failed"))) \/
-  (copyReads /\ uKind = "custom" /\ "U" \in repointed) \/ gate \/ unplanned \/
+  (copyReads /\ uKind = "custom" /\ "U" \in repointed) \/ (gate /\ ~noNewer) \/ unplanned \/
   (staticRefusal /\ ~("K" \in moved /\ kFlips)) \/
   (selfReads /\ ~noNewer /\ SelfUnproven(origin) /\ newId = "fresh") \/
   (copyReads /\ origin = "bare-custom" /\ newId = "fresh")
@@ -209,7 +212,7 @@ PlanShows(o, w, k, c, h, g, sd, u, sr) ==
   (IF Definite(o, k, c, sd, u, sr) THEN {"refused", "refused-definite"}
    ELSE IF (PlanRefusalWorstCase /\ o # "none" /\
             (~PlanNarrows \/ MoveDecides(o))) \/
-          (PlanRegistryHolds /\ sd) \/
+          (PlanRegistryHolds /\ sd /\ ~PlanSetEmpty) \/
       (PlanUnplannedBinds /\ u) \/ sr
      THEN {"refused"} ELSE {}) \cup
   (IF KRowWorst(o) /\ ~Definite(o, k, c, sd, u, sr) THEN {"k"} ELSE {}) \cup
@@ -228,6 +231,9 @@ Init ==
   /\ staticRefusal \in BOOLEAN /\ kFlips \in BOOLEAN /\ kDeletes \in BOOLEAN
   /\ selfReads \in BOOLEAN /\ copyReads \in BOOLEAN /\ noNewer \in BOOLEAN
   /\ uKind \in {"custom", "plain"} /\ xCompleted \in BOOLEAN
+  /\ PlanSetEmpty => noNewer /\ ~staticRefusal
+  \* A failed op's attempt always seeds the registry (preview-left-live.ts noteSegment).
+  /\ (origin = "failed" \/ (origin = "bare-custom" /\ ~xCompleted)) => seeded
   /\ olderRefused = FALSE
   /\ newId = "unset"
   /\ phase = "reversal"
