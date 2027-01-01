@@ -510,7 +510,7 @@ export async function updateInPlace(
     engine.replacementRun.settleProviderOldDelete(logicalId, result);
     if (result.sentNothing === true) engine.replacementRun.updatesThatSentNothing.add(logicalId);
     engine.unsettledMarks.delete(logicalId);
-    if (result.wasReplaced) engine.replacementRun.acceptedWrites.delete(logicalId);
+    engine.replacementRun.noteUpdateReturned(logicalId, result);
     attemptMarks = engine.unsettledItemMarks.get(logicalId);
     engine.unsettledItemMarks.delete(logicalId);
     // Only the provider's own partial replacement goes here; the deliberate Retain survivor is

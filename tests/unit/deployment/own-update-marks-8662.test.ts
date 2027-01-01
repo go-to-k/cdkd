@@ -134,6 +134,18 @@ describe('noteUpdateRecorded (go-to-k/cdkd#9944)', () => {
   });
 });
 
+describe('noteUpdateReturned (go-to-k/cdkd#9944)', () => {
+  it.each([
+    ['an in-place update, whose marks go with it', [], { wasReplaced: false }, true],
+    ['a replacement', ['A'], { wasReplaced: true }, false],
+    ['one that sent nothing', [], { wasReplaced: false, sentNothing: true }, false],
+  ] as const)('%s', (_what, accepted, result, expected) => {
+    const run = runState([...accepted]);
+    run.noteUpdateReturned('A', result);
+    expect(run.ranAcceptedWrite('A')).toBe(expected);
+  });
+});
+
 describe('refreshAcceptedWrites (go-to-k/cdkd#9944)', () => {
   it('follows an answer that came after the stamp, both ways, and leaves the own marks', () => {
     const run = runState();

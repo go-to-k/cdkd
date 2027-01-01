@@ -123,6 +123,11 @@ export function forceQuitFlusher(
       const physicalId = unrecordedPhysicalId(run, op);
       if (physicalId !== undefined) unrecorded.set(op.logicalId, physicalId);
     }
+    for (const op of run.failedOperations) {
+      const late = engine.replacementRun.recordedAfterDeadline.has(op.logicalId);
+      const physicalId = late ? unrecordedPhysicalId(run, op) : undefined;
+      if (physicalId !== undefined) unrecorded.set(op.logicalId, physicalId);
+    }
     let landed = false;
     const saved =
       unrecorded.size === 0

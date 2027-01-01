@@ -136,6 +136,15 @@ export class ReplacementRunState {
     );
   }
 
+  /** The marks are dropped here, and the record comes only after more reads. */
+  noteUpdateReturned(
+    logicalId: string,
+    result: Pick<ResourceUpdateResult, 'sentNothing' | 'wasReplaced'>
+  ): void {
+    if (result.wasReplaced) this.acceptedWrites.delete(logicalId);
+    else if (result.sentNothing !== true) this.acceptedWrites.add(logicalId);
+  }
+
   /** Timed-out updates whose record came later: the state may be saved without it. */
   readonly recordedAfterDeadline = new Set<string>();
 

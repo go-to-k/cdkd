@@ -180,6 +180,36 @@ describe('forceQuitFlusher', () => {
     ]);
   });
 
+  it.each([
+    ['a new resource', 'p-new', 1],
+    ['the same resource', 'p', 0],
+  ])(
+    'saves the record of an update that timed out and then returned %s (#9944)',
+    async (_what, physicalId, saves) => {
+      const run = fakeRun();
+      const old = { physicalId: 'p', resourceType: 'Custom::Thing', properties: {} };
+      run.failedOperations.push({
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: 'Custom::Thing',
+        physicalId: 'p',
+        previousState: old as never,
+      });
+      run.newResources['R'] = { ...old, physicalId } as never;
+      run.engine.replacementRun.recordedAfterDeadline.add('R');
+      const saveRecords = vi.fn(() => Promise.resolve(true));
+      await forceQuitFlusher(
+        run,
+        { executors: () => [], saveChain: () => Promise.resolve(), saveRecords },
+        false
+      )();
+      expect(saveRecords).toHaveBeenCalledTimes(saves);
+      expect(writes.fn.mock.calls[0]![3]).toEqual([
+        expect.objectContaining({ logicalId: 'R', acceptedWrite: true }),
+      ]);
+    }
+  );
+
   // go-to-k/cdkd#8662: an in-flight update that already marked keys reached
   // AWS, so a later --revert-failed reads it as that update's own removal.
   it('journals ownUpdateMarked on an in-flight UPDATE with run marks only', async () => {
