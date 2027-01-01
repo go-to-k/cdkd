@@ -272,7 +272,7 @@ PlannedHeld == IF PreviewMarksPlanned
                                 /\ ~segs[j].child THEN {RecId} ELSE {} : j \in 2..Len(segs)}
                  ELSE {}
 
-\* The plan of a nested child (preview.ts `previewNestedChildRevert`).
+\* The plan of a nested child (preview-child.ts `previewNestedChildRevert`).
 Preview ==
   /\ phase = "preview"
   /\ previewAct' = Act(1, IF PreviewLoadsNewer THEN EvNow(1) ELSE ev \cup segs[1].re,

@@ -17,6 +17,7 @@
      src/deployment/rollback-executor/plan/reader-repoints.ts
      src/cli/commands/rollback/preview.ts
      src/cli/commands/rollback/preview-child.ts
+     src/cli/commands/rollback/preview-holds.ts
      src/cli/commands/rollback/preview-left-live.ts
      src/cli/commands/rollback/preview-repoints.ts
      src/cli/commands/rollback/replay.ts
