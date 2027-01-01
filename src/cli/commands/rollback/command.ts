@@ -7,6 +7,11 @@ import {
 } from '../../../utils/pasteable-command.js';
 import { getLogger } from '../../../utils/logger.js';
 import { AwsClients, runWithStackAwsClients, setAwsClients } from '../../../utils/aws-clients.js';
+import {
+  AppStackRecords,
+  savedStackRefs,
+  withAppStackRecords,
+} from '../../../deployment/app-stack-records.js';
 import { loadProviderClasses } from '../../../provisioning/register-providers.js';
 import { dropFailedJournalEntry, refuseDropFailedConflicts } from '../rollback-drop-failed.js';
 import { setupStateBackend, resolveSingleRegion } from '../state.js';
@@ -111,18 +116,24 @@ export async function rollbackCommand(
 
     // Build the registry and replay inside the stack AWS scope: providers with their own SDK
     // client read ambientRegion() at construction.
+    const appStackRecords = new AppStackRecords(
+      async () => savedStackRefs(await setup.stateBackend.listStacks()),
+      setup.stateBackend
+    );
     await runWithStackAwsClients(stackAwsClients, () =>
-      runRollbackReplay({
-        providerClasses,
-        setup,
-        options,
-        logger,
-        stackName,
-        region,
-        crossPrefixScan,
-        finalSnapshotClients,
-        skipConfirmation,
-      })
+      withAppStackRecords(appStackRecords, () =>
+        runRollbackReplay({
+          providerClasses,
+          setup,
+          options,
+          logger,
+          stackName,
+          region,
+          crossPrefixScan,
+          finalSnapshotClients,
+          skipConfirmation,
+        })
+      )
     );
   } finally {
     // Restore the global client set BEFORE destroying ours, so no later consumer reaches a

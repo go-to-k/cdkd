@@ -319,9 +319,9 @@ BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-destroy-prefix:DestroyLeavesNothi
 # create-over-leftover/CdkdCreateOverLeftover.tla (#8968, #9792).
 CI_CONFIGS="$CI_CONFIGS create-over-leftover/C"
 BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete create-over-leftover/C-custom-prefix:NoLeftoverAfterSuccess create-over-leftover/C-custom-settle:MadeSurvives"
-# shared-create/CdkdSharedCreate.tla (#9709, #9720, #9727).
+# shared-create/CdkdSharedCreate.tla (#9709, #9720, #9727, #9983).
 CI_CONFIGS="$CI_CONFIGS shared-create/N"
-BUG_CONFIGS="$BUG_CONFIGS shared-create/N-prefix:RecordedIsLive shared-create/N-race-prefix:RecordedIsLive shared-create/N-tree-prefix:RecordedIsLive shared-create/N-types-prefix:RecordedIsLive"
+BUG_CONFIGS="$BUG_CONFIGS shared-create/N-prefix:RecordedIsLive shared-create/N-race-prefix:RecordedIsLive shared-create/N-tree-prefix:RecordedIsLive shared-create/N-types-prefix:RecordedIsLive shared-create/N-app-prefix:RecordedIsLive shared-create/N-gate-prefix:RecordedIsLive"
 # created-replay/CdkdCreatedReplay.tla (#9344).
 CI_CONFIGS="$CI_CONFIGS created-replay/R"
 BUG_CONFIGS="$BUG_CONFIGS created-replay/R-prefix:NoResendOverOwn"

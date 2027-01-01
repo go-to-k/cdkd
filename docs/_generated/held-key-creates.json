@@ -574,7 +574,7 @@
       "verdict": "adopts-same-id",
       "create": "CreateNetworkAclEntry succeeds on an identical entry; it refuses a rule number holding another one (measured)",
       "guard": "every engine delete leaves an id a surviving record names (src/deployment/same-id-holder.ts)",
-      "outside": "cfn-adopts: an identical entry is taken over under both: an index shift updates (measured, #9709)",
+      "outside": "cfn-adopts: an identical entry is taken over under both: an index shift updates (measured, #9709); the delete of a stack whose object another stack took over leaves it (measured, #9983)",
       "sends": [
         "CreateNetworkAclEntryCommand"
       ]
@@ -652,7 +652,7 @@
       "verdict": "adopts-same-id",
       "create": "AssociateRouteTable hands back the association of the same subnet and table; Resource.AlreadyAssociated only for another table (measured)",
       "guard": "every engine delete leaves an id a surviving record names (src/deployment/same-id-holder.ts)",
-      "outside": "cfn-adopts: an identical association is taken over under both: a renamed construct keeps its id (measured, #9709)",
+      "outside": "cfn-adopts: an identical association is taken over under both: a renamed construct keeps its id (measured, #9709); CloudFormation refuses one another of its stacks manages; cdkd takes it over and the other delete leaves it (measured, #9983)",
       "sends": [
         "AssociateRouteTableCommand"
       ]
@@ -1171,7 +1171,7 @@
       "verdict": "upserts-other-id",
       "create": "AddUserToGroup succeeds for a member of the group (measured); the id is the logical id",
       "guard": "delete asks the surviving records (src/provisioning/providers/iam-user-group/user-to-group-addition.ts)",
-      "outside": "cfn-adopts: AddUserToGroup succeeds on a member, and both deletes remove it (measured, A/B comments on #7433)",
+      "outside": "cfn-adopts: AddUserToGroup succeeds on a member, and both deletes remove it (measured, A/B comments on #7433); CloudFormation's former owner still removes the user after a move, cdkd's leaves it (measured, #9983)",
       "sends": [
         "AddUserToGroupCommand"
       ]
@@ -1248,7 +1248,7 @@
       "verdict": "adopts-same-id",
       "create": "PutFunctionEventInvokeConfig upserts the configuration of a function + qualifier, which the id names",
       "guard": "delete asks the surviving records (src/provisioning/providers/lambda-event-invoke-config-provider.ts)",
-      "outside": "cfn-adopts: PutFunctionEventInvokeConfig upserts under both, and both deletes remove it (measured on #7432)",
+      "outside": "cfn-adopts: PutFunctionEventInvokeConfig upserts under both, and both deletes remove it (measured on #7432); CloudFormation refuses one another of its stacks manages; cdkd takes it over and the other delete leaves it (measured, #9983)",
       "sends": [
         "PutFunctionEventInvokeConfigCommand"
       ]
@@ -1746,7 +1746,7 @@
       "verdict": "adopts-same-id",
       "create": "Subscribe hands back the subscription of a topic + endpoint (#7371)",
       "guard": "delete asks the surviving records (src/provisioning/providers/sns-subscription-provider.ts)",
-      "outside": "cfn-adopts: Subscribe hands back the existing subscription under both, and both deletes unsubscribe it (measured, A/B comments on #7433)",
+      "outside": "cfn-adopts: Subscribe hands back the existing subscription under both, and both deletes unsubscribe it (measured, A/B comments on #7433); the delete of a stack whose object another stack took over leaves it (measured, #9983)",
       "sends": [
         "SubscribeCommand"
       ]
@@ -1770,7 +1770,7 @@
       "verdict": "upserts-other-id",
       "create": "SetTopicAttributes overwrites the one policy of each topic (#7371)",
       "guard": "delete asks the surviving records (src/provisioning/providers/sns-topic-policy-provider.ts)",
-      "outside": "cfn-adopts: SetTopicAttributes overwrites the policy under both (measured, A/B comments on #7433)",
+      "outside": "cfn-adopts: SetTopicAttributes overwrites the policy under both (measured, A/B comments on #7433); the delete of a stack whose object another stack took over leaves it (measured, #9983)",
       "sends": [
         "SetTopicAttributesCommand"
       ]
@@ -1790,7 +1790,7 @@
       "verdict": "upserts-other-id",
       "create": "SetQueueAttributes overwrites the one policy of each queue (#7371)",
       "guard": "delete asks the surviving records (src/provisioning/providers/sqs-queue-policy-provider.ts)",
-      "outside": "cfn-adopts: SetQueueAttributes overwrites the policy under both (measured, A/B comments on #7433)",
+      "outside": "cfn-adopts: SetQueueAttributes overwrites the policy under both (measured, A/B comments on #7433); the delete of a stack whose object another stack took over leaves it (measured, #9983)",
       "sends": [
         "SetQueueAttributesCommand"
       ]
