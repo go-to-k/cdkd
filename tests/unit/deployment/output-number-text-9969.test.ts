@@ -29,6 +29,7 @@ import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-fun
 import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
 import {
   NO_NUMBER_SPELLINGS,
+  givenParameterTexts,
   numberSpellingExportHint,
   numberSpellingsOf,
   withChildSpellings,
@@ -477,6 +478,24 @@ it('runs a nested stack once whose export name was built from the number', async
   expect(await w.deploy(template)).toBeUndefined();
   expect(w.states.get('R~C')!.exportNames).toEqual(['x-15.10']);
   expect((await w.diff(template)).changed).toEqual([]);
+});
+
+it('a parameter passed AWS::NoValue may hold its default', () => {
+  const template = { Parameters: { P: { Type: 'Number', Default: '15.10' } } } as never;
+  const P = { 'Fn::If': ['Prod', { Ref: 'AWS::NoValue' }, '14.2'] };
+  expect(givenParameterTexts(template, { P }).get('P')).toEqual({
+    texts: ['14.2', '15.10'],
+    open: false,
+  });
+});
+
+it('a text an Fn::If passes is open only where an arm is', () => {
+  const given = (arm: unknown) =>
+    givenParameterTexts({ Parameters: { P: { Type: 'Number' } } } as never, {
+      P: { 'Fn::If': ['Prod', 443, arm] },
+    }).get('P');
+  expect(given('8443')).toEqual({ texts: ['443', '8443'], open: false });
+  expect(given({ 'Fn::GetAtt': ['R', 'Port'] })?.open).toBe(true);
 });
 
 describe('withChildSpellings', () => {

@@ -126,7 +126,10 @@ function textsIn(node: unknown, above: ReadonlyMap<string, GivenTexts>): GivenTe
   }
   if (typeof node !== 'object' || node === null) return { texts: [], open: false };
   const ref = (node as { Ref?: unknown }).Ref;
+  if (ref === 'AWS::NoValue') return { texts: [], open: false };
   if (ref !== undefined) return above.get(String(ref)) ?? { texts: [], open: true };
+  const arms = (node as { 'Fn::If'?: unknown })['Fn::If'];
+  if (Array.isArray(arms)) return textsIn(arms.slice(1), above);
   const parts = Object.values(node).map((value) => textsIn(value, above));
   return {
     texts: parts.flatMap(({ texts }) => texts),
@@ -141,15 +144,13 @@ export function givenParameterTexts(
   above: ReadonlyMap<string, GivenTexts> = new Map()
 ): Map<string, GivenTexts> {
   return new Map(
-    Object.entries(template.Parameters ?? {}).map(([name, definition]) => [
-      name,
-      textsIn(
-        Object.hasOwn(passed, name)
-          ? passed[name]
-          : (definition as { Default?: unknown } | null)?.Default,
-        above
-      ),
-    ])
+    Object.entries(template.Parameters ?? {}).map(([name, definition]) => {
+      const fallback = (definition as { Default?: unknown } | null)?.Default;
+      if (!Object.hasOwn(passed, name)) return [name, textsIn(fallback, above)];
+      // A dropped `AWS::NoValue` leaves the default.
+      const dropped = JSON.stringify(passed[name])?.includes('"AWS::NoValue"') === true;
+      return [name, textsIn(dropped ? [passed[name], fallback] : passed[name], above)];
+    })
   );
 }
 
