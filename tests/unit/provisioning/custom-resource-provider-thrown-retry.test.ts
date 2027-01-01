@@ -846,6 +846,7 @@ describe('the shared pattern list this classifier consumes (#3174 M5)', () => {
       "Trusted Entity",
       "Invalid principal in policy",
       "Verify in IAM that the role has adequate trust relationships",
+      "Verify in IAM that the role has adequate permissions",
       "The user with name",
       "Policy Error: PrincipalNotFound",
       "Invalid value for the parameter Policy",
@@ -906,9 +907,10 @@ describe('the shared pattern list this classifier consumes (#3174 M5)', () => {
       'due to invalid ConnectorOperatorRole permissions',
       'Could not execute the lambda function. Make sure you have given CloudWatch Logs permission',
       'Unable to publish test message to notification target',
+      'Verify in IAM that the role has adequate permissions',
     ];
     // Keep the count literal: an empty list would pass both the loop and the `<` check.
-    expect(EXAMINED_NON_FRONT_DOOR).toHaveLength(16);
+    expect(EXAMINED_NON_FRONT_DOOR).toHaveLength(17);
     expect(new Set(EXAMINED_NON_FRONT_DOOR).size).toBe(EXAMINED_NON_FRONT_DOOR.length);
     for (const pattern of EXAMINED_NON_FRONT_DOOR) {
       expect(IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS).toContain(pattern);
