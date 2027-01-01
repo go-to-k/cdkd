@@ -6,15 +6,10 @@ import {
 import type { ReadCurrentStateContext } from '../types/resource.js';
 import { hasOwnKey, ownValue } from '../utils/own-keys.js';
 import { coerceCfnBoolean } from './config-shape.js';
+import { CLUSTER_OF } from './db-cluster-member-port.js';
 import { isMajorEngineChange } from './providers/db-transition.js';
 
 type Bag = Record<string, unknown>;
-
-const CLUSTER_OF: Readonly<Record<string, string>> = {
-  'AWS::RDS::DBInstance': 'AWS::RDS::DBCluster',
-  'AWS::Neptune::DBInstance': 'AWS::Neptune::DBCluster',
-  'AWS::DocDB::DBInstance': 'AWS::DocDB::DBCluster',
-};
 
 /** Member key to cluster key: AWS copies the cluster's value to every member. */
 const COPIED_FROM_CLUSTER: Readonly<Record<string, string>> = {

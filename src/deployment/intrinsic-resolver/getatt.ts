@@ -1,3 +1,4 @@
+import { memberPortAttributes } from '../../provisioning/db-cluster-member-port.js';
 import { isUnfinishedCreateRow } from '../../state/nested-child-record.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import {
@@ -176,7 +177,8 @@ export async function resolveGetAtt(
       ? resource.attributes[attributeName]
       : assembleFlatObjectAttribute(resource.resourceType, attributeName, resource.attributes);
     const staleShapeRead =
-      storedValue === undefined
+      storedValue === undefined &&
+      !memberPortAttributes(resource.resourceType).includes(attributeName)
         ? undefined
         : healStaleShapeAttribute(resolver, logicalId, resource, attributeName, context);
     const staleShape = staleShapeRead === undefined ? undefined : await staleShapeRead;

@@ -1,7 +1,12 @@
 import { isPublicParameter } from '../../deployment/recreate-target-readers.js';
 import { secretEchoOracle, usedParts, visibleMove } from './secret-echo.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
-import type { PropertyChange, ResourceChange, StackState } from '../../types/state.js';
+import type {
+  PropertyChange,
+  ResourceChange,
+  ResourceState,
+  StackState,
+} from '../../types/state.js';
 import type { DiffCalculator } from '../diff-calculator.js';
 import { TemplateParser } from '../template-parser.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -17,6 +22,8 @@ export interface SiblingMover {
   readonly moverType: string;
   readonly paths: readonly string[];
   readonly viaOwnerPath?: string;
+  /** The value at `viaOwnerPath` names the mover itself, so `paths` is empty. */
+  readonly namedByOwner?: true;
   readonly movingProperties: ReadonlySet<string>;
   readonly applies?: (properties: Readonly<Record<string, unknown>>) => boolean;
   /**
@@ -78,6 +85,13 @@ const VPC_CIDR_BLOCK: SiblingMover = {
     'Ipv6CidrBlockNetworkBorderGroup',
   ]),
 };
+const clusterPort = (
+  moverType: string,
+  ports: readonly string[] = ['Port'],
+  viaOwnerPath = 'DBClusterIdentifier'
+): readonly SiblingMover[] => [
+  { moverType, paths: [], viaOwnerPath, namedByOwner: true, movingProperties: new Set(ports) },
+];
 const BPA_EXCLUSION_KEYS = new Set(['InternetGatewayExclusionMode', 'SubnetId', 'VpcId']);
 
 const rows = (
@@ -156,6 +170,20 @@ export const SIBLING_MOVED_ATTRS: Readonly<
       },
     ],
   }),
+  'AWS::RDS::DBInstance': rows({
+    'Endpoint.Port': clusterPort('AWS::RDS::DBCluster'),
+    // A row covers the names below it, and these two do not move.
+    'Endpoint.Address': [],
+    'Endpoint.HostedZoneId': [],
+    Endpoint: clusterPort('AWS::RDS::DBCluster'),
+  }),
+  'AWS::DocDB::DBInstance': rows({ Port: clusterPort('AWS::DocDB::DBCluster') }),
+  'AWS::Redshift::EndpointAccess': rows({
+    Port: clusterPort('AWS::Redshift::Cluster', ['Port'], 'ClusterIdentifier'),
+  }),
+  'AWS::Neptune::DBInstance': rows({
+    Port: clusterPort('AWS::Neptune::DBCluster', ['DBPort', 'Port']),
+  }),
 });
 
 export const ALWAYS_LIVE_ATTRS_MOVED_ONLY_BY_OWNER: Readonly<
@@ -220,7 +248,7 @@ export function valuesAt(root: unknown, path: string): unknown[] {
 // mock exists.
 let referenceParser: TemplateParser | undefined;
 
-function namesOf(value: unknown, state: StackState): string[] {
+function namesOf(value: unknown, state: Pick<StackState, 'resources'>): string[] {
   const names: string[] = [];
   const strings = (v: unknown): void => {
     if (typeof v === 'string') names.push(`P:${v}`);
@@ -254,7 +282,7 @@ function movingMoversOf(
   mover: SiblingMover,
   changes: ReadonlyMap<string, ResourceChange> | ReadonlySet<string>,
   desiredTemplate: CloudFormationTemplate,
-  state: StackState
+  state: Pick<StackState, 'resources'>
 ): MovingMover[] {
   const candidates: [string, boolean, boolean][] = [];
   if (changes instanceof Set) {
@@ -289,6 +317,10 @@ function movingMoversOf(
     }
     const applying = mover.applies ? sides.filter((props) => mover.applies!(props)) : sides;
     if (applying.length === 0) continue;
+    if (mover.namedByOwner === true) {
+      out.push({ names: foldedIds(ownNames(logicalId, state)), everyOwner: false });
+      continue;
+    }
     if (mover.paths.length === 0) {
       out.push({ names: new Set(), everyOwner: true });
       continue;
@@ -306,17 +338,52 @@ function movingMoversOf(
   return out;
 }
 
+/** AWS takes a DB cluster identifier in any case. */
+const foldedIds = (names: ReadonlySet<string>): Set<string> =>
+  new Set([...names].map((name) => (name.startsWith('P:') ? name.toLowerCase() : name)));
+
+function ownNames(logicalId: string, state: Pick<StackState, 'resources'>): Set<string> {
+  const names = new Set([`L:${logicalId}`]);
+  const physicalId = Object.hasOwn(state.resources, logicalId)
+    ? state.resources[logicalId]?.physicalId
+    : undefined;
+  if (typeof physicalId === 'string' && physicalId !== '') names.add(`P:${physicalId}`);
+  return names;
+}
+
+/** The mover an owner names: by its id where recorded, since the template can name several. */
+function namedMovers(
+  path: string,
+  declared: CloudFormationTemplate['Resources'][string] | undefined,
+  recorded: ResourceState | undefined
+): Set<string> {
+  const names = new Set<string>();
+  for (const value of valuesAt(declared?.Properties, path)) {
+    const ref = valuesAt(value, 'Ref')[0];
+    if (typeof ref === 'string') names.add(`L:${ref}`);
+  }
+  // An owner account can hold another cluster of the same name, so there only a `Ref` tells.
+  const settled = recorded === undefined ? declared?.Properties : recorded.properties;
+  const owned = valuesAt(settled, 'ResourceOwner');
+  if (owned.length > 0) return names;
+  for (const props of [declared?.Properties, recorded?.properties]) {
+    for (const value of valuesAt(props, path)) {
+      if (typeof value === 'string') names.add(`P:${value}`);
+    }
+  }
+  return foldedIds(names);
+}
+
 function ownerNames(
   ownerId: string,
   mover: SiblingMover,
   desiredTemplate: CloudFormationTemplate,
-  state: StackState
+  state: Pick<StackState, 'resources'>
 ): Set<string> {
   const recorded = Object.hasOwn(state.resources, ownerId) ? state.resources[ownerId] : undefined;
-  if (mover.viaOwnerPath === undefined) {
-    const names = new Set([`L:${ownerId}`]);
-    if (recorded && recorded.physicalId !== '') names.add(`P:${recorded.physicalId}`);
-    return names;
+  if (mover.viaOwnerPath === undefined) return ownNames(ownerId, state);
+  if (mover.namedByOwner === true) {
+    return namedMovers(mover.viaOwnerPath, desiredTemplate.Resources[ownerId], recorded);
   }
   const names = new Set<string>();
   const sides = [
@@ -337,7 +404,7 @@ function ownerNames(
 function siblingMoveOracle(
   changes: ReadonlyMap<string, ResourceChange> | ReadonlySet<string>,
   desiredTemplate: CloudFormationTemplate,
-  state: StackState
+  state: Pick<StackState, 'resources'>
 ): (ownerId: string, movers: readonly SiblingMover[]) => boolean {
   const cache = new Map<SiblingMover, MovingMover[]>();
   return (ownerId, movers) =>
@@ -381,12 +448,19 @@ export function promoteSiblingMovedAttributeDependents(
     const existingPaths = new Set((change.propertyChanges ?? []).map((pc) => pc.path));
     const syntheticChanges: PropertyChange[] = [];
     for (const [propKey, getAttRefs] of perProp) {
-      const matchedUpstreams = [...getAttRefs]
-        .filter(
-          ([upstreamId, attrs]) =>
-            upstreamId !== dependentId && [...attrs].some((attr) => ownerMoved(upstreamId, attr))
-        )
-        .map(([upstreamId]) => upstreamId);
+      const movedIn = (refs: ReadonlyMap<string, ReadonlySet<string>>): string[] =>
+        [...refs]
+          .filter(
+            ([upstreamId, attrs]) =>
+              upstreamId !== dependentId && [...attrs].some((attr) => ownerMoved(upstreamId, attr))
+          )
+          .map(([upstreamId]) => upstreamId);
+      if (movedIn(getAttRefs).length === 0) continue;
+      const used = usedParts(
+        desiredTemplate.Resources[dependentId]?.Properties?.[propKey],
+        conditions
+      );
+      const matchedUpstreams = movedIn(getAttRefsForPromotion(used));
       if (matchedUpstreams.length === 0) continue;
       const ceiling = (): Pick<PropertyChange, 'requiresReplacement' | 'nestedCreateOnlyCeiling'> =>
         this.syntheticCeiling(
@@ -394,10 +468,7 @@ export function promoteSiblingMovedAttributeDependents(
           propKey,
           syntheticCreateOnlyPaths,
           {
-            value: usedParts(
-              desiredTemplate.Resources[dependentId]?.Properties?.[propKey],
-              conditions
-            ),
+            value: used,
             upstreams: matchedUpstreams,
             typeOf: (logicalId) => desiredTemplate.Resources[logicalId]?.Type,
             isPublicParameter: (id) => isPublicParameter(desiredTemplate, id),
@@ -457,6 +528,22 @@ export function siblingMovedValueReader(
 ): (value: unknown) => boolean {
   const movesOwner = siblingMoveOracle(changes, desiredTemplate, state);
   return (value) => readsOwnerMovedBy(value, desiredTemplate, movesOwner);
+}
+
+/** Whether `value` reads an attribute whose record follows a resource this plan updates. */
+export function followsPlannedMover(
+  value: unknown,
+  changes: ReadonlyMap<string, ResourceChange>,
+  desiredTemplate: CloudFormationTemplate,
+  resources: StackState['resources']
+): boolean {
+  const movesOwner = siblingMoveOracle(changes, desiredTemplate, { resources });
+  return readsOwnerMovedBy(value, desiredTemplate, (ownerId, movers) =>
+    movesOwner(
+      ownerId,
+      movers.filter((mover) => mover.namedByOwner === true)
+    )
+  );
 }
 
 function readsOwnerMovedBy(

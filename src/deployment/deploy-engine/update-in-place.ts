@@ -111,6 +111,7 @@ import {
 import { writeOnlySecretsForUpdate } from './update-in-place/write-only-secret-skip.js';
 import { baselinePendingField } from '../observed-capture-missed.js';
 import { takeCurrentVersions, versionsAfterUpdate } from '../same-content-versions.js';
+import { followPortMove } from '../../provisioning/db-cluster-member-port.js';
 
 export async function updateInPlace(
   engine: DeployEngine,
@@ -831,6 +832,7 @@ export async function updateInPlace(
       observedBaselineRefusalReason: 'unverifiable-parameter' as const,
     }),
   };
+  followPortMove(stateResources, logicalId, currentResource);
   engine.stackRecordsView?.ccCreateKeys?.record(logicalId, stateResources[logicalId]);
   clearCreatedReport();
   // The claim stays 'update' even after a replacement: a principal claims only on its own Policies
