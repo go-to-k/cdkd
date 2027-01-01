@@ -18,6 +18,11 @@ import { physicalIdIsIdentity } from '../recorded-identity-attributes.js';
 const CROSS_RUN_IDENTITY_SKIP_CAUSE =
   'AWS no longer answers the identity of the copy an earlier run of this rollback re-created (ids are reused)';
 
+/** Whether a step on `physicalId` reads AWS for an identity an earlier run's link vouched on. */
+export function readsCrossRunIdentity(logicalId: string, physicalId: string): boolean {
+  return crossRunIdentities(logicalId, physicalId) !== undefined;
+}
+
 /**
  * Only an earlier run's link allows this step on `physicalId` (#9741, #9445): read the identity AWS
  * answers for it now, and skip, keeping the journal, unless it is the one the link vouched on.
@@ -29,7 +34,7 @@ export async function skipUnlessCrossRunIdentity(
   physicalId: string
 ): Promise<boolean> {
   const { op, ctx, secrets, logger, mask } = s;
-  if (crossRunIdentities(op.logicalId, physicalId) === undefined) return false;
+  if (!readsCrossRunIdentity(op.logicalId, physicalId)) return false;
   const live = await readLiveIdentity(
     { op, ctx, secrets },
     op.resourceType,
@@ -77,7 +82,7 @@ export function crossRunIdentityBeforeSend(
   s: Parameters<typeof skipUnlessCrossRunIdentity>[0],
   physicalId: string
 ): (() => Promise<void>) | undefined {
-  if (crossRunIdentities(s.op.logicalId, physicalId) === undefined) return undefined;
+  if (!readsCrossRunIdentity(s.op.logicalId, physicalId)) return undefined;
   return async () => {
     if (await skipUnlessCrossRunIdentity(s, physicalId)) {
       throw markNonRetryable(

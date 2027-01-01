@@ -1,0 +1,239 @@
+---------------------------- MODULE CdkdRepointPlan ----------------------------
+(* `cdkd rollback`'s plan against its run, for the readers a reversal re-points.
+   X was replaced by the failed deploy (old copy o, new copy n).  Its reversal
+   re-creates o's configuration under an id the plan cannot know: o again (a
+   fixed name) or a fresh one.  On a fresh id the run moves every reader of o
+   onto it: a reader whose op is still pending reverts with the moved value, any
+   other reader is updated by the sweep.  A custom resource's update may answer
+   another physical id, and the moved-id cleanup deletes the id it moved off.
+   #9562: the plan modelled no re-point, so it showed a journaled reader as
+   `skip — already reverted` and did not list a reader outside the journal.
+
+   Cited files (each short citation below resolves to one of these; the
+   tla-sync gate in .markgate.yml covers every one):
+     src/deployment/rollback-executor/replay-completed.ts
+     src/deployment/rollback-executor/revision-readers.ts
+     src/deployment/rollback-executor/replay-failed-replaced-deleted.ts
+     src/deployment/rollback-executor/plan/reader-repoints.ts
+     src/cli/commands/rollback/preview.ts
+     src/cli/commands/rollback/preview-left-live.ts
+     src/cli/commands/rollback/preview-repoints.ts
+     src/cli/commands/rollback/replay.ts
+
+   Readers (all custom resources that depend on X and name o):
+     J  journaled, unchanged by the failed deploy, in X's segment, its op
+        either still pending at X's reversal or already run (`where`), or in an
+        older segment, which the run reaches with the moves carried over, or
+        a failed op of X's segment (replayed, skipped or left as-is), which the
+        sweep re-points like a reader outside the journal;
+     U  outside the journal.
+   X's move is a completed reversal's, a failed op's re-create (whose readers
+   the completed pass sweeps first, `movedUpstreams`), or an in-place revert
+   minting a new revision (`origin`), which moves only pending journaled
+   readers (`noteRevisionMove`), never the sweep's.  Z is a resource the run
+   deletes whatever id the re-create answers, its verdict independent of the
+   readers.
+
+   The fix (reader-repoints.ts `mayMoveReaders`, `movedReaders`): the plan
+   cannot know the id AWS answers, so every step that may move a value (a
+   replacement, a failed op's re-create, a type whose revert mints a revision)
+   seeds a set closed over recorded dependencies, the relation every run
+   re-point requires (`readersToRepoint`, `withRevisionReaderProperties`).
+   Each resource in it is shown as decided at run time with what its moved
+   replay may send: the swept readers (PlanSweep), the journaled ops
+   (PlanPending), in older segments too (PlanCarries), a failed op's resource
+   swept like any reader (PlanFailedReaders), from a failed op's
+   re-create (PlanFailedUpstream) or an in-place revision (PlanRevision), and
+   in turn what a moved op reaches, a replacement's reversal included
+   (PlanReached).  The prediction only adds lines (PlanAdditive): fed into the
+   plan's own verdicts, a placeholder id made a held reader keep Z, which a
+   run whose re-create answers o again deletes.
+
+   Held, refusals and the run (#9598 review): a delete-first reversal the
+   plan holds still moves its readers onto the live copy (`held`,
+   replay-completed.ts `repointReaders(op, undefined)`), so a held seed counts
+   (PlanHeldMoves).  An older segment the newer-reader check refuses at run
+   time (`refusalReal`, its reader moved) must show that refusal: once a move
+   may reach a reader the plan shows it as possible and its rows' worst case
+   (PlanRefusalWorstCase).  The plan's walk must never change what the run
+   does or decide a refusal from its own guesses (PlanIsolated): a preview
+   that marks an op the run reads (a proven-distinct verdict), or restores a
+   nested child's dependencies for a row the run skips, made the run refuse
+   where main passes, and the plan refuse where the run does not; the run
+   drops the cross-run vouches the plan's classification noted
+   (replay.ts `runRollbackReplayScoped`, `clearCrossRunVouches`).  Where main's
+   check does not stop (`mainStops` false), the plan asks AWS as main does: an
+   unproven answer is what the run reuses (PlanAsksAsMain).
+
+   Refusals no move decides (`origin = "none"`: no step may move a value).
+   The run's delete registry (delete-gate.ts) keeps Z while a copy it holds
+   as live may read it (`gate`), so the older segment's check refuses.  The
+   journal seeds some copies (a failed op's attempt or copy, a completed op's
+   whose save never landed, a saved read, a listed copy); the run adds others
+   only from AWS's answers (a held or kept copy, a partial replacement, a
+   moved-off id).  The plan cannot know which copy reads what, only whether
+   anything may be seeded (`seeded`, which every `gate` implies): then it
+   shows every later delete as decided at run time and the refusal as
+   possible (PlanRegistryHolds, preview-left-live.ts).  A nested child's
+   newer segment its parent never replays still binds once the run pops the
+   planned segment below it, whose proofs the plan folds in (`unplanned`):
+   the plan holds what that segment wrote in doubt (PlanUnplannedBinds).
+
+   Witnesses (each flag off fails PlanShowsEveryDelete, PlanShowsEveryRefusal
+   or RunUnchanged): PlanSweep
+   (`R-sweep-prefix`), PlanPending (`R-pending-prefix`), PlanCarries
+   (`R-carry-prefix`), PlanFailedUpstream (`R-failed-prefix`), PlanRevision
+   (`R-revision-prefix`), PlanAdditive (`R-additive-prefix`), PlanReached
+   (`R-reached-prefix`), PlanFailedReaders (`R-failedreader-prefix`),
+   PlanHeldMoves (`R-held-prefix`), PlanRefusalWorstCase (`R-refusal-prefix`),
+   PlanIsolated (`R-isolated-prefix`), PlanAsksAsMain (`R-asks-prefix`),
+   PlanRegistryHolds (`R-registry-prefix`), PlanUnplannedBinds
+   (`R-unplanned-prefix`); every re-point
+   flag off is main before #9562 (`R-prefix`). *)
+EXTENDS Naturals, FiniteSets
+
+CONSTANTS PlanSweep, PlanPending, PlanCarries, PlanFailedUpstream, PlanRevision, PlanAdditive,
+  PlanReached, PlanFailedReaders, PlanHeldMoves, PlanRefusalWorstCase, PlanIsolated,
+  PlanAsksAsMain, PlanRegistryHolds, PlanUnplannedBinds
+
+
+Readers == {"J", "U"}
+MovedId(r) == IF r = "J" THEN "moved-J" ELSE "moved-U"
+Origins == {"completed", "failed", "revision", "none"}
+\* The readers a move reaches: the sweep runs only after a reversal or a re-create.
+Reached(o) == CASE o = "revision" -> {"J"} [] o = "none" -> {} [] OTHER -> Readers
+
+VARIABLES origin, where, jKind, chain, held, refusalReal, guess, mainStops, newId, phase,
+  repointed, moved, deleted, planShown, olderRefused, gate, seeded, unplanned
+
+vars == <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, newId, phase,
+  repointed, moved, deleted, planShown, olderRefused, gate, seeded, unplanned>>
+
+\* The run's own refusal of the older segment, as main's run decides it: a moved reader, Z kept by
+\* the delete registry, or a newer child segment the parent never replays.
+MainRefuses == (refusalReal /\ newId = "fresh" /\ "J" \in repointed) \/ gate \/ unplanned
+\* A plan that is not isolated may act on its guess: mark an op the run reads, or refuse.
+PlanActsOnGuess(g) == ~PlanIsolated /\ g
+\* Where main's plan walks the segment, it asks AWS; a plan that does not leaves the run to ask.
+PlanSkipsAsk(g, ms) == ~PlanAsksAsMain /\ ~ms /\ g
+
+\* The plan, decided before the run from what it can know: the journal and state.
+Named(o, w, h) ==
+  { rr \in Readers :
+      /\ (h => PlanHeldMoves)
+      /\ (o = "failed" => PlanFailedUpstream)
+      /\ (o = "revision" => PlanRevision)
+      /\ \/ rr = "U" /\ PlanSweep
+         \/ rr = "J" /\ w = "before" /\ PlanSweep
+         \/ rr = "J" /\ w = "pending" /\ PlanPending
+         \/ rr = "J" /\ w = "older" /\ PlanPending /\ PlanCarries
+         \/ rr = "J" /\ w = "failed" /\ PlanSweep /\ PlanFailedReaders }
+PlanShows(o, w, k, c, h, g, sd, u) ==
+  {"n"} \cup (IF PlanAdditive THEN {"z"} ELSE {}) \cup
+  \* The older segment's delete d, and its refusal when the plan shows the worst case.
+  (IF PlanActsOnGuess(g) THEN {} ELSE {"d"}) \cup
+  (IF (PlanRefusalWorstCase /\ o # "none") \/ (PlanRegistryHolds /\ sd) \/
+      (PlanUnplannedBinds /\ u)
+     THEN {"refused"} ELSE {}) \cup
+  { MovedId(r) : r \in Named(o, w, h) } \cup
+  (IF "J" \in Named(o, w, h) /\ PlanReached
+     THEN (IF k = "replacement" THEN {"n-J"} ELSE {}) \cup (IF c THEN {"moved-K"} ELSE {})
+     ELSE {})
+
+Init ==
+  /\ origin \in Origins
+  /\ where \in {"pending", "before", "older", "failed"}
+  /\ jKind \in {"custom", "replacement"}
+  /\ chain \in BOOLEAN
+  /\ held \in BOOLEAN /\ refusalReal \in BOOLEAN /\ guess \in BOOLEAN /\ mainStops \in BOOLEAN
+  /\ seeded \in BOOLEAN /\ gate \in (IF seeded THEN BOOLEAN ELSE {FALSE}) /\ unplanned \in BOOLEAN
+  /\ olderRefused = FALSE
+  /\ newId = "unset"
+  /\ phase = "reversal"
+  /\ repointed = {} /\ moved = {}
+  /\ deleted = {}
+  /\ planShown = PlanShows(origin, where, jKind, chain, held, guess, seeded, unplanned)
+
+\* X's step: the re-create (or revision) answers o again or a fresh id; the new copy goes, and
+\* so does Z, a resource the run deletes whatever X answers.
+Reverse ==
+  /\ phase = "reversal"
+  \* A held delete-first reversal moves its readers onto the live copy it keeps.
+  /\ CASE origin = "none" -> newId' = "o"
+       [] held /\ origin = "completed" -> newId' = "fresh"
+       [] OTHER -> newId' \in {"o", "fresh"}
+  \* The registry keeps Z while a copy it holds may read it.
+  /\ deleted' = deleted \cup (IF gate THEN {} ELSE {"z"}) \cup
+                (IF (held /\ origin = "completed") \/ origin = "none" THEN {} ELSE {"n"})
+  /\ phase' = "readers"
+  /\ UNCHANGED <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, repointed, moved,
+                 planShown, olderRefused, gate, seeded, unplanned>>
+
+\* The sweep and the pending op both send the moved value; on o again, nothing moves.  A
+\* replacement J's moved replay reverses it, deleting its new copy; an in-place J may mint a
+\* revision, which moves K.
+Repoint(r) ==
+  /\ phase = "readers"
+  /\ newId = "fresh"
+  /\ r \in Reached(origin)
+  /\ r \notin repointed
+  /\ repointed' = repointed \cup {r}
+  /\ IF r = "J" /\ jKind = "replacement" /\ where \notin {"before", "failed"}
+       THEN /\ deleted' = deleted \cup {"n-J"} /\ moved' = moved
+       ELSE /\ \/ moved' = moved \cup {r}
+               \/ moved' = moved
+            /\ UNCHANGED deleted
+  /\ UNCHANGED <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, newId, phase, planShown,
+                 olderRefused, gate, seeded, unplanned>>
+
+RepointK ==
+  /\ phase = "readers"
+  /\ chain /\ jKind = "custom" /\ "J" \in repointed /\ "K" \notin repointed
+  /\ repointed' = repointed \cup {"K"}
+  /\ \/ moved' = moved \cup {"K"}
+     \/ moved' = moved
+  /\ UNCHANGED <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, newId, phase, deleted,
+                 planShown, olderRefused, gate, seeded, unplanned>>
+
+\* After the segment (and the older one): the moved-id cleanup deletes each id moved off.
+Cleanup ==
+  /\ phase = "readers"
+  /\ newId = "fresh" => Reached(origin) \subseteq repointed
+  /\ (chain /\ jKind = "custom" /\ "J" \in repointed) => "K" \in repointed
+  \* Then the older segment: refused by the check (as main, or from what the plan marked), else
+  \* its delete d is sent.
+  \* A skipped ask leaves the run to read AWS itself and decide unlike main.
+  /\ LET refused == MainRefuses \/ PlanActsOnGuess(guess) \/ PlanSkipsAsk(guess, mainStops)
+     IN /\ olderRefused' = refused
+        /\ deleted' = deleted \cup { MovedId(r) : r \in moved \cap Readers } \cup
+                      (IF "K" \in moved THEN {"moved-K"} ELSE {}) \cup
+                      (IF refused THEN {} ELSE {"d"})
+  /\ phase' = "done"
+  /\ UNCHANGED <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, newId, repointed, moved,
+                 planShown, gate, seeded, unplanned>>
+
+Done == phase = "done" /\ UNCHANGED vars
+
+Next == Reverse \/ (\E r \in Readers : Repoint(r)) \/ RepointK \/ Cleanup \/ Done
+Spec == Init /\ [][Next]_vars /\ WF_vars(Reverse) /\ WF_vars(Cleanup) /\ WF_vars(RepointK)
+          /\ \A r \in Readers : WF_vars(Repoint(r))
+
+TypeOK ==
+  /\ origin \in Origins
+  /\ where \in {"pending", "before", "older", "failed"}
+  /\ jKind \in {"custom", "replacement"} /\ chain \in BOOLEAN
+  /\ held \in BOOLEAN /\ refusalReal \in BOOLEAN /\ guess \in BOOLEAN /\ olderRefused \in BOOLEAN
+  /\ mainStops \in BOOLEAN /\ gate \in BOOLEAN /\ seeded \in BOOLEAN /\ unplanned \in BOOLEAN
+  /\ newId \in {"unset", "o", "fresh"}
+  /\ phase \in {"reversal", "readers", "done"}
+  /\ repointed \subseteq Readers \cup {"K"} /\ moved \subseteq repointed
+  /\ deleted \subseteq {"n", "z", "d", "n-J", "moved-J", "moved-U", "moved-K"}
+
+\* PlanShowsEveryDelete (#9562): the plan the user confirms names every delete the run sends.
+PlanShowsEveryDelete == deleted \subseteq planShown
+\* PlanShowsEveryRefusal: a refusal the run meets is one the plan names.
+PlanShowsEveryRefusal == olderRefused => "refused" \in planShown
+\* RunUnchanged: the run decides as main does, whatever the plan computed.
+RunUnchanged == phase = "done" => (olderRefused = MainRefuses)
+Finishes == <>(phase = "done")
+=============================================================================

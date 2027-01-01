@@ -17,7 +17,7 @@ import {
 const NAME = 'cdkd-macro-expand-eea8ffb4-3580-42';
 const TOKEN = '0123456789abcdef';
 const VALUES: TransientValue[] = [
-  { sentinel: stringSentinel(TOKEN, 0), ref: 'Text' },
+  { sentinel: stringSentinel(TOKEN, '0'), ref: 'Text' },
   { sentinel: numberSentinel(TOKEN, 1), ref: 'Count' },
 ];
 const TRANSIENT = [

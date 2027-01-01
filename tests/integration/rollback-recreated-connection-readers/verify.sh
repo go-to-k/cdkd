@@ -247,6 +247,20 @@ if [ "${STATE_DEST_ARN}" != "${RE_ARN}" ]; then
   echo "FAIL: Phase 4: state does not record the destination on the re-created ARN" >&2
   exit 1
 fi
+# #9562: the plan names the reader the re-created connection moves and the id its update moves off.
+READER_LINE="  - (decided at run time) ${READER_ID} (AWS::CloudFormation::CustomResource) — may be updated to read what the rollback restores for ${CONN_ID}"
+if ! grep -qF -- "${READER_LINE}" "${LOG_DIR}/p4-rollback.log"; then
+  if grep -qF -- "- skip     ${READER_ID}" "${LOG_DIR}/p4-rollback.log" || ! grep -qF -- "Segment 1/1" "${LOG_DIR}/p4-rollback.log"; then
+    echo "FAIL: Phase 4: the plan does not list ${READER_ID}, which the rollback re-points (or its wording drifted)" >&2
+  else
+    echo "FAIL: Phase 4: the plan's line for ${READER_ID} drifted from: ${READER_LINE}" >&2
+  fi
+  exit 1
+fi
+if ! grep -F -- "${READER_LINE}" "${LOG_DIR}/p4-rollback.log" | grep -qF -- "the one it moves off is deleted"; then
+  echo "FAIL: Phase 4: the plan's line for ${READER_ID} does not name the delete of the id it moves off" >&2
+  exit 1
+fi
 # #9641: ConnReader's moved-off copy holds the named connection only until the cleanup deletes it.
 if [ "$(state_field "${READER_ID}" '.properties.Target')" != "${RE_ARN}" ]; then
   echo "FAIL: Phase 4: premise: ${READER_ID} was not re-pointed at the re-created connection's ARN" >&2
@@ -276,7 +290,7 @@ if journal_present; then
   echo "FAIL: Phase 4: rollback journal still present after a successful rollback" >&2
   exit 1
 fi
-echo "    ok: Phase 4: re-created as ${RE_NAME}, destination and state on its ARN, ${NAMED_CONN} deleted, journal gone, ${READER_ID} re-pointed and moved to ${NEW_READER}"
+echo "    ok: Phase 4: re-created as ${RE_NAME}, destination and state on its ARN, ${NAMED_CONN} deleted, journal gone, ${READER_ID} planned, re-pointed and moved to ${NEW_READER}"
 
 echo "==> Phase 5: cdkd drift is clean"
 cdkd drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"

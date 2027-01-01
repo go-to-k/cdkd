@@ -77,6 +77,7 @@ import {
   injectDeletionPolicyForImport,
   phase2UpdateNeeded,
   printPlan,
+  refuseCdkdOnlyJsonText,
 } from './template-overlay.js';
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
 import { bindLegacyStackAssetParameters } from '../../../assets/legacy-synthesizer-assets.js';
@@ -235,6 +236,7 @@ export async function exportCommand(
       }
       refuseFailedLookups([stackInfo], result.stacks, result.failedLookups);
       template = stackInfo.template as unknown as Record<string, unknown>;
+      refuseCdkdOnlyJsonText(template, stackInfo.stackName);
       legacyAssetStack = stackInfo;
       stackTags = stackTagsOverride ?? stackInfo.tags;
       resolvedStackName = stackInfo.stackName;

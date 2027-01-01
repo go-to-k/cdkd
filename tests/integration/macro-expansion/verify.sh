@@ -66,6 +66,10 @@ cleanup() {
       [ -n "${orphan}" ] && aws cloudformation delete-stack --stack-name "${orphan}" --region "${REGION}" || true
     done
   fi
+  # The invoke makes Lambda create this group; no stack owns it.
+  if [ -n "${FN_NAME:-}" ]; then
+    aws logs delete-log-group --log-group-name "/aws/lambda/${FN_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  fi
   rm -f "${DEPLOY_LOG}" "${INVOKE_OUT}" "${INVOKE_META}" 2>/dev/null || true
   exit "${rc}"
 }

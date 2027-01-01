@@ -340,7 +340,10 @@ export class Synthesizer {
             `may take 30-60s)...`
         );
         const before = Date.now();
-        const expanded = await expandMacros(stack.template, expandOptions);
+        const expanded = await expandMacros(stack.template, {
+          ...expandOptions,
+          stackName: stack.stackName,
+        });
         stack.template = expanded;
         const elapsedSec = Math.round((Date.now() - before) / 1000);
         this.logger.info(

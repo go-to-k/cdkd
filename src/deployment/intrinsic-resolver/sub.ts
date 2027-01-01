@@ -1,3 +1,5 @@
+import { literalTextHoldsSubFloorSecret } from '../secret-redaction/positions.js';
+import { noteSecretEscaped } from '../secret-redaction/consumed-references.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { displayMasked, logOperand } from './masking-display.js';
@@ -19,7 +21,8 @@ import {
   recordKeptPlaceholder,
 } from './support.js';
 import { markNonRetryable } from '../retryable-errors.js';
-import { type IntrinsicLeafResolution } from '../secret-redaction.js';
+import { escapeJsonText, jsonTextDepth } from '../../utils/json-text-mark.js';
+import type { IntrinsicLeafResolution, RecordedSecretValues } from '../secret-redaction.js';
 import {
   type ParameterSpans,
   appendShiftedSpans,
@@ -29,6 +32,7 @@ import {
 import { resolveKeyUnit } from './params-conditions.js';
 import { nameIsNeverAResource, resolveRef } from './refs.js';
 import { resolvePseudoParameter } from './functions.js';
+import { recordEncodedText } from './functions/base64.js';
 import { resolveGetAtt } from './getatt.js';
 import { nestedOutputReadOf } from './cross-stack/attribute-read.js';
 import { AWS_NO_VALUE } from './ref-values.js';
@@ -137,6 +141,12 @@ export function subListRefusal(
     )
   );
 }
+
+/** No needle finds a secret this short once it is escaped. */
+const holdsShortSecret = (
+  text: string,
+  ...bags: ReadonlyArray<RecordedSecretValues | undefined>
+): boolean => bags.some((bag) => bag !== undefined && literalTextHoldsSubFloorSecret(text, bag));
 
 export async function resolveSub(
   resolver: IntrinsicFunctionResolver,
@@ -266,6 +276,23 @@ export async function resolveSub(
       else if (Object.hasOwn(variableSources, varNameStr)) {
         record = nestedPartResolution(resolver, context, variableSources[varNameStr], replacement);
         parameterSpans = partParameterSpans(context, variableSources[varNameStr], replacement);
+      }
+      const depth = variables[varNameStr] === AWS_NO_VALUE ? 0 : jsonTextDepth(varNameStr);
+      const escaped = escapeJsonText(replacement, depth);
+      if (escaped !== replacement) {
+        const source = variableSources[varNameStr];
+        const secret = recordEncodedText(resolver, source, replacement, escaped, context);
+        const secrets = context.recordedSecretValues;
+        if (
+          secrets !== undefined &&
+          (secret || holdsShortSecret(replacement, secrets, context.inheritedSecrets))
+        ) {
+          noteSecretEscaped(secrets);
+        }
+        replacement = escaped;
+        twinReplacement &&= escapeJsonText(twinReplacement, depth);
+        record = { input: escaped, substitutions: [], complete: false };
+        parameterSpans = [];
       }
     } else {
       const pseudoValue = await resolvePseudoParameter(resolver, varNameStr, context);

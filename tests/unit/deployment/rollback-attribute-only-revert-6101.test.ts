@@ -337,7 +337,7 @@ describe('the journal replay and its plan (go-to-k/cdkd#6101)', () => {
     const plan = planRollback([policyOnlyOp()], state);
     expect(plan.map((p) => p.action)).toEqual(['restore-policies']);
     expect(actionLabel(plan[0]!, false)).toBe(
-      '  - revert   Param (AWS::SSM::Parameter) [DeletionPolicy / UpdateReplacePolicy only, in state; no AWS call]'
+      '  - revert   Param (AWS::SSM::Parameter) [DeletionPolicy / UpdateReplacePolicy only, in state; no AWS write]'
     );
     const preview = { ...state };
     applyPlanToPreview(plan, preview, false);
