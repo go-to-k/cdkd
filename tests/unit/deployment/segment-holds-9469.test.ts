@@ -521,5 +521,15 @@ describe('segmentHolds shared names (#9469)', () => {
     const elsewhere = record('AWS::Lambda::EventSourceMapping', { EventSourceArn: `${stream}x`, FunctionName: 'f' }, 'uuid-1');
     expect(heldWith(elsewhere, table('ACTIVE'), tableOp)).toEqual(['W']);
   });
+
+  it('links a literal naming any string attribute a record holds, such as a queue name', () => {
+    const alarm = record('AWS::CloudWatch::Alarm', { Dimensions: [{ Name: 'QueueName', Value: 'jobs' }] }, 'a1');
+    const queue = (name: string) => ({
+      ...record('AWS::SQS::Queue', {}, `https://sqs.example/${name}`),
+      attributes: { QueueName: name, WebsiteURL: `http://${name}.example` },
+    });
+    expect(heldWith(alarm, queue('jobs'), created('X', 'AWS::SQS::Queue', 'https://sqs.example/jobs'))).toEqual(['W', 'X']);
+    expect(heldWith(alarm, queue('other'), created('X', 'AWS::SQS::Queue', 'https://sqs.example/other'))).toEqual(['W']);
+  });
 });
 

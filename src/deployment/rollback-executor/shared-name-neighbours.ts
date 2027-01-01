@@ -201,12 +201,13 @@ function recordedEdge(
   return Array.isArray(record?.dependencies) && record.dependencies.includes(b);
 }
 
-/** The ids an op's resource answers to: its physical ids and every ARN or URL its record holds. */
+/** The ids an op's resource answers to: its physical ids and every string attribute it records. */
 function idsOf(op: Op, current: ResourceState | undefined): string[] {
   return [op.physicalId, current, op.previousState].flatMap((v) => {
     const r = typeof v === 'object' && v !== null ? v : undefined;
+    // Every recorded attribute is a name AWS may answer to (a URL, a queue name): over-holds only.
     const addresses = Object.values(r?.attributes ?? {}).filter(
-      (a) => typeof a === 'string' && /^(arn:|https:\/\/)/.test(a)
+      (a) => typeof a === 'string' && !/^(true|false|-?\d+(\.\d+)?)$/i.test(a)
     );
     const ids = r === undefined ? [v] : [r.physicalId, ...addresses];
     return ids.filter((id): id is string => typeof id === 'string' && readable(id) !== ANY);
