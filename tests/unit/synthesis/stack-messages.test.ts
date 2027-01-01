@@ -36,7 +36,7 @@ function makeStack(messages: StackInfo['messages']): StackInfo {
     displayName: 'MyStack',
     artifactId: 'MyStack',
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     ...(messages !== undefined && { messages }),
   } as StackInfo;
 }

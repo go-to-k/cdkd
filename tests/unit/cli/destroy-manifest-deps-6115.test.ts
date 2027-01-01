@@ -129,9 +129,11 @@ type Synth = {
   stackName: string;
   displayName: string;
   stagePath?: string;
+  outerStagePaths?: string[];
   artifactId: string;
   template: Record<string, unknown>;
   dependencyNames: string[];
+  dependencyIds: string[];
   region?: string;
 };
 
@@ -146,7 +148,8 @@ function stack(
     ...(extra.stage !== undefined && { stagePath: extra.stage }),
     artifactId: `${extra.stage ?? ''}${name}`,
     template: { Resources: {} },
-    dependencyNames: deps,
+    dependencyNames: [],
+    dependencyIds: deps.map((d) => `${extra.stage ?? ''}${d}`),
     ...(extra.region !== undefined && { region: extra.region }),
     ...(extra.account !== undefined && { account: extra.account }),
   };
@@ -243,6 +246,19 @@ async function destroy(args: string[]): Promise<void> {
 }
 
 describe('cdkd destroy widens the selection to dependents (#6115)', () => {
+  it('does not take the dependent of another outer Stage whose nested ids repeat (#9975)', async () => {
+    const inner = (outer: string, name: string, deps: string[] = []): Synth => ({
+      ...stack(name, deps, { stage: 'Inner', physical: `${outer}${name}`, region: 'us-east-1' }),
+      displayName: `${outer}/Inner/${name}`,
+      outerStagePaths: [outer],
+    });
+    const app = ['A', 'B'].flatMap((o) => [inner(o, 'P'), inner(o, 'C', ['P'])]);
+    held.records = app.map((s) => ({ stackName: s.stackName, region: 'us-east-1' }));
+    synthesize.mockResolvedValue({ manifest: {}, assemblyDir: '/tmp/cdk.out', stacks: app });
+    await destroy(['A/Inner/P', '--force']);
+    expect(destroyed()).toEqual(['AC@us-east-1', 'AP@us-east-1']);
+  });
+
   it('destroys the dependent of a named producer, dependent first', async () => {
     await destroy(['Prod', '--force']);
     expect(exitCode).toBeUndefined();
@@ -313,13 +329,13 @@ describe('cdkd destroy widens the selection to dependents (#6115)', () => {
     expect(notes).toEqual(['it depends on Prod', undefined]);
   });
 
-  it('widens --all to a Stage stack that depends on a top-level one', async () => {
+  it('--all leaves Stage stacks out, and names them', async () => {
     synthesize.mockResolvedValue({
       manifest: {},
       assemblyDir: '/tmp/cdk.out',
       stacks: [
         stack('Prod'),
-        stack('Cons', ['Prod'], { stage: 'Beta', physical: 'Beta-Cons' }),
+        stack('Cons', ['Other'], { stage: 'Beta', physical: 'Beta-Cons' }),
         stack('Other', [], { stage: 'Beta', physical: 'Beta-Other' }),
       ],
     });
@@ -329,10 +345,10 @@ describe('cdkd destroy widens the selection to dependents (#6115)', () => {
       { stackName: 'Beta-Other', region: 'us-east-1' },
     ];
     await destroy(['--all', '--force']);
-    expect(destroyed()).toEqual(['Beta-Cons@us-east-1', 'Prod@us-east-1']);
+    expect(destroyed()).toEqual(['Prod@us-east-1']);
     const warn = logged.warn.join('\n');
     expect(warn).toContain('Beta/Other');
-    expect(warn).not.toContain('Beta/Cons');
+    expect(warn).toContain('Beta/Cons');
   });
 
   it("adds only the named Stage's dependent when two Stages share the names (#5176)", async () => {
@@ -423,22 +439,22 @@ describe('cdkd destroy dependents: review round (#6115)', () => {
     expect(destroyed()).toEqual(['Cons@us-east-1']);
   });
 
-  it('expands --all from an undeployed top-level stack to a deployed Stage dependent', async () => {
+  it('expands --all from an undeployed top-level stack to its deployed dependent', async () => {
     synthesize.mockResolvedValue({
       manifest: {},
       assemblyDir: '/tmp/cdk.out',
       stacks: [
         stack('Prod'),
         stack('Top'),
-        stack('Cons', ['Prod'], { stage: 'Beta', physical: 'Beta-Cons' }),
+        stack('Cons', ['Prod']),
       ],
     });
     held.records = [
       { stackName: 'Top', region: 'us-east-1' },
-      { stackName: 'Beta-Cons', region: 'us-east-1' },
+      { stackName: 'Cons', region: 'us-east-1' },
     ];
     await destroy(['--all', '--force']);
-    expect(destroyed().sort()).toEqual(['Beta-Cons@us-east-1', 'Top@us-east-1']);
+    expect(destroyed().sort()).toEqual(['Cons@us-east-1', 'Top@us-east-1']);
   });
 
   it("does not add a dependent whose only record of its name is in another region", async () => {

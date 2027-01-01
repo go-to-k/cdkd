@@ -188,7 +188,7 @@ function seedApp(value: string, delimiter: string, index: number, handOn: unknow
     stackName: PARENT,
     displayName: PARENT,
     artifactId: PARENT,
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: REGION,
     template: {
       Parameters: { S: { Type: 'String', NoEcho: true, Default: value } },

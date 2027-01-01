@@ -3,7 +3,6 @@ import {
   matchStacks,
   refuseStackNameRegionCollisions,
   stackNameRegionCollisions,
-  stacksForDependency,
 } from '../../../src/cli/stack-matcher.js';
 
 /**
@@ -202,6 +201,7 @@ interface FakeStack {
   artifactId: string;
   template: { Resources: Record<string, unknown> };
   dependencyNames: string[];
+  dependencyIds: string[];
   region?: string;
   assetManifestPath?: string;
 }
@@ -211,7 +211,7 @@ function stageStack(
   id: string,
   stackName: string,
   region: string | undefined,
-  dependencyNames: string[] = []
+  dependencyIds: string[] = []
 ): FakeStack {
   return {
     stackName,
@@ -219,7 +219,8 @@ function stageStack(
     stagePath: stage,
     artifactId: `${stage}${id}`,
     template: { Resources: {} },
-    dependencyNames,
+    dependencyNames: [],
+    dependencyIds,
     ...(region !== undefined && { region }),
     assetManifestPath: `/tmp/${stage}${id}.assets.json`,
   };
@@ -317,9 +318,9 @@ describe('cdkd deploy over a stackName two regions share (#5176)', () => {
   it("auto-includes the dependency in the dependent's own Stage only", async () => {
     synthStacks.value = [
       stageStack('UsEast', 'Db', 'SharedDb', 'us-east-1'),
-      stageStack('UsEast', 'Api', 'SharedApi', 'us-east-1', ['SharedDb']),
+      stageStack('UsEast', 'Api', 'SharedApi', 'us-east-1', ['UsEastDb']),
       stageStack('UsWest', 'Db', 'SharedDb', 'us-west-2'),
-      stageStack('UsWest', 'Api', 'SharedApi', 'us-west-2', ['SharedDb']),
+      stageStack('UsWest', 'Api', 'SharedApi', 'us-west-2', ['UsWestDb']),
     ];
     await runDeploy(['UsWest/Api', '--yes']);
     // The producer deploys first (the edge resolved to the right node), and the
@@ -492,7 +493,7 @@ describe('cdkd deploy over a stackName two regions share (#5176)', () => {
     expect(deployed).toEqual(['Shared@us-west-2']);
   });
 
-  it('auto-includes only the same-region producer for top-level stacks sharing a name', async () => {
+  it('auto-includes only the declared producer among top-level stacks sharing a name', async () => {
     const top = (id: string, stackName: string, region: string, deps: string[] = []) => ({
       ...stageStack('X', id, stackName, region, deps),
       displayName: id,
@@ -501,10 +502,10 @@ describe('cdkd deploy over a stackName two regions share (#5176)', () => {
     synthStacks.value = [
       top('ApiEast', 'Api', 'us-east-1'),
       top('ApiWest', 'Api', 'us-west-2'),
-      top('ConsumerEast', 'Consumer', 'us-east-1', ['Api']),
+      top('ConsumerEast', 'Consumer', 'us-east-1', ['XApiWest']),
     ];
     await runDeploy(['ConsumerEast', '--yes']);
-    expect(deployed).toEqual(['Api@us-east-1', 'Consumer@us-east-1']);
+    expect(deployed).toEqual(['Api@us-west-2', 'Consumer@us-east-1']);
   });
 });
 
@@ -562,33 +563,5 @@ describe('stack-matcher helpers for a shared stackName (#5176)', () => {
       /Db \(UsEast\/Db\), Db \(Other\/Db\) share the physical stack name Db in region us-east-1/
     );
     expect(() => refuseStackNameRegionCollisions([east, west], (s) => s.region)).not.toThrow();
-  });
-
-  it("resolves a dependency name to the dependent's own Stage, then region", () => {
-    expect(stacksForDependency('Db', westApi, [east, west])).toEqual([west]);
-    const topApi = { stackName: 'Api', displayName: 'Api', region: 'us-east-1' };
-    expect(stacksForDependency('Db', topApi, [east, west])).toEqual([east]);
-    const elsewhere = { stackName: 'Api', displayName: 'Api', region: 'eu-west-1' };
-    // No Stage or region decides it: every candidate, an extra edge being safe.
-    expect(stacksForDependency('Db', elsewhere, [east, west])).toEqual([east, west]);
-    // An unshared name is the one stack of that name.
-    expect(stacksForDependency('Api', east, [east, westApi])).toEqual([westApi]);
-    // Never a stack of the dependent's own name.
-    expect(stacksForDependency('Db', east, [east, west])).toEqual([]);
-  });
-
-  it("prefers the dependent's own Stage over a region match in another Stage", () => {
-    // UsWest's own producer lives in us-east-1 (a cross-region reference);
-    // UsEast's producer of that name sits in the dependent's region.
-    const westsOwn = { ...west, region: 'us-east-1' };
-    const eastsInWestRegion = { ...east, region: 'us-west-2' };
-    expect(stacksForDependency('Db', westApi, [eastsInWestRegion, westsOwn])).toEqual([westsOwn]);
-  });
-
-  it('tells two top-level stacks of one name apart by region', () => {
-    const topEast = { stackName: 'Db', displayName: 'DbEast', region: 'us-east-1' };
-    const topWest = { stackName: 'Db', displayName: 'DbWest', region: 'us-west-2' };
-    const consumer = { stackName: 'Api', displayName: 'Api', region: 'us-west-2' };
-    expect(stacksForDependency('Db', consumer, [topEast, topWest])).toEqual([topWest]);
   });
 });

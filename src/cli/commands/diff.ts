@@ -303,7 +303,7 @@ async function runDiff(
       stateBucket: async () => stateBucket,
       onIncluded: (dep, by) =>
         logger.info(
-          safeMsg`Including dependency stack ${dep.stackName} (required by ${by.stackName})`
+          safeMsg`Including dependency stack ${describeStack(dep)} (required by ${describeStack(by)})`
         ),
     });
     const included = new Set(targetStacks);

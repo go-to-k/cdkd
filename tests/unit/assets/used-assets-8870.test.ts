@@ -26,7 +26,7 @@ import { AssetPublisher } from '../../../src/assets/asset-publisher.js';
 import { WorkGraph, type WorkNode } from '../../../src/deployment/work-graph.js';
 import { usedAssetLedgerOf } from '../../../src/assets/used-assets.js';
 import type { AssetModeResolver } from '../../../src/assets/asset-storage.js';
-import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../../src/synthesis/assembly-reader.js';
 import type { DeployCommandOptions } from '../../../src/cli/commands/deploy/types.js';
 import type { ConsoleLogger } from '../../../src/utils/logger.js';
 
@@ -34,7 +34,7 @@ const ACCOUNT = '123456789012';
 const HASH = 'a'.repeat(64);
 const MARKER = { assetBucket: 'cdkd-assets-bucket', containerRepo: 'cdkd-container-assets' };
 
-function stackWithManifest(): StackInfo {
+function stackWithManifest(): AssemblyStack {
   const dir = mkdtempSync(join(tmpdir(), 'cdkd-8870-'));
   writeFileSync(join(dir, `asset.${HASH}`), 'code');
   const manifestPath = join(dir, 'App.assets.json');
@@ -71,14 +71,14 @@ function stackWithManifest(): StackInfo {
     displayName: 'App',
     artifactId: 'App',
     region: 'us-east-1',
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     assetManifestPath: manifestPath,
     assetOutdir: dir,
     template: { Resources: {} },
-  } as unknown as StackInfo;
+  } as unknown as AssemblyStack;
 }
 
-async function build(stack: StackInfo, options: Partial<DeployCommandOptions>, mode: unknown) {
+async function build(stack: AssemblyStack, options: Partial<DeployCommandOptions>, mode: unknown) {
   const workGraph = new WorkGraph();
   await addStacksToWorkGraph({
     targetStacks: [stack],
@@ -136,7 +136,7 @@ describe('the deploy work graph records the assets each stack uses', () => {
       displayName: 'Legacy',
       artifactId: 'Legacy',
       region: 'us-east-1',
-      dependencyNames: [],
+      dependencyNames: [], dependencyIds: [],
       assetOutdir: '/cdk.out',
       template: {
         Parameters: {
@@ -160,7 +160,7 @@ describe('the deploy work graph records the assets each stack uses', () => {
           },
         ],
       },
-    } as unknown as StackInfo;
+    } as unknown as AssemblyStack;
     const nodes = await build(stack, { skipAssets: true }, { mode: 'cdkd-assets', marker: MARKER });
     expect([...nodes.keys()]).toEqual(['stack:Legacy']);
     const ledger = usedAssetLedgerOf(stack)!;

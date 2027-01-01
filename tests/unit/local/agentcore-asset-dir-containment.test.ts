@@ -513,3 +513,37 @@ describe('loadAgentCoreAssetContext docker source.directory containment', () => 
     await expect(call(outdir)).rejects.toThrow(/outside/);
   });
 });
+
+describe('a stackName two Regions share (go-to-k/cdkd#9975)', () => {
+  it('reads the asset manifest of the stack the target names', async () => {
+    const { outdir } = assembly('asset.abc123');
+    const shared = (stage: string, region: string, manifest: string) =>
+      ({
+        stackName: 'AgentStack',
+        displayName: `${stage}/AgentStack`,
+        region,
+        assetManifestPath: join(outdir, manifest),
+        template: { Resources: {} },
+      }) as unknown as StackInfo;
+    writeFileSync(
+      join(outdir, 'Empty.assets.json'),
+      JSON.stringify({ version: '54.0.0', files: {}, dockerImages: {} })
+    );
+    const stacks = [
+      shared('East', 'us-east-1', 'Empty.assets.json'),
+      shared('West', 'us-west-2', 'AgentStack.assets.json'),
+    ];
+    const common = {
+      resolved: { containerUri: 'deadbeef' } as never,
+      stacks,
+      cdkOutDir: outdir,
+      assetLoader: new AssetManifestLoader(),
+    };
+    const west = { ...common, resolvedTarget: 'West/AgentStack/Agent' };
+    const east = { ...common, resolvedTarget: 'East/AgentStack/Agent' };
+    expect(await deriveOldAssetHash(west)).toBe('deadbeef');
+    expect(await loadAgentCoreAssetContext(west)).toBeDefined();
+    expect(await deriveOldAssetHash(east)).toBeUndefined();
+    expect(await loadAgentCoreAssetContext(east)).toBeUndefined();
+  });
+});

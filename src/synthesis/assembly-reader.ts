@@ -68,6 +68,7 @@ export interface StackInfo {
    */
   assetOutdir?: string | undefined;
 
+  /** For display only: two stacks can share a `stackName` in two Regions. */
   dependencyNames: string[];
 
   region?: string | undefined;
@@ -87,8 +88,14 @@ export interface StackInfo {
   lookupRoleArn?: string | undefined;
 }
 
+/** A stack as the cloud assembly declares it; the `cdkd local` engine's stacks have no ids. */
+export interface AssemblyStack extends StackInfo {
+  /** Artifact ids, unique in the stack's own assembly (`stagePath`). */
+  dependencyIds: string[];
+}
+
 export interface AssemblyContents {
-  stacks: StackInfo[];
+  stacks: AssemblyStack[];
 }
 
 /**
@@ -152,7 +159,7 @@ export class AssemblyReader {
     assemblyDir: string,
     manifest: AssemblyManifest,
     assetOutdir: string = assemblyDir
-  ): StackInfo[] {
+  ): AssemblyStack[] {
     return this.readAssembly(assemblyDir, manifest, assetOutdir).stacks;
   }
 
@@ -161,7 +168,7 @@ export class AssemblyReader {
     manifest: AssemblyManifest,
     assetOutdir: string,
     stagePaths: readonly string[] = []
-  ): StackInfo[] {
+  ): AssemblyStack[] {
     if (!manifest.artifacts) {
       this.logger.warn('No artifacts found in manifest');
       return [];
@@ -169,7 +176,7 @@ export class AssemblyReader {
 
     const assetManifestMap = this.buildAssetManifestMap(assemblyDir, manifest);
 
-    const stacks: StackInfo[] = [];
+    const stacks: AssemblyStack[] = [];
 
     for (const [artifactId, artifact] of Object.entries(manifest.artifacts)) {
       if (artifact.type === 'aws:cloudformation:stack') {
@@ -234,7 +241,7 @@ export class AssemblyReader {
     return stacks;
   }
 
-  getStack(assemblyDir: string, manifest: AssemblyManifest, stackName: string): StackInfo {
+  getStack(assemblyDir: string, manifest: AssemblyManifest, stackName: string): AssemblyStack {
     const { stacks } = this.readAssembly(assemblyDir, manifest);
     const stack = stacks.find((s) => s.stackName === stackName);
 
@@ -295,7 +302,7 @@ export class AssemblyReader {
     manifest: AssemblyManifest,
     assetManifestMap: Map<string, string>,
     assetOutdir: string
-  ): StackInfo {
+  ): AssemblyStack {
     const props = artifact.properties as StackArtifactProperties | undefined;
     const stackName = props?.stackName || artifactId;
 
@@ -342,24 +349,23 @@ export class AssemblyReader {
       }
     }
 
+    const dependencyIds: string[] = [];
     const dependencyNames: string[] = [];
     if (artifact.dependencies && manifest.artifacts) {
       for (const depId of artifact.dependencies) {
         const depArtifact = manifest.artifacts[depId];
-        if (depArtifact?.type === 'aws:cloudformation:stack') {
+        if (depArtifact?.type === 'aws:cloudformation:stack' && depId !== artifactId) {
           const depProps = depArtifact.properties as StackArtifactProperties | undefined;
-          const depName = depProps?.stackName || depId;
-          if (depName !== stackName) {
-            dependencyNames.push(depName);
-          }
+          dependencyIds.push(depId);
+          dependencyNames.push(depProps?.stackName || depId);
         }
       }
     }
 
-    if (dependencyNames.length > 0) {
+    if (dependencyIds.length > 0) {
       this.logger.debug(
         `Stack ${displayStackName(stackName)} depends on: ` +
-          `[${dependencyNames.map((n) => displaySafe(n)).join(', ')}]`
+          `[${dependencyIds.map((n) => displaySafe(n)).join(', ')}]`
       );
     }
 
@@ -411,6 +417,7 @@ export class AssemblyReader {
       template,
       assetManifestPath,
       assetOutdir,
+      dependencyIds,
       dependencyNames,
       region: env?.region !== 'unknown-region' ? env?.region : undefined,
       account: env?.account !== 'unknown-account' ? env?.account : undefined,

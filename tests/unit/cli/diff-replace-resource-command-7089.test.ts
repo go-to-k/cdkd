@@ -155,8 +155,8 @@ function topTemplate() {
   };
 }
 
-function appStack(stackName: string, template: unknown, dependencyNames: string[] = []) {
-  return { stackName, displayName: stackName, artifactId: stackName, template, dependencyNames, region: 'us-east-1' };
+function appStack(stackName: string, template: unknown, dependencyIds: string[] = []) {
+  return { stackName, displayName: stackName, artifactId: stackName, template, dependencyNames: [], dependencyIds, region: 'us-east-1' };
 }
 
 describe('cdkd diff --replace-resource command wiring (go-to-k/cdkd#7089)', () => {
@@ -194,7 +194,7 @@ describe('cdkd diff --replace-resource command wiring (go-to-k/cdkd#7089)', () =
               },
             },
           },
-          dependencyNames: [],
+          dependencyNames: [], dependencyIds: [],
           region: 'us-east-1',
         },
       ],

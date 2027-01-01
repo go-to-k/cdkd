@@ -103,12 +103,13 @@ function makeStackInfo(): {
   artifactId: string;
   template: CloudFormationTemplate;
   dependencyNames: string[];
+  dependencyIds: string[];
 } {
   return {
     stackName: 'MyStack',
     displayName: 'MyStack',
     artifactId: 'MyStack',
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     // The TEMPLATE carries the {{resolve:...}} expression (what marks the secret).
     template: {
       Resources: {
@@ -294,7 +295,7 @@ describe('cdkd scrub - scrubStack', () => {
       stackName: 'MyStack',
       displayName: 'MyStack',
       artifactId: 'MyStack',
-      dependencyNames: [],
+      dependencyNames: [], dependencyIds: [],
       template: {
         Resources: {
           Fn: {

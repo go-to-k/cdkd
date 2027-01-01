@@ -309,7 +309,9 @@ export async function loadAgentCoreAssetContext(args: {
   if (!newCandidate) return undefined;
   // Read assets from the manifest's directory but contain them in the app outdir: a cdk.Stage
   // asset sits at `../asset.<hash>`.
-  const cdkdRecord = stacks.find((s) => s.stackName === newCandidate.stackName);
+  const cdkdRecord = stacks.find(
+    (s) => s.stackName === newCandidate.stackName && s.region === newCandidate.region
+  );
   const manifestDir = cdkdRecord?.assetManifestPath
     ? dirname(cdkdRecord.assetManifestPath)
     : cdkOutDir;
@@ -387,7 +389,9 @@ export async function deriveOldAssetHash(args: {
   if (resolved.containerUri === undefined) return undefined;
   const candidate = pickAgentCoreCandidateStack(resolvedTarget, stacks);
   if (!candidate) return undefined;
-  const manifestFile = stacks.find((s) => s.stackName === candidate.stackName)?.assetManifestPath;
+  const manifestFile = stacks.find(
+    (s) => s.stackName === candidate.stackName && s.region === candidate.region
+  )?.assetManifestPath;
   const manifestDir = manifestFile !== undefined ? dirname(manifestFile) : cdkOutDir;
   const manifest = await assetLoader.loadStackManifest(
     { stackName: candidate.stackName, assetManifestPath: manifestFile },

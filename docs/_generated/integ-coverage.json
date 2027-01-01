@@ -15312,6 +15312,7 @@
         "create-only-resolved-move",
         "created-before-failure-revert",
         "cross-region-concurrent-stacks",
+        "cross-region-same-name-dependency",
         "cross-stack-move-holder",
         "custom-resource-response-wait",
         "deep-getatt-chains",
@@ -15463,6 +15464,10 @@
           "literal"
         ],
         "cross-region-concurrent-stacks": [
+          "l2",
+          "literal"
+        ],
+        "cross-region-same-name-dependency": [
           "l2",
           "literal"
         ],
@@ -16910,6 +16915,7 @@
         "cross-backend-same-stack",
         "cross-backend-same-stack-migration",
         "cross-region-concurrent-stacks",
+        "cross-region-same-name-dependency",
         "cross-region-state-bucket",
         "cross-stack-cfn-fallback",
         "cross-stack-export-in-use",
@@ -17171,6 +17177,10 @@
           "literal"
         ],
         "cross-region-concurrent-stacks": [
+          "l2",
+          "literal"
+        ],
+        "cross-region-same-name-dependency": [
           "l2",
           "literal"
         ],

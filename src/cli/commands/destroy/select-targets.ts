@@ -7,17 +7,14 @@ import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { safeStringify } from '../../../utils/aws-failure-text.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
-import {
-  inferCrossStackStackDeps,
-  type CrossStackNameScope,
-} from '../../../analyzer/cross-stack-deps.js';
+import { inferCrossStackDepsByStack } from '../../../analyzer/cross-stack-deps.js';
 import { parseContextOptions } from '../../options.js';
 import { resolveApp } from '../../config-loader.js';
 import {
   matchStacks,
   refuseStackNameRegionCollisions,
   stackMatchesPattern,
-  stacksForDependency,
+  declaredDependencies,
   describeStack,
   partitionTopLevel,
   renderAllLeftOutStageStacks,
@@ -32,12 +29,14 @@ import {
 import { orderConsumersBeforeProducers } from './helpers.js';
 
 export type AppStack = StackLike & {
+  artifactId: string;
+  outerStagePaths?: readonly string[];
   region?: string;
   account?: string;
   terminationProtection?: boolean;
   template?: CloudFormationTemplate;
   nestedTemplates?: Record<string, string>;
-  dependencyNames?: string[];
+  dependencyIds: string[];
 };
 
 export type DestroyTarget = {
@@ -48,7 +47,6 @@ export type DestroyTarget = {
 
 export interface DestroySelection {
   appStacks: AppStack[];
-  synthScanStacks: CrossStackNameScope[];
   stackPatterns: string[];
   allStateRefs: Awaited<ReturnType<S3StateBackend['listStacks']>>;
   targets: DestroyTarget[];
@@ -71,7 +69,6 @@ export async function selectDestroyTargets(
 ): Promise<DestroySelection | undefined> {
   const appCmd = options.app || resolveApp();
   let appStacks: AppStack[] = [];
-  let synthScanStacks: CrossStackNameScope[] = [];
   let synthesized = false;
   let synthError: Error | undefined;
 
@@ -92,7 +89,9 @@ export async function selectDestroyTargets(
       appStacks = result.stacks.map((s) => ({
         stackName: s.stackName,
         displayName: s.displayName,
+        artifactId: s.artifactId,
         ...(s.stagePath !== undefined && { stagePath: s.stagePath }),
+        ...(s.outerStagePaths !== undefined && { outerStagePaths: s.outerStagePaths }),
         ...(s.region && { region: s.region }),
         ...(s.account && { account: s.account }),
         ...(s.terminationProtection !== undefined && {
@@ -100,12 +99,7 @@ export async function selectDestroyTargets(
         }),
         template: s.template,
         ...(s.nestedTemplates !== undefined && { nestedTemplates: s.nestedTemplates }),
-        dependencyNames: s.dependencyNames,
-      }));
-      synthScanStacks = result.stacks.map((s) => ({
-        stackName: s.stackName,
-        template: s.template,
-        ...(s.region && { region: s.region }),
+        dependencyIds: s.dependencyIds,
       }));
       synthesized = true;
     } catch (error) {
@@ -271,7 +265,7 @@ export async function selectDestroyTargets(
     );
   }
 
-  return { appStacks, synthScanStacks, stackPatterns, allStateRefs, targets, namesAppStack };
+  return { appStacks, stackPatterns, allStateRefs, targets, namesAppStack };
 }
 
 export function expandDestroyTargetsDownstream(
@@ -281,12 +275,10 @@ export function expandDestroyTargetsDownstream(
 ): { targets: DestroyTarget[]; notDeployed: AppStack[] } {
   const dependentsOf = new Map<AppStack, AppStack[]>();
   for (const stack of appStacks) {
-    for (const depName of stack.dependencyNames ?? []) {
-      for (const producer of stacksForDependency(depName, stack, appStacks)) {
-        const list = dependentsOf.get(producer) ?? [];
-        list.push(stack);
-        dependentsOf.set(producer, list);
-      }
+    for (const producer of declaredDependencies(stack, appStacks)) {
+      const list = dependentsOf.get(producer) ?? [];
+      list.push(stack);
+      dependentsOf.set(producer, list);
     }
   }
   const seen = new Set<AppStack>(seeds);
@@ -325,12 +317,10 @@ function manifestAncestors(stack: AppStack, appStacks: readonly AppStack[]): Set
   const queue = [stack];
   while (queue.length > 0) {
     const s = queue.shift()!;
-    for (const depName of s.dependencyNames ?? []) {
-      for (const producer of stacksForDependency(depName, s, appStacks)) {
-        if (producer === stack || found.has(producer)) continue;
-        found.add(producer);
-        queue.push(producer);
-      }
+    for (const producer of declaredDependencies(s, appStacks)) {
+      if (producer === stack || found.has(producer)) continue;
+      found.add(producer);
+      queue.push(producer);
     }
   }
   return found;
@@ -350,7 +340,6 @@ export function describeWithDependency(
 export async function orderDestroyTargets(
   targets: DestroyTarget[],
   appStacks: AppStack[],
-  synthScanStacks: CrossStackNameScope[],
   regionForStack: (stackName: string) => Promise<string>,
   logger: ConsoleLogger
 ): Promise<{
@@ -360,22 +349,33 @@ export async function orderDestroyTargets(
   describeTarget: (t: DestroyTarget) => string;
   dependentsOf: Map<DestroyTarget, DestroyTarget[]>;
 }> {
-  const uniqueNames = [...new Set(targets.map((t) => t.stackName))];
-  if (uniqueNames.length > 1) {
-    const inSet = new Set(uniqueNames);
-    const edges = inferCrossStackStackDeps(synthScanStacks.filter((s) => inSet.has(s.stackName)));
-    for (const t of targets) {
-      if (t.synth === undefined) continue;
-      for (const producer of manifestAncestors(t.synth, appStacks)) {
-        if (producer.stackName === t.stackName || !inSet.has(producer.stackName)) continue;
-        const producers = edges.get(t.stackName) ?? new Set<string>();
-        producers.add(producer.stackName);
-        edges.set(t.stackName, producers);
-      }
+  const bySynth = new Map(targets.flatMap((t) => (t.synth ? [[t.synth, t] as const] : [])));
+  const declaredProducers = new Map(
+    [...bySynth].map(([synth, t]) => [
+      t,
+      [...manifestAncestors(synth, appStacks)].flatMap((p) => bySynth.get(p) ?? []),
+    ])
+  );
+  if (targets.length > 1) {
+    const scanned = [...bySynth.keys()].flatMap((s) =>
+      s.template ? [{ ...s, template: s.template, synth: s }] : []
+    );
+    const inferred = inferCrossStackDepsByStack(scanned, {
+      declared: (stack) => {
+        const producers = new Set(declaredProducers.get(bySynth.get(stack.synth)!));
+        return scanned.filter((s) => producers.has(bySynth.get(s.synth)!));
+      },
+    });
+    const edges = new Map(
+      [...declaredProducers].map(([t, producers]) => [t, new Set(producers)] as const)
+    );
+    for (const [consumer, producers] of inferred) {
+      const from = bySynth.get(consumer.synth)!;
+      for (const producer of producers) edges.get(from)!.add(bySynth.get(producer.synth)!);
     }
-    const ordered = orderConsumersBeforeProducers(uniqueNames, edges);
-    targets = ordered.flatMap((name) => targets.filter((t) => t.stackName === name));
+    targets = orderConsumersBeforeProducers(targets, edges);
   }
+  const uniqueNames = [...new Set(targets.map((t) => t.stackName))];
 
   // A name shared by two app stacks is destroyed only in the selected stack's region, never the
   // lone record's.
@@ -412,15 +412,11 @@ export async function orderDestroyTargets(
   );
 
   const dependentsOf = new Map<DestroyTarget, DestroyTarget[]>();
-  const bySynth = new Map(targets.flatMap((t) => (t.synth ? [[t.synth, t] as const] : [])));
   for (const t of targets) {
-    if (t.synth === undefined) continue;
-    for (const producer of manifestAncestors(t.synth, appStacks)) {
-      const pt = bySynth.get(producer);
-      if (pt === undefined || pt === t) continue;
-      const list = dependentsOf.get(pt) ?? [];
+    for (const producer of declaredProducers.get(t) ?? []) {
+      const list = dependentsOf.get(producer) ?? [];
       list.push(t);
-      dependentsOf.set(pt, list);
+      dependentsOf.set(producer, list);
     }
   }
 

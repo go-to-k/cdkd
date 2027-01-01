@@ -156,11 +156,12 @@ function engineOver(c: Case, atCleanup: boolean): DeployEngine {
 const inRun = (c: Case): boolean => c.where === 'inRun' || c.where === 'viaDependent';
 
 /** The app's stacks as `cdkd diff` resolves them; `Dep` depends on `Cons`. */
-const appStack = (stackName: string, dependencyNames: string[] = []) => ({
+const appStack = (stackName: string, dependencyIds: string[] = []) => ({
   stackName,
+  artifactId: stackName,
   region: REGION,
   template: { Resources: {} },
-  dependencyNames,
+  dependencyIds,
 });
 const app = { Prod: appStack('Prod'), Cons: appStack('Cons'), Dep: appStack('Dep', ['Cons']) };
 

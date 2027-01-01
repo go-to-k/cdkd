@@ -282,4 +282,22 @@ describe('cdkd deploy and the aws-cdk-lib-generated cross-account reference', ()
       'Producer'
     );
   });
+
+  it('judges a region-agnostic consumer by the --region the user gave', async () => {
+    const consumer = app.stacks.find((s) => s.stackName === 'Consumer')!;
+    const template = JSON.parse(
+      JSON.stringify(consumer.template, (key, value: unknown) => {
+        if (key !== 'Fn::GetStackOutput') return value;
+        const { Region: _region, ...args } = value as Record<string, unknown>;
+        return args;
+      })
+    );
+    synthStacks.value = [{ ...consumer, region: undefined, template, dependencyIds: [], dependencyNames: [] }];
+
+    expect(await runDeploy(['Consumer', '--yes', '--region', 'us-east-1'])).toBe(1);
+    expect(errorSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
+      "not in this app's cloud assembly"
+    );
+    expect(engineDeploySpy).not.toHaveBeenCalled();
+  });
 });

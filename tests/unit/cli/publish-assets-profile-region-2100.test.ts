@@ -94,7 +94,7 @@ function envAgnostic(stackName: string): StackInfo {
     artifactId: stackName,
     displayName: stackName,
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     assetManifestPath: `/tmp/cdk.out/${stackName}.assets.json`,
   } as StackInfo;
 }

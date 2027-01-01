@@ -43,6 +43,8 @@ vi.mock('../../../src/synthesis/synthesizer.js', () => ({
         synthStacks.names.map((n) => ({
           stackName: n,
           displayName: n,
+          artifactId: n,
+          dependencyIds: [],
           template: { Resources: {} },
         })),
     })),
@@ -201,6 +203,8 @@ describe('cdkd scrub of a stackName two regions share (go-to-k/cdkd#5176)', () =
     stackName: 'Shared',
     displayName: `${stage}/Api`,
     stagePath: stage,
+    artifactId: `${stage}Api`,
+    dependencyIds: [],
     region,
     template: { Resources: {} },
   });

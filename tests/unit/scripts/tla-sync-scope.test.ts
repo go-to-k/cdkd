@@ -90,6 +90,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'dag/CdkdDag.tla',
       'datasync-secret-move/CdkdDataSyncSecretMove.tla',
       'deadline-retry/CdkdDeadlineRetry.tla',
+      'declared-destroy-order/CdkdDeclaredDestroyOrder.tla',
       'delete-in-flight/CdkdDeleteInFlight.tla',
       'dependent-release/CdkdDependentRelease.tla',
       'destroy-consumer-recheck/CdkdDestroyConsumerRecheck.tla',

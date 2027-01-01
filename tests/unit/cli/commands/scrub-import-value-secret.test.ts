@@ -137,12 +137,13 @@ function makeStackInfo(
   artifactId: string;
   template: CloudFormationTemplate;
   dependencyNames: string[];
+  dependencyIds: string[];
 } {
   return {
     stackName: CONSUMER,
     displayName: CONSUMER,
     artifactId: CONSUMER,
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     template: {
       Resources: {
         Db: { Type: 'AWS::RDS::DBInstance', Properties: properties },
@@ -251,10 +252,11 @@ function makeProducerStackInfo(outputs: Record<string, unknown>): {
   stackName: string;
   template: CloudFormationTemplate;
   dependencyNames: string[];
+  dependencyIds: string[];
 } {
   return {
     stackName: PRODUCER,
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     template: { Resources: {}, Outputs: outputs } as CloudFormationTemplate,
   };
 }
@@ -491,6 +493,30 @@ describe('cdkd scrub resolves a cross-stack read (issue #2133)', () => {
       stateBackend.saveState,
       "scrub refused instead of scrubbing, so this stack's own plaintext survives"
     ).toHaveBeenCalled();
+  });
+});
+
+describe('cdkd scrub judges a producer by the template of the Region the read came from (#9975)', () => {
+  const inRegion = (region: string, outputs: Record<string, unknown>) => ({
+    ...makeProducerStackInfo(outputs),
+    region,
+  });
+  const read = (appStacks: readonly unknown[]) => {
+    useProducerOutputs({ [EXPORT_NAME]: PLAINTEXT });
+    return scrub(
+      { MasterUserPassword: { 'Fn::ImportValue': EXPORT_NAME }, MasterUsername: 'admin' },
+      { appStacks }
+    );
+  };
+
+  it.each([[false], [true]])('reversed: %s', async (reversed) => {
+    const order = <T,>(stacks: T[]): T[] => (reversed ? stacks.reverse() : stacks);
+    await expect(
+      read(order([inRegion(REGION, PUBLIC_PRODUCER_OUTPUTS), inRegion('us-west-2', SECRET_PRODUCER_OUTPUTS)]))
+    ).resolves.toBeDefined();
+    await expect(
+      read(order([inRegion(REGION, SECRET_PRODUCER_OUTPUTS), inRegion('us-west-2', PUBLIC_PRODUCER_OUTPUTS)]))
+    ).rejects.toThrow(/Producer/);
   });
 });
 
@@ -1398,7 +1424,7 @@ describe('THE DISCRIMINATOR reads the PRODUCER STATE, not the needle count (issu
         appStacks: [
           {
             stackName: DIRECTORY,
-            dependencyNames: [],
+            dependencyNames: [], dependencyIds: [],
             template: {
               Resources: {},
               Outputs: {
@@ -1662,16 +1688,17 @@ describe('an output NAMED after an Object.prototype member is still suppressed (
 describe('scrub --all orders producers before consumers (issue #2133 review)', () => {
   const stackOf = (
     stackName: string,
-    extra?: { dependencyNames?: string[]; template?: unknown }
-  ): { stackName: string; dependencyNames: string[]; template: CloudFormationTemplate } => ({
+    extra?: { dependencyIds?: string[]; template?: unknown }
+  ): { stackName: string; artifactId: string; dependencyIds: string[]; template: CloudFormationTemplate } => ({
     stackName,
-    dependencyNames: extra?.dependencyNames ?? [],
+    artifactId: stackName,
+    dependencyIds: extra?.dependencyIds ?? [],
     template: (extra?.template ?? { Resources: {} }) as CloudFormationTemplate,
   });
 
   it("reorders on CDK's own manifest dependency", () => {
     const ordered = orderScrubTargets([
-      stackOf(CONSUMER, { dependencyNames: [PRODUCER] }),
+      stackOf(CONSUMER, { dependencyIds: [PRODUCER] }),
       stackOf(PRODUCER),
     ]);
     expect(ordered.map((s) => s.stackName)).toEqual([PRODUCER, CONSUMER]);
@@ -1698,8 +1725,8 @@ describe('scrub --all orders producers before consumers (issue #2133 review)', (
 
   it('a CYCLE neither hangs nor drops a stack', () => {
     const ordered = orderScrubTargets([
-      stackOf('A', { dependencyNames: ['B'] }),
-      stackOf('B', { dependencyNames: ['A'] }),
+      stackOf('A', { dependencyIds: ['B'] }),
+      stackOf('B', { dependencyIds: ['A'] }),
     ]);
     expect(ordered.map((s) => s.stackName).sort()).toEqual(['A', 'B']);
   });
@@ -1952,7 +1979,7 @@ describe('the pre-pass masks the PRODUCER STACK NAME too, which is reachable (is
       appStacks: [
         {
           stackName: SHORT_STACK,
-          dependencyNames: [],
+          dependencyNames: [], dependencyIds: [],
           template: {
             Resources: {},
             Outputs: { [OUTPUT_NAME]: { Value: SECRET_EXPR } },
@@ -2736,9 +2763,19 @@ describe('the re-export walk (issue #2146 review)', () => {
     producerStack: string,
     key: string
   ): { kind: string; via: readonly string[] } {
+    const byName = {
+      get: (name: string) => {
+        const template = templates.get(name);
+        return template && [{ template }];
+      },
+      has: (name: string) => templates.has(name),
+      *[Symbol.iterator]() {
+        for (const [name, template] of templates) yield [name, [{ template }]];
+      },
+    } as unknown as Parameters<typeof buildExportOwnerIndex>[0];
     return producerPublishesSecretExpression(
-      templates,
-      buildExportOwnerIndex(templates),
+      byName,
+      buildExportOwnerIndex(byName),
       producerStack,
       key
     );
@@ -3176,7 +3213,7 @@ describe('cdkd scrub names WHICH arm declined a cross-stack read (issue #2163)',
 
   const producerStack = {
     stackName: P,
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     template: {
       Resources: {},
       Conditions: { CrossStackUseSecretBranch: { 'Fn::Equals': ['a', 'b'] } },

@@ -127,6 +127,37 @@ describe('cdkd local run-task: the state source follows a Stage target (go-to-k/
     ).toBe('ApiTD');
   });
 
+  it('reads the task definition of the Region the target names (go-to-k/cdkd#9975)', async () => {
+    const shared = (region: string, environment: unknown[]) => {
+      const task = taskDef(`${region}/Api/TD/Resource`);
+      Object.assign(task.Properties.ContainerDefinitions[0]!, { Environment: environment });
+      return {
+        stackName: 'Shared',
+        displayName: `${region}/Api`,
+        artifactId: `${region}Api`,
+        dependencyNames: [],
+        region,
+        template: { Resources: { SharedTD: task } },
+      };
+    };
+    const added = [
+      shared('us-east-1', []),
+      shared('us-west-2', [{ Name: 'V', Value: { 'Fn::ImportValue': 'X' } }]),
+    ];
+    const warnSpy = vi.spyOn(getLogger(), 'warn').mockImplementation(() => {});
+    stacks.push(...added);
+    try {
+      await runTask('us-west-2/Api/TD').catch(() => undefined);
+      expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain('contain Fn::ImportValue');
+      warnSpy.mockClear();
+      await runTask('us-east-1/Api/TD');
+      expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).not.toContain('contain Fn::ImportValue');
+    } finally {
+      stacks.splice(-added.length);
+      warnSpy.mockRestore();
+    }
+  });
+
   it('control: a top-level target reaches its own stack', async () => {
     await runTask('Top/TD');
 

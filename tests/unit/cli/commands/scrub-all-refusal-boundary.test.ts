@@ -184,9 +184,16 @@ function commandOptions(overrides: Partial<ScrubOptions> = {}): ScrubOptions {
   return { output: 'cdk.out', statePrefix: 'cdkd', verbose: false, all: true, ...overrides };
 }
 
-function makeStackInfo(stackName: string): { stackName: string; template: CloudFormationTemplate } {
+function makeStackInfo(stackName: string): {
+  stackName: string;
+  artifactId: string;
+  dependencyIds: string[];
+  template: CloudFormationTemplate;
+} {
   return {
     stackName,
+    artifactId: stackName,
+    dependencyIds: [],
     template: {
       Resources: {
         Db: {

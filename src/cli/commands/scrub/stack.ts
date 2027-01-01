@@ -60,6 +60,7 @@ import { allRecordedSecrets, type ConsumerRecord } from './outputs.js';
 import { ScrubResolvers } from './cross-region.js';
 import { memoizeCrossStackStateReads } from './cross-stack-refusals.js';
 import type { CrossStackPrePassFindings } from './cross-stack-findings.js';
+import { producerTemplatesOf } from './producer-expression.js';
 import { makeCrossStackPrePass, bindDefaultedParametersOneByOne } from './cross-stack-pre-pass.js';
 import { type ScrubStackResult, exportNameDisplayOver } from './stack-result.js';
 import { scrubStackResolvePass } from './stack-resolve.js';
@@ -340,9 +341,7 @@ export async function scrubStack(
     const resolveCrossStackReads = makeCrossStackPrePass({
       stackName: stack.stackName,
       resolver,
-      producerTemplates: new Map(
-        (opts.appStacks ?? []).map((s) => [s.stackName, s.template] as const)
-      ),
+      producerTemplates: producerTemplatesOf(opts.appStacks ?? []),
       findings: prePassFindings,
       logger,
     });

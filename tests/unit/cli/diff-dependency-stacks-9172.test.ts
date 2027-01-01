@@ -126,7 +126,7 @@ async function runDiff(argv: string[]): Promise<string> {
 
 const QUEUE = 'AWS::SQS::Queue';
 
-function appStack(stackName: string, queueName: string, dependencyNames: string[] = [], displayName = stackName) {
+function appStack(stackName: string, queueName: string, dependencyIds: string[] = [], displayName = stackName) {
   return {
     stackName,
     displayName,
@@ -135,7 +135,8 @@ function appStack(stackName: string, queueName: string, dependencyNames: string[
       Resources: Record<string, unknown>;
       Outputs?: Record<string, unknown>;
     },
-    dependencyNames,
+    dependencyNames: [],
+    dependencyIds,
     region: 'us-east-1',
   };
 }
@@ -175,6 +176,14 @@ describe('cdkd diff takes the stacks a named one depends on, as cdkd deploy does
     expect(await runDiff(['Consumer', flag, '--fail-on', 'destructive'])).toBe('');
     expect(lastExitCode).toBeUndefined();
     expect(said()).not.toContain('Including dependency stack');
+  });
+
+  it('takes the stack a dependency names when two regions share its stackName (#9975)', async () => {
+    const twin = { ...appStack('Consumer', 'w', [], 'West'), artifactId: 'West', region: 'us-west-2' };
+    const consumer = appStack('Consumer', 'c', ['West'], 'East');
+    synthesized(consumer, twin);
+    await runDiff(['East']);
+    expect(said()).toContain('Including dependency stack Consumer (West) (required by Consumer (East))');
   });
 
   it('takes the producer of an Fn::ImportValue no dependency names', async () => {

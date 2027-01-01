@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
-import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../../src/synthesis/assembly-reader.js';
 
 // Mock Synthesizer — list.ts only uses Synthesizer.synthesize().
 const mockSynthesize = vi.fn();
@@ -36,14 +36,14 @@ import { createListCommand } from '../../../src/cli/commands/list.js';
 import { stageLoadError } from '../../../src/synthesis/failed-stages.js';
 
 /**
- * Helper to build a StackInfo with sane defaults.
+ * Helper to build a AssemblyStack with sane defaults.
  */
-function makeStack(overrides: Partial<StackInfo> & { stackName: string }): StackInfo {
+function makeStack(overrides: Partial<AssemblyStack> & { stackName: string }): AssemblyStack {
   return {
     artifactId: overrides.stackName,
     displayName: overrides.displayName ?? overrides.stackName,
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: 'us-east-1',
     account: '111111111111',
     ...overrides,
@@ -130,7 +130,7 @@ describe('cdkd list', () => {
     // StackA depends on StackB, so StackB must come first.
     mockSynthesize.mockResolvedValue({
       stacks: [
-        makeStack({ stackName: 'StackA', dependencyNames: ['StackB'] }),
+        makeStack({ stackName: 'StackA', dependencyNames: ['StackB'], dependencyIds: ['StackB'] }),
         makeStack({ stackName: 'StackB' }),
       ],
       manifest: {},
@@ -141,16 +141,27 @@ describe('cdkd list', () => {
     expect(stdout).toBe('StackB\nStackA\n');
   });
 
+  it('orders the stack a dependency names first when it shares its stackName (#9975)', async () => {
+    const pair = [
+      makeStack({ stackName: 'App', artifactId: 'West', displayName: 'West', region: 'us-west-2', dependencyIds: ['East'] }),
+      makeStack({ stackName: 'App', artifactId: 'East', displayName: 'East' }),
+    ];
+    for (const stacks of [pair, [...pair].reverse()]) {
+      mockSynthesize.mockResolvedValue({ stacks, manifest: {}, assemblyDir: '/tmp/cdk.out' });
+      expect((await runList([])).stdout).toBe('East (App)\nWest (App)\n');
+    }
+  });
+
   // Issue #5176: one Stage per region under a shared stackName is two stacks,
   // and `cdk ls` lists both.
-  function sharedNameStacks(): StackInfo[] {
+  function sharedNameStacks(): AssemblyStack[] {
     return [
       makeStack({ stackName: 'Db', displayName: 'UsEast/Db', stagePath: 'UsEast' }),
       makeStack({
         stackName: 'Api',
         displayName: 'UsEast/Api',
         stagePath: 'UsEast',
-        dependencyNames: ['Db'],
+        dependencyNames: ['Db'], dependencyIds: ['Db'],
       }),
       makeStack({
         stackName: 'Db',
@@ -163,7 +174,7 @@ describe('cdkd list', () => {
         displayName: 'UsWest/Api',
         stagePath: 'UsWest',
         region: 'us-west-2',
-        dependencyNames: ['Db'],
+        dependencyNames: ['Db'], dependencyIds: ['Db'],
       }),
     ];
   }
@@ -240,7 +251,7 @@ describe('cdkd list', () => {
           displayName: 'StackA',
           account: '111111111111',
           region: 'us-east-1',
-          dependencyNames: ['StackB'],
+          dependencyNames: ['StackB'], dependencyIds: ['StackB'],
         }),
         makeStack({
           stackName: 'StackB',
@@ -280,7 +291,7 @@ describe('cdkd list', () => {
   it('emits dependency-only records with --show-dependencies (no --long)', async () => {
     mockSynthesize.mockResolvedValue({
       stacks: [
-        makeStack({ stackName: 'StackA', dependencyNames: ['StackB'] }),
+        makeStack({ stackName: 'StackA', dependencyNames: ['StackB'], dependencyIds: ['StackB'] }),
         makeStack({ stackName: 'StackB' }),
       ],
       manifest: {},
@@ -333,7 +344,7 @@ describe('cdkd list', () => {
         makeStack({
           stackName: 'MyStage-Api',
           displayName: 'MyStage/Api',
-          dependencyNames: ['MyStage-Db'],
+          dependencyNames: ['MyStage-Db'], dependencyIds: ['MyStage-Db'],
         }),
         makeStack({ stackName: 'MyStage-Db', displayName: 'MyStage/Db' }),
       ],

@@ -14,45 +14,42 @@ import {
 } from '../../../deployment/secret-redaction.js';
 import { displayStackName } from '../../../utils/display-safe.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
-import { inferCrossStackStackDeps } from '../../../analyzer/cross-stack-deps.js';
+import { inferCrossStackDepsByStack } from '../../../analyzer/cross-stack-deps.js';
+import { declaredDependencies, type StackWithDependencies } from '../../stack-matcher.js';
 import { producerRecordKey } from '../../../state/malformed-resources-bag.js';
 import { ScrubRefusalError } from './errors.js';
 import type { SecretExpressionVerdict } from './producer-expression.js';
 import { maskedIdent, proseName, proseWithholds, proseStackName } from './abandoned-scan.js';
 
 export function orderScrubTargets<
-  T extends {
+  T extends StackWithDependencies & {
     stackName: string;
-    dependencyNames?: string[] | undefined;
+    region?: string | undefined;
     template: CloudFormationTemplate;
   },
 >(targets: readonly T[]): T[] {
   if (targets.length < 2) return [...targets];
-  const inSet = new Set(targets.map((t) => t.stackName));
-  const inferred = inferCrossStackStackDeps(targets);
-  const producersOf = new Map<string, Set<string>>();
-  for (const target of targets) {
-    const producers = new Set<string>();
-    for (const dep of target.dependencyNames ?? []) {
-      if (inSet.has(dep) && dep !== target.stackName) producers.add(dep);
-    }
-    for (const dep of inferred.get(target.stackName) ?? []) {
-      if (inSet.has(dep) && dep !== target.stackName) producers.add(dep);
-    }
-    producersOf.set(target.stackName, producers);
-  }
+  const inferred = inferCrossStackDepsByStack(targets, {
+    declared: (target) => declaredDependencies(target, targets),
+  });
+  const producersOf = new Map(
+    targets.map((target) => [
+      target,
+      new Set([...declaredDependencies(target, targets), ...(inferred.get(target) ?? [])]),
+    ])
+  );
   const ordered: T[] = [];
-  const emitted = new Set<string>();
+  const emitted = new Set<T>();
   const pending = [...targets];
   while (pending.length > 0) {
     let index = pending.findIndex((t) =>
-      [...(producersOf.get(t.stackName) ?? [])].every((p) => emitted.has(p))
+      [...(producersOf.get(t) ?? [])].every((p) => emitted.has(p))
     );
     if (index === -1) index = 0;
     const [next] = pending.splice(index, 1);
     if (!next) break;
     ordered.push(next);
-    emitted.add(next.stackName);
+    emitted.add(next);
   }
   return ordered;
 }

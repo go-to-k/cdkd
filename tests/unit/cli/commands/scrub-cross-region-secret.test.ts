@@ -185,12 +185,13 @@ function makeStackInfo(
   artifactId: string;
   template: CloudFormationTemplate;
   dependencyNames: string[];
+  dependencyIds: string[];
 } {
   return {
     stackName: 'Consumer',
     displayName: 'Consumer',
     artifactId: 'Consumer',
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     template: {
       ...(parameters && { Parameters: parameters }),
       Resources: {

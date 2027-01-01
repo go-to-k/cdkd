@@ -103,7 +103,7 @@ describe('cdkd diff --json escapes planted characters (go-to-k/cdkd#4045)', () =
           displayName: 'S',
           artifactId: 'S',
           template: { Resources: { Q: { Type: 'AWS::SQS::Queue', Properties: { QueueName: 'q' } } } },
-          dependencyNames: [],
+          dependencyNames: [], dependencyIds: [],
           assets: [],
         },
       ],

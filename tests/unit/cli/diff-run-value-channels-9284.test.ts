@@ -101,9 +101,11 @@ import { createDiffCommand } from '../../../src/cli/commands/diff.js';
 
 type Resource = CloudFormationTemplate['Resources'][string];
 interface Stack {
+  region?: string;
   account?: string;
   template: CloudFormationTemplate;
   dependencyNames?: string[];
+  dependencyIds?: string[];
   nestedTemplates?: Record<string, string>;
 }
 
@@ -229,11 +231,12 @@ async function diff(
       stackName,
       displayName: stackName,
       artifactId: stackName,
-      region: 'us-east-1',
+      region: stack.region ?? 'us-east-1',
       account: stack.account ?? '123456789012',
       template: structuredClone(stack.template),
       nestedTemplates: stack.nestedTemplates ?? {},
-      dependencyNames: stack.dependencyNames ?? [],
+      dependencyNames: [],
+      dependencyIds: stack.dependencyNames ?? [],
       assets: [],
     })),
   });
@@ -302,7 +305,7 @@ describe.each(Object.entries(CHANNELS))('a value a later stack reads by %s', (_n
   it.each(PLANS)('is previewed as the deploy leaves it: %s', async (plan) => {
     states.byName = { Prod: producerState(channel), Cons: readerState('Cons') };
     const stacks = {
-      Cons: { template: reader(channel, 'Cons'), dependencyNames: ['Prod'] },
+      Cons: { template: reader(channel, 'Cons'), dependencyNames: ['Prod'], dependencyIds: ['Prod'] },
       Prod: { template: producer(channel, plan) },
     };
     const { trees, exit } = await diff(stacks, ['--fail-on', 'destructive']);
@@ -347,9 +350,9 @@ describe.each(Object.entries(CHANNELS))('a value a later stack reads by %s', (_n
         Resources: { Queue: { Type: 'AWS::SQS::Queue', Properties: { QueueName: read } } },
       }) as CloudFormationTemplate;
     const { trees } = await diff({
-      ByExport: { template: last({ 'Fn::ImportValue': 'relayed' }), dependencyNames: ['Mid'] },
-      BySsm: { template: last('{{resolve:ssm:/run/relay}}'), dependencyNames: ['Mid'] },
-      Mid: { template: middle(value), dependencyNames: ['Prod'] },
+      ByExport: { template: last({ 'Fn::ImportValue': 'relayed' }), dependencyNames: ['Mid'], dependencyIds: ['Mid'] },
+      BySsm: { template: last('{{resolve:ssm:/run/relay}}'), dependencyNames: ['Mid'], dependencyIds: ['Mid'] },
+      Mid: { template: middle(value), dependencyNames: ['Prod'], dependencyIds: ['Prod'] },
       Prod: { template: producer(channel, plan) },
     });
     expectReader(trees.get('ByExport'), plan);
@@ -375,7 +378,7 @@ describe('what a diff must not preview as written', () => {
     states.byName = { Prod: producerState(pinned), Cons: readerState('Cons') };
     const { trees } = await diff({
       Prod: { template: producer(pinned, 'known') },
-      Cons: { template: reader(pinned, 'Cons'), dependencyNames: ['Prod'] },
+      Cons: { template: reader(pinned, 'Cons'), dependencyNames: ['Prod'], dependencyIds: ['Prod'] },
     });
     expectReader(trees.get('Cons'), 'unchanged');
   });
@@ -386,7 +389,7 @@ describe('what a diff must not preview as written', () => {
     states.byName = { Prod: state, Cons: readerState('Cons') };
     const { trees, exit } = await diff({
       Prod: { template: producer(typed, 'removed') },
-      Cons: { template: reader(typed, 'Cons'), dependencyNames: ['Prod'] },
+      Cons: { template: reader(typed, 'Cons'), dependencyNames: ['Prod'], dependencyIds: ['Prod'] },
     });
     expectReader(trees.get('Cons'), 'unchanged');
     expect(exit).toBe(0);
@@ -399,7 +402,7 @@ describe('what a diff must not preview as written', () => {
     states.byName = { Prod: state, Cons: readerState('Cons') };
     await diff({
       Prod: { template: producer(read, 'removed') },
-      Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod'] },
+      Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod'], dependencyIds: ['Prod'] },
     });
     expect(warnings.filter((line) => line.includes('stops exporting'))).toEqual([]);
   });
@@ -410,7 +413,7 @@ describe('what a diff must not preview as written', () => {
     const { trees } = await diff({
       Next: { template: producer(read, 'known') },
       Prod: { template: producer(read, 'removed') },
-      Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod', 'Next'] },
+      Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod', 'Next'], dependencyIds: ['Prod', 'Next'] },
     });
     expectReader(trees.get('Cons'), 'known');
   });
@@ -419,7 +422,7 @@ describe('what a diff must not preview as written', () => {
     states.byName = { Prod: producerState(typed), Cons: readerState('Cons') };
     const stacks = (plan: Plan) => ({
       Prod: { template: producer(typed, plan) },
-      Cons: { template: reader(typed, 'Cons'), dependencyNames: ['Prod'] },
+      Cons: { template: reader(typed, 'Cons'), dependencyNames: ['Prod'], dependencyIds: ['Prod'] },
     });
     await diff(stacks('unchanged'));
     expect(live.reads).toEqual([PATH]);
@@ -446,7 +449,7 @@ describe('a custom resource that writes the parameter', () => {
     };
     const { trees } = await diff({
       Prod: { template: { Resources: { Call: custom(call, value) } } as CloudFormationTemplate },
-      Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod'] },
+      Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod'], dependencyIds: ['Prod'] },
     });
     return trees.get('Cons');
   };
@@ -470,7 +473,7 @@ describe('an SSM-typed parameter whose path only a stack of the run creates (go-
   const run = (writer: Resource, parameters?: Record<string, unknown>) =>
     diff({
       Writer: { template: { ...(parameters && { Parameters: parameters }), Resources: { W: writer } } as CloudFormationTemplate },
-      Reader: { template: consumer(), dependencyNames: ['Writer'] },
+      Reader: { template: consumer(), dependencyNames: ['Writer'], dependencyIds: ['Writer'] },
     });
   const warned = (): boolean =>
     warnings.some((line) => line.includes(`writes it first: SSM parameter ${MISSING} `));
@@ -561,7 +564,7 @@ describe('nested stacks', () => {
             Child: nestedFile({ Resources: { Param: parameter(NEW) } } as CloudFormationTemplate),
           },
         },
-        Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod'] },
+        Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod'], dependencyIds: ['Prod'] },
       },
       [...flags]
     );
@@ -598,7 +601,7 @@ describe('nested stacks', () => {
           Top: {
             template: { Resources: { Child: nested } } as CloudFormationTemplate,
             nestedTemplates: { Child: nestedFile(child) },
-            dependencyNames: ['Prod'],
+            dependencyNames: ['Prod'], dependencyIds: ['Prod'],
           },
         },
         ['--recursive']
@@ -640,7 +643,7 @@ describe('nested stacks', () => {
           template: { Resources: { Child: row('2') } } as CloudFormationTemplate,
           nestedTemplates: { Child: nestedFile(nestedProducer(NEW)) },
         },
-        Cons: { template: reader(IMPORT, 'Cons'), dependencyNames: [...needs] },
+        Cons: { template: reader(IMPORT, 'Cons'), dependencyNames: [...needs], dependencyIds: [...needs] },
       },
       ['--recursive']
     );
@@ -657,7 +660,7 @@ describe('nested stacks', () => {
     const { trees } = await diff(
       {
         Prod: { template: { Resources: { Fresh: FRESH } } as CloudFormationTemplate },
-        Cons: { template: reader(channel, 'Cons'), dependencyNames: ['Prod'] },
+        Cons: { template: reader(channel, 'Cons'), dependencyNames: ['Prod'], dependencyIds: ['Prod'] },
       },
       ['--recursive']
     );
@@ -677,7 +680,7 @@ describe('nested stacks', () => {
         Top: {
           template: { Resources: { Child: row('2') } } as CloudFormationTemplate,
           nestedTemplates: { Child: nestedFile(reader(read, 'Child')) },
-          dependencyNames: ['Prod'],
+          dependencyNames: ['Prod'], dependencyIds: ['Prod'],
         },
       },
       ['--recursive']
@@ -762,7 +765,7 @@ describe('nested stacks', () => {
           template: { Resources: { Child: row('1') } } as CloudFormationTemplate,
           nestedTemplates: { Child: nestedFile(nestedProducer(OLD)) },
         },
-        Cons: { template: reader(channel, 'Cons'), dependencyNames: ['Prod'] },
+        Cons: { template: reader(channel, 'Cons'), dependencyNames: ['Prod'], dependencyIds: ['Prod'] },
       },
       [...flags]
     );
@@ -788,7 +791,7 @@ describe('nested stacks', () => {
             Resources: { Param: parameter(OLD, '/run/moved'), Child: row('2', 'Param') },
           } as CloudFormationTemplate,
           nestedTemplates: { Child: nestedFile(reader(joined, 'Child')) },
-          dependencyNames: ['Prod'],
+          dependencyNames: ['Prod'], dependencyIds: ['Prod'],
         },
       },
       ['--recursive']
@@ -829,7 +832,7 @@ describe('a value that is not proven public', () => {
             },
           } as unknown as CloudFormationTemplate,
         },
-        Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod'] },
+        Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod'], dependencyIds: ['Prod'] },
       });
       expectReader(trees.get('Cons'), 'unknown');
       const shown = [out, ...warnings].join('\n');
@@ -862,7 +865,7 @@ describe('which parameter and which stack a write belongs to', () => {
       },
       Cons: {
         template,
-        dependencyNames: ['Prod'],
+        dependencyNames: ['Prod'], dependencyIds: ['Prod'],
         ...(options.account && { account: options.account }),
       },
     });
@@ -921,14 +924,14 @@ describe('which parameter and which stack a write belongs to', () => {
       ({ Resources: { Q: parameter('x', name) } }) as CloudFormationTemplate;
     const far = await diff({
       Prod: { template: producer(read, 'known') },
-      Mid: { template: between('/run/mid'), dependencyNames: ['Prod'] },
-      Cons: { template: reader(read, 'Cons'), dependencyNames: ['Mid'] },
+      Mid: { template: between('/run/mid'), dependencyNames: ['Prod'], dependencyIds: ['Prod'] },
+      Cons: { template: reader(read, 'Cons'), dependencyNames: ['Mid'], dependencyIds: ['Mid'] },
     });
     expectReader(far.trees.get('Cons'), 'known');
     const taken = await diff({
       Next: { template: producer(read, 'known') },
-      Prod: { template: producer(read, 'removed'), dependencyNames: ['Next'] },
-      Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod'] },
+      Prod: { template: producer(read, 'removed'), dependencyNames: ['Next'], dependencyIds: ['Next'] },
+      Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod'], dependencyIds: ['Prod'] },
     });
     expectReader(taken.trees.get('Cons'), 'known');
   });
@@ -958,10 +961,30 @@ describe("CDK's cross-region export writer", () => {
     };
     const { trees } = await diff({
       Prod: { template: { Resources: { Fresh: FRESH, W: writer(after, region) } } as CloudFormationTemplate },
-      Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod'] },
+      Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod'], dependencyIds: ['Prod'] },
     });
     expectReader(trees.get('Cons'), expected);
   });
+});
+
+it('an output removed in the producer Region reaches its reader in another Region (#9975)', async () => {
+  const channel: Channel = {
+    viaSsm: false,
+    read: () => ({
+      value: {
+        'Fn::GetStackOutput': { StackName: 'Prod', OutputName: 'Name', Region: 'us-west-2' },
+      },
+    }),
+  };
+  states.byName = {
+    Prod: { ...producerState(channel), region: 'us-west-2' },
+    Cons: readerState('Cons'),
+  };
+  const { trees } = await diff({
+    Cons: { template: reader(channel, 'Cons'), dependencyNames: ['Prod'] },
+    Prod: { template: producer(channel, 'removed'), region: 'us-west-2' },
+  });
+  expectReader(trees.get('Cons'), 'removed');
 });
 
 describe('a removed export', () => {
@@ -983,7 +1006,7 @@ describe('a removed export', () => {
     states.byName = { Prod: producerState(read), Next: next, Cons: readerState('Cons') };
     const { trees } = await diff({
       Prod: { template: producer(read, 'removed') },
-      Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod'] },
+      Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod'], dependencyIds: ['Prod'] },
     });
     expectReader(trees.get('Cons'), 'unchanged');
     expect(told()).toEqual([]);
@@ -1001,7 +1024,7 @@ describe('a removed export', () => {
           Outputs: { Name: { Value: OLD, Export: { Name: name }, ...extra } },
         } as unknown as CloudFormationTemplate,
       },
-      Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod'] },
+      Cons: { template: reader(read, 'Cons'), dependencyNames: ['Prod'], dependencyIds: ['Prod'] },
     });
     expect(told()).toHaveLength(count);
   });

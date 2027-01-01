@@ -345,7 +345,7 @@ function stackInfo(name: string, tmpl: CloudFormationTemplate, region = 'us-east
     displayName: name,
     artifactId: name,
     template: tmpl,
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region,
   };
 }

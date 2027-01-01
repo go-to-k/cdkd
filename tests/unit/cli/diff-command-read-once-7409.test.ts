@@ -128,7 +128,7 @@ describe('cdkd diff --recursive reads an unjudged child once (go-to-k/cdkd#7409)
             },
           },
           nestedTemplates: { Child: childPath },
-          dependencyNames: [],
+          dependencyNames: [], dependencyIds: [],
           assets: [],
         },
       ],

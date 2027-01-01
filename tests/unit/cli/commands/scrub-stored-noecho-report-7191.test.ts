@@ -126,7 +126,7 @@ describe('cdkd scrub reports an orphan it cannot position (go-to-k/cdkd#7191)', 
       stackName: STACK,
       displayName: STACK,
       artifactId: STACK,
-      dependencyNames: [],
+      dependencyNames: [], dependencyIds: [],
       region: REGION,
       template: {
         Parameters: { Pw: { Type: 'String', NoEcho: true, Default: 'q7' } },
