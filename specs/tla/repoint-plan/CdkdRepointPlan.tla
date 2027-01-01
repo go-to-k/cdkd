@@ -101,7 +101,7 @@
    segment changes (`selfReads`): the narrowed plan still leaves that check to
    the run (PlanSelfUnproven), as it does for a revision with readers.  A
    custom resource that moves only itself (`bare-custom`) is unproven only when
-   its record journals what it attempted (`attempted`), and may leave a copy a
+   its op completed in a newer segment (`xCompleted`), and may leave a copy a
    policy keeps, which the run checks against the older segment even with no
    newer id left (`noNewer`, `copyReads`): the plan leaves that check to the
    run too (PlanKeptCopies), and so does the kept copy of a reached custom U,
@@ -142,23 +142,25 @@ Reached(o, w) ==
 
 VARIABLES origin, where, jKind, chain, held, refusalReal, guess, mainStops, newId, phase,
   repointed, moved, deleted, planShown, olderRefused, gate, seeded, unplanned,
-  staticRefusal, kFlips, kDeletes, selfReads, copyReads, noNewer, uKind, attempted
+  staticRefusal, kFlips, kDeletes, selfReads, copyReads, noNewer, uKind, xCompleted
 
 vars == <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, newId, phase,
   repointed, moved, deleted, planShown, olderRefused, gate, seeded, unplanned,
-  staticRefusal, kFlips, kDeletes, selfReads, copyReads, noNewer, uKind, attempted>>
+  staticRefusal, kFlips, kDeletes, selfReads, copyReads, noNewer, uKind, xCompleted>>
 \* What the run's steps never change: the plan's inputs and the answers it cannot know.
 fixed == <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, gate, seeded,
-  unplanned, staticRefusal, kFlips, kDeletes, selfReads, copyReads, noNewer, uKind, attempted>>
+  unplanned, staticRefusal, kFlips, kDeletes, selfReads, copyReads, noNewer, uKind, xCompleted>>
 
 \* A revision X mints leaves X's own record unproven, so X stays a newer resource; a custom X
-\* only when its record journals what it attempted (`attempted`).
-SelfUnproven(o) == o \in {"revision", "bare-revision"} \/ (o = "bare-custom" /\ attempted)
+\* only when its op completed in a newer segment (`xCompleted`): a failed-only X is in neither
+\* newer-id set.
+SelfUnproven(o) == o \in {"revision", "bare-revision"} \/ (o = "bare-custom" /\ xCompleted)
 \* The run's own refusal of the older segment, as main's run decides it: a moved reader (with no
 \* newer id, only a custom reader's kept copy), Z kept by the delete registry, or a newer child
 \* segment the parent never replays.
 MainRefuses ==
-  (refusalReal /\ newId = "fresh" /\ "J" \in repointed /\ (jKind = "custom" \/ ~noNewer)) \/
+  (refusalReal /\ newId = "fresh" /\ "J" \in repointed /\
+   (jKind = "custom" \/ (~noNewer /\ where # "failed"))) \/
   (copyReads /\ uKind = "custom" /\ "U" \in repointed) \/ gate \/ unplanned \/
   (staticRefusal /\ ~("K" \in moved /\ kFlips)) \/
   (selfReads /\ ~noNewer /\ SelfUnproven(origin) /\ newId = "fresh") \/
@@ -187,7 +189,8 @@ LeftToRun(o) ==
 \* whole segment to the run.  A reached U is in no set the check reads: only a custom U's kept
 \* copy decides it.
 MoveDecides(o) ==
-  \/ "J" \in Reached(o, where)
+  \* A failed-only J is in no set the check reads: only a custom J's kept copy decides it there.
+  \/ "J" \in Reached(o, where) /\ ((jKind = "custom" /\ PlanReaderCopies) \/ where # "failed")
   \/ "U" \in Reached(o, where) /\ uKind = "custom" /\ PlanReaderCopies
   \/ LeftToRun(o)
 \* K's older row shows its worst case (a possible delete k).
@@ -224,7 +227,7 @@ Init ==
   /\ seeded \in BOOLEAN /\ gate \in (IF seeded THEN BOOLEAN ELSE {FALSE}) /\ unplanned \in BOOLEAN
   /\ staticRefusal \in BOOLEAN /\ kFlips \in BOOLEAN /\ kDeletes \in BOOLEAN
   /\ selfReads \in BOOLEAN /\ copyReads \in BOOLEAN /\ noNewer \in BOOLEAN
-  /\ uKind \in {"custom", "plain"} /\ attempted \in BOOLEAN
+  /\ uKind \in {"custom", "plain"} /\ xCompleted \in BOOLEAN
   /\ olderRefused = FALSE
   /\ newId = "unset"
   /\ phase = "reversal"
@@ -306,7 +309,7 @@ TypeOK ==
   /\ mainStops \in BOOLEAN /\ gate \in BOOLEAN /\ seeded \in BOOLEAN /\ unplanned \in BOOLEAN
   /\ staticRefusal \in BOOLEAN /\ kFlips \in BOOLEAN /\ kDeletes \in BOOLEAN
   /\ selfReads \in BOOLEAN /\ copyReads \in BOOLEAN /\ noNewer \in BOOLEAN
-  /\ uKind \in {"custom", "plain"} /\ attempted \in BOOLEAN
+  /\ uKind \in {"custom", "plain"} /\ xCompleted \in BOOLEAN
   /\ newId \in {"unset", "o", "fresh"}
   /\ phase \in {"reversal", "readers", "done"}
   /\ repointed \subseteq Readers \cup {"K"} /\ moved \subseteq repointed
