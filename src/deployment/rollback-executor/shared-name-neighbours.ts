@@ -1,6 +1,8 @@
 import type { ResourceState } from '../../types/state.js';
 import { recordInlinePolicyKeys } from '../inline-policy-claims.js';
-import { nameKey, principalKindOf } from '../inline-policy-claims/names.js';
+import { nameKey, PRINCIPAL_NAME_FIELDS, principalKindOf } from '../inline-policy-claims/names.js';
+import { isReplacementOp } from './plan/classify.js';
+import type { CompletedOperation } from './types.js';
 import { recordSetKey } from '../../provisioning/providers/route53/record-set-key.js';
 import { isRedactedRecordedValue } from '../../provisioning/redacted-delete-address.js';
 
@@ -26,6 +28,15 @@ const readable = (value: unknown): string =>
 const listKeys = (family: string, list: unknown): string[][] =>
   Array.isArray(list) ? list.map((v) => [family, readable(v)]) : [[family, ANY]];
 
+/** The targets a recorded id names, comma-separated; none when the id names nothing. */
+const idKeys = (family: string, id: unknown): string[][] =>
+  typeof id === 'string' && id !== ''
+    ? id
+        .split(',')
+        .filter((t) => t !== '')
+        .map((t) => [family, readable(t)])
+    : [];
+
 /** The zone a record set is in, by id; a zone named only by name keys as `ANY`. */
 function zoneOf(props: Record<string, unknown>): string {
   const id = readable(props['HostedZoneId']);
@@ -50,11 +61,25 @@ function slotKeys(record: ResourceState | undefined): string[][] {
       );
     }
     case 'AWS::SQS::QueuePolicy':
-      return listKeys('sqs-policy', props['Queues']);
+      return [
+        ...listKeys('sqs-policy', props['Queues']),
+        ...idKeys('sqs-policy', record.physicalId),
+        ...idKeys('sqs-policy', record.attributes?.['cdkd:WrittenQueues']),
+      ];
+    case 'AWS::SQS::QueueInlinePolicy':
+      return [['sqs-policy', readable(props['Queue'])], ...idKeys('sqs-policy', record.physicalId)];
     case 'AWS::SNS::TopicPolicy':
-      return listKeys('sns-policy', props['Topics']);
+      return [
+        ...listKeys('sns-policy', props['Topics']),
+        ...idKeys('sns-policy', record.physicalId),
+      ];
+    case 'AWS::SNS::TopicInlinePolicy':
+      return [
+        ['sns-policy', readable(props['TopicArn'])],
+        ...idKeys('sns-policy', record.physicalId),
+      ];
     case 'AWS::S3::BucketPolicy':
-      return [['s3-policy', readable(props['Bucket'])]];
+      return [['s3-policy', readable(props['Bucket'])], ...idKeys('s3-policy', record.physicalId)];
     case 'AWS::EC2::SubnetNetworkAclAssociation':
       return [['subnet-nacl', readable(props['SubnetId'])]];
     case 'AWS::EC2::SubnetRouteTableAssociation':
@@ -66,7 +91,7 @@ function slotKeys(record: ResourceState | undefined): string[][] {
 
 function recordKeys(record: ResourceState | undefined): string[][] {
   return [
-    ...recordInlinePolicyKeys(record).map((k) => JSON.parse(k) as string[]),
+    ...recordInlinePolicyKeys(record, true).map((k) => JSON.parse(k) as string[]),
     ...slotKeys(record),
   ];
 }
@@ -87,13 +112,27 @@ function opKeys(op: Op, stateResources: Readonly<Record<string, ResourceState>>)
   const keys = [...recordKeys(current), ...recordKeys(op.previousState), ...recordKeys(attempted)];
   // Deleting a principal deletes every inline policy on it, listed or not.
   const kind = principalKindOf(op.resourceType ?? current?.resourceType ?? '');
-  const deletes =
-    op.changeType === 'CREATE' ||
-    (op.previousState !== undefined && op.previousState.physicalId !== op.physicalId);
-  if (kind !== undefined && deletes) {
-    for (const id of [op.physicalId, current?.physicalId]) keys.push([kind, nameKey(id), ANY]);
+  if (kind !== undefined && principalDeleted(op, current)) {
+    const named = [op.physicalId, current?.physicalId].filter(
+      (id): id is string => typeof id === 'string' && id !== ''
+    );
+    for (const id of new Set(named)) keys.push([kind, nameKey(id), ANY]);
+    // A failed CREATE with no id: the name it asked for, or any when unreadable.
+    if (named.length === 0 && op.attemptedProperties !== undefined) {
+      const asked = readable(op.attemptedProperties[PRINCIPAL_NAME_FIELDS[kind]]);
+      keys.push([kind, asked === ANY ? ANY : nameKey(asked), ANY]);
+    }
   }
   return keys;
+}
+
+/** Whether the op's replay deletes the principal: a CREATE it takes back, or a replacement. */
+function principalDeleted(op: Op, current: ResourceState | undefined): boolean {
+  if (op.changeType === 'CREATE')
+    return current !== undefined || op.attemptedProperties !== undefined;
+  return op.attemptedProperties === undefined
+    ? isReplacementOp(op as CompletedOperation)
+    : op.previousState !== undefined && op.previousState.physicalId !== op.physicalId;
 }
 
 const meets = (a: string, b: string): boolean => a === ANY || b === ANY || a === b;

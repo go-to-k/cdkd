@@ -35,7 +35,10 @@ export interface SegmentHolds {
 export function segmentHolds(
   args: NewerReaderArgs & { readonly laterFailed: readonly string[] }
 ): SegmentHolds {
-  const { hits, acting, inert } = newerReaderHits(args);
+  const { hits, acting, inert: completedInert } = newerReaderHits(args);
+  // A failed op of the same id still sends its own call.
+  const failedIds = new Set(args.failedOperations.map((op) => op.logicalId));
+  const inert = new Set([...completedInert].filter((id) => !failedIds.has(id)));
   const held = new Set<string>();
   if (hits.length === 0) return { hits, held };
   const { stateResources } = args;

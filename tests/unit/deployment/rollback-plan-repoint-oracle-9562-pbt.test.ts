@@ -873,6 +873,13 @@ async function findings(s: Scenario): Promise<string[]> {
       if (planLeavesStackToRun(printed.plan, id)) continue;
       if (!planNamesHold(printed.plan, { stack, runId, id })) found.push(`unplanned-hold ${id} at ${stack}/${runId}`);
     }
+    // And back: every id a sure HELD line of that block names, the run holds.
+    const blocks = planBlocks(printed.plan);
+    printed.plan.forEach((line, i) => {
+      const h = blocks[i]!.stack === stack && blocks[i]!.runId === runId ? holdOf(line) : undefined;
+      if (h === undefined || !h.sure || h.ids === 'all') return;
+      for (const id of h.ids) if (!preflight.includes(id) && !ran.includes(id)) found.push(`unheld-sure-hold ${id} at ${stack}/${runId}`);
+    });
   }
   if (holds.length > 0) {
     stats.holding++;

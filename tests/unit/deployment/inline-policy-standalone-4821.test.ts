@@ -422,6 +422,19 @@ describe('orderInlinePolicyReversals (go-to-k/cdkd#4821)', () => {
     expect(ids(orderInlinePolicyReversals(replay, state))).toEqual(['Q', 'P', 'S']);
   });
 
+  it('leaves a listless legacy policy reversal where it is: only the rollback hold reads its id', () => {
+    const legacy: ResourceState = {
+      physicalId: 'y:p',
+      resourceType: 'AWS::IAM::Policy',
+      properties: { PolicyName: 'y', PolicyDocument: DOC },
+    };
+    const state = { S: rp('x'), P: legacy };
+    expect(ids(orderInlinePolicyReversals([op('S', rp('y')), op('P', legacy)], state))).toEqual([
+      'S',
+      'P',
+    ]);
+  });
+
   it('moves it after a colliding principal reversal too', () => {
     const role = (names: string[]): ResourceState => ({
       physicalId: 'p',

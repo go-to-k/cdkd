@@ -12,7 +12,11 @@ import {
 } from './names.js';
 
 /** `[kind, principal, policy name]` keys a record may write; an unreadable part keys as `ANY`. */
-export function recordInlinePolicyKeys(record: ResourceState | undefined): string[] {
+export function recordInlinePolicyKeys(
+  record: ResourceState | undefined,
+  /** Also the principal an older listless record's `<policy>:<principal>` id names. */
+  legacyPrincipals = false
+): string[] {
   if (record === undefined || record === null || typeof record !== 'object') return [];
   const props = record.properties ?? {};
   const keys: string[] = [];
@@ -33,7 +37,9 @@ export function recordInlinePolicyKeys(record: ResourceState | undefined): strin
       const listed = props[POLICY_LIST_FIELDS[kind]];
       const principals =
         listed === undefined || listed === null
-          ? policyPrincipalsOf(record, kind)
+          ? legacyPrincipals
+            ? policyPrincipalsOf(record, kind)
+            : []
           : Array.isArray(listed)
             ? (listed as unknown[])
             : [undefined];

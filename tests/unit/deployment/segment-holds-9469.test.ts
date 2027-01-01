@@ -332,4 +332,83 @@ describe('segmentHolds shared names (#9469)', () => {
     expect(heldWith(assoc('s1', 'a1'), assoc('s1', 'a2'), created('X', 'AWS::EC2::SubnetNetworkAclAssociation', 'a2'))).toEqual(['W', 'X']);
     expect(heldWith(assoc('s1', 'a1'), assoc('s2', 'a2'), created('X', 'AWS::EC2::SubnetNetworkAclAssociation', 'a2'))).toEqual(['W']);
   });
+
+  it('does not hold a role CREATE whose record is gone: its replay sends nothing', () => {
+    const h = holds(
+      [created('W', POLICY, 'P'), created('B', 'AWS::IAM::Role', 'b')],
+      { W: policy('P', ['b']), T: rec('t', ['W']) },
+      ['T']
+    );
+    expect(heldOf(h)).toEqual(['W']);
+    // With a record, its delete takes the policy on it: it is held.
+    const live = holds(
+      [created('W', POLICY, 'P'), created('B', 'AWS::IAM::Role', 'b')],
+      { W: policy('P', ['b']), B: record('AWS::IAM::Role', { RoleName: 'b' }, 'b'), T: rec('t', ['W']) },
+      ['T']
+    );
+    expect(heldOf(live)).toEqual(['B', 'W']);
+  });
+
+  it('holds a queue inline policy writing the held queue policy’s queue, named by its id too', () => {
+    const qp = record('AWS::SQS::QueuePolicy', { Queues: ['u1'], PolicyDocument: doc }, 'u1');
+    const inline = record('AWS::SQS::QueueInlinePolicy', { Queue: 'u1', PolicyDocument: doc }, 'u1');
+    expect(heldWith(qp, inline, created('X', 'AWS::SQS::QueueInlinePolicy', 'u1'))).toEqual(['W', 'X']);
+    const byId = record('AWS::SQS::QueuePolicy', { Queues: ['u9'], PolicyDocument: doc }, 'u1,u9');
+    expect(heldWith(qp, byId, created('X', 'AWS::SQS::QueuePolicy', 'u1,u9'))).toEqual(['W', 'X']);
+  });
+
+  it('holds a failed op sharing a name under an id whose completed op takes --orphan', () => {
+    const failed = {
+      logicalId: 'X',
+      changeType: 'CREATE',
+      resourceType: POLICY,
+      physicalId: 'P',
+      attemptedProperties: { PolicyName: 'P', Roles: ['r'], PolicyDocument: doc },
+    } as FailedOperation;
+    const state = { W: policy('P', ['r']), X: policy('P', ['r']), T: rec('t', ['W']) };
+    const h = holds([created('W', POLICY, 'P'), created('X', POLICY, 'P')], state, ['T'], {
+      failedOperations: [failed],
+      orphanLogicalIds: new Set(['X']),
+    });
+    expect(heldOf(h)).toEqual(['W', 'X']);
+  });
+
+  it('keys a failed role CREATE with no id by the name it asked for', () => {
+    const failed = (name: string) =>
+      ({
+        logicalId: 'B',
+        changeType: 'CREATE',
+        resourceType: 'AWS::IAM::Role',
+        attemptedProperties: { RoleName: name },
+      }) as FailedOperation;
+    const run = (name: string) =>
+      heldOf(
+        holds([created('W', POLICY, 'P')], { W: policy('P', ['a']), T: rec('t', ['W']) }, ['T'], {
+          failedOperations: [failed(name)],
+        })
+      );
+    expect(run('a')).toEqual(['B', 'W']);
+    expect(run('c')).toEqual(['W']);
+  });
+
+  it('holds a role replaced under its own name, which deletes the policies on it', () => {
+    const roleRec = record('AWS::IAM::Role', { RoleName: 'a', Path: '/x/' }, 'a');
+    const replaced = (deleteFirst: boolean): CompletedOperation => ({
+      logicalId: 'B',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::IAM::Role',
+      physicalId: 'a',
+      previousState: record('AWS::IAM::Role', { RoleName: 'a', Path: '/' }, 'a'),
+      ...(deleteFirst && { oldDeletedBeforeCreate: true }),
+    });
+    const run = (deleteFirst: boolean) =>
+      heldOf(
+        holds([created('W', POLICY, 'P'), replaced(deleteFirst)], { W: policy('P', ['a']), B: roleRec, T: rec('t', ['W']) }, [
+          'T',
+        ])
+      );
+    expect(run(true)).toEqual(['B', 'W']);
+    expect(run(false)).toEqual(['W']);
+  });
 });
+

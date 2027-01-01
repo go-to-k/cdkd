@@ -92,6 +92,8 @@ run_cdkd() {
   RC=0
   node "${LOCAL_DIST}" "$@" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
     </dev/null >"${LOG}" 2>&1 || RC=$?
+  # The CLI colours its lines; every grep below anchors on the plain text.
+  perl -pi -e 's/\e\[[0-9;]*[A-Za-z]//g' "${LOG}"
 }
 fail_log() { # usage: fail_log <message>
   echo "FAIL: $1" >&2
@@ -182,8 +184,8 @@ held_rollback() { # usage: held_rollback <label> [rollback flag...]
   [ "$(raw_delivery top)" = "true" ] || fail_log "${label}: the newer subscription was changed"
   [ "$(journal_segments)" = "1" ] || fail_log "${label}: the held segment did not stay in the journal"
   # The second policy writes the held first policy's name on the same role: it is held with it.
-  grep -qE '^ *HELD .*SharedPolicySecond' "${LOG}" ||
-    fail_log "${label}: no HELD line names the policy sharing the held policy's name"
+  [ "$(grep -cE '^ *HELD .*SharedPolicySecond' "${LOG}")" -ge 2 ] ||
+    fail_log "${label}: the plan and the run did not both hold the policy sharing the held policy's name"
   [ "$(shared_policy_action)" = "sqs:GetQueueUrl" ] ||
     fail_log "${label}: the inline policy the held records name was removed or rewritten"
 }
