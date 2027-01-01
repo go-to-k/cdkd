@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import type { NestedTemplate } from '../../../src/deployment/masked-property-fingerprints/input-walk.js';
 import { markSameGenerationBag } from '../../../src/deployment/secret-redaction.js';
 import { cutSecretParameters } from '../../../src/deployment/secret-redaction/nested-stack/parameter-tables.js';
+import { jsonTextNode } from '../../../src/utils/json-text-mark.js';
 import { spellsWholeReferences } from '../../../src/deployment/nested-output-spelling.js';
 
 const T = '{{resolve:secretsmanager:app:SecretString:pw::}}';
@@ -22,6 +23,7 @@ const TEMPLATE = {
   Parameters: {
     X: { Type: 'String' },
     Plain: { Type: 'String' },
+    Quoted: { Type: 'String' },
     Given: { Type: 'String', Default: 'dflt' },
     Empty: { Type: 'String', Default: '' },
     Hidden: { Type: 'String', NoEcho: true },
@@ -35,7 +37,7 @@ const TEMPLATE = {
     G: { Type: 'AWS::CloudFormation::Stack', Properties: { Parameters: { Y: X } } },
   },
 };
-const PARAMETERS = { X: `u:${T}`, Plain: 'pub', Hidden: 'n', List: 'a,b', Ami: '/ami/path' };
+const PARAMETERS = { X: `u:${T}`, Plain: 'pub', Quoted: 'p"b', Hidden: 'n', List: 'a,b', Ami: '/ami/path' };
 
 const judge = (
   value: unknown,
@@ -78,6 +80,7 @@ describe('spellsWholeReferences', () => {
     [{ 'Fn::Join': ['|', [X, { Ref: 'B' }]] }, `u:${T}|bucket`],
     [{ 'Fn::Join': ['|', [X, { 'Fn::Select': [0, { 'Fn::Split': [',', { Ref: 'Plain' }] }] }]] }, `u:${T}|pub`],
     [{ 'Fn::Join': ['|', [X, { Ref: 'Ami' }]] }, `u:${T}|ami-1`],
+    [{ 'Fn::Join': ['|', [X, jsonTextNode({ Ref: 'Quoted' }, 1)]] }, `u:${T}|p\\"b`],
     [{ 'Fn::GetAtt': ['G', 'Outputs.Whole'] }, `gu:${T}`],
     // A bound value drops or keeps the secret's own edge whitespace.
     [{ 'Fn::Sub': '[${X}]' }, `[u:  ${T}]`],

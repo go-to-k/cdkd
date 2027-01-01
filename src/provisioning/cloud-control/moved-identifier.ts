@@ -2,7 +2,7 @@
  * Updating a non-create-only primaryIdentifier field moves the Cloud Control id, but the progress
  * event still reports the old one.
  */
-import { getPrimaryIdentifierFields } from '../cc-import-identifier.js';
+import { getPrimaryIdentifierFields, primaryIdentifierFields } from '../cc-import-identifier.js';
 import { cdkdRemedy } from '../../utils/pasteable-command.js';
 import { COMPOSITE_ID_SEPARATOR } from '../composite-id.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../create-only-snapshot.generated.js';
@@ -48,22 +48,45 @@ export type IdentifierAfterUpdate =
   | { readonly kind: 'moved'; readonly id: string }
   | { readonly kind: 'unplaced'; readonly fields: readonly string[] };
 
-export async function identifierAfterUpdate(input: {
+interface IdentifierUpdate {
   resourceType: string;
   physicalId: string;
   previous: Readonly<Record<string, unknown>>;
   desired: Readonly<Record<string, unknown>>;
-}): Promise<IdentifierAfterUpdate | undefined> {
-  const updatable = UPDATABLE_IDENTIFIER_FIELDS.get(input.resourceType);
-  if (updatable === undefined) return undefined;
-  const changed = [...updatable].filter(
+}
+
+function changedIdentifierFields(input: IdentifierUpdate): string[] {
+  const updatable = UPDATABLE_IDENTIFIER_FIELDS.get(input.resourceType) ?? [];
+  return [...updatable].filter(
     (field) => segmentOf(input.previous[field]) !== segmentOf(input.desired[field])
   );
+}
+
+export async function identifierAfterUpdate(
+  input: IdentifierUpdate
+): Promise<IdentifierAfterUpdate | undefined> {
+  const changed = changedIdentifierFields(input);
   if (changed.length === 0) return undefined;
+  if (changed.some((field) => segmentOf(input.desired[field]) === undefined)) {
+    return identifierAfterUpdateWith(input, undefined);
+  }
+  return identifierAfterUpdateWith(input, await getPrimaryIdentifierFields(input.resourceType));
+}
+
+/** The committed snapshot's primaryIdentifier fields, for a caller that may make no AWS call. */
+export function snapshotIdentifierFields(resourceType: string): readonly string[] | undefined {
+  return primaryIdentifierFields(PRIMARY_IDENTIFIER_SNAPSHOT.get(resourceType));
+}
+
+export function identifierAfterUpdateWith(
+  input: IdentifierUpdate,
+  fields: readonly string[] | undefined
+): IdentifierAfterUpdate | undefined {
+  const updatable = UPDATABLE_IDENTIFIER_FIELDS.get(input.resourceType);
+  const changed = changedIdentifierFields(input);
+  if (updatable === undefined || changed.length === 0) return undefined;
   const unplaced = { kind: 'unplaced', fields: changed } as const;
   if (changed.some((field) => segmentOf(input.desired[field]) === undefined)) return unplaced;
-
-  const fields = await getPrimaryIdentifierFields(input.resourceType);
   if (fields === undefined || changed.some((field) => !fields.includes(field))) return unplaced;
 
   const split = input.physicalId.split(COMPOSITE_ID_SEPARATOR);

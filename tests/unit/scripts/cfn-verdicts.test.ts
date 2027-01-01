@@ -174,10 +174,6 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     hits: 1,
     reason: 'The template Rules section is template-language semantics.',
   },
-  'src/synthesis/macro-expander.ts': {
-    hits: 1,
-    reason: 'The CreateChangeSet capability requirement and a placeholder warning are API requirements, not a refusal of a measured input.',
-  },
   'src/local/ecs-task-resolver/container.ts': {
     hits: 2,
     reason: 'A cross-stack Fn::GetAtt / Fn::Sub is template-language semantics.',

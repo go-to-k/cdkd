@@ -90,6 +90,7 @@ vi.mock('../../../src/state/lock-manager.js', () => ({
 }));
 
 import { createExportCommand } from '../../../src/cli/commands/export.js';
+import { jsonTextNode } from '../../../src/utils/json-text-mark.js';
 import { describeStack } from '../../../src/cli/stack-matcher.js';
 import { stageLoadError } from '../../../src/synthesis/failed-stages.js';
 
@@ -136,6 +137,15 @@ describe('cdkd export: stack selection (go-to-k/cdkd#3507)', () => {
 
   afterEach(() => {
     exitSpy.mockRestore();
+  });
+
+  it('refuses a root template only cdkd can escape, before it reads any state', async () => {
+    const Properties = { Value: jsonTextNode({ Ref: 'P' }, 1) };
+    const template = { Resources: { Param: { Type: 'AWS::SSM::Parameter', Properties } } };
+    mockSynthesize.mockResolvedValue(synthesized([{ ...other(), template }]));
+    await runExport(['Other', '--yes']);
+    expect(errorText()).toMatch(/Param.*of stack.*Other.*Fn::ToJsonString/s);
+    expect(mockGetState).not.toHaveBeenCalled();
   });
 
   // Refused at SELECTION: no state read, no lock, nothing written or deleted.

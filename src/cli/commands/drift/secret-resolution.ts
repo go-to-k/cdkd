@@ -30,13 +30,17 @@ import {
   IntrinsicFunctionResolver,
   type ResolverContext,
 } from '../../../deployment/intrinsic-function-resolver.js';
-import { resolveDynamicReferences } from '../../../deployment/intrinsic-resolver/dynamic-refs.js';
+import {
+  refuseUnescapedReference,
+  resolveDynamicReferences,
+} from '../../../deployment/intrinsic-resolver/dynamic-refs.js';
 import {
   MIN_NEEDLE_LENGTH,
   type RecordedSecretValues,
   dynamicReferenceTokens,
   holdsRecordedLiteral,
 } from '../../../deployment/secret-redaction.js';
+import { passProvenanceFor } from '../../../deployment/secret-redaction/reference-provenance.js';
 import type { StackState } from '../../../types/state.js';
 
 function containsDynamicReference(value: unknown): boolean {
@@ -407,7 +411,7 @@ export async function resolveStateSecretExpressions(
         recordedRegions
       );
       const trims = trimsOfLeaf(provenance, v, pointer, recordedProperties);
-      const resolved = await resolveDriftLeafByRegion(
+      const filled = await resolveDriftLeafByRegion(
         v,
         path,
         logicalId,
@@ -417,6 +421,14 @@ export async function resolveStateSecretExpressions(
         trims === undefined ? ctx : { ...ctx, referenceTrims: trims },
         recordedRegions
       );
+      const unmoved = new Map(
+        dynamicReferenceTokens(v).flatMap((token) => {
+          const was = provenance?.[token]?.versions ?? [];
+          const now = passProvenanceFor(secrets, token)?.versions?.[0];
+          return now !== undefined && was.includes(now) ? [[token, now] as const] : [];
+        })
+      );
+      const resolved = refuseUnescapedReference(v, filled, unmoved);
       // Report only tokens present in the input: resolved plaintext can itself look like a token.
       const survivors = survivingDynamicReferences(resolved).filter((t) => v.includes(t));
       if (survivors.length > 0) {

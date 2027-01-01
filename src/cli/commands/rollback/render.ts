@@ -358,7 +358,7 @@ export function actionLabel(
       }
       return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)})${rep}${movedIdNote(op.resourceType)}`;
     case 'restore-policies':
-      return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) [DeletionPolicy / UpdateReplacePolicy only, in state; no AWS call]`;
+      return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) [DeletionPolicy / UpdateReplacePolicy only, in state; no AWS write]`;
     case 'reverse-replacement':
       if (op.oldResourceMaySurvive !== undefined) {
         return (
@@ -449,6 +449,32 @@ export function failedOpsToReplay(
   );
 }
 
+/**
+ * A reader the run re-points onto a copy its rollback re-creates (replay-completed.ts
+ * `sweepReaders`), or whose revert sends the moved value: only a new physical id moves it.
+ */
+export function repointLabel(
+  reader: { logicalId: string; resourceType: string; replacement?: true; custom?: true },
+  upstreams: readonly string[]
+): string {
+  const named =
+    upstreams.length === 0 ? 'what it reads' : upstreams.map((id) => logicalIdShown(id)).join(', ');
+  const head = `  - (decided at run time) ${logicalIdShown(reader.logicalId)} (${resourceTypeShown(reader.resourceType)}) — `;
+  const note = movedIdNote(reader.custom === true ? 'Custom::' : reader.resourceType);
+  // A moved replacement no longer matches what its record holds, so the run may reverse it.
+  if (reader.replacement === true) {
+    return (
+      `${head}if what the rollback restores for ${named} comes back under a new physical id or ` +
+      `revision, the rollback may update it, or re-create or re-adopt its old resource and ` +
+      `delete the new one${note}`
+    );
+  }
+  return (
+    `${head}may be updated to read what the rollback restores for ${named}, if that comes back ` +
+    `under a new physical id or revision${note}`
+  );
+}
+
 /** replay-moved-id-cleanup.ts: a custom resource's revert may answer another id; the old is deleted. */
 function movedIdNote(resourceType: string): string {
   return isCustomResourceType(resourceType)
@@ -464,7 +490,8 @@ export function failedActionLabel(
   const { op, action } = item;
   switch (action) {
     case 'revert-failed-update':
-      return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) [FAILED update — remote state unknown, force-applying previous properties]${movedIdNote(op.resourceType)}`;
+      // deleted-outside-cdkd.ts: a replacement's sent old delete is refused unless proven harmless.
+      return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) [FAILED update — remote state unknown, force-applying previous properties${op.replacementAttempt === 'old-delete-sent' ? '; REFUSED if cdkd cannot prove the delete it sent changed nothing' : ''}]${movedIdNote(op.resourceType)}`;
     case 'delete-failed-create':
       return op.physicalIdRecoveredFromError === true
         ? `  - delete   ${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}) [FAILED ` +

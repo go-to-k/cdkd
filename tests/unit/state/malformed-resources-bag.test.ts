@@ -276,6 +276,12 @@ const ROLLBACK_ORDER = [
   'deferred-readers.ts',
   'preview.ts',
   'preview-holds.ts',
+  'preview-repoints.ts',
+  'preview-left-live.ts',
+  'preview-apply.ts',
+  'preview-walk.ts',
+  'preview-link-stops.ts',
+  'preview-listed-rows.ts',
 ] as const;
 function rollbackModules(): string[] {
   return readdirSync(join(repoRoot, ROLLBACK_DIR), { recursive: true, encoding: 'utf8' })

@@ -161,7 +161,7 @@ if [ "${ROLLBACK_RC}" -ne 0 ]; then
   echo "FAIL [phase 3]: cdkd rollback exited ${ROLLBACK_RC}" >&2
   exit 1
 fi
-if ! grep -qF "[DeletionPolicy / UpdateReplacePolicy only, in state; no AWS call]" <<<"${ROLLBACK_OUT}"; then
+if ! grep -qF "[DeletionPolicy / UpdateReplacePolicy only, in state; no AWS write]" <<<"${ROLLBACK_OUT}"; then
   echo "FAIL [phase 3]: the cdkd rollback plan does not list the policy-only restore" >&2
   exit 1
 fi

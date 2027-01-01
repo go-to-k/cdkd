@@ -403,7 +403,15 @@ const GUARDED_ACTS: ReadonlySet<RollbackActionKind> = new Set([
   'reverse-replacement-readopt',
 ]);
 /** Acts a carried copy takes only after the replay reads that AWS still answers its identity. */
-const IDENTITY_READ_ACTS: ReadonlySet<RollbackActionKind> = new Set(['revert', 'restore-policies']);
+export const IDENTITY_READ_ACTS: ReadonlySet<RollbackActionKind> = new Set([
+  'revert',
+  'restore-policies',
+]);
+/** Arms that read a carried copy's identity before their first send: a miss stops the run. */
+export const CROSS_RUN_READ_ACTS: ReadonlySet<RollbackActionKind> = new Set([
+  ...IDENTITY_READ_ACTS,
+  'reverse-replacement',
+]);
 /** Arms that send nothing to the record's copy, and never keep it as the op's. */
 const LEAVES_COPY: ReadonlySet<RollbackActionKind> = new Set([
   'skip-mismatch',

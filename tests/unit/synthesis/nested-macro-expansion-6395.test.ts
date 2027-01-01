@@ -352,4 +352,36 @@ describe('nested-template macro expansion (go-to-k/cdkd#6395)', () => {
       path.join(dir, `Child.nested.template${EXPANDED_TEMPLATE_SUFFIX}`)
     );
   });
+
+  it('hands a stack and its children the name the stack deploys under', async () => {
+    const childPath = write('Child.nested.template.json', {
+      Transform: SAM,
+      Resources: { Fn: { Type: 'AWS::Serverless::Function', Properties: {} } },
+    });
+    const Parameters = {
+      Name: { Ref: 'AWS::StackName' },
+      Text: { 'Fn::Sub': 'x-${ AWS::StackName }-${Env}' },
+      Unknown: { 'Fn::Sub': '${AWS::StackName}-${Row.Arn}' },
+      Resolved: { 'Fn::Sub': '{{resolve:ssm:/${AWS::StackName}}}' },
+    };
+    const stack = {
+      stackName: 'S',
+      template: {
+        Transform: SAM,
+        Parameters: { Env: { Type: 'String', Default: 'e' } },
+        Resources: { ChildRow: { ...nestedRow('Child.nested.template.json'), Properties: { Parameters } } },
+      },
+      nestedTemplates: { ChildRow: childPath },
+    } as unknown as StackInfo;
+    await new Synthesizer().expandMacrosForStacks(
+      [stack],
+      { app: 'x', region: 'us-east-1', stateBucket: 'b' } as never,
+      { region: 'us-east-1' }
+    );
+    const [own, child] = mockExpandMacros.mock.calls.map((call) => call[1]);
+    expect(own).toMatchObject({ stackName: 'S' });
+    // The child's own name is only made at the deploy.
+    expect(child).not.toHaveProperty('stackName');
+    expect(child).toMatchObject({ nestedValues: new Map([['Name', 'S'], ['Text', 'x-S-e']]) });
+  });
 });

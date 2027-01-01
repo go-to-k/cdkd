@@ -5,6 +5,7 @@
 import { isPlainRecord, inAwsType, valueAt, setLeaf, deleteLeaf, setOwn } from './bag-leaves.js';
 import { isServiceManagedTagKey } from '../cli/commands/drift/revert-merge.js';
 import { declaredKeysHeldByTemplate } from '../provisioning/uncaptured-keys.js';
+import { subVariableNode } from '../utils/json-text-mark.js';
 import { withoutEfsAddedResource } from '../provisioning/settle-after-own-write.js';
 import { computeDriftChanges } from '../cli/commands/drift/compare-changes.js';
 import { settledWriteOnlyDriftPaths } from '../cli/commands/drift/baseline-keys.js';
@@ -495,8 +496,7 @@ function textPiecesOf(value: unknown): readonly string[] | undefined {
     if (typeof text !== 'string') return undefined;
     const parts = text.split(/\$\{([^!}][^}]*)\}/).map((part, i) => {
       if (i % 2 === 0) return part.replaceAll('${!', '${');
-      const known = isPlainRecord(variables) && hasOwnKey(variables, part);
-      return known ? variables[part] : { Ref: part };
+      return subVariableNode(variables, part, textPiecesOf);
     });
     return joinedPieces('', parts);
   }
