@@ -257,16 +257,36 @@ describe('FSx nested settings after omission', () => {
       expect(updates()).toEqual(saved.length ? [{ FileSystemId: physicalId, [key]: { RemoveRouteTableIds: saved } }] : []);
     });
 
-    it.each(['declared', 'omitted', 'retry'])(
+    it.each(['declared', 'omitted', 'retry', 'no baseline', 'journal', 'refresh', 'journal change'])(
       'preserves an outside ' + key + ' route across a sibling edit ($0) and clear', async (mode) => {
-        const prior = record(props(mode === 'declared' ? [a] : undefined), props([a]));
-        const managed = mode === 'retry' ? b : a;
+        const retry = mode === 'retry' || mode === 'no baseline';
+        const journal = mode === 'journal' || mode === 'refresh' || mode === 'journal change';
+        const managed = retry || mode === 'journal change' ? b : a;
         const outside = 'rtb-cccc';
         const time = { WeeklyMaintenanceStartTime: '2:06:00' };
+        const prior = journal
+          ? record(properties(key, mode === 'refresh' ? time : { WeeklyMaintenanceStartTime: '1:05:00' }))
+          : record(props(mode === 'declared' ? [a] : undefined), mode === 'no baseline' ? undefined : props([a]));
+        const op = {
+          logicalId: 'Fs', resourceType, physicalId, changeType: 'UPDATE', provisionedBy: 'sdk',
+        };
+        const initial = record(props(), props([a]));
+        const segments = journal ? [
+          ...(mode === 'journal change' ? [{ timestamp: 1, operations: [{
+            ...op, previousState: initial, properties: props([b]),
+          }] }] : []),
+          { timestamp: 2, failedOperations: [{
+            ...op, previousState: prior, attemptedProperties: props([outside]), acceptedWrite: false,
+          }], operations: [{
+            ...op, previousState: mode === 'journal change' ? record(props([b])) : initial,
+            properties: prior.properties,
+          }] },
+        ] : [];
+        const sends = mode === 'refresh' ? 0 : 1;
         send.mockImplementation(async (cmd) => {
           if (cmd instanceof UpdateFileSystemCommand) return {};
           if (!(cmd instanceof DescribeFileSystemsCommand)) throw new Error(cmd.constructor.name);
-          const routes = updates().length >= 2 ? [outside] : [managed, outside];
+          const routes = updates().length > sends ? [outside] : [managed, outside];
           return { FileSystems: [{
             FileSystemId: physicalId, Lifecycle: 'AVAILABLE',
             ...properties(key, { RouteTableIds: routes, ...time }),
@@ -275,14 +295,13 @@ describe('FSx nested settings after omission', () => {
         const edit = await deployOnce({
           resources: { Fs: prior },
           template: { Resources: { Fs: { Type: resourceType, Properties: properties(key, time) } } },
-          journalSegments: mode === 'retry' ? [{ operations: [], failedOperations: [{
-            logicalId: 'Fs', resourceType, physicalId, changeType: 'UPDATE', provisionedBy: 'sdk',
-            previousState: prior, acceptedWrite: true, attemptedProperties: props([b]),
-          }] }] : [],
+          journalSegments: retry ? [{ operations: [], failedOperations: [{
+            ...op, previousState: prior, acceptedWrite: true, attemptedProperties: props([b]),
+          }] }] : segments,
           provider: provider(),
         });
         expect(edit.thrown).toBeUndefined();
-        expect(updates()).toEqual([{ FileSystemId: physicalId, [key]: time }]);
+        expect(updates()).toEqual(sends ? [{ FileSystemId: physicalId, [key]: time }] : []);
         expect(edit.after.resources.Fs?.observedProperties?.[key]).toMatchObject({ ...time, RouteTableIds: [managed] });
         const clear = await deployOnce({
           resources: edit.after.resources,
@@ -290,7 +309,7 @@ describe('FSx nested settings after omission', () => {
           provider: provider(),
         });
         expect(clear.thrown).toBeUndefined();
-        expect(updates().slice(1)).toEqual([{ FileSystemId: physicalId, [key]: { RemoveRouteTableIds: [managed] } }]);
+        expect(updates().slice(sends)).toEqual([{ FileSystemId: physicalId, [key]: { RemoveRouteTableIds: [managed] } }]);
         expect(clear.after.resources.Fs?.observedProperties?.[key]).toMatchObject({ ...time, RouteTableIds: [] });
       }
     );

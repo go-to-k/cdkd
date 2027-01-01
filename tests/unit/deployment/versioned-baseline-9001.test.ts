@@ -185,6 +185,29 @@ const operation = (changeType: string, previousState: ResourceState, properties:
     operations: [{ logicalId: ID, changeType, resourceType: BUCKET, physicalId: 'r-1', previousState, properties }],
   }) as never;
 
+it.each(['OntapConfiguration', 'OpenZFSConfiguration'])(
+  'keeps only accepted %s routes when the baseline comes from an older version', async (key) => {
+    const resourceType = 'AWS::FSx::FileSystem';
+    const properties = (ids?: string[]) => ({
+      FileSystemType: key.replace('Configuration', '').toUpperCase(),
+      [key]: { DeploymentType: 'MULTI_AZ_1', ...(ids && { RouteTableIds: ids }) },
+    });
+    const prior = held({ resourceType, properties: properties(), observedProperties: properties(['rtb-a']) });
+    const now = missed({ resourceType, properties: properties() });
+    const { record, reads } = await nextDeploy({
+      now, versions: [at(missed({ resourceType, properties: properties(['rtb-b']) })), at(prior)],
+      live: properties(['rtb-b', 'rtb-c']),
+      segments: [{
+        ...operation('UPDATE', prior), operations: [],
+        failedOperations: [{ logicalId: ID, changeType: 'UPDATE', resourceType, physicalId: 'r-1',
+          attemptedProperties: properties(['rtb-c']) }],
+      }],
+    });
+    expect(reads).toBe(2);
+    expect(record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-b'] });
+  }
+);
+
 describe('no earlier baseline is taken', () => {
   const roleWith = (RoleId?: string): Partial<ResourceState> => ({ resourceType: ROLE, attributes: RoleId === undefined ? {} : { RoleId } });
   const typed = (resourceType: string): Setup => ({ now: missed({ resourceType }), versions: [at(held({ resourceType }))] });

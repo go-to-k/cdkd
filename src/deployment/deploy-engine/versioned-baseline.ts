@@ -176,7 +176,9 @@ export async function versionedBaselines(
             isBag(before.observedProperties) &&
             before.observedBaselineRefused !== true
           ) {
-            found.set(logicalId, takenFrom(before, now, logicalId, body, later, secretSeen));
+            const baseline = takenFrom(before, now, logicalId, body, later, secretSeen);
+            if (journal.unaccepted) baseline.unaccepted = journal.unaccepted;
+            found.set(logicalId, baseline);
           }
         }
       }
@@ -190,7 +192,7 @@ export async function versionedBaselines(
     const { record, later: journaled } = journal.found.get(logicalId)!;
     const all = [...journaled, ...later];
     const mayRepeat = mayRepeatFromJournal(record, now, all);
-    found.set(logicalId, { record, later: all, mayRepeat });
+    found.set(logicalId, { record, later: all, mayRepeat, unaccepted: journal.unaccepted });
   }
   return found;
 }

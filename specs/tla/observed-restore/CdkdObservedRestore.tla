@@ -620,14 +620,16 @@ FsxInit ==
       \/ /\ phase \in {"pending", "omit"} /\ live = Default
          /\ rec = Rec(None, Default, FALSE)
          /\ seg = [NoSeg EXCEPT !.failedDecl = v]
-      \/ /\ phase = "sibling" /\ live = v
-         /\ rec = Rec(None, Default, FALSE) /\ seg = NoSeg
+      \/ /\ phase \in {"sibling", "refresh"} /\ live = v
+         /\ rec \in {Rec(None, Default, FALSE), Rec(None, None, FALSE)}
+         /\ seg \in {NoSeg, [NoSeg EXCEPT !.prev = Rec(None, Default, FALSE)]}
 
 \* Track just the outside route. A change to maintenance time sends no
 \* route delta. Clearing managed routes later must leave this one alone.
 FsxOutside(adopt) ==
-  \/ /\ phase = "sibling" /\ phase' = "clearOwned"
-     /\ rec' = Rec(None, IF adopt THEN live ELSE rec.obs, FALSE)
+  \/ /\ phase \in {"sibling", "refresh"} /\ phase' = "clearOwned"
+     /\ LET held == IF rec.obs # None THEN rec.obs ELSE seg.prev.obs
+        IN rec' = Rec(None, IF adopt THEN live ELSE held, FALSE)
      /\ UNCHANGED <<live, seg, n, oob, drift, preAttempt, ev>>
   \/ /\ phase = "clearOwned" /\ phase' = "idle"
      /\ live' = IF rec.obs = live THEN Default ELSE live

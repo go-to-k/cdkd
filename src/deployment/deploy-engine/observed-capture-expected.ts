@@ -54,7 +54,17 @@ export async function installExpectedBaseline(
     // No route: the seeder answers the read itself.
   }
   // A sibling change compares the live block, an unchanged block compares the old one.
-  const routes = routeAttempts && withSettledRoutes(prior, target, read, routeAttempts);
+  const older = prior?.observedProperties === undefined ? journaled : undefined;
+  const routes =
+    target.resourceType === 'AWS::FSx::FileSystem' &&
+    withSettledRoutes(
+      older?.record ?? prior,
+      target,
+      read,
+      routeAttempts,
+      older?.later,
+      older?.unaccepted
+    );
   if (routes) read = routes(read);
   const readContext = buildReadCurrentStateContext({ resources: stateResources }, logicalId);
   const unsentSince = (since: ResourceState): Set<string> =>
@@ -62,7 +72,7 @@ export async function installExpectedBaseline(
   // An older snapshot may hold a member with a sibling's secret.
   const recordedOf = (since: ResourceState | undefined): Record<string, unknown> | undefined => {
     const recorded =
-      routes && since === prior && since?.observedProperties
+      routes && since?.observedProperties
         ? routes(since.observedProperties)
         : since?.observedProperties;
     return (

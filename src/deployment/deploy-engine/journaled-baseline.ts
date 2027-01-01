@@ -12,6 +12,8 @@ import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equalit
 const SAME_DEPLOY_SAVES_WITHIN_MS = 10_000;
 
 export interface JournaledBaseline {
+  /** A refused attempt matters for masking but cannot establish ownership. */
+  unaccepted?: WeakSet<object> | undefined;
   record: ResourceState;
   /** What the resource was sent or held after it: a key one of them changed is no longer its own. */
   later: readonly Record<string, unknown>[];
@@ -22,6 +24,7 @@ export interface JournaledBaseline {
 }
 
 export interface JournalVerdicts {
+  unaccepted?: WeakSet<object> | undefined;
   found: Map<string, JournaledBaseline>;
   /** Ids the journal decided, `found` or not: no other source may answer for them. */
   settled: ReadonlySet<string>;
@@ -46,7 +49,7 @@ export function journaledBaselines(
   const laterOf = new Map<string, Record<string, unknown>[]>();
   const overtaken = new Set<string>();
   const newest = new Map<string, { sent: Record<string, unknown> | undefined; at: number }>();
-  const verdicts = { found, settled, later: laterOf, overtaken };
+  const verdicts: Omit<JournalVerdicts, 'complete'> = { found, settled, later: laterOf, overtaken };
   // `undefined`: there is no journal. `null`: it could not be read.
   if (!Array.isArray(segments)) return { ...verdicts, complete: segments === undefined };
   const stamp = supersededJournalSegmentsOf(state);
@@ -83,6 +86,14 @@ export function journaledBaselines(
       if (oldDeleted || (op.changeType !== 'UPDATE' && !besideOld)) {
         settled.add(op.logicalId);
       } else if (!besideOld && !settled.has(op.logicalId)) {
+        if (
+          op.resourceType === 'AWS::FSx::FileSystem' &&
+          op.acceptedWrite !== true &&
+          op.attemptedProperties &&
+          typeof op.attemptedProperties === 'object'
+        ) {
+          (verdicts.unaccepted ??= new WeakSet()).add(op.attemptedProperties);
+        }
         noteLater(op.logicalId, op.attemptedProperties);
       }
     }
@@ -121,6 +132,7 @@ export function journaledBaselines(
         const later = [record.properties ?? {}, ...(laterOf.get(logicalId) ?? [])];
         found.set(logicalId, {
           record: before,
+          ...(verdicts.unaccepted && { unaccepted: verdicts.unaccepted }),
           later,
           mayRepeat: mayRepeatFromJournal(before, record, later),
         });

@@ -27,27 +27,37 @@ export function withSettledRoutes(
   prior: ResourceState | undefined,
   target: ResourceState,
   read: Record<string, unknown>,
-  attempts: FsxRouteAttempts
+  attempts?: FsxRouteAttempts,
+  later?: readonly Bag[],
+  unaccepted?: WeakSet<object>
 ): ((bag: Bag) => Bag) | undefined {
-  const { key, lists } = attempts;
   if (
-    !prior ||
-    prior.provisionedBy !== 'sdk' ||
-    prior.physicalId !== target.physicalId ||
+    (prior && (prior.provisionedBy !== 'sdk' || prior.physicalId !== target.physicalId)) ||
     target.provisionedBy !== 'sdk' ||
     target.resourceType !== 'AWS::FSx::FileSystem'
   )
     return undefined;
+  const key =
+    attempts?.key ??
+    ['OntapConfiguration', 'OpenZFSConfiguration'].find((k) => target.properties?.[k]);
+  if (!key) return undefined;
   const live = routeIds(read[key]);
   if (!live) return undefined;
   const declared = routeIds(target.properties?.[key]);
-  const before = routeIds(prior.properties?.[key]) ?? readRouteIds(prior.observedProperties?.[key]);
+  const before =
+    routeIds(prior?.properties?.[key]) ?? readRouteIds(prior?.observedProperties?.[key]) ?? [];
   const ids = new Set(declared ?? before);
   if (!declared) {
-    if (!before || Object.hasOwn(target.properties?.[key] ?? {}, 'RouteTableIds')) return undefined;
-    for (const list of lists) {
+    if (Object.hasOwn(target.properties?.[key] ?? {}, 'RouteTableIds')) return undefined;
+    const reconcile = (list: string[]) => {
       for (const id of before) if (!list.includes(id) && !live.includes(id)) ids.delete(id);
       for (const id of list) if (live.includes(id)) ids.add(id);
+    };
+    for (const list of attempts?.lists ?? []) reconcile(list);
+    for (const bag of later ?? []) {
+      if (unaccepted?.has(bag)) continue;
+      const list = routeIds(bag[key]);
+      if (list) reconcile(list);
     }
   }
   return (bag) => {
