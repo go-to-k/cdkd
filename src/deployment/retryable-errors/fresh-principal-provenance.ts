@@ -101,6 +101,12 @@ export class FreshPrincipalWrites {
   ): void {
     this.bind(changes);
     const change = changes.get(logicalId);
+    if (
+      change?.resourceType === 'AWS::S3::Bucket' &&
+      change.desiredProperties?.['VersioningConfiguration'] !== undefined
+    ) {
+      noteVersionedBucketWrite(this.now());
+    }
     if (change === undefined || !FRESH_PRINCIPAL_TYPES.has(change.resourceType)) return;
     const at = this.now();
     this.writes.set(logicalId, at);
@@ -333,15 +339,42 @@ const MALFORMED_INPUT_CODES: ReadonlySet<string> = new Set([
   'InvalidDocumentContent',
 ]);
 
-// S3 reads are strongly consistent, so an object that is not there does not appear by waiting.
-// `NoSuchBucket` and `AccessDenied` are left out: a new bucket or policy can still settle.
-const MISSING_S3_OBJECT_CODES: ReadonlySet<string> = new Set(['NoSuchKey', 'NoSuchVersion']);
+// AWS: after versioning is first enabled, an object written within 15 minutes can answer
+// `NoSuchKey` although it is there. Held for the whole process, as another stack may read it.
+const VERSIONING_SETTLE_MS = 15 * 60_000;
+let versionedBucketWrittenAtMs: number | undefined;
+
+export function noteVersionedBucketWrite(atMs: number | undefined): void {
+  versionedBucketWrittenAtMs = atMs;
+}
+
+// S3's answers about the object itself. `NoSuchBucket` and `AccessDenied` are left out: a new
+// bucket or policy can still settle.
+const S3_OBJECT_CODES: ReadonlySet<string> = new Set(['NoSuchKey', 'NoSuchVersion']);
 // A service that read the object itself (Lambda, for code) relays S3's answer in its message.
 const RELAYED_S3_OBJECT_REFUSAL =
-  /\bS3 Error Code: (?:NoSuchKey|NoSuchVersion|InvalidArgument|PermanentRedirect)\b/;
+  /\bError occurred while \w+\. S3 Error Code: (NoSuchKey|NoSuchVersion|InvalidArgument|PermanentRedirect)\. S3 Error Message: /;
+// S3 gives `InvalidArgument` for other reasons too, so its text has to match as well.
+const MALFORMED_S3_VERSION = /^Invalid version id specified\b/;
+
+function s3ObjectRefusal(name: unknown, message: unknown): string | undefined {
+  if (typeof name === 'string' && S3_OBJECT_CODES.has(name)) return name;
+  if (typeof message !== 'string') return undefined;
+  if (name === 'InvalidArgument' && MALFORMED_S3_VERSION.test(message)) return name;
+  return RELAYED_S3_OBJECT_REFUSAL.exec(message)?.[1];
+}
+
+function isFinalS3ObjectRefusal(name: unknown, message: unknown, nowMs: number): boolean {
+  const code = s3ObjectRefusal(name, message);
+  if (code !== 'NoSuchKey') return code !== undefined;
+  return (
+    versionedBucketWrittenAtMs === undefined ||
+    nowMs - versionedBucketWrittenAtMs >= VERSIONING_SETTLE_MS
+  );
+}
 
 /** AWS refused what the request itself says or names, which no propagation changes. */
-export function isRequestShapeRefusal(error: unknown): boolean {
+export function isRequestShapeRefusal(error: unknown, nowMs: number = Date.now()): boolean {
   let current: unknown = error;
   for (
     let depth = 0;
@@ -349,16 +382,11 @@ export function isRequestShapeRefusal(error: unknown): boolean {
     depth++
   ) {
     const { name, message } = current as { name?: unknown; message?: unknown };
-    if (
-      typeof name === 'string' &&
-      (MALFORMED_INPUT_CODES.has(name) || MISSING_S3_OBJECT_CODES.has(name))
-    ) {
-      return true;
-    }
+    if (typeof name === 'string' && MALFORMED_INPUT_CODES.has(name)) return true;
+    if (isFinalS3ObjectRefusal(name, message, nowMs)) return true;
     if (
       typeof message === 'string' &&
       (MODEL_SCHEMA_REFUSAL.test(message) ||
-        RELAYED_S3_OBJECT_REFUSAL.test(message) ||
         (REQUEST_SHAPE_HEADER.test(message) && REQUEST_SHAPE_CONSTRAINT.test(message)))
     ) {
       return true;

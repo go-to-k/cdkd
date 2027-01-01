@@ -113,7 +113,11 @@ code_deploy() { # usage: code_deploy <mode>
   node "${LOCAL_DIST}" deploy "${CODE_STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
     -c codeBucket="${STATE_BUCKET}" -c code="$1" --yes --verbose 2>&1
 }
-code_deploy inline >/dev/null || { echo "FAIL: #9928 the baseline deploy of ${CODE_STACK} failed" >&2; exit 1; }
+CODE_OUT=$(code_deploy inline) || {
+  echo "${CODE_OUT}" | tail -40
+  echo "FAIL: #9928 the baseline deploy of ${CODE_STACK} failed" >&2
+  exit 1
+}
 for mode in missing missing-new; do
   CODE_RC=0
   CODE_OUT=$(code_deploy "${mode}") || CODE_RC=$?
@@ -122,8 +126,8 @@ for mode in missing missing-new; do
     echo "FAIL: #9928 ${mode}: the missing object did not end the deploy with NoSuchKey (rc=${CODE_RC})" >&2
     exit 1
   fi
-  if grep -qE 'Retrying (Existing|New)' <<<"${CODE_OUT}"; then
-    grep -E 'Retrying (Existing|New)' <<<"${CODE_OUT}"
+  # The hash keeps the function's role (NewServiceRole...) out.
+  if grep -E 'Retrying (Existing|New)[0-9A-F]{8} ' <<<"${CODE_OUT}"; then
     echo "FAIL: #9928 ${mode}: the missing object was retried" >&2
     exit 1
   fi
@@ -134,6 +138,11 @@ assert_gone "state of ${CODE_STACK} still exists after destroy" aws s3api head-o
 CODE_FNS=$(aws lambda list-functions --region "${REGION}" --query "Functions[?contains(FunctionName, '${CODE_STACK}')].FunctionName" --output text)
 if [ -n "${CODE_FNS}" ] && [ "${CODE_FNS}" != "None" ]; then
   echo "FAIL: #9928 a function is left: ${CODE_FNS}" >&2
+  exit 1
+fi
+CODE_ROLES=$(aws iam list-roles --query "Roles[?contains(RoleName, '${CODE_STACK}')].RoleName" --output text)
+if [ -n "${CODE_ROLES}" ] && [ "${CODE_ROLES}" != "None" ]; then
+  echo "FAIL: #9928 a role is left: ${CODE_ROLES}" >&2
   exit 1
 fi
 echo "    OK: NoSuchKey on the first answer, nothing left"

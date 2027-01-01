@@ -2,12 +2,17 @@
  * go-to-k/cdkd#9928 (recurrence of #9056, #9369, #9783): the class-closure test for "a refusal over
  * an S3 object that is not there is retried". Over every relayed wording, error shape, wrapping
  * depth and principal age: an answer about the object itself ends on the first attempt, and every
- * other S3 answer keeps the retry it had.
+ * other S3 answer keeps the retry it had. `NoSuchKey` also keeps it for 15 minutes after the run
+ * wrote a versioned bucket.
  */
 import fc from 'fast-check';
-import { describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { withRetry } from '../../../src/deployment/retry.js';
-import { isRequestShapeRefusal } from '../../../src/deployment/retryable-errors/fresh-principal-provenance.js';
+import {
+  FreshPrincipalWrites,
+  isRequestShapeRefusal,
+  noteVersionedBucketWrite,
+} from '../../../src/deployment/retryable-errors/fresh-principal-provenance.js';
 import { MAX_CAUSE_CHAIN_DEPTH } from '../../../src/deployment/retryable-errors/marks.js';
 
 const NOW = 10_000_000;
@@ -79,6 +84,8 @@ const tails = fc.constantFrom('', '\nType: User', ' (Service: Lambda, Status Cod
 const depths = fc.integer({ min: 0, max: MAX_CAUSE_CHAIN_DEPTH - 1 });
 const ages = fc.option(fc.integer({ min: 0, max: 100_000 }), { nil: undefined });
 
+afterEach(() => noteVersionedBucketWrite(undefined));
+
 describe('a refusal over an S3 object that is not there (#9928)', () => {
   it('ends on the first answer, whatever relays it', async () => {
     await fc.assert(
@@ -94,16 +101,72 @@ describe('a refusal over an S3 object that is not there (#9928)', () => {
   });
 
   it("ends on the first answer where cdkd's own S3 read was refused", async () => {
-    for (const code of ['NoSuchKey', 'NoSuchVersion']) {
+    for (const [code, text, status] of [
+      ['NoSuchKey', 'The specified key does not exist.', 404],
+      ['NoSuchVersion', 'The specified version does not exist.', 404],
+      ['InvalidArgument', 'Invalid version id specified', 400],
+    ] as const) {
       for (const depth of [0, 1, 2]) {
-        const own = Object.assign(new Error('The specified key does not exist.'), {
+        const own = Object.assign(new Error(text), {
           name: code,
-          $metadata: { httpStatusCode: 404 },
+          $metadata: { httpStatusCode: status },
         });
         expect(await attempts(wrap(own, depth), 0)).toBe(1);
         expect(await attempts(wrap(own, depth), undefined)).toBe(1);
       }
     }
+  });
+
+  it('leaves another InvalidArgument of S3 retried beside a new role', async () => {
+    const other = Object.assign(new Error('Unable to validate the following destination'), {
+      name: 'InvalidArgument',
+      $metadata: { httpStatusCode: 400 },
+    });
+    expect(await attempts(other, 0)).toBeGreaterThan(1);
+  });
+
+  it('leaves NoSuchKey retried while a versioned bucket this run wrote settles', async () => {
+    const own = Object.assign(new Error('The specified key does not exist.'), {
+      name: 'NoSuchKey',
+      $metadata: { httpStatusCode: 404 },
+    });
+    const errors = [
+      own,
+      ...Object.values(SHAPES).map((shape) => shape(relayed(...OBJECT_ANSWERS[0], 'GetObject', ''))),
+    ];
+    const write = (type: string, props: Record<string, unknown>, ageMs: number): void => {
+      const changes = new Map([
+        ['B', { changeType: 'CREATE', resourceType: type, desiredProperties: props }],
+      ]);
+      noteVersionedBucketWrite(undefined);
+      new FreshPrincipalWrites(
+        () => new Set(),
+        () => NOW - ageMs
+      ).noteWrite(changes, 'B', 'create');
+    };
+    const versioned = { VersioningConfiguration: { Status: 'Enabled' } };
+    for (const error of errors) {
+      write('AWS::S3::Bucket', versioned, 60_000);
+      expect(await attempts(error, undefined)).toBe(9);
+      write('AWS::S3::Bucket', versioned, 15 * 60_000);
+      expect(await attempts(error, undefined)).toBe(1);
+      write('AWS::S3::Bucket', {}, 0);
+      expect(await attempts(error, undefined)).toBe(1);
+      write('AWS::SQS::Queue', versioned, 0);
+      expect(await attempts(error, undefined)).toBe(1);
+    }
+    write('AWS::S3::Bucket', versioned, 0);
+    for (const [code, text] of OBJECT_ANSWERS.slice(1)) {
+      expect(await attempts(SHAPES.sdk(relayed(code, text, 'GetObject', '')), 0)).toBe(1);
+    }
+  });
+
+  it('reads no code out of a name the message quotes', async () => {
+    const quoted = Object.assign(
+      new Error("Failed to read s3://b/S3 Error Code: NoSuchKey.graphql: Please reduce your request rate"),
+      { name: 'ProvisioningError' }
+    );
+    expect(isRequestShapeRefusal(quoted)).toBe(false);
   });
 
   it('leaves an answer that can settle retried', async () => {
