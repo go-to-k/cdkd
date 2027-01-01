@@ -402,7 +402,7 @@ describe('DeployEngine - an SDK-unwired property is NOT recorded (#2750)', () =>
               desiredProperties: DESIRED,
               currentProperties: recordedByOldBinary(),
               propertyChanges: [
-                { propertyPath: 'LogGroupName', changeType: 'MODIFY', requiresReplacement: true },
+                { path: 'LogGroupName', changeType: 'MODIFY', requiresReplacement: true },
               ],
             } as unknown as ResourceChange,
           ],

@@ -13,8 +13,8 @@
   say how to keep the published value.
   Changed: `src/deployment/intrinsic-function-resolver.ts`,
   `src/deployment/intrinsic-resolver/{context,number-text,string-functions,cross-stack/import-value}.ts`,
-  `src/deployment/{number-spelling-refusal,export-change-guard,nested-outside-reads}.ts`,
-  `src/deployment/deploy-engine/{execute,outputs/resolve,update/create-only-moves}.ts`,
+  `src/deployment/{child-number-spellings,number-spelling-refusal,export-change-guard,nested-outside-reads}.ts`,
+  `src/deployment/deploy-engine/{execute,outputs/resolve,update/{create-only-moves,resolve-inputs}}.ts`,
   `src/deployment/deploy-engine/deploy-flow/{change-plan,diff,plan-checks}.ts`,
   `src/analyzer/{outputs-diff/resolve,cross-stack-deps,cross-stack-preview}.ts`,
   `src/cli/commands/diff-recursive/`, `src/cli/commands/scrub/stack-resolve.ts`.

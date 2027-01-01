@@ -29,11 +29,12 @@ import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-fun
 import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
 import {
   NO_NUMBER_SPELLINGS,
-  givenParameterTexts,
+  numberRespellingsHandedTo,
   numberSpellingExportHint,
   numberSpellingsOf,
-  withChildSpellings,
+  passNumberRespellings,
 } from '../../../src/deployment/number-spelling-refusal.js';
+import { givenParameterTexts, withChildSpellings } from '../../../src/deployment/child-number-spellings.js';
 
 /** [parameter type, given text]. */
 const SPELLINGS: ReadonlyArray<readonly [string, string]> = [
@@ -478,6 +479,23 @@ it('runs a nested stack once whose export name was built from the number', async
   expect(await w.deploy(template)).toBeUndefined();
   expect(w.states.get('R~C')!.exportNames).toEqual(['x-15.10']);
   expect((await w.diff(template)).changed).toEqual([]);
+});
+
+it('reads the nested templates for a nested stack only where it is passed an output', () => {
+  const spellings = {
+    readers: new Set<string>(),
+    own: new Map([['007', '7']]),
+    get respellings(): ReadonlyMap<string, string> {
+      return new Map([['15.10', '15.1']]);
+    },
+  };
+  const passed = (P: unknown) => {
+    const bag = {};
+    passNumberRespellings(bag, spellings, { P });
+    return numberRespellingsHandedTo(bag);
+  };
+  expect(passed({ Ref: 'X' })).toEqual(new Map([['007', '7']]));
+  expect(passed({ 'Fn::GetAtt': ['C', 'Outputs.O'] })).toEqual(new Map([['15.10', '15.1']]));
 });
 
 it('a parameter passed AWS::NoValue may hold its default', () => {

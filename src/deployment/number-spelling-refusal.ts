@@ -2,13 +2,11 @@
  * Every cdkd before #9493 wrote a Number parameter into `Fn::Join` / `Fn::Sub` as its number
  * (`1.5` for `1.50`). A replacement that only that spelling causes is refused, never made.
  */
-import type { ResourceChange, ResourceState } from '../types/state.js';
+import type { ResourceChange } from '../types/state.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { CdkdError } from '../utils/error-handler.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
 import { safeMsg } from '../utils/display-safe.js';
-import { declaresNoEcho } from './noecho-declared.js';
-import type { ChildTemplateLoader } from './masked-property-fingerprints.js';
 import { plainTextOf } from './padded-comparison.js';
 import { exportNameText } from './intrinsic-resolver/number-text.js';
 
@@ -94,6 +92,8 @@ export function readsInputs(node: unknown, names: ReadonlySet<string>): boolean 
 /** What a stack's refusal reads: the respellings, and the parameters that may carry them. */
 export interface NumberSpellings {
   readonly respellings: ReadonlyMap<string, string>;
+  /** Those of `respellings` no nested stack's output brings, where reading the rest costs files. */
+  readonly own?: ReadonlyMap<string, string>;
   readonly readers: ReadonlySet<string>;
 }
 
@@ -112,118 +112,18 @@ export function numberSpellingsOf(
   };
 }
 
-/** What a nested stack's parameter may be given. */
-export interface GivenTexts {
-  readonly texts: readonly string[];
-  /** Whether only a deploy knows the rest. */
-  readonly open: boolean;
-}
-
-/** Each text a value may bring: its literals, and what the parameters it reads were given. */
-function textsIn(node: unknown, above: ReadonlyMap<string, GivenTexts>): GivenTexts {
-  if (typeof node === 'string' || typeof node === 'number') {
-    return { texts: String(node).split(','), open: false };
-  }
-  if (typeof node !== 'object' || node === null) return { texts: [], open: false };
-  const ref = (node as { Ref?: unknown }).Ref;
-  if (ref === 'AWS::NoValue') return { texts: [], open: false };
-  if (ref !== undefined) return above.get(String(ref)) ?? { texts: [], open: true };
-  const arms = (node as { 'Fn::If'?: unknown })['Fn::If'];
-  if (Array.isArray(arms)) return textsIn(arms.slice(1), above);
-  const parts = Object.values(node).map((value) => textsIn(value, above));
-  return {
-    texts: parts.flatMap(({ texts }) => texts),
-    open: !Array.isArray(node) || parts.some(({ open }) => open),
-  };
-}
-
-export function givenParameterTexts(
-  template: CloudFormationTemplate,
-  passed: Readonly<Record<string, unknown>>,
-  /** The same for the stack that passes them. */
-  above: ReadonlyMap<string, GivenTexts> = new Map()
-): Map<string, GivenTexts> {
-  return new Map(
-    Object.entries(template.Parameters ?? {}).map(([name, definition]) => {
-      const fallback = (definition as { Default?: unknown } | null)?.Default;
-      if (!Object.hasOwn(passed, name)) return [name, textsIn(fallback, above)];
-      // A dropped `AWS::NoValue` leaves the default.
-      const dropped = JSON.stringify(passed[name])?.includes('"AWS::NoValue"') === true;
-      return [name, textsIn(dropped ? [passed[name], fallback] : passed[name], above)];
-    })
-  );
-}
-
-/**
- * `spellings` with those of the Number parameters declared below: an output of a nested stack
- * brings their text into this stack.
- */
-export function withChildSpellings(
-  spellings: NumberSpellings,
-  template: CloudFormationTemplate,
-  loader: ChildTemplateLoader | undefined,
-  /** The rows recorded for this stack's nested stacks: they hold the texts it passed. */
-  records: Readonly<Record<string, ResourceState>>
-): NumberSpellings {
-  const texts = new Map<string, string>();
-  const walk = (
-    parent: CloudFormationTemplate,
-    load: ChildTemplateLoader,
-    chain: ReadonlySet<string>,
-    above: ReadonlyMap<string, GivenTexts>,
-    /** The outputs of `parent` that the stack above it reads. */
-    outputs: unknown,
-    rows?: Readonly<Record<string, ResourceState>>
-  ): void => {
-    const readers = JSON.stringify([parent.Resources, outputs]);
-    const outputsRead = new Set([...readers.matchAll(/Outputs\.([A-Za-z0-9]+)/g)].map((m) => m[1]));
-    for (const [logicalId, resource] of Object.entries(parent.Resources ?? {})) {
-      if (resource?.Type !== 'AWS::CloudFormation::Stack') continue;
-      const child = load(logicalId);
-      if (child === undefined || chain.has(child.identity)) continue;
-      const row = rows && Object.hasOwn(rows, logicalId) ? rows[logicalId] : undefined;
-      const passed = {
-        ...(resource.Properties?.['Parameters'] as Record<string, unknown> | undefined),
-        ...(row?.properties?.['Parameters'] as Record<string, unknown> | undefined),
-      };
-      const given = givenParameterTexts(child.template, passed, above);
-      const read = Object.entries(child.template.Outputs ?? {}).flatMap(([name, output]) =>
-        outputsRead.has(name) ? [output] : []
-      );
-      const published = JSON.stringify(read);
-      for (const [name, definition] of Object.entries(child.template.Parameters ?? {})) {
-        const { Type } = (definition ?? {}) as { Type?: unknown };
-        if ((Type !== 'Number' && Type !== 'List<Number>') || declaresNoEcho(definition)) continue;
-        if (!published.includes(`"Ref":"${name}"`) && !published.includes(`\${${name}}`)) continue;
-        for (const item of given.get(name)?.texts ?? []) {
-          const text = item.trim();
-          if (text !== '' && Number.isFinite(Number(text))) texts.set(text, text);
-        }
-      }
-      walk(child.template, child.childTemplate, new Set(chain).add(child.identity), given, read);
-    }
-  };
-  if (loader !== undefined) {
-    walk(template, loader, new Set(), givenParameterTexts(template, {}), template.Outputs, records);
-  }
-  const below = numberRespellingsOf(texts);
-  return below.size === 0
-    ? spellings
-    : { ...spellings, respellings: new Map([...below, ...spellings.respellings]) };
-}
-
 /** The replacing rows of `change` that only a Number's spelling causes. */
 export function numberSpellingPaths(
   change: ResourceChange,
   properties: Readonly<Record<string, unknown>> | undefined,
-  { respellings, readers }: NumberSpellings
+  spellings: NumberSpellings
 ): string[] {
   return (change.propertyChanges ?? [])
     .filter(
       (row) =>
         row.requiresReplacement === true &&
-        readsInputs(properties?.[row.path.split('.')[0]!], readers) &&
-        differsOnlyInNumberText(row.oldValue, row.newValue, respellings)
+        readsInputs(properties?.[row.path.split('.')[0]!], spellings.readers) &&
+        differsOnlyInNumberText(row.oldValue, row.newValue, spellings.respellings)
     )
     .map((row) => row.path);
 }
@@ -316,7 +216,6 @@ export function numberSpellingRefusals(
   resources: Readonly<Record<string, { Properties?: Record<string, unknown> } | undefined>>,
   spellings: NumberSpellings
 ): Array<readonly [string, string]> {
-  if (spellings.respellings.size === 0) return [];
   const refused: Array<readonly [string, string]> = [];
   for (const [logicalId, change] of changes) {
     if (change.changeType !== 'UPDATE') continue;
@@ -344,12 +243,17 @@ export function numberSpellingReplacementRefusal(
 
 const handedDown = new WeakMap<object, ReadonlyMap<string, string>>();
 
-/** Hands a nested stack, beside `bag`, the respellings of the texts its parent passes it. */
+/** Hands a nested stack, beside `bag`, the respellings of the texts `parameters` pass it. */
 export function passNumberRespellings(
   bag: RecordedSecretValues | object,
-  respellings: ReadonlyMap<string, string> | undefined
+  spellings: NumberSpellings,
+  parameters: unknown
 ): void {
-  if (respellings === undefined || respellings.size === 0) handedDown.delete(bag);
+  const passesOutput = JSON.stringify(parameters)?.includes('Outputs.') === true;
+  const respellings = passesOutput
+    ? spellings.respellings
+    : (spellings.own ?? spellings.respellings);
+  if (respellings.size === 0) handedDown.delete(bag);
   else handedDown.set(bag, respellings);
 }
 

@@ -19,12 +19,11 @@ import { mayForceNestedRow, type NestedRecordReader } from './nested-ssm-name-ch
 import { exportNameText } from './intrinsic-resolver/number-text.js';
 import {
   differsOnlyInNumberText,
-  givenParameterTexts,
-  type GivenTexts,
   numberRespellingsOf,
   numberSpellingsOf,
   readsInputs,
 } from './number-spelling-refusal.js';
+import { givenParameterTexts, type GivenTexts } from './child-number-spellings.js';
 import { declaresNoEcho, noEchoParameterNames } from './noecho-declared.js';
 import { exportNameNoEchoParameters, isExportAliasCollision } from './outputs-export-alias.js';
 import { numberParameterText } from './scalar-coerce.js';

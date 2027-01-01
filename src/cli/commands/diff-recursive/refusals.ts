@@ -20,9 +20,9 @@ import { childTemplateLoader } from '../../../deployment/nested-output-templates
 import {
   numberSpellingRefusals,
   numberSpellingsOf,
-  withChildSpellings,
   type NumberSpellings,
 } from '../../../deployment/number-spelling-refusal.js';
+import { withChildSpellings } from '../../../deployment/child-number-spellings.js';
 import { convertScalars, type DiffScalarConversion } from '../../../deployment/scalar-coerce.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
 import {

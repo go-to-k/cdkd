@@ -68,8 +68,8 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import {
   numberSpellingReplacementRefusal,
   numberSpellingsOf,
-  withChildSpellings,
 } from '../../number-spelling-refusal.js';
+import { withChildSpellings } from '../../child-number-spellings.js';
 import { givenNumberTexts } from '../../scalar-spelling.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
 import { crossStackReadNodes } from '../../create-only-credential-reads.js';

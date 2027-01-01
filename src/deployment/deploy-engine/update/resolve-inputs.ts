@@ -366,7 +366,11 @@ export async function resolveUpdateInputs(
     await passHeldTexts(engine, updateSecrets, desiredProps['Parameters'], context);
     await passEarlierValues(engine, updateSecrets, desiredProps, stateResources, stackName);
     await passUntrimmedValues(engine, updateSecrets, desiredProps, stateResources, stackName);
-    passNumberRespellings(updateSecrets, engine.replacementRun.numberSpellings.respellings);
+    passNumberRespellings(
+      updateSecrets,
+      engine.replacementRun.numberSpellings,
+      desiredProps['Parameters']
+    );
   }
   if (fingerprintSources !== undefined && resourceType === 'AWS::CloudFormation::Stack') {
     recordPassedParameterClasses(
