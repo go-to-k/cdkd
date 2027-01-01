@@ -88,6 +88,9 @@ export class PlannedRepoints {
   private readonly movingNow = new Set<string>();
   /** This segment's readers, by what they read, until the step that moves it is behind. */
   private readonly pending = new Map<string, string[]>();
+  private readonly seedsNow = new Set<string>();
+  /** Reached custom resources: a moved-off copy a policy retains reads what its record read. */
+  private readonly copyLeavers = new Set<string>();
 
   constructor(
     segments: readonly {
@@ -118,11 +121,13 @@ export class PlannedRepoints {
     for (const id of this.pending.keys()) this.reachedIds.add(id);
     this.movingNow.clear();
     this.pending.clear();
+    this.seedsNow.clear();
   }
 
   /** `id`'s row is behind: what its step may move now reaches the rows that follow. */
   passed(id: string): void {
     if (this.movingNow.has(id)) this.movedBefore.add(id);
+    if (!this.seedsNow.has(id)) return;
     const from = new Set([id]);
     for (let grew = true; grew;) {
       grew = false;
@@ -159,13 +164,22 @@ export class PlannedRepoints {
       )
       .map((op) => op.logicalId);
     const reached = movedReaders(seeds, view, this.journalOps, this.restored);
+    for (const id of seeds) this.seedsNow.add(id);
     for (const [id, upstreams] of reached) {
       if (!this.reachedIds.has(id)) this.pending.set(id, upstreams);
+      const types = [
+        view[id]?.resourceType ?? '',
+        ...this.journalOps.filter((op) => op.logicalId === id).map((op) => op.resourceType),
+      ];
+      if (types.some(isCustomResourceType)) this.copyLeavers.add(id);
     }
     // A custom resource's write may answer another physical id, which an older op of the same id
-    // then meets: it moves the rest of the run even with no reader.
+    // then meets: it moves the rest of the run even with no reader. A revision it may mint leaves
+    // its own record unproven, so the run's newer ids keep it (restored-records.ts); only a
+    // replacement's reversal the newer-reader check already models (newer-readers-preflight.ts).
     for (const op of ops) {
       if (!seeds.includes(op.logicalId)) continue;
+      if (!isReplacementOp(op as CompletedOperation)) this.movingNow.add(op.logicalId);
       const types = [op.resourceType, op.previousState?.resourceType ?? ''];
       if (types.some(isCustomResourceType) && !reached.has(op.logicalId)) {
         this.moving.set(op.logicalId, [op.logicalId]);
@@ -189,10 +203,12 @@ export class PlannedRepoints {
   ): boolean {
     if (newerIds.size === 0) return false;
     // The check runs before this segment replays, over what newer segments left. A move changes it
-    // only through what it reaches: a newer resource (`newerIds` holds the proven ones too) or one of
-    // this segment's ops. A mover's own id is newer either way.
+    // only through what it reaches, a newer resource (`newerIds` holds the proven ones too) or one of
+    // this segment's ops, and through a mover whose record it then cannot prove put back.
     const touched = (id: string) => this.touches(id);
     if ([...newerIds].some(touched) || segmentOps.some((op) => touched(op.logicalId))) return true;
+    // A copy a reached custom resource moves off and a policy keeps is checked outside `newerIds`.
+    if ([...this.copyLeavers].some(touched)) return true;
     if (segmentOps.some((op) => plannedMoveReaches(op, this.moves))) return true;
     // A nested revert puts recorded dependencies back once its replay is clean
     // (nested-child-journal.ts), which the plan's records never take.

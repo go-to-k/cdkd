@@ -277,18 +277,34 @@ async function failClosedPlan(s: Scenario): Promise<string[]> {
   }
 }
 
-/** By stack and run, each row the plan shows as decided at run time, and each sure refusal. */
-function precisionOf(lines: string[]): { undecided: Map<string, number>; sure: Set<string> } {
+/**
+ * By stack, run and segment header, each row the plan shows as decided at run time, each row it
+ * shows as known, and each sure refusal (a segment's or a row's).
+ */
+function precisionOf(lines: string[]): {
+  undecided: Map<string, number>;
+  exact: Set<string>;
+  sure: Set<string>;
+} {
   const blocks = planBlocks(lines);
   const undecided = new Map<string, number>();
+  const exact = new Set<string>();
   const sure = new Set<string>();
+  let segment = 0;
   for (const [i, l] of lines.entries()) {
-    const at = `${blocks[i]!.stack}|${blocks[i]!.runId}`;
+    if (SEGMENT.test(l)) segment++;
+    const at = `${blocks[i]!.stack}|${blocks[i]!.runId}|${segment}`;
     const row = /^ *- \(decided at run time[^)]*\) (\S+) \(/.exec(l);
     if (row) undecided.set(`${at}|${row[1]}`, (undecided.get(`${at}|${row[1]}`) ?? 0) + 1);
+    else {
+      const shown = ROW.exec(l);
+      if (shown && !/\(decided at run time/.test(lines[i - 1] ?? '')) exact.add(`${at}|${shown[2]}`);
+    }
     if (/^ *REFUSED: /.test(l)) sure.add(`${at}|${l.trim()}`);
+    const refusedRow = /^ *- \(REFUSED\) (\S+) /.exec(l);
+    if (refusedRow) sure.add(`${at}|row ${refusedRow[1]}`);
   }
-  return { undecided, sure };
+  return { undecided, exact, sure };
 }
 
 const ROW = /^( *)- (?:\([^)]*\) +)?(?:[a-z][a-z-]* +)?(\S+) \(/;
@@ -499,7 +515,14 @@ async function findings(s: Scenario): Promise<string[]> {
     if (n > (closed.undecided.get(key) ?? 0)) found.push(`wider-than-fail-closed ${key}`);
   }
   for (const key of closed.sure) if (!mine.sure.has(key)) found.push(`weaker-than-fail-closed ${key}`);
-  if ([...closed.undecided].some(([key, n]) => n > (mine.undecided.get(key) ?? 0))) stats.narrowed++;
+  // A row counts as narrowed only where this plan still shows it, as known.
+  if (
+    [...closed.undecided].some(
+      ([key, n]) => n > (mine.undecided.get(key) ?? 0) && mine.exact.has(key)
+    )
+  ) {
+    stats.narrowed++;
+  }
   if ([...mine.sure].some((key) => !closed.sure.has(key))) stats.madeSure++;
   // The plan reads exactly what main's plan reads (S3 state, journals, AWS), by key and count.
   for (const k of callDiff(printed.planCalls ?? [], mainCalls)) found.push(`plan-call-differs ${k}`);
@@ -701,8 +724,8 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
       // and its nested previews in half.
       expect(stats.walkRows).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.99));
       expect(stats.walkChildren).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.5));
-      // Runs where a row #9598's plan left to the run is exact now (seed 9562: 0.038; #9639).
-      expect(stats.narrowed).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.015));
+      // Runs where a row #9598's plan left to the run is shown as known now (seed 9562: 0.019; #9639).
+      expect(stats.narrowed).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.01));
     },
     600_000
   );
