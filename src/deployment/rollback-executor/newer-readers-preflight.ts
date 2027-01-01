@@ -73,10 +73,11 @@ const ACT: Readonly<Record<RollbackActionKind | FailedOpActionKind, Act>> = {
   'skip-failed-type-change': 'none',
 };
 
+// Read from the flag and the op alone. A stale refusal is not: another record, or a link a step
+// notes, may lift it, so it stays held like any recorded op.
 const INERT: ReadonlySet<RollbackActionKind | FailedOpActionKind> = new Set([
   'orphan-flag',
   'refuse-replacement-routing',
-  'refuse-stale-update',
 ]);
 
 export interface NewerReaderHit {

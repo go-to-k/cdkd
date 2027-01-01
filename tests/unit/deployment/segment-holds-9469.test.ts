@@ -161,12 +161,25 @@ describe('segmentHolds closure edges (#9469)', () => {
     expect(heldOf(h)).toEqual(['A']);
     expect([...(h.inert ?? [])]).toEqual(['B']);
   });
-  it('does not hold an op a held record reads that refuses: the refusal still fails the run', () => {
+  it('does not hold an op a held record reads whose routing refuses: the refusal still fails the run', () => {
+    // The journal names two types for B's old resource: a refusal read from the op alone.
+    const routing: CompletedOperation = {
+      ...update('B'),
+      physicalId: 'b-new',
+      previousResourceType: 'AWS::SQS::Queue',
+      previousState: rec('b-old', [], 'before'),
+    };
+    const state = { A: rec('a', ['B']), B: rec('b-new'), T: rec('t', ['A']) };
+    const h = holds([update('A'), routing], state, ['T']);
+    expect(heldOf(h)).toEqual(['A']);
+    expect([...(h.inert ?? [])]).toEqual(['B']);
+  });
+  it('holds an op a held record reads whose update refuses as stale: another record may lift it', () => {
     // B's record names a copy neither the deploy made nor replaced: a later deploy changed it.
     const state = { A: rec('a', ['B']), B: rec('b-later'), T: rec('t', ['A']) };
     const h = holds([update('A'), update('B')], state, ['T']);
-    expect(heldOf(h)).toEqual(['A']);
-    expect([...(h.inert ?? [])]).toEqual(['B']);
+    expect(heldOf(h)).toEqual(['A', 'B']);
+    expect([...(h.inert ?? [])]).toEqual([]);
   });
   it('holds a failed op a held record reads only when the failed pass sends it a call', () => {
     const failed = () =>
