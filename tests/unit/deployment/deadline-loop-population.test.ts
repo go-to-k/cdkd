@@ -337,6 +337,7 @@ const CATCH_SLEEP = /await\s+(?:[\w$]+(?:\(\))?\.)*(\w*[sS]leep\w*|\w*[dD]elay|\
 const CATCH_SLEEP_EXCEPTIONS: Record<string, { count: number; reason: string }> = {
   'src/deployment/retry.ts': { count: 1, reason: "the engine's own retry (stops through its #8836 deadline check)" },
   'src/provisioning/cloud-control/create.ts': { count: 1, reason: "a failed create's remnant delete, which runs on past the deadline" },
+  'src/provisioning/cloud-control/update-conflict-resend.ts': { count: 1, reason: 'the loop waits only when more than the wait is left before the deadline' },
   'src/provisioning/cloud-control/canary-remnant.ts': { count: 1, reason: "a failed create's remnant delete, which runs on past the deadline" },
   'src/provisioning/providers/custom-resource/create-update.ts': { count: 1, reason: 'an interruptible sleep whose own catch rethrows the refusal at the deadline' },
   'src/provisioning/providers/custom-resource/invoke-retry.ts': { count: 1, reason: 'an interruptible sleep whose own catch rethrows the refusal at the deadline' },

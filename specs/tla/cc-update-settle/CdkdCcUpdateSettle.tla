@@ -17,7 +17,7 @@
               cloud-control-provider.ts#updateOnce, runs `update()` once)
      Conflict the handler's FAILED ResourceConflict while the resource is busy
               (update-conflict-resend.ts#isUpdateResourceConflict)
-     Resend   update-conflict-resend.ts#resendUpdateOnConflict, re-sent while resends < Budget
+     Resend   update-conflict-resend.ts#resendOnConflict, re-sent while resends < Budget
               (#CONFLICT_RESEND_DELAYS_MS), after #waitUnlessInterrupted; only on
               the deploy's update (#updateWithConflictResend; cloud-control-provider.ts#update enters)
      Success  the handler finds the change applied and the resource settled
