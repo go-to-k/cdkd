@@ -112,6 +112,7 @@ describe('check-observed-properties-redaction (go-to-k/cdkd#6765)', () => {
       'src/deployment/deploy-engine/observed-capture-expected.ts#installExpectedBaseline',
       'src/deployment/deploy-engine/observed-capture-unapplied.ts#holdSentValues',
       'src/deployment/unsent-members.ts#reportedAgainst',
+      'src/deployment/expected-baseline.ts#withOlderBaselineCompleted',
       'src/deployment/unsent-baseline.ts#keepUnsent',
       'src/provisioning/unread-keys.ts#settleUnreadKeysAtCapture',
       'src/provisioning/unread-keys.ts#putDeclaredTagsWhereNeverRead',
