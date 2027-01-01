@@ -123,7 +123,7 @@ import {
   type SupersededResourceRecord,
 } from '../../../types/state.js';
 import { splitImportedOps } from '../../../types/rollback-journal.js';
-import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
+import { asIsMessage, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import {
   refuseMalformedOrphanRecords,
   refuseMalformedOrphans,
@@ -720,7 +720,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                   const heldForNewer = start.holds.held;
                   if (heldForNewer.size > 0) {
                     segmentHeld = start.holds;
-                    logger.warn(`  ${heldLine(start.holds)}`);
+                    logger.warn(safeMsg`  ${asIsMessage(heldLine(start.holds))}`);
                   }
                   const failedJournal: FailedOpsJournal = {
                     segment,

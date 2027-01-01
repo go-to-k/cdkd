@@ -1,0 +1,126 @@
+/**
+ * What a segment's run holds for a record a newer deploy left that still reads it, and what it
+ * still runs: the held set is closed over what a held op reads, the replay order's edges (cycle
+ * edges included) and the failed ops replayed after the completed ones.
+ */
+import { describe, it, expect } from 'vite-plus/test';
+import { segmentHolds } from '../../../src/deployment/rollback-executor/segment-holds.js';
+import type { ResourceState } from '../../../src/types/state.js';
+import type {
+  CompletedOperation,
+  FailedOperation,
+} from '../../../src/deployment/rollback-executor/types.js';
+
+const TYPE = 'AWS::SNS::Topic';
+const rec = (physicalId: string, dependencies: string[] = [], tag = physicalId): ResourceState => ({
+  physicalId,
+  resourceType: TYPE,
+  properties: { DisplayName: tag },
+  attributes: {},
+  dependencies,
+  provisionedBy: 'sdk',
+});
+/** An in-place update the deploy made: its revert writes `oldDeps`' old configuration. */
+const update = (logicalId: string, oldDeps: string[] = []): CompletedOperation => ({
+  logicalId,
+  changeType: 'UPDATE',
+  resourceType: TYPE,
+  provisionedBy: 'sdk',
+  physicalId: logicalId.toLowerCase(),
+  previousState: rec(logicalId.toLowerCase(), oldDeps, 'before'),
+});
+const create = (logicalId: string): CompletedOperation => ({
+  logicalId,
+  changeType: 'CREATE',
+  resourceType: TYPE,
+  provisionedBy: 'sdk',
+  physicalId: logicalId.toLowerCase(),
+});
+
+const holds = (
+  operations: CompletedOperation[],
+  stateResources: Record<string, ResourceState>,
+  newer: string[],
+  extra: Partial<Parameters<typeof segmentHolds>[0]> = {}
+) =>
+  segmentHolds({
+    operations,
+    failedOperations: [],
+    stateResources,
+    newerIds: new Set(newer),
+    orphanLogicalIds: new Set(),
+    moves: new Map(),
+    laterFailed: [],
+    ...extra,
+  });
+
+const heldOf = (h: ReturnType<typeof segmentHolds>): string[] => [...h.held].sort();
+
+describe('segmentHolds (#9469)', () => {
+  it('holds nothing where no newer record reads the segment: the run is main', () => {
+    const state = { A: rec('a'), T: rec('t', ['A']) };
+    expect(heldOf(holds([update('A')], state, []))).toEqual([]);
+    expect(heldOf(holds([update('A')], { ...state, T: rec('t') }, ['T']))).toEqual([]);
+  });
+
+  it('holds what a newer record reads, and names it', () => {
+    const h = holds([update('A'), update('B')], { A: rec('a'), B: rec('b'), T: rec('t', ['A']) }, ['T']);
+    expect(heldOf(h)).toEqual(['A']);
+    expect(h.hits).toEqual([{ reader: 'T', target: 'A' }]);
+  });
+
+  it('holds what a held op reads: it stays on its new copy', () => {
+    const state = { A: rec('a', ['B']), B: rec('b'), C: rec('c'), T: rec('t', ['A']) };
+    expect(heldOf(holds([update('A'), update('B'), update('C')], state, ['T']))).toEqual(['A', 'B']);
+  });
+
+  it('holds an op the replay order puts after a held one', () => {
+    // C's revert writes its old configuration, which reads A: it runs after A's revert.
+    const state = { A: rec('a'), C: rec('c'), T: rec('t', ['A']) };
+    expect(heldOf(holds([update('A'), update('C', ['A'])], state, ['T']))).toEqual(['A', 'C']);
+  });
+
+  it('takes an order edge the replay drops to break a cycle', () => {
+    // Each old record reads the other: the replay drops A before C, which the hold still takes.
+    const state = { A: rec('a'), C: rec('c'), T: rec('t', ['A']) };
+    const ops = [update('A', ['C']), update('C', ['A'])];
+    expect(heldOf(holds(ops, state, ['T']))).toEqual(['A', 'C']);
+  });
+
+  it('holds the failed ops replayed after the completed ones once a completed op is held', () => {
+    const state = { A: rec('a'), T: rec('t', ['A']) };
+    const late = { logicalId: 'F', changeType: 'UPDATE', resourceType: TYPE, physicalId: 'f' } as FailedOperation;
+    const h = holds([update('A')], state, ['T'], { failedOperations: [late], laterFailed: ['F'] });
+    expect(heldOf(h)).toEqual(['A', 'F']);
+    // With nothing completed held, the late op runs.
+    const free = holds([update('A')], { A: rec('a'), T: rec('t') }, ['T'], {
+      failedOperations: [late],
+      laterFailed: ['F'],
+    });
+    expect(heldOf(free)).toEqual([]);
+  });
+
+  it('holds a failed op a newer record reads, not the completed ops beside it', () => {
+    const failed = {
+      logicalId: 'F',
+      changeType: 'UPDATE',
+      resourceType: TYPE,
+      physicalId: 'f',
+      previousState: rec('f', [], 'before'),
+      attemptedProperties: { DisplayName: 'after' },
+    } as FailedOperation;
+    const h = holds([update('A')], { A: rec('a'), F: rec('f'), T: rec('t', ['F']) }, ['T'], {
+      failedOperations: [failed],
+    });
+    expect(heldOf(h)).toEqual(['F']);
+  });
+
+  it('holds the ops a record a kept copy reads names, as a repoint would send it a call', () => {
+    const state = { A: rec('a'), R: rec('r', ['A']), Other: rec('o') };
+    const h = holds([create('A'), update('Other')], state, [], {
+      leftLive: [{ logicalId: 'L', physicalId: 'l-kept', resourceType: TYPE, reads: ['R'] }],
+    });
+    expect(h.hits).toEqual([{ reader: 'L', target: 'R', copy: { physicalId: 'l-kept', resourceType: TYPE } }]);
+    expect(heldOf(h)).toEqual(['A']);
+  });
+});

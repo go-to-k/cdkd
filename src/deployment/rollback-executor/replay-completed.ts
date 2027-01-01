@@ -205,9 +205,14 @@ export async function replayRollbackUnbound(
   const movedIdCleanups =
     options.movedIdCleanups ?? newMovedIdCleanupQueue({ ...options, onSuperseded });
   movedIdCleanups.records = stateResources;
+  // A held failed op's copy stays live unreplayed: seed it as the failed pass would have.
+  const heldFailed = (options.failedOperations ?? []).filter(
+    (op) => options.heldForNewer?.has(op.logicalId) === true
+  );
   seedMayBeLive(movedIdCleanups, stateResources, {
     completed: journaled,
-    alongside: options.failedOperations,
+    failed: heldFailed,
+    alongside: options.failedOperations?.filter((op) => !heldFailed.includes(op)),
   });
   const copyStamps = copyDeletedStamps(movedIdCleanups, journaled, options.recordCopyDeleted);
   closing.push(copyStamps.close);

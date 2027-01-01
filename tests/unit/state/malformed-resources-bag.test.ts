@@ -272,6 +272,7 @@ const ROLLBACK_ORDER = [
   'ledger-hold.ts',
   'replay-journal-load.ts',
   'replay.ts',
+  'segment-finish.ts',
   'held-state-save.ts',
   'deferred-readers.ts',
   'preview.ts',

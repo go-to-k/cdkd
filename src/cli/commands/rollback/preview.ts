@@ -74,6 +74,7 @@ import {
   rowRepoints,
   UNDECIDED_REFUSAL,
   UNDECIDED_HOLD,
+  UNDECIDED_MORE,
   undecidedLabel,
 } from './preview-repoints.js';
 import {
@@ -160,6 +161,8 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
     let tail = undecided;
     let heldHere: ReadonlySet<string> = new Set();
     const nested = isNestedRecordName(stackName);
+    const movedLine = nested ? MOVED_REFUSAL : MOVED_HOLD;
+    const undecidedLine = nested ? UNDECIDED_REFUSAL : UNDECIDED_HOLD;
     logger.info(
       `\n  Segment ${s + 1}/${journal.segments.length} (${safe(segment.reason)}${segment.runId ? `, run ${safe(segment.runId)}` : ''}):`
     );
@@ -267,7 +270,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
         }
         const sure = holdsBy(newerIds);
         heldHere = sure.held;
-        logger.info(`    ${heldLine(sure)}`);
+        logger.info(safeMsg`    ${asIsMessage(heldLine(sure))}`);
         const unheld = (op: { logicalId: string }) => !sure.held.has(op.logicalId);
         completedOps = { ...completedOps, replay: completedOps.replay.filter(unheld) };
         failedToReplay = failedToReplay.filter(unheld);
@@ -281,12 +284,15 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
           hits: wide.hits,
           held: new Set([...wide.held].filter((id) => !heldHere.has(id))),
         };
+        // What a newer row decided at run time keeps may read more than the plan's view shows.
         if (may.held.size > 0)
-          logger.info(`    May be HELD at run time: ${heldLine(may).slice(5)}`);
+          logger.info(
+            safeMsg`    May be HELD at run time: ${asIsMessage(heldLine(may).slice(5) + (undecided ? UNDECIDED_MORE : ''))}`
+          );
+        else if (undecided) logger.info(UNDECIDED_HOLD);
       }
-    } else if (moveDecides) logger.info(nested ? MOVED_REFUSAL : MOVED_HOLD);
-    else if (undecided && newerIds.size > 0)
-      logger.info(nested ? UNDECIDED_REFUSAL : UNDECIDED_HOLD);
+    } else if (moveDecides) logger.info(movedLine);
+    else if (undecided && newerIds.size > 0) logger.info(undecidedLine);
     // Main stops at a refusal it does not hold as undecided, so it never asks AWS about this or an
     // older segment's ops; past any other check main asks, and the run reuses what it leaves.
     if (mainStops) guessed = true;
@@ -362,7 +368,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
             nestedChildStackName(stackName, item.op.logicalId)
           );
           if (into === undefined) {
-            if (decided)
+            if (decided || guessed)
               logger.info(
                 childNotPreviewed('      ', nestedChildStackName(stackName, item.op.logicalId))
               );
@@ -486,7 +492,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       const row = rowIds[i]!;
       const into = walk.descend(row, mainReads, nestedChildStackName(stackName, item.op.logicalId));
       if (into === undefined) {
-        if (decided)
+        if (decided || guessed)
           logger.info(
             childNotPreviewed('      ', nestedChildStackName(stackName, item.op.logicalId))
           );

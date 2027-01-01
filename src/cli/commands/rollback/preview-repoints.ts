@@ -102,6 +102,10 @@ export const UNDECIDED_HOLD =
   '    May be HELD at run time: what an earlier row decided at run time leaves decides which ' +
   "operations of this segment a newer segment's resource reads, and the run holds them";
 
+/** Ends a possible hold's line when an earlier undecided row may leave more for the run to hold. */
+export const UNDECIDED_MORE =
+  '; and what an earlier row decided at run time leaves may hold other operations of this segment';
+
 /** As `MOVED_REFUSAL`, where the run holds what a newer resource reads and runs the rest. */
 export const MOVED_HOLD =
   '    May be HELD at run time: a resource this rollback may move is read here or by a newer ' +

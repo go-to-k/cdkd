@@ -1,15 +1,21 @@
 -------------------------- MODULE CdkdFinishSegment --------------------------
 (* `cdkd rollback` of a journal segment S1 that a record left by a newer
-   deploy still reads (#9469).  Today (#9400) the check before S1 refuses the
-   whole segment.  The design finishes S1 instead: it holds the ops a record
-   that stays reads, and every op an order edge puts after a held one, runs
-   the rest, and keeps S1 in the journal as it is until a run with nothing
-   held pops it.  Older segments wait behind a segment that holds.
+   deploy still reads (#9469).  Before #9469 the check before S1 (#9400)
+   refused the whole segment.  A top-level run now finishes S1 instead
+   (segment-holds.ts `segmentHolds`): it holds the ops a record that stays
+   reads, and every op an order edge puts after a held one, runs the rest,
+   and keeps S1 in the journal as it is until a run with nothing held pops
+   it.  Older segments wait behind a segment that holds.  A nested child
+   still refuses S1 whole.
 
    Cited files (each short citation below resolves to one of these):
+     src/deployment/rollback-executor/segment-holds.ts
      src/deployment/rollback-executor/newer-readers-preflight.ts
      src/deployment/rollback-executor/plan/replay-order.ts
+     src/deployment/rollback-executor/replay-completed.ts
+     src/cli/commands/rollback/segment-finish.ts
      src/cli/commands/rollback/replay.ts
+     src/cli/commands/rollback/preview.ts
 
    Ids: S1's ops X, Y, Z, and M, a record a newer deploy wrote that S1 has
    no op for.  T, a record a newer segment left on its deploy's copy, reads
@@ -28,7 +34,8 @@
    closure takes every edge, before the drop (PreDrop).  One op may be a
    failed op the run replays (`failedOp`): in its own pass before the
    completed ops, or late, awaiting a completed op (`awaits`), when it is
-   held with what it awaits (FailedAwaits).  One failed op may be left
+   held with what it awaits (FailedAwaits; the code holds every late or
+   deferred failed op once any completed op is held, a superset).  One failed op may be left
    unselected (`unsel`: no --revert-failed); it never runs, and main's
    run-time gate covers what reads it, which this model leaves out.
 

@@ -4,7 +4,9 @@
  * Over generated journals: (1) every Delete the run sends is named in the plan, (2) every
  * refusal the run makes (a newer reader, a stale or unroutable op, a kept new copy in use, ...) is
  * shown as REFUSED or May be REFUSED in the same stack's block of the same segment, and (3) printing the plan first leaves the run's deletes, refusals, updates
- * and creates as they are.
+ * and creates as they are. Each op a top-level run holds for a newer reader is named HELD or May be
+ * HELD; a held run does no more than the same run finding no reader; with no reader, the plan and
+ * the run are the ones before holds (`_pre-hold/`).
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { splitImportedOps } from '../../../src/types/rollback-journal.js';
@@ -25,6 +27,16 @@ const hooks = vi.hoisted(() => ({
   asMain: false,
   /** Print #9598's fail-closed plan (`_fail-closed-plan/`) instead: what the narrowing may not widen. */
   asFailClosed: false,
+  /** Plan and run as before segment holds (`_pre-hold/`): a segment a newer record reads is refused. */
+  asPreHold: false,
+  /** The run finds no newer reader: what it does where the check did not stop it. */
+  noHolds: false,
+  /** Top-level segments whose run found a newer reader, held or not. */
+  readerHits: 0,
+  /** The completed ops of the segment the run held, as JSON. */
+  heldAt: undefined as string | undefined,
+  /** Under `noHolds`, the run stops after this segment as a held run does, holding nothing. */
+  stopAt: undefined as string | undefined,
 }));
 
 const logger = vi.hoisted(() => {
@@ -106,6 +118,51 @@ vi.mock('../../../src/deployment/rollback-executor/newer-readers-preflight.js', 
     },
   };
 });
+// Each segment the run holds ops of, recorded as a refusal: `held=<ids>;by=<reader>-><target>,...`.
+vi.mock('../../../src/cli/commands/rollback/segment-finish.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/cli/commands/rollback/segment-finish.js')>();
+  return {
+    ...actual,
+    startSegment: (...args: Parameters<typeof actual.startSegment>) => {
+      const start = actual.startSegment(...args);
+      const at = JSON.stringify([hooks.runOf?.()?.runId, args[0].operations]);
+      if (hooks.noHolds && start.kind === 'run' && args[2] === 'S' && at === hooks.stopAt) {
+        // An id no op has: the run skips nothing, and stops after this segment without popping it.
+        return { ...start, holds: { hits: [], held: new Set(['\u0000none']) } };
+      }
+      if (!hooks.inPlan && start.kind === 'run' && start.holds.hits.length > 0) {
+        hooks.readerHits++;
+        if (start.holds.held.size > 0) {
+          hooks.heldAt ??= at;
+          hooks.refusals.push({
+            stack: args[2],
+            runId: hooks.runOf?.()?.runId,
+            code: 'HELD',
+            detail: `held=${[...start.holds.held].sort().join(',')};by=${start.holds.hits.map((h) => `${h.reader}->${h.target}`).join(',')}`,
+          });
+        }
+      }
+      return start;
+    },
+  };
+});
+vi.mock('../../../src/deployment/rollback-executor/segment-holds.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/deployment/rollback-executor/segment-holds.js')>();
+  return {
+    ...actual,
+    segmentHolds: (...args: Parameters<typeof actual.segmentHolds>) =>
+      hooks.noHolds && !hooks.inPlan ? { hits: [], held: new Set<string>() } : actual.segmentHolds(...args),
+  };
+});
+vi.mock('../../../src/cli/commands/rollback/replay.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/cli/commands/rollback/replay.js')>();
+  const pre = await import('./_pre-hold/replay.js');
+  return {
+    ...actual,
+    runRollbackReplay: (...args: Parameters<typeof actual.runRollbackReplay>) =>
+      (hooks.asPreHold ? pre.runRollbackReplay : actual.runRollbackReplay)(...(args as [never])),
+  };
+});
 // Every other refusal: the fake AWS never fails, so each op the replay counts as failed is cdkd
 // refusing it (classify's refuse-* ops, a new copy still in use, a final snapshot it cannot take),
 // and that failure keeps its segment. A nested provider's own wrapper of a child's failure is not
@@ -141,6 +198,7 @@ vi.mock('../../../src/cli/commands/rollback/preview.js', async (importOriginal) 
   const actual = await importOriginal<typeof import('../../../src/cli/commands/rollback/preview.js')>();
   const main = await import('./_main-plan/preview.js');
   const failClosed = await import('./_fail-closed-plan/preview.js');
+  const preHold = await import('./_pre-hold/preview.js');
   return {
     ...actual,
     printRollbackPlanSegments: async (ctx: Parameters<typeof actual.printRollbackPlanSegments>[0]) => {
@@ -157,7 +215,9 @@ vi.mock('../../../src/cli/commands/rollback/preview.js', async (importOriginal) 
       try {
         await (hooks.asMain
           ? main.printRollbackPlanSegments
-          : hooks.asFailClosed
+          : hooks.asPreHold
+            ? preHold.printRollbackPlanSegments
+            : hooks.asFailClosed
             ? failClosed.printRollbackPlanSegments
             : actual.printRollbackPlanSegments)({
           ...ctx,
@@ -193,6 +253,8 @@ import {
   planBlocks,
   planNamesRefusal,
   planNamesRefusalReader,
+  planNamesHold,
+  holdOf,
   type Outcome,
 } from './_repoint-oracle-world.js';
 
@@ -206,6 +268,8 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
   hooks.planCalls = [];
   hooks.provider = makeProvider(s.world, deleted, errors);
   hooks.refusals = [];
+  hooks.readerHits = 0;
+  hooks.heldAt = undefined;
   hooks.runOf = getNestedRevertRun;
   hooks.stackOf = getCurrentNestedStackContext;
   const nested = new NestedStackProvider();
@@ -216,7 +280,7 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
     return nestedUpdate(...args);
   };
   hooks.nested = nested;
-  const { backend } = makeBucket(s.states, s.journals);
+  const { backend, journals } = makeBucket(s.states, s.journals);
   hooks.setup = {
     stateBackend: backend,
     lockManager: {
@@ -253,7 +317,17 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
   ];
   errors.push(...calls);
   const refused = [...new Set(hooks.refusals.map((r) => `${r.stack}|${r.runId}|${r.code}|${r.detail}`))];
-  return { deleted, refused, calls, plan: [...hooks.plan], errors, planCalls: [...hooks.planCalls] };
+  return {
+    deleted,
+    refused,
+    calls,
+    plan: [...hooks.plan],
+    errors,
+    planCalls: [...hooks.planCalls],
+    journals: structuredClone(journals),
+    readerHits: hooks.readerHits,
+    heldAt: hooks.heldAt,
+  };
 }
 
 /** The calls main's own plan (`_main-plan/`, vendored from origin/main) makes in this world. */
@@ -285,15 +359,24 @@ function precisionOf(lines: string[]): {
   undecided: Map<string, number>;
   exact: Set<string>;
   sure: Set<string>;
+  /** The segment count at the first top-level sure newer-reader line: where #9598's plan stops. */
+  stop: number;
 } {
   const blocks = planBlocks(lines);
   const undecided = new Map<string, number>();
   const exact = new Set<string>();
   const sure = new Set<string>();
   let segment = 0;
+  let stop = Infinity;
   for (const [i, l] of lines.entries()) {
     if (SEGMENT.test(l)) segment++;
     const at = `${blocks[i]!.stack}|${blocks[i]!.runId}|${segment}`;
+    if (topSureNewer(l, blocks[i]!.stack)) {
+      // A top-level stack's sure refusal of a segment is its sure hold now: one key for both.
+      sure.add(`${at}|segment held`);
+      stop = Math.min(stop, segment);
+      continue;
+    }
     // A worst case may carry its action too: `(decided at run time; if not kept) delete   X (`.
     const row = /^ *- \(decided at run time[^)]*\) (?:[a-z][a-z-]* +)?(\S+) \(/.exec(l);
     if (row) undecided.set(`${at}|${row[1]}`, (undecided.get(`${at}|${row[1]}`) ?? 0) + 1);
@@ -305,7 +388,22 @@ function precisionOf(lines: string[]): {
     const refusedRow = /^ *- \(REFUSED\) (\S+) /.exec(l);
     if (refusedRow) sure.add(`${at}|row ${refusedRow[1]}`);
   }
-  return { undecided, exact, sure };
+  return { undecided, exact, sure, stop };
+}
+
+/** A top-level block's sure newer-reader line: the REFUSED segment of a plan before holds, or HELD. */
+function topSureNewer(line: string, stack: string): boolean {
+  return (
+    !stack.includes('~') &&
+    (/^ *REFUSED: Not rolling back this journal segment: /.test(line) || holdOf(line)?.sure === true)
+  );
+}
+
+/** The plan up to its first top-level sure newer-reader line: a plan before holds stops there. */
+function toTopStop(lines: readonly string[]): readonly string[] {
+  const blocks = planBlocks([...lines]);
+  const i = lines.findIndex((l, j) => topSureNewer(l, blocks[j]!.stack));
+  return i < 0 ? lines : lines.slice(0, i);
 }
 
 const ROW = /^( *)- (?:\([^)]*\) +)?(?:[a-z][a-z-]* +)?(\S+) \(/;
@@ -382,7 +480,7 @@ function callDiff(plan: readonly string[], main: readonly string[]): string[] {
 const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
 
 /** Survey-mode counts: how many scenarios reached each outcome. */
-const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0 };
+const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0, holding: 0, holdOlder: 0, holdBeyond: 0, holdFailed: 0, noReader: 0 };
 
 /**
  * A newer segment's step may move what this reader's record depends on: a replaced or custom
@@ -472,6 +570,86 @@ function dropDoubt(s: Scenario, at: { stack: string; runId: string | undefined }
   );
 }
 
+const key = (o: Outcome) =>
+  JSON.stringify({
+    deleted: [...o.deleted].sort(),
+    refused: [...o.refused].sort(),
+    calls: [...o.calls].sort(),
+  });
+
+/** The plan and run before segment holds (`_pre-hold/`). */
+async function preHoldRun(s: Scenario): Promise<Outcome> {
+  hooks.asPreHold = true;
+  try {
+    return await runCommand(s, true);
+  } finally {
+    hooks.asPreHold = false;
+  }
+}
+
+/** A top-level newer-reader line, either form, as one token: the only lines holds reword. */
+function mayHoldMapped(lines: readonly string[]): string[] {
+  const blocks = planBlocks([...lines]);
+  return lines.map((l, i) =>
+    topSureNewer(l, blocks[i]!.stack)
+      ? 'SURE-HOLD'
+      : !blocks[i]!.stack.includes('~') &&
+    (/^ *May be REFUSED at run time: (Not rolling back this journal segment|a resource this rollback may move|what an earlier row decided at run time leaves)/.test(l) ||
+      holdOf(l)?.sure === false)
+      ? 'MAY-HOLD'
+      : l
+  );
+}
+
+/**
+ * A held run acts on nothing the same run would, finding no newer reader and stopping after the
+ * held segment: it replays no older segment, and keeps the held segment and every older one.
+ */
+async function heldRunWider(s: Scenario, held: Outcome): Promise<string[]> {
+  const found: string[] = [];
+  const before = s.journals['S']!.segments;
+  const after = held.journals?.['S']?.segments ?? [];
+  const at = after.length - 1;
+  const heldRun = held.refused.find((r) => r.split('|')[2] === 'HELD')!.split('|')[1];
+  if (at < 0 || after[at]!.runId !== heldRun) found.push(`held-segment-popped ${heldRun}`);
+  const ops = (g: (typeof before)[number] | undefined) => JSON.stringify([g?.operations, g?.failedOperations ?? []]);
+  for (let i = 0; i < at; i++) if (ops(after[i]) !== ops(before[i])) found.push(`held-run-replays-older ${before[i]!.runId}`);
+  if (at < 0) return found;
+  hooks.noHolds = true;
+  hooks.stopAt = held.heldAt;
+  let free: Outcome;
+  try {
+    free = await runCommand(s, false);
+  } finally {
+    hooks.noHolds = false;
+    hooks.stopAt = undefined;
+  }
+  // Not vacuous: the free run met the held segment and stopped there.
+  if (free.journals?.['S']?.segments.length !== at + 1) found.push(`held-run-free-run-missed ${heldRun}`);
+  const left = (mine: string[], theirs: string[]) => {
+    const n = new Map<string, number>();
+    for (const k of theirs) n.set(k, (n.get(k) ?? 0) + 1);
+    return mine.filter((k) => (n.set(k, (n.get(k) ?? 0) - 1).get(k) ?? 0) < 0);
+  };
+  for (const d of left(held.deleted, free.deleted)) found.push(`held-run-wider delete ${d}`);
+  for (const c of left(held.calls, free.calls)) found.push(`held-run-wider ${c}`);
+  // A held op is sent nothing the run before holds, which refuses its segment, does not send.
+  hooks.asPreHold = true;
+  let pre: Outcome;
+  try {
+    pre = await runCommand(s, false);
+  } finally {
+    hooks.asPreHold = false;
+  }
+  const heldIds = new Set(/held=([^;]*)/.exec(held.refused.find((r) => r.includes('|HELD|'))!)![1]!.split(','));
+  const on = (o: Outcome) => [
+    ...o.deleted.filter((d) => heldIds.has(d.slice(0, d.indexOf(':')))).map((d) => `DELETE ${d}`),
+    ...o.calls.filter((c) => heldIds.has(c.split(' ')[1]!)),
+  ];
+  for (const c of left(on(held), on(pre))) found.push(`held-op-acted ${c}`);
+  return found;
+}
+
 /** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */
 async function findings(s: Scenario): Promise<string[]> {
   const printed = await runCommand(s, true);
@@ -513,6 +691,8 @@ async function findings(s: Scenario): Promise<string[]> {
   const closed = precisionOf(await failClosedPlan(s));
   const mine = precisionOf(printed.plan);
   for (const [key, n] of mine.undecided) {
+    // From a top-level segment #9598's plan refuses, its plan shows nothing: the rows are the held run's.
+    if (Number(key.split('|')[2]) >= closed.stop) continue;
     if (n > (closed.undecided.get(key) ?? 0)) found.push(`wider-than-fail-closed ${key}`);
   }
   for (const key of closed.sure) if (!mine.sure.has(key)) found.push(`weaker-than-fail-closed ${key}`);
@@ -528,7 +708,12 @@ async function findings(s: Scenario): Promise<string[]> {
   // The plan reads exactly what main's plan reads (S3 state, journals, AWS), by key and count.
   for (const k of callDiff(printed.planCalls ?? [], mainCalls)) found.push(`plan-call-differs ${k}`);
   // The overlay adds markers, labels and rows past main's stop; it removes none of main's walk.
-  const walk = walkDiffers(printed.plan, main.lines);
+  // Main's plan stops at a top-level segment it refuses; the plan holds it there and walks on.
+  const mainStop = toTopStop(main.lines);
+  const walk =
+    mainStop.length < main.lines.length && rowsOf(main.lines.slice(mainStop.length)).length === 0
+      ? walkDiffers(toTopStop(printed.plan), mainStop)
+      : walkDiffers(printed.plan, main.lines);
   if (walk !== undefined) found.push(`plan-walk-differs ${walk}`);
   // A delete the run's registry holds, of any kind, is never shown as one the plan will send: every
   // delete row of its id carries its worst case.
@@ -575,6 +760,7 @@ async function findings(s: Scenario): Promise<string[]> {
   }
   for (const r of printed.refused) {
     const [stack, runId, code, detail] = r.split('|') as [string, string, string, string];
+    if (code === 'HELD') continue;
     const [reader, target = ''] = detail.split('->') as [string, string?];
     const refusal = { stack, runId, code, reader, target };
     // A stack the plan leaves to the run is one whose refusals it does not preview either.
@@ -589,9 +775,59 @@ async function findings(s: Scenario): Promise<string[]> {
       found.push(`refusal-reader-differs ${detail} at ${stack}/${runId}`);
     }
   }
+  // Every op the run holds is named by a hold line of its stack's block in its segment's run.
+  const holds = printed.refused
+    .map((r) => r.split('|') as [string, string, string, string])
+    .filter(([, , code]) => code === 'HELD');
+  for (const [stack, runId, , detail] of holds) {
+    for (const id of /^held=([^;]*)/.exec(detail)![1]!.split(',')) {
+      if (planLeavesStackToRun(printed.plan, id)) continue;
+      if (!planNamesHold(printed.plan, { stack, runId, id })) found.push(`unplanned-hold ${id} at ${stack}/${runId}`);
+    }
+  }
+  if (holds.length > 0) {
+    stats.holding++;
+    const segments = printed.journals?.['S']?.segments ?? [];
+    const heldIds = /^held=([^;]*)/.exec(holds[0]![3])![1]!.split(',');
+    const targets = new Set([...holds[0]![3].matchAll(/->([^,]+)/g)].map((m) => m[1]!));
+    // Held segments with an older one behind, and holds past what a hit targets.
+    const g = segments.at(-1);
+    if (segments.length > 1) stats.holdOlder++;
+    if (heldIds.some((id) => !targets.has(id))) stats.holdBeyond++;
+    if (
+      heldIds.some((id) => g?.operations.some((op) => op.logicalId === id)) &&
+      heldIds.some((id) => g?.failedOperations?.some((op) => op.logicalId === id))
+    ) {
+      stats.holdFailed++;
+    }
+    found.push(...(await heldRunWider(s, printed)));
+  }
+  // With no newer reader anywhere, the plan and the run are the ones before holds, exactly.
+  if (
+    (printed.readerHits ?? 0) === 0 &&
+    !printed.refused.some((r) => r.split('|')[2] === 'ROLLBACK_SEGMENT_READ_BY_NEWER')
+  ) {
+    stats.noReader++;
+    const pre = await preHoldRun(s);
+    if (key(pre) !== key(printed)) found.push(`no-reader-differs-from-main run ${key(pre)} -> ${key(printed)}`);
+    // Where the plan before holds stops on a sure refusal, this one holds and prints the rest.
+    const preStop = toTopStop(pre.plan).length;
+    const cut = preStop < pre.plan.length && pre.plan.slice(preStop + 1).every((l) => l.trim() === '');
+    const a = mayHoldMapped(cut ? pre.plan.slice(0, preStop + 1) : pre.plan);
+    const b = mayHoldMapped(cut ? printed.plan.slice(0, toTopStop(printed.plan).length + 1) : printed.plan);
+    const at = a.findIndex((l, i) => l !== b[i]);
+    if (at >= 0 || a.length !== b.length) {
+      found.push(`no-reader-differs-from-main plan line ${at}: ${JSON.stringify(a[at])} -> ${JSON.stringify(b[at])}`);
+    }
+  }
   // A newer-reader refusal the plan names where the run refuses nothing and main's plan names none:
   // the overlay's markers may add worst cases, never a check of its own that the run does not make.
   const newerRefusal = /^ *(?:REFUSED|May be REFUSED at run time): Not rolling back this journal segment: (\S+?), which a newer deploy wrote/;
+  // Main's line names a segment's first reader; a top-level hold line names each one it holds for.
+  const readersOf = (l: string): string[] => {
+    const m = newerRefusal.exec(l);
+    return m ? [m[1]!] : (holdOf(l)?.readers ?? []);
+  };
   const mainBlocks = planBlocks(main.lines);
   const mainNames = new Set(
     main.lines.flatMap((l, i) => {
@@ -641,29 +877,23 @@ async function findings(s: Scenario): Promise<string[]> {
         (i > stopAt && topSegment(i) === topSegment(stopAt) && blocks[stopAt]!.stack !== 'S' &&
           stacksUp(blocks[i]!.stack).includes(blocks[stopAt]!.stack)));
     for (const [i, l] of printed.plan.entries()) {
-      const m = newerRefusal.exec(l);
-      const at = m && `${blocks[i]!.stack}|${blocks[i]!.runId}|${m[1]}`;
-      if (at && !mainNames.has(at) && !unreached(i) && !stacksUp(blocks[i]!.stack).some(
+      const readers = readersOf(l);
+      const where = `${blocks[i]!.stack}|${blocks[i]!.runId}`;
+      if (readers.length > 0 && !readers.some((reader) => mainNames.has(`${where}|${reader}`)) && !unreached(i) && !readers.some((reader) => stacksUp(blocks[i]!.stack).some(
           (stack) =>
-            stripDoubt(s, { ...blocks[i]!, stack }, m[1]!) ||
-            moveDoubt(s, { ...blocks[i]!, stack }, m[1]!) ||
-            dropDoubt(s, { ...blocks[i]!, stack }, m[1]!)
-        )) {
-        found.push(`phantom-newer-refusal ${m[1]} at ${at}`);
+            stripDoubt(s, { ...blocks[i]!, stack }, reader) ||
+            moveDoubt(s, { ...blocks[i]!, stack }, reader) ||
+            dropDoubt(s, { ...blocks[i]!, stack }, reader)
+        ))) {
+        found.push(`phantom-newer-refusal ${readers[0]} at ${where}|${readers.join(',')}`);
       }
-      // A refusal the plan states as sure, with no worst case above it, is one the run makes.
-      const sure = /^ *REFUSED: /.test(l) || /^ *- \(REFUSED\) (\S+) /.exec(l);
+      // A refusal or hold the plan states as sure, with no worst case above it, is one the run makes.
+      const sure = /^ *REFUSED: /.test(l) || holdOf(l)?.sure === true || /^ *- \(REFUSED\) (\S+) /.exec(l);
       if (sure && !/\(decided at run time\)/.test(printed.plan[i - 1] ?? '')) {
         found.push(`phantom-sure-refusal ${(/\(REFUSED\) (\S+)/.exec(l) ?? [])[1] ?? 'segment'} at ${blocks[i]!.stack}|${blocks[i]!.runId}`);
       }
     }
   }
-  const key = (o: Outcome) =>
-    JSON.stringify({
-      deleted: [...o.deleted].sort(),
-      refused: [...o.refused].sort(),
-      calls: [...o.calls].sort(),
-    });
   if (key(printed) !== key(bare)) found.push(`plan-changes-run ${key(bare)} -> ${key(printed)}`);
   return found;
 }
@@ -696,7 +926,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         writeFileSync(OUT, JSON.stringify({ stats, classes: Object.fromEntries(classes) }, null, 1));
         return;
       }
-      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0 });
+      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0, holding: 0, holdOlder: 0, holdBeyond: 0, holdFailed: 0, noReader: 0 });
       await fc.assert(
         fc.asyncProperty(topSpec(DEPTH), async (spec) => {
           const s = build(spec);
@@ -727,6 +957,12 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
       expect(stats.walkChildren).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.5));
       // Runs where a row #9598's plan left to the run is shown as known now (seed 9562: 0.019; #9639).
       expect(stats.narrowed).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.01));
+      // Runs that hold (seed 9562: 0.034), with an older segment behind (0.018), holding past a hit's
+      // target (0.008); and runs with no newer reader, compared with the plan and run before holds (0.93).
+      expect(stats.holding).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.017));
+      expect(stats.holdOlder).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.009));
+      expect(stats.holdBeyond).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.004));
+      expect(stats.noReader).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.46));
     },
     600_000
   );
@@ -747,6 +983,26 @@ function classOf(f: string): string {
  * `PROBE_SPEC=<file> PROBE_OUT=<file>` dumps one spec's plan, run log and journals instead.
  */
 const SHAPES: Array<[string, string]> = [
+  [
+    "a held segment's unheld nested row the plan cannot preview is named as the run's to decide",
+    '{"stack":{"nSeg":3,"g":{"seg":1,"already":false},"r":{"target":"G","custom":false,"place":"created-other","seg":2,"moves":"fresh","accepted":false},"held":false,"rows":[null,{"mode":"revert","reads":"X"},{"mode":"skip","reads":"X"}],"child":{"nSeg":2,"held":false,"own":false,"rows":[{"mode":"skip","reads":"G"},{"mode":"revert","reads":"G"}],"child":{"nSeg":2,"b":{"seg":0,"dep":"A"},"held":false,"own":false,"rows":[null,null]}}},"revertFailed":false,"sharedRun":true}',
+  ],
+  [
+    "a held failed op's copy keeps what it may read, as the same run with no hold keeps it",
+    '{"stack":{"nSeg":3,"x":{"seg":0,"mode":"failed-delete-first","recreateOld":true},"g":{"seg":2,"already":false},"c":{"seg":0,"vouched":true,"act":"revert","reader":true,"readsX":true,"shape":"completed"},"a":{"seg":1},"r":{"target":"A","custom":true,"place":"journaled-revert","seg":0,"moves":"fresh","accepted":true},"held":false,"su":{"older":1,"newer":0,"drift":false},"rows":[null,{"mode":"skip","reads":"X"},{"mode":"revert","reads":"G"}],"child":{"nSeg":2,"held":false,"own":false,"su":{"older":1,"newer":1,"drift":false},"rows":[null,null]}},"revertFailed":false,"sharedRun":false}',
+  ],
+  [
+    "a held failed op's copy keeps a created resource it may read",
+    '{"stack":{"nSeg":2,"x":{"seg":0,"mode":"failed-delete-first","recreateOld":false},"g":{"seg":1,"already":false},"a":{"seg":0},"b":{"seg":0,"dep":"A"},"r":{"target":"X","custom":true,"place":"created-other","seg":1,"moves":"fresh","accepted":false},"ru":{"seg":1},"o":{"target":"G"},"held":true,"su":{"older":0,"newer":0,"drift":true},"prevDeps":{"seg":0,"reader":"B","to":"remove"},"rows":[null,null]},"revertFailed":false,"sharedRun":false}',
+  ],
+  [
+    "a possible hold an undecided newer row may widen names no closed set (seed 3)",
+    '{"stack":{"nSeg":2,"x":{"seg":0,"mode":"failed-delete-first","recreateOld":true},"g":{"seg":1,"already":true},"c":{"seg":1,"vouched":true,"act":"revert","reader":false,"readsX":true,"shape":"failed"},"a":{"seg":0},"b":{"seg":1,"dep":"A"},"r":{"target":"X","custom":true,"place":"created-same","seg":0,"moves":"fresh","accepted":false},"ru":{"seg":1},"o":{"target":"X"},"held":true,"f":{"seg":0,"recovered":true,"different":false},"su":{"older":0,"newer":1,"drift":true},"prevDeps":{"seg":0,"reader":"R","to":"remove"},"rows":[{"mode":"revert","reads":"X"},null],"child":{"nSeg":1,"x":{"seg":0,"mode":"delete-first","recreateOld":false},"c":{"seg":0,"vouched":true,"act":"create","reader":false,"readsX":true,"shape":"replaced"},"a":{"seg":0},"b":{"seg":0,"dep":"X"},"r":{"target":"X","custom":false,"place":"created-same","seg":0,"moves":"fresh","accepted":true},"ru":{"seg":0},"held":false,"own":true,"f":{"seg":0,"recovered":false,"different":true},"su":{"older":0,"newer":0,"drift":true},"prevDeps":{"seg":0,"reader":"B","to":"restore"},"rows":[{"mode":"skip","reads":"X"}],"child":{"nSeg":1,"g":{"seg":0,"already":true},"c":{"seg":0,"vouched":true,"act":"update","reader":false,"readsX":true,"shape":"failed"},"a":{"seg":0},"b":{"seg":0,"dep":"A"},"r":{"target":"A","custom":true,"place":"failed","seg":0,"moves":"created","accepted":false},"ru":{"seg":0},"o":{"target":"A"},"held":false,"own":false,"su":{"older":0,"newer":0,"drift":false},"prevDeps":{"seg":0,"reader":"B","to":"remove"},"rows":[null]}}},"revertFailed":true,"sharedRun":false}',
+  ],
+  [
+    "a possible hold an undecided newer row may widen names no closed set (seed 1)",
+    '{"stack":{"nSeg":3,"x":{"seg":0,"mode":"create-first","recreateOld":false},"g":{"seg":0,"already":false},"c":{"seg":0,"vouched":true,"act":"update","reader":true,"readsX":false,"shape":"completed"},"a":{"seg":0},"b":{"seg":1,"dep":"X"},"r":{"target":"A","custom":true,"place":"created-same","seg":0,"moves":"created","accepted":false},"ru":{"seg":2},"o":{"target":"A"},"held":false,"f":{"seg":2,"recovered":true,"different":true},"su":{"older":0,"newer":2,"drift":true},"rows":[{"mode":"skip","reads":"X"},{"mode":"skip","reads":"none"},{"mode":"skip","reads":"none"}],"child":{"nSeg":3,"x":{"seg":1,"mode":"failed-delete-first","recreateOld":false},"g":{"seg":2,"already":true},"c":{"seg":1,"vouched":true,"act":"create","reader":true,"readsX":false,"shape":"replaced"},"r":{"target":"A","custom":false,"place":"outside","seg":2,"moves":"fresh","accepted":false},"ru":{"seg":2},"held":false,"own":true,"saved":{"seg":0},"prevDeps":{"seg":1,"reader":"R","to":"restore"},"rows":[{"mode":"revert","reads":"none"},null,null],"child":{"nSeg":1,"c":{"seg":0,"vouched":false,"act":"create","reader":true,"readsX":true,"shape":"failed"},"a":{"seg":0},"b":{"seg":0,"dep":"none"},"r":{"target":"X","custom":true,"place":"outside","seg":0,"moves":"none","accepted":true},"o":{"target":"G"},"held":false,"own":false,"f":{"seg":0,"recovered":true,"different":false},"su":{"older":0,"newer":0,"drift":false},"prevDeps":{"seg":0,"reader":"R","to":"remove"},"rows":[null]}}},"revertFailed":false,"sharedRun":false}',
+  ],
   ['a child the run stops in replays none of its older segments: their refusals are not the run\'s', '{"stack":{"nSeg":3,"g":{"seg":1,"already":false},"c":{"seg":0,"vouched":false,"act":"create","reader":false,"readsX":true},"a":{"seg":1},"r":{"target":"G","custom":true,"place":"failed","seg":0,"moves":"fresh","accepted":false},"o":{"target":"G"},"held":true,"f":{"seg":2,"recovered":false,"different":true},"su":{"older":0,"newer":1,"drift":true},"rows":[{"mode":"revert","reads":"none"},{"mode":"revert","reads":"X"},{"mode":"revert","reads":"none"}],"child":{"nSeg":3,"x":{"seg":1,"mode":"create-first","recreateOld":false},"c":{"seg":2,"vouched":false,"act":"create","reader":false,"readsX":true},"a":{"seg":0},"r":{"target":"A","custom":false,"place":"outside","seg":0,"moves":"fresh","accepted":false},"ru":{"seg":1},"held":false,"own":false,"rows":[null,null,null]}},"revertFailed":false,"sharedRun":true}'],
   [
     "past a nested refusal main's walk stops at, a later parent segment previews the child as main does",
@@ -851,7 +1107,7 @@ describe('the shapes the oracle found (#9562)', () => {
     const fs = await import('node:fs');
     const s = build(JSON.parse(file ? fs.readFileSync(file, 'utf8') : json));
     if (process.env['PROBE_OUT'] !== undefined) {
-      fs.writeFileSync(process.env['PROBE_OUT'], JSON.stringify({ out: await runCommand(s, true), s }, null, 1));
+      fs.writeFileSync(process.env['PROBE_OUT'], JSON.stringify({ out: await runCommand(s, true), pre: await preHoldRun(s), found: await findings(s), s }, null, 1));
       return;
     }
     expect(await findings(s)).toEqual([]);
@@ -888,6 +1144,46 @@ describe('deletes the run holds for what it leaves live (#9562)', () => {
     expect(out.errors.join('\n')).toMatch(new RegExp(`keeping created ${id} `));
     expect(out.plan.join('\n')).toMatch(new RegExp(`\\(decided at run time\\) ${id} \\(`));
     expect(await findings(s)).toEqual([]);
+  });
+});
+
+/** Segments the run finishes, holding what a newer record reads: [what, held ids, spec]. */
+const HOLDS: Array<[string, string, string]> = [
+  [
+    'a top-level held segment with an older segment behind: the older one is not run',
+    'G',
+    '{"stack":{"nSeg":3,"x":{"seg":1,"mode":"create-first","recreateOld":true},"g":{"seg":1,"already":false},"c":{"seg":0,"vouched":true,"act":"update","reader":false,"readsX":false,"shape":"completed"},"b":{"seg":2,"dep":"X"},"r":{"target":"G","custom":false,"place":"created-other","seg":2,"moves":"none","accepted":false},"o":{"target":"X"},"held":false,"f":{"seg":0,"recovered":false,"different":true},"rows":[{"mode":"revert","reads":"G"},null,null],"child":{"nSeg":1,"g":{"seg":0,"already":true},"r":{"target":"G","custom":false,"place":"failed","seg":0,"moves":"created","accepted":true},"o":{"target":"A"},"held":true,"own":false,"f":{"seg":0,"recovered":true,"different":true},"saved":{"seg":0},"su":{"older":0,"newer":0,"drift":true},"rows":[null]}},"revertFailed":false,"sharedRun":true}',
+  ],
+  [
+    "a held op's order successor is held too",
+    'Child,X',
+    '{"stack":{"nSeg":2,"x":{"seg":0,"mode":"delete-first","recreateOld":true},"g":{"seg":1,"already":false},"b":{"seg":1,"dep":"X"},"r":{"target":"G","custom":false,"place":"created-other","seg":1,"moves":"created","accepted":false},"o":{"target":"X"},"held":true,"f":{"seg":1,"recovered":false,"different":false},"su":{"older":1,"newer":0,"drift":true},"rows":[{"mode":"skip","reads":"X"},{"mode":"revert","reads":"G"}],"child":{"nSeg":2,"x":{"seg":1,"mode":"old-delete-sent","recreateOld":true},"g":{"seg":0,"already":false},"a":{"seg":1},"b":{"seg":0,"dep":"X"},"ru":{"seg":0},"o":{"target":"A"},"held":false,"own":false,"f":{"seg":1,"recovered":false,"different":false},"su":{"older":1,"newer":1,"drift":false},"prevDeps":{"seg":0,"reader":"R","to":"remove"},"rows":[{"mode":"revert","reads":"G"},null],"child":{"nSeg":1,"x":{"seg":0,"mode":"delete-first","recreateOld":true},"g":{"seg":0,"already":true},"c":{"seg":0,"vouched":true,"act":"create","reader":true,"readsX":false,"shape":"completed"},"a":{"seg":0},"b":{"seg":0,"dep":"A"},"ru":{"seg":0},"o":{"target":"X"},"held":true,"own":false,"su":{"older":0,"newer":0,"drift":false},"rows":[null]}}},"revertFailed":true,"sharedRun":false}',
+  ],
+  [
+    'a failed op is held with a completed op',
+    'A,X',
+    '{"stack":{"nSeg":3,"x":{"seg":0,"mode":"old-delete-sent","recreateOld":false},"g":{"seg":1,"already":false},"a":{"seg":0},"b":{"seg":2,"dep":"X"},"r":{"target":"A","custom":true,"place":"created-other","seg":1,"moves":"none","accepted":true},"o":{"target":"G"},"held":false,"f":{"seg":2,"recovered":false,"different":true},"saved":{"seg":2},"su":{"older":1,"newer":1,"drift":false},"rows":[{"mode":"revert","reads":"none"},{"mode":"skip","reads":"X"},{"mode":"revert","reads":"X"}],"child":{"nSeg":3,"x":{"seg":1,"mode":"old-delete-sent","recreateOld":true},"g":{"seg":0,"already":true},"c":{"seg":0,"vouched":true,"act":"update","reader":true,"readsX":true,"shape":"failed"},"a":{"seg":0},"b":{"seg":2,"dep":"none"},"r":{"target":"X","custom":true,"place":"failed","seg":0,"moves":"fresh","accepted":true},"ru":{"seg":2},"o":{"target":"G"},"held":false,"own":true,"f":{"seg":1,"recovered":true,"different":true},"su":{"older":1,"newer":0,"drift":false},"prevDeps":{"seg":2,"reader":"R","to":"restore"},"rows":[{"mode":"revert","reads":"X"},null,{"mode":"revert","reads":"G"}],"child":{"nSeg":2,"x":{"seg":0,"mode":"own-update","recreateOld":true},"a":{"seg":0},"b":{"seg":1,"dep":"A"},"r":{"target":"A","custom":false,"place":"created-other","seg":0,"moves":"created","accepted":true},"held":false,"own":false,"f":{"seg":0,"recovered":true,"different":false},"su":{"older":0,"newer":1,"drift":true},"prevDeps":{"seg":0,"reader":"R","to":"remove"},"rows":[null,null]}}},"revertFailed":true,"sharedRun":true}',
+  ],
+];
+
+describe('the plan names every op its run holds for a newer reader', () => {
+  it.each(HOLDS)('%s', async (_what, held, json) => {
+    const s = build(JSON.parse(json));
+    const out = await runCommand(s, true);
+    // Not vacuous: the run holds exactly these, and keeps the held segment and every older one.
+    expect(out.refused.filter((r) => r.includes('|HELD|')).map((r) => /held=([^;]*)/.exec(r)![1])).toEqual([held]);
+    expect(out.errors.join('\n')).toMatch(/Rollback held \d+ operation\(s\)/);
+    expect(await findings(s)).toEqual([]);
+  });
+
+  it('prints the older segments it does not run', async () => {
+    const s = build(JSON.parse(HOLDS[0]![2]));
+    const out = await runCommand(s, true);
+    expect(out.plan).toContain('  Segments 1-1: not run: a newer segment still holds 1 operation(s).');
+    // The held segment stays, with what its run recorded; the older one is as journaled.
+    const after = out.journals?.['S']?.segments ?? [];
+    expect(after.map((g) => g.runId)).toEqual(s.journals['S']!.segments.slice(0, 2).map((g) => g.runId));
+    expect(after[0]).toEqual(s.journals['S']!.segments[0]);
   });
 });
 

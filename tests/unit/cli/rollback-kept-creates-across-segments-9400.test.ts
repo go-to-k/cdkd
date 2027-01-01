@@ -256,6 +256,31 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     expect(touchedA()).toBe(false);
   });
 
+  it('a re-run with the reader still there sends AWS nothing, past a reversal already done (#9469)', async () => {
+    const doneB = {
+      logicalId: 'B',
+      changeType: 'UPDATE' as const,
+      resourceType: TYPE,
+      provisionedBy: 'sdk' as const,
+      physicalId: 'b-new',
+      previousState: rec('b-old'),
+      oldResourceRetained: false,
+      oldDeletedBeforeCreate: true,
+    };
+    const base = older({ supersededLogicalIds: ['T', 'R'] });
+    // B's reversal ran on the first run; R, which a newer deploy wrote, reads it.
+    const backend = install([{ ...base, operations: [...base.operations, doneB] }], STACK, {
+      B: rec('b-old'),
+      R: rec('r-1', ['B']),
+    });
+    expect(await run()).toBe('PartialFailureError');
+    expect(heldA(warned())).toBe(true);
+    expect(warned().some((line) => /HELD [^:]*\bB\b/.test(line))).toBe(false);
+    expect([...provider.create.mock.calls, ...provider.delete.mock.calls, ...provider.update.mock.calls]).toEqual([]);
+    expect(backend.popRollbackJournalSegment).not.toHaveBeenCalled();
+    expect(backend.deleteRollbackJournal).not.toHaveBeenCalled();
+  });
+
   it('reverses the older segment when the journal carries nothing', async () => {
     install([older()]);
     expect(await run()).toBeUndefined();

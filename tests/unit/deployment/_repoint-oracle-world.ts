@@ -68,6 +68,12 @@ export interface Outcome {
   plan: string[];
   /** Every error line the run logged. */
   errors: string[];
+  /** The journals as the run left them. */
+  journals?: Record<string, RollbackJournal>;
+  /** Top-level segments whose run found a newer reader. */
+  readerHits?: number;
+  /** The run and completed ops of the segment the run held, as JSON. */
+  heldAt?: string;
 }
 
 const clone = <T>(v: T): T => structuredClone(v);
@@ -190,12 +196,45 @@ export const journalOf = (stackName: string, segments: RollbackJournalSegment[])
   ({ journalVersion: 1, stackName, region: REGION, segments }) as RollbackJournal;
 
 const REFUSAL = /Not rolling back this journal segment: (\S+), which a newer deploy wrote and its rollback left in state, depends on (\S+),/;
+// A top-level stack's hold names each reader as `R, which a newer deploy wrote ..., reads T`.
+const HOLD_REASON = /(?:because |; )(\S+), which a newer deploy wrote and its rollback left in state, reads (\S+?)(?=;|$)/g;
 
 export const refusalsIn = (lines: string[]): string[] =>
   lines.flatMap((l) => {
     const m = REFUSAL.exec(l);
-    return m ? [`${m[1]}->${m[2]}`] : [];
+    if (m) return [`${m[1]}->${m[2]}`];
+    return HOLD_LINE.test(l) ? [...l.matchAll(HOLD_REASON)].map((h) => `${h[1]}->${h[2]}`) : [];
   });
+
+/** A hold line: `HELD <ids>: left as ...` (sure) or `May be HELD at run time: <ids>: left as ...`. */
+const HOLD_LINE = /^ *(HELD|May be HELD at run time:) (.+?): left as the newer deploy left them, because (.*)$/;
+const UNDECIDED_MORE_TAIL = /; and what an earlier row decided at run time leaves may hold other operations of this segment$/;
+/** A possible hold that names no ids: what a move or an earlier undecided row leaves decides them. */
+const HOLD_UNNAMED = /^ *May be HELD at run time: (a resource this rollback may move|what an earlier row decided at run time leaves)/;
+
+/** A plan line's hold: whether it is sure, the ids it holds (`all` when it names none), its readers. */
+export function holdOf(line: string): { sure: boolean; ids: string[] | 'all'; readers: string[] } | undefined {
+  const m = HOLD_LINE.exec(line);
+  if (m) {
+    const readers = [...m[3]!.matchAll(/(?:^|; )(?:the copy of )?(\S+?)(?:,| at )/g)].map((r) => r[1]!);
+    // A line an undecided row may widen names no closed set of ids.
+    const ids = UNDECIDED_MORE_TAIL.test(line) ? ('all' as const) : m[2]!.split(', ');
+    return { sure: m[1] === 'HELD', ids, readers };
+  }
+  return HOLD_UNNAMED.test(line) ? { sure: false, ids: 'all', readers: [] } : undefined;
+}
+
+/**
+ * Whether the plan names a held op in the top-level block of its segment's run: a `HELD` or
+ * `May be HELD at run time` line listing it, or one whose ops a move or an undecided row decides.
+ */
+export function planNamesHold(plan: string[], hold: { stack: string; runId: string | undefined; id: string }): boolean {
+  const blocks = planBlocks(plan);
+  return plan.some((l, i) => {
+    const h = blocks[i]!.stack === hold.stack && blocks[i]!.runId === hold.runId ? holdOf(l) : undefined;
+    return h !== undefined && (h.ids === 'all' || h.ids.includes(hold.id));
+  });
+}
 
 /** The delete phrases the plan emits beside a row's own `delete` / `reverse-replace` action. */
 const DELETE_WORDS = /\bdelete new\b|delete the new one|the one it moves off is deleted|may delete it/;
