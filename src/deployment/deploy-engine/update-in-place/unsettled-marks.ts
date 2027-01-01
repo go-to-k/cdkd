@@ -161,8 +161,11 @@ export function acceptedWriteNoter(
       if (
         update.provider.marksEveryWrite === true &&
         (engine.unsettledMarks.get(update.logicalId)?.size ?? 0) > 0
-      )
+      ) {
+        // A force-quit saves no marks.
+        if (!replacing) sentIfCutOff.add(update.logicalId);
         return;
+      }
       if (!replacing) acceptedWrites.add(update.logicalId);
     },
     noteRequest: undefined,

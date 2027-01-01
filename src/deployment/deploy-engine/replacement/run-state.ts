@@ -120,8 +120,8 @@ export class ReplacementRunState {
 
   /**
    * Updates that reached AWS, read only when a force-quit or the resource deadline cuts them off:
-   * Cloud Control leaves marks when it fails on its own, and a custom resource's handler answers
-   * only when it is done.
+   * Cloud Control and some SDK providers leave marks when they fail on their own, and a custom
+   * resource's handler answers only when it is done.
    */
   readonly sentIfCutOff = new Set<string>();
 

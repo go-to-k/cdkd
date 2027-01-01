@@ -71,9 +71,11 @@ const SDK_TYPE = 'AWS::AppSync::Resolver';
 const ID = 'R';
 
 /** An update whose write AWS accepts, and which then ends as `ending` says. */
-function sdkProvider(command: string, answersWhenDone = false) {
+function sdkProvider(command: string, answersWhenDone = false, marks = false) {
   return (ending: Ending) => ({
-    update: vi.fn(async () => {
+    ...(marks && { marksEveryWrite: true }),
+    update: vi.fn(async (...args: unknown[]) => {
+      if (marks) (args[5] as { markUnsettled: (name: string) => void }).markUnsettled('Name');
       if (answersWhenDone) noteUnansweredCall(command);
       if (ending === 'force-quit before the answer') return new Promise(() => undefined);
       if (ending === 'times out before the answer') await new Promise((r) => setTimeout(r, LATE_MS));
@@ -96,6 +98,11 @@ const ROUTES: Record<
     type: SDK_TYPE,
     provisionedBy: 'sdk',
     provider: sdkProvider('UpdateThingCommand'),
+  },
+  'an SDK provider that marks every write itself': {
+    type: SDK_TYPE,
+    provisionedBy: 'sdk',
+    provider: sdkProvider('UpdateThingCommand', false, true),
   },
   'a custom resource': {
     type: 'Custom::Thing',
