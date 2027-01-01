@@ -503,6 +503,8 @@ such an attribute does not protect the topic if the topic itself is gone.
 An instance's saved public IP cannot protect a released Elastic IP either.
 Two functions can both have a version 1. Deleting one version still blocks
 restoring a reference to it, even when the other function keeps version 1.
+The same applies to an EC2 launch template's default and latest version
+numbers. Database snapshots can share an engine version.
 A queue policy using its queue's URL as a physical ID, a nested stack output, or a custom resource
 returning an ARN as data or as its physical ID does not establish ownership.
 

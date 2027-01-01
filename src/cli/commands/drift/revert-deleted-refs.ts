@@ -77,6 +77,17 @@ function indexOwner(record: WriterRecord, live: Set<string>): void {
   }
 }
 
+// Resource revisions are local to a parent. EngineVersion and other software releases can be shared.
+function isResourceVersion(type: string, name: string): boolean {
+  if (/Version(Number|Id)$/.test(name)) return true;
+  if (!name.endsWith('Version') || name === 'IsDefaultVersion') return false;
+  return (
+    /^(Current|Latest|Live|Target|Resolved|Lock)?Version$/.test(name) ||
+    type.endsWith('Version') ||
+    name.endsWith(type.split('::').pop()! + 'Version')
+  );
+}
+
 function deletedIds(record: WriterRecord, live: ReadonlySet<string>): string[] {
   const type = record.resourceType;
   const ids = new Set<string>();
@@ -89,8 +100,7 @@ function deletedIds(record: WriterRecord, live: ReadonlySet<string>): string[] {
       (live.has(injectiveKey('identity', name.toLowerCase(), value)) ||
         live.has(injectiveKey('identity', (type + name).toLowerCase(), value)) ||
         (!parts.includes(value) &&
-          // Version numbers are local to their parent, even when the physical ID is an ARN.
-          !(type.endsWith('Version') && /Version(Number|Id|Name)?$/i.test(name)) &&
+          !isResourceVersion(type, name) &&
           !(value.startsWith('arn:') && isOwnArnAttribute(type, name)) &&
           live.has(injectiveKey('attribute', name, value))))
     )

@@ -30,6 +30,7 @@ it('distinguishes a recorded role ID from a string copied by another resource', 
 it.each([
   ['AWS::ElasticLoadBalancingV2::LoadBalancer', 'CanonicalHostedZoneID', 'ZEXAMPLE', 'DNSName'],
   ['AWS::EC2::Subnet', 'AvailabilityZoneId', 'use1-az2', 'SubnetId'],
+  ['AWS::RDS::DBSnapshot', 'EngineVersion', '16.4', 'DBSnapshotArn'],
 ])('keeps shared %s metadata distinct from a deleted endpoint', (resourceType, key, shared, unique) => {
   const target = { resourceType, physicalId: 'first', properties: {}, attributes: { [key]: shared, [unique]: 'gone.example' } };
   const other = { ...target, physicalId: 'second', attributes: { [key]: shared, [unique]: 'live.example' } };
@@ -118,6 +119,21 @@ it.each(['CloudWatchAlarmTemplate', 'EventBridgeRuleTemplate'])('recognizes the 
     [{ ...deleted, resourceType }])])[0]!.ids;
   expect(ids(group)).toEqual(['template']);
   expect(ids({ ...group, resourceType: 'AWS::MediaLive::Channel' })).toContain('group-id');
+});
+
+it.each([
+  ['AWS::EC2::LaunchTemplate', 'LatestVersionNumber', '1'],
+  ['AWS::EC2::LaunchTemplate', 'DefaultVersionNumber', '1'],
+  ['AWS::BedrockAgentCore::Runtime', 'AgentRuntimeVersion', '1'],
+  ['AWS::GreengrassV2::ComponentVersion', 'ComponentVersion', '1.0.0'],
+  ['AWS::CloudFormation::ResourceVersion', 'VersionId', '00000001'],
+  ['AWS::IAM::ManagedPolicy', 'DefaultVersionId', 'v1'],
+  ['AWS::Bedrock::Prompt', 'Version', '1'],
+])('%s scopes %s to its own resource', (resourceType, key, value) => {
+  const target = { resourceType, physicalId: 'first', properties: {}, attributes: { [key]: value } };
+  const peer = { ...target, physicalId: 'second' };
+  const source = report('S', { Target: target, Peer: peer }, [{ ...deleted, resourceType }]);
+  expect(deletedResourceIds([source])[0]!.ids).toEqual([value, 'first']);
 });
 
 it('a second function with the same version number cannot authorize an alias revert', () => {
