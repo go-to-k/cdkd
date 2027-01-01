@@ -5946,6 +5946,7 @@
     "--target-group-arns",
     "--target-group-identifier",
     "--target-group-name",
+    "--target-id",
     "--target-key-id",
     "--target-parameters",
     "--target-shard-count",

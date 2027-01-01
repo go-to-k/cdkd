@@ -16712,6 +16712,7 @@
     {
       "resourceType": "AWS::SSM::Parameter",
       "integs": [
+        "agentcore-gateway-role-propagation",
         "apigw-deployment-stage-update",
         "appconfig",
         "batch-jobdefinition-ref",
@@ -16913,6 +16914,9 @@
         "wide-independent"
       ],
       "signals": {
+        "agentcore-gateway-role-propagation": [
+          "l1"
+        ],
         "apigw-deployment-stage-update": [
           "literal"
         ],

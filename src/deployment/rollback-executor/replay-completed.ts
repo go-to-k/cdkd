@@ -69,6 +69,7 @@ import {
   revertReferences,
 } from './plan.js';
 import { isReplacementOp } from './plan/classify.js';
+import { warnOfUnmatchableMove } from './unmatchable-move-warning.js';
 import { noteJournaledDeletedCopies, warnReaderOfDeletedCopy } from './delete-first-readers.js';
 import { recordRollbackSkip, retainedSurvivorId, safe, shownLogicalId } from './messages.js';
 import {
@@ -629,20 +630,11 @@ export async function replayRollbackUnbound(
       !settledHeldIds.has(op.logicalId) &&
       !unrestoredCopies.has(op.logicalId)
     ) {
-      const readers = Object.entries(stateResources)
-        .filter(
-          ([id, record]) =>
-            id !== op.logicalId &&
-            Array.isArray(record?.dependencies) &&
-            record.dependencies.includes(op.logicalId)
-        )
-        .map(([id]) => id)
-        .sort();
-      if (readers.length > 0) {
-        ctx.logger.warn(
-          safeMsg`Rollback re-created ${shownLogicalId(op.logicalId)} under a new physical id that cannot be matched safely in its readers' records, so ${readers.map(shownLogicalId).join(', ')} may still reference the copy it replaced. Run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName))} to move them to the current one.`
-        );
-      }
+      const restored = (id: string): boolean =>
+        operations.some((o) => o.logicalId === id && o.changeType === 'UPDATE') &&
+        !orphanLogicalIds.has(id) &&
+        ![...failedOps].some((failed) => failed.logicalId === id);
+      warnOfUnmatchableMove(op, stateResources, restored, stackName, ctx.logger);
     }
     if (moved === 'none' || !revisionMoves.has(op.logicalId)) return;
     reversalUpstreams.add(op.logicalId);

@@ -8,6 +8,7 @@
    Cited files (each short citation below resolves to one of these; the
    tla-sync gate in .markgate.yml covers every one):
      src/deployment/rollback-executor/plan.ts
+     src/deployment/rollback-executor/plan/role-policy-order.ts   #9947
      src/deployment/rollback-executor/plan/replay-order.ts
      src/deployment/rollback-executor/plan/classify.ts
      src/deployment/rollback-executor/plan/failed-ops.ts
@@ -220,11 +221,13 @@
    reversals the code leaves for good (a hold for a lasting copy, a skip,
    `--orphan`) are not modelled (A2): they hold the same way, and settle as a
    skip rather than a failure, which tests/unit pins.
-   ASSUMPTION CONFIG (not a finding): I3.cfg, Implicit = TRUE.  A grant only
-   dag-builder's implicit edge orders (dag-builder.ts#buildGraph) is in no record,
-   so the rollback never orders it.  CloudFormation has no such edge in
-   either direction, so this is parity; the config shows the recorded-edge
-   assumption is load-bearing.
+   O3-9947.cfg, Implicit = TRUE (fixed by #9947, `Fix9947`): a grant in no
+   record.  A policy names a role and the reader reaches only the role, so no
+   recorded dependency orders the two (an AgentCore gateway target, its
+   gateway's role and that role's policy).  The replay follows the role
+   (plan/role-policy-order.ts#rolePoliciesBehind), for a policy whose reader it
+   does not itself depend on.  It gives way to every other edge (`G9947` in
+   Skipped): the write may not need the grant.  A standalone inline policy keeps its wall (A2).
 
    Assumptions:
      A1  The failed op applied nothing (`markRefusedBeforeApplying`); its own
@@ -235,7 +238,9 @@
          it, right after those ops' steps (plan/failed-ops.ts `failedOpsAfterCompleted`,
          replay-completed.ts `lateFailedOps`, #7725).  A custom resource whose
          handler an op here changed runs there too, right after those ops'
-         steps (failed-after-completed.ts `handlerChanges`, #9329).  A skip-mismatch op
+         steps (failed-after-completed.ts `handlerChanges`, #9329), and so does an
+         Update whose role's policy an op here changed, unless its attempt may
+         read the new copy of a replacement here (#9947).  A skip-mismatch op
          (a record no scenario kind here produces) orders its readers after
          its step too (replay-order.ts, #7746): the replay may re-read it as
          restored and rebuild its move (CdkdSegments.tla).
@@ -302,6 +307,10 @@ Fix9886Off == FALSE
 \* dependent's step moving off that copy.
 Fix9531 == TRUE
 Fix9531Off == FALSE
+\* #9947 fix: with Implicit = TRUE, a write also runs after the restore of a policy of a role its
+\* old record reaches, though no record orders the two (role-policy-order.ts#rolePoliciesBehind).
+Fix9947 == TRUE
+Fix9947Off == FALSE
 
 \* ---------------------------------------------------------------- helpers
 SetOf(s) == {s[i] : i \in DOMAIN s}
@@ -618,7 +627,13 @@ UEdges(ns) ==
                        /\ kind[m] = "moved" /\ m # ns[q[2]].r /\ m # ns[q[1]].r
                        /\ m \in Nearest(ns[q[2]].r, CurDepsF, SetOf(done))
                        /\ ns[q[1]].r \in Nearest(m, CurDepsF, SetOf(done))}}
-  IN <<Intrinsic, T1, T2, T3, T4, T5>>
+      \* #9947: a write after the restore of the grant only a role links it to.  The last class: the
+      \* write may not need it, so a cycle drops these, never an edge that keeps a copy.
+      TG == {<<o, i>> : <<i, o>> \in
+               {q \in (1..K) \X (1..K) :
+                  /\ Fix9947 /\ IsWrite(ns[q[1]]) /\ IsWrite(ns[q[2]])
+                  /\ ns[q[2]].r \in needs[ns[q[1]].r] \ Closure(ns[q[1]].r, OldDepsF)}}
+  IN <<Intrinsic, T1, T2, T3, T4, T5, TG>>
 \* Each edge unless it closes a cycle, class by class; within a class the
 \* edges along the base order first (replay-order.ts `flush`), each ascending.
 RECURSIVE AddEach(_, _, _)
@@ -639,8 +654,8 @@ RKahn(ns, G, rem, out) ==
 UGraph ==
   LET K == Len(UNodes)
       Es == UEdges(UNodes)
-  IN AddEdges(AddEdges(AddEdges(AddEdges(AddEdges(AddEdges({}, Es[1], K), Es[2], K), Es[3], K),
-                                Es[4], K), Es[5], K), Es[6], K)
+  IN AddEdges(AddEdges(AddEdges(AddEdges(AddEdges(AddEdges(AddEdges({}, Es[1], K), Es[2], K), Es[3], K),
+                                         Es[4], K), Es[5], K), Es[6], K), Es[7], K)
 UnifiedPlan == RKahn(UNodes, UGraph, 1..Len(UNodes), <<>>)
 
 Plan == IF Fix7556 THEN UnifiedPlan ELSE PlanBefore7556
@@ -689,6 +704,16 @@ Skipped ==
   \* F5: a grant to or from a create-first replacement whose old copy is gone.
   \/ /\ "F5" \in Skip
      /\ \E r, d \in Res : d \in needs[r] /\ "cfGone" \in {kind[r], kind[d]}
+  \* G9947: a grant no record leads to, whose restore waits for a delete-first replacement while a
+  \* reader of that one's new copy waits for the grant's reader.  The copy must outlast its reader,
+  \* so the grant's edge is dropped and the write may be refused, as before #9947.  (An inline
+  \* policy's own replacement is the same: state never lists its copy.  No kind here has one.)
+  \/ /\ "G9947" \in Skip
+     /\ LET Restore == [x \in Res |-> OldDeps(x) \cup needs[x]] IN
+        \E r, d, x, y \in Res : /\ d \in needs[r] \ Closure(r, OldDepsF)
+                                /\ kind[x] = "df" /\ x \in {d} \cup Closure(d, Restore)
+                                /\ y = r \/ r \in Closure(y, Restore)
+                                /\ \E z \in NewDeps(y) : x = z \/ x \in Closure(z, Both)
 
 \* ---------------------------------------------------------------- spec
 Init ==
