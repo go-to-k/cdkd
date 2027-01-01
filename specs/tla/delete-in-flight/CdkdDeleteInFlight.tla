@@ -17,6 +17,7 @@
      src/provisioning/providers/neptune/instance.ts
      src/provisioning/providers/docdb/instance.ts
      src/provisioning/providers/servicediscovery/namespace.ts
+     src/deployment/rollback-executor/replaced-survivor.ts
      src/provisioning/providers/fsx-filesystem/delete.ts
      src/provisioning/providers/fsx-filesystem/lifecycle.ts
      src/provisioning/providers/lambda-function/delete.ts
@@ -52,6 +53,9 @@
                Only a typed miss confirms absence, including in the wait.
                An unreadable response fails closed. The model assumes the
                correct region and an authoritative DescribeFileSystems miss.
+     Denied    Negative control for replacedDeleteFailureVerdict: refusing the
+               initial request on a live or busy copy leaves that copy kept.
+               Concurrent external deletion is outside this control.
      Unreadable A denied status read after a miss or an accepted delete
                cannot prove the old copy survived for replacement rollback.
      Wait      the site's gone-wait; WaitFails is a wait that ran out, or a poll
@@ -160,6 +164,12 @@ Confirm ==
                      ELSE Refused
   /\ UNCHANGED <<res, inflight, snap, retries>>
 
+Denied ==
+  /\ Mode \in {"fsx", "fsxPrefix", "fsxReadPrefix"}
+  /\ phase = "send" /\ res \in {"live", "busy"}
+  /\ phase' = "done" /\ result' = "kept"
+  /\ UNCHANGED <<res, inflight, snap, retries>>
+
 Unreadable ==
   /\ Mode \in {"fsx", "fsxPrefix", "fsxReadPrefix"}
   /\ phase \in {"confirm", "wait"}
@@ -180,7 +190,7 @@ WaitFails ==
 Next ==
   \/ \E i \in Ids : SnapDone(i)
   \/ DeleteDone \/ Settle \/ Send \/ WaitGone \/ WaitFails
-  \/ Miss \/ Confirm \/ Unreadable
+  \/ Miss \/ Confirm \/ Denied \/ Unreadable
 
 Spec == Init /\ [][Next]_vars
 
