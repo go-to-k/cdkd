@@ -1223,6 +1223,11 @@
       "scenarios": []
     },
     {
+      "name": "cognito-ui-customization",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cognito-userpool-user-ref",
       "annotated": false,
       "scenarios": []
@@ -5937,6 +5942,7 @@
     "cognito-lambda-triggers",
     "cognito-remove-protection-temp-password",
     "cognito-schema-rollback",
+    "cognito-ui-customization",
     "cognito-userpool-user-ref",
     "connect-campaigns",
     "connect-instance",

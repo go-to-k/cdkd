@@ -146,6 +146,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'output-preview/CdkdOutputPreview.tla',
       'parent-slot/CdkdParentSlot.tla',
       'pending-id-add/CdkdPendingIdAdd.tla',
+      'pool-default/CdkdPoolDefault.tla',
       'queued-reader-hold/CdkdQueuedReaderHold.tla',
       'reboot-busy/CdkdRebootBusy.tla',
       'recorded-cycle/CdkdRecordedCycle.tla',

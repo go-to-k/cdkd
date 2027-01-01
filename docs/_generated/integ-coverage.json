@@ -1941,6 +1941,7 @@
         "cognito-remove-protection-temp-password",
         "cognito-resource-server",
         "cognito-schema-rollback",
+        "cognito-ui-customization",
         "cognito-userpool-user-ref",
         "drift-mirrored-values",
         "drift-no-snapshot-spellings",
@@ -2020,6 +2021,9 @@
           "l2"
         ],
         "cognito-schema-rollback": [
+          "l2"
+        ],
+        "cognito-ui-customization": [
           "l2"
         ],
         "cognito-userpool-user-ref": [
@@ -18301,6 +18305,7 @@
     "AWS::Cognito::UserPoolGroup",
     "AWS::Cognito::UserPoolIdentityProvider",
     "AWS::Cognito::UserPoolResourceServer",
+    "AWS::Cognito::UserPoolUICustomizationAttachment",
     "AWS::Cognito::UserPoolUser",
     "AWS::Cognito::UserPoolUserToGroupAttachment",
     "AWS::Connect::ContactFlow",
