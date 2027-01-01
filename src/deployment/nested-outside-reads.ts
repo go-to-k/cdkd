@@ -20,6 +20,7 @@ import { exportNameText } from './intrinsic-resolver/number-text.js';
 import {
   differsOnlyInNumberText,
   givenParameterTexts,
+  type GivenTexts,
   numberRespellingsOf,
   numberSpellingsOf,
   readsInputs,
@@ -337,6 +338,16 @@ export function outsideReadsOf(
   return read ? reads : undefined;
 }
 
+/** Whether an export name may give one of the Number parameters `numbers` itself, not text with it. */
+function mayBeNumber(name: unknown, numbers: ReadonlySet<string>): boolean {
+  if (typeof name !== 'object' || name === null) return false;
+  return Object.entries(name).some(([key, value]: [string, unknown]) =>
+    key === 'Ref'
+      ? typeof value === 'string' && numbers.has(value)
+      : key !== 'Fn::Sub' && key !== 'Fn::Join' && mayBeNumber(value, numbers)
+  );
+}
+
 /**
  * Whether an output may be recorded as the number of a Number parameter it reads, or an export
  * named by one be missing. `record`, the nested stack's row, repeats the outputs: one already
@@ -344,7 +355,7 @@ export function outsideReadsOf(
  */
 function publishesGivenNumber(
   template: CloudFormationTemplate,
-  given: ReadonlyMap<string, string | undefined>,
+  given: ReadonlyMap<string, GivenTexts>,
   record?: ResourceState
 ): boolean {
   const numbers = new Set<string>();
@@ -354,21 +365,21 @@ function publishesGivenNumber(
     const Type = (definition as { Type?: unknown } | null)?.Type;
     if (Type !== 'Number' && Type !== 'List<Number>') continue;
     if (!declaresNoEcho(definition)) numbers.add(name);
-    const text = given.get(name);
-    if (text === undefined) respelled.add(name);
-    else {
-      const items = text.split(',').map((item) => item.trim());
-      for (const [item] of numberRespellingsOf(new Map([[name, items]]))) {
-        respelled.add(name);
-        texts.add(item);
-      }
+    const { texts: items, open } = given.get(name) ?? { texts: [], open: true };
+    if (open) respelled.add(name);
+    const trimmed = items.map((item) => item.trim());
+    for (const [item] of numberRespellingsOf(new Map([[name, trimmed]]))) {
+      respelled.add(name);
+      texts.add(item);
     }
   }
   if (numbers.size === 0 && respelled.size === 0) return false;
   const attributes = record?.attributes ?? {};
   const listed = Object.keys(attributes).some((key) => key.startsWith('Outputs.'));
   return Object.entries(template.Outputs ?? {}).some(([name, output]) => {
-    if (readsInputs(output?.Export?.Name, numbers)) return true;
+    if (mayBeNumber(output?.Export?.Name, numbers)) return true;
+    if (respelled.size === 0) return false;
+    if (readsInputs(output?.Export?.Name, respelled)) return true;
     if (!readsInputs(output?.Value, respelled)) return false;
     const published = attributes[`Outputs.${name}`];
     if (published === undefined) return !listed;
@@ -393,19 +404,32 @@ async function publishesEarlierNumber(
   const spellings = numberSpellingsOf(context.givenNumberTexts ?? new Map(), undefined, []);
   if (!isReadableBag(state.outputs)) return false;
   const outputs = Object.entries(context.template.Outputs ?? {});
+  const parameters = new Set(Object.keys(context.template.Parameters ?? {}));
   const names = new Set(
     outputs.flatMap(([name, o]) => (holds(o.Condition) === true ? [name] : []))
   );
   for (const [name, output] of outputs) {
-    if (names.has(name) && Object.hasOwn(state.outputs ?? {}, name)) {
-      const number = await resolve(output.Export?.Name).catch(() => undefined);
+    if (
+      names.has(name) &&
+      Object.hasOwn(state.outputs ?? {}, name) &&
+      !selectsByUnknown(output.Export?.Name, holds)
+    ) {
+      const exportName = output.Export?.Name;
+      const known = namesKnownTo(state);
+      const number =
+        mayBeNumber(exportName, parameters) && (await resolve(exportName).catch(() => undefined));
       const exported =
-        typeof number === 'number' && exportNameText(await publish(output.Export?.Name));
+        (Number.isFinite(number) || readsInputs(exportName, spellings.readers)) &&
+        exportNameText(await publish(exportName).catch(() => undefined));
       if (
         typeof exported === 'string' &&
-        !namesKnownTo(state).has(exported) &&
+        !known.has(exported) &&
+        (Number.isFinite(number) ||
+          [...known].some((one) =>
+            differsOnlyInNumberText(one, exported, spellings.respellings)
+          )) &&
         !isExportAliasCollision(exported, name, names) &&
-        !readsNoEcho(output.Export?.Name, context.template, holds)
+        !readsNoEcho(exportName, context.template, holds)
       ) {
         return true;
       }
@@ -643,7 +667,7 @@ async function ownReadsVerdict(
       properties: picked(record.properties, keys),
     } as ResourceState;
   }
-  const outputs = await outputsVerdict(template, state, reads, holds, publish);
+  const outputs = await outputsVerdict(template, state, reads, holds, publish, resolve);
   if (outputs === 'moved') return outputs;
   if (
     check.subject !== 'unsent' &&
@@ -718,7 +742,9 @@ async function outputsVerdict(
   state: StackState,
   reads: ReadsOutside,
   holds: ConditionVerdict,
-  resolve: (node: unknown) => Promise<unknown>
+  resolve: (node: unknown) => Promise<unknown>,
+  /** Without `publishes`: a Number gives its number. */
+  asNumber: (node: unknown) => Promise<unknown>
 ): Promise<Verdict> {
   const recorded = isReadableBag(state.outputs) ? (state.outputs ?? {}) : {};
   const exportNames = namesKnownTo(state);
@@ -740,7 +766,11 @@ async function outputsVerdict(
     if (!present) continue;
     if (reads(exported) && selectsByUnknown(exported, holds)) {
       verdict = 'unproven';
-    } else if (reads(exported) && !readsNoEcho(exported, template, holds)) {
+    } else if (
+      reads(exported) &&
+      // The deploy refuses such a name, so its number is never recorded.
+      !(readsNoEcho(exported, template, holds) && typeof (await asNumber(exported)) === 'number')
+    ) {
       const now = exportNameText(await resolve(exported));
       // Two exports may have swapped their names.
       if (

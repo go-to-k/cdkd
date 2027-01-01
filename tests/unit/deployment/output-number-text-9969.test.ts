@@ -391,6 +391,94 @@ it('leaves a nested stack alone whose Number names an export another output take
   expect((await w.diff(template)).changed).toEqual([]);
 });
 
+it.each([
+  ['a masked Number', { P: { Type: 'Number' } }, {}, { Ref: 'P' }, { P: { Ref: 'Hidden' } }],
+  [
+    'a hidden condition',
+    { P: { Type: 'Number', Default: '7' }, H: { Type: 'String' } },
+    { C: { 'Fn::Equals': [{ Ref: 'H' }, '80801'] } },
+    { 'Fn::If': ['C', 'lit', { Ref: 'P' }] },
+    { H: { Ref: 'Hidden' } },
+  ],
+])('leaves a nested stack alone whose export name depends on %s', async (_what, Parameters, Conditions, Name, passed) => {
+  const w = new World();
+  const template = {
+    Parameters: { Hidden: { Type: 'String', NoEcho: true, Default: '80801' } },
+    Resources: {
+      C: w.nested(
+        {
+          Parameters,
+          Conditions,
+          Resources: { Q: QUEUE },
+          Outputs: { O: { Value: 'v', Export: { Name } } },
+        },
+        passed
+      ),
+    },
+  };
+  expect(await w.deploy(template)).toBeUndefined();
+  expect((await w.diff(template)).changed).toEqual([]);
+});
+
+it.each([
+  ['an output of its own child', { Value: { 'Fn::GetAtt': ['G', 'Outputs.O'] } }],
+  ['an export name that is text', { Value: 'v', Export: { Name: { 'Fn::Sub': 'x-${P}' } } }],
+])('reads the child record no more often for a canonical Number beside %s', async (_what, output) => {
+  const readsWith = async (Parameters: Bag): Promise<number> => {
+    const w = new World();
+    const template = {
+      Resources: {
+        C: w.nested({
+          Parameters,
+          Resources: {
+            Q: QUEUE,
+            G: w.nested({ Resources: { Q: QUEUE }, Outputs: { O: { Value: 'v' } } }),
+          },
+          Outputs: { M: output },
+        }),
+      },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    const getState = vi.spyOn(w.backend, 'getState');
+    expect(await w.deploy(template)).toBeUndefined();
+    return getState.mock.calls.length;
+  };
+  expect(await readsWith({ P: { Type: 'Number', Default: '7' } })).toBe(
+    await readsWith({ P: { Type: 'String', Default: '7' } })
+  );
+});
+
+it('runs a nested stack once whose export name was built from the number', async () => {
+  const w = new World();
+  const template = {
+    Resources: {
+      C: w.nested({
+        Parameters: {
+          Versions: { Type: 'List<Number>', Default: '15.10,14.20' },
+          Idx: { Type: 'String', Default: '0' },
+        },
+        Resources: { Q: QUEUE },
+        Outputs: {
+          O: {
+            Value: 'v',
+            Export: {
+              Name: {
+                'Fn::Join': ['', ['x-', { 'Fn::Select': [{ Ref: 'Idx' }, { Ref: 'Versions' }] }]],
+              },
+            },
+          },
+        },
+      }),
+    },
+  };
+  expect(await w.deploy(template)).toBeUndefined();
+  const record = w.states.get('R~C')!;
+  w.states.set('R~C', { ...record, outputs: { O: 'v', 'x-15.1': 'v' }, exportNames: ['x-15.1'] } as never);
+  expect(await w.deploy(template)).toBeUndefined();
+  expect(w.states.get('R~C')!.exportNames).toEqual(['x-15.10']);
+  expect((await w.diff(template)).changed).toEqual([]);
+});
+
 describe('withChildSpellings', () => {
   const grandchild = {
     Parameters: { P: { Type: 'Number' } },
@@ -407,7 +495,7 @@ describe('withChildSpellings', () => {
       Other: { Value: { Ref: 'N' } },
     },
   };
-  const spellingsRead = (reader: unknown) =>
+  const spellingsRead = (reader: unknown, passed: unknown = { Ref: 'S' }) =>
     withChildSpellings(
       NO_NUMBER_SPELLINGS,
       {
@@ -419,7 +507,15 @@ describe('withChildSpellings', () => {
       () =>
         ({
           identity: 'c',
-          template: child,
+          template: {
+            ...child,
+            Resources: {
+              G: {
+                Type: 'AWS::CloudFormation::Stack',
+                Properties: { Parameters: { P: passed } },
+              },
+            },
+          },
           childTemplate: () => ({
             identity: 'g',
             template: grandchild,
@@ -428,6 +524,16 @@ describe('withChildSpellings', () => {
         }) as never,
       {}
     ).respellings;
+
+  it('takes every text an Fn::If may pass down', () => {
+    const passed = { 'Fn::If': ['Prod', { Ref: 'S' }, '14.20'] };
+    expect(spellingsRead({ 'Fn::GetAtt': ['C', 'Outputs.O'] }, passed)).toEqual(
+      new Map([
+        ['007', '7'],
+        ['14.20', '14.2'],
+      ])
+    );
+  });
 
   it('follows a text passed down by Ref, and only through the output that is read', () => {
     expect(spellingsRead({ 'Fn::GetAtt': ['C', 'Outputs.O'] })).toEqual(new Map([['007', '7']]));

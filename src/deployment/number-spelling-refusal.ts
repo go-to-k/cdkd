@@ -112,22 +112,44 @@ export function numberSpellingsOf(
   };
 }
 
-/** The text each parameter of a nested stack is given, `undefined` where only a deploy knows it. */
+/** What a nested stack's parameter may be given. */
+export interface GivenTexts {
+  readonly texts: readonly string[];
+  /** Whether only a deploy knows the rest. */
+  readonly open: boolean;
+}
+
+/** Each text a value may bring: its literals, and what the parameters it reads were given. */
+function textsIn(node: unknown, above: ReadonlyMap<string, GivenTexts>): GivenTexts {
+  if (typeof node === 'string' || typeof node === 'number') {
+    return { texts: String(node).split(','), open: false };
+  }
+  if (typeof node !== 'object' || node === null) return { texts: [], open: false };
+  const ref = (node as { Ref?: unknown }).Ref;
+  if (ref !== undefined) return above.get(String(ref)) ?? { texts: [], open: true };
+  const parts = Object.values(node).map((value) => textsIn(value, above));
+  return {
+    texts: parts.flatMap(({ texts }) => texts),
+    open: !Array.isArray(node) || parts.some(({ open }) => open),
+  };
+}
+
 export function givenParameterTexts(
   template: CloudFormationTemplate,
   passed: Readonly<Record<string, unknown>>,
   /** The same for the stack that passes them. */
-  above: ReadonlyMap<string, string | undefined> = new Map()
-): Map<string, string | undefined> {
+  above: ReadonlyMap<string, GivenTexts> = new Map()
+): Map<string, GivenTexts> {
   return new Map(
-    Object.entries(template.Parameters ?? {}).map(([name, definition]) => {
-      const given = Object.hasOwn(passed, name)
-        ? passed[name]
-        : ((definition as { Default?: unknown } | null)?.Default ?? '');
-      if (typeof given === 'string' || typeof given === 'number') return [name, String(given)];
-      const ref = (given as { Ref?: unknown } | null)?.Ref;
-      return [name, typeof ref === 'string' ? above.get(ref) : undefined];
-    })
+    Object.entries(template.Parameters ?? {}).map(([name, definition]) => [
+      name,
+      textsIn(
+        Object.hasOwn(passed, name)
+          ? passed[name]
+          : (definition as { Default?: unknown } | null)?.Default,
+        above
+      ),
+    ])
   );
 }
 
@@ -147,7 +169,7 @@ export function withChildSpellings(
     parent: CloudFormationTemplate,
     load: ChildTemplateLoader,
     chain: ReadonlySet<string>,
-    above: ReadonlyMap<string, string | undefined>,
+    above: ReadonlyMap<string, GivenTexts>,
     /** The outputs of `parent` that the stack above it reads. */
     outputs: unknown,
     rows?: Readonly<Record<string, ResourceState>>
@@ -172,7 +194,7 @@ export function withChildSpellings(
         const { Type } = (definition ?? {}) as { Type?: unknown };
         if ((Type !== 'Number' && Type !== 'List<Number>') || declaresNoEcho(definition)) continue;
         if (!published.includes(`"Ref":"${name}"`) && !published.includes(`\${${name}}`)) continue;
-        for (const item of (given.get(name) ?? '').split(',')) {
+        for (const item of given.get(name)?.texts ?? []) {
           const text = item.trim();
           if (text !== '' && Number.isFinite(Number(text))) texts.set(text, text);
         }
