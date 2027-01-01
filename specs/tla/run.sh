@@ -485,6 +485,7 @@ module_for() {
     deadline-retry) echo CdkdDeadlineRetry.tla ;;
     superseded-entries) echo CdkdSupersededEntries.tla ;;
     kept-creates) echo CdkdKeptCreates.tla ;;
+    finish-segment) echo CdkdFinishSegment.tla ;;
     moved-id-cleanup) echo CdkdMovedIdCleanup.tla ;;
     retained-copies) echo CdkdRetainedCopies.tla ;;
     repoint-plan) echo CdkdRepointPlan.tla ;;

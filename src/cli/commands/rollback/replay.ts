@@ -154,10 +154,9 @@ import { discardOrphanedPending, setAsideSuperseded } from './superseded-segment
 import {
   carryCopiesDown,
   copiesBeside,
-  newerReaderHit,
-  newerReaderRefusal,
 } from '../../../deployment/rollback-executor/newer-readers-preflight.js';
-import { isNestedRecordName } from '../../../state/nested-stack-name.js';
+import { heldLine, heldStopError, startSegment } from './segment-finish.js';
+import type { SegmentHolds } from '../../../deployment/rollback-executor/segment-holds.js';
 import {
   retryStateSaveOverOwnWrite,
   StateOverwriteRefusedError,
@@ -166,7 +165,6 @@ import {
   remainingAfterFailedReplay,
   firstFailedOpPass,
   laterFailedOpPasses,
-  splitDeferredReaders,
   journalStamps,
   failedOpsSetter,
   stripFailedOpsJournal,
@@ -593,6 +591,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     const oldestInitialDeploy = journal.segments[0]?.initialDeploy === true;
     let totalFailures = 0;
     let newerRefusal: Error | undefined;
+    let segmentHeld: SegmentHolds | undefined;
     let totalWarnings = 0;
     let keptForLinks = false;
     const failedOrphanIds: string[] = [];
@@ -690,38 +689,38 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                   const failedOps = splitImportedOps(segment.failedOperations ?? [], segment);
                   // Captured before the replay below strips the failed ops.
                   const failedForGuard = segment.failedOperations ?? [];
-                  const {
-                    now: failedToReplay,
-                    deferred: deferredReaders,
-                    late: lateRecreates,
-                    awaits,
-                  } = splitDeferredReaders(
+                  const start = startSegment(
+                    {
+                      operations: completedOps,
+                      stateResources,
+                      newerIds,
+                      orphanLogicalIds,
+                      moves: revisionMoves,
+                      orphanedReaders: orphaned,
+                      ...copiesBeside(supersededHost, journal, segment),
+                    },
                     failedOpsToReplay(
                       failedOps.replay,
                       options.revertFailed === true,
                       orphanLogicalIds
                     ),
-                    stateResources,
-                    completedOps
+                    stackName
                   );
-                  const newerHit = newerReaderHit({
-                    operations: completedOps,
-                    failedOperations: [...failedToReplay, ...deferredReaders, ...lateRecreates],
-                    stateResources,
-                    newerIds,
-                    orphanLogicalIds,
-                    moves: revisionMoves,
-                    orphanedReaders: orphaned,
-                    ...copiesBeside(supersededHost, journal, segment),
-                  });
-                  if (newerHit !== undefined) {
-                    newerRefusal = newerReaderRefusal(
-                      newerHit,
-                      stackName,
-                      isNestedRecordName(stackName)
-                    );
+                  if (start.kind === 'refused') {
+                    newerRefusal = start.refusal;
                     logger.error(newerRefusal.message);
                     return { failures: 1, warnings: 0, interrupted: false };
+                  }
+                  const {
+                    now: failedToReplay,
+                    deferred: deferredReaders,
+                    late: lateRecreates,
+                    awaits,
+                  } = start.passes;
+                  const heldForNewer = start.holds.held;
+                  if (heldForNewer.size > 0) {
+                    segmentHeld = start.holds;
+                    logger.warn(`  ${heldLine(start.holds)}`);
                   }
                   const failedJournal: FailedOpsJournal = {
                     segment,
@@ -815,6 +814,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                         orphanLogicalIds,
                         orphanedReaders: orphaned,
                         failedOperations: failedForGuard,
+                        heldForNewer,
                         reversalUpstreams: movedByFailedOps,
                         heldReaders: heldFromSweep(
                           [...deferredReaders, ...lateRecreates],
@@ -900,6 +900,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           );
           break;
         }
+        // Held ops keep the segment, and every older one, for a run with nothing held.
+        if (segmentHeld !== undefined) break;
         await evidence.pop(setup.stateBackend, revisionMoves, segment, stateResources);
         journal.segments.pop();
         carryCopiesDown(journal.segments, segment);
@@ -926,7 +928,9 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     } finally {
       await createTokenLedger.saveOutcomes();
       await eventRecorder.finalize(
-        totalFailures > 0 || interrupted || declinedRewrite ? 'FAILED' : 'SUCCEEDED'
+        totalFailures > 0 || interrupted || declinedRewrite || segmentHeld !== undefined
+          ? 'FAILED'
+          : 'SUCCEEDED'
       );
     }
 
@@ -965,6 +969,9 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
             ? `: a newer segment's record reads what the next segment would delete (see above).`
             : failedRollbackTail(stackName, region, failedOrphanIds, totalFailures, options))
       );
+    }
+    if (segmentHeld !== undefined) {
+      throw heldStopError(segmentHeld, stackName, journal.segments.length - 1);
     }
     if (totalWarnings > 0) {
       throw new PartialFailureError(

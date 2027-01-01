@@ -61,7 +61,7 @@ describe('the plan leaves the run as main does (#9562)', () => {
     };
     recheck.calls = 0;
     const shown = await planText(journal);
-    expect(shown).toMatch(/May be REFUSED at run time: Not rolling back this journal segment: T,/);
+    expect(shown).toMatch(/May be HELD [^\n]*because T, which a newer deploy wrote/);
     expect(recheck.calls).toBe(0);
   });
 
@@ -109,7 +109,7 @@ describe('the plan leaves the run as main does (#9562)', () => {
     };
     recheck.calls = 0;
     const shown = await planText(journal);
-    expect(shown).toMatch(/May be REFUSED at run time: a resource this rollback may move/);
+    expect(shown).toMatch(/May be HELD at run time: a resource this rollback may move/);
     expect(recheck.calls).toBe(1);
   });
 
@@ -151,7 +151,7 @@ describe('the plan leaves the run as main does (#9562)', () => {
     };
     recheck.calls = 0;
     const shown = await planText(journal);
-    expect(shown).toMatch(/May be REFUSED at run time: Not rolling back this journal segment: T,/);
+    expect(shown).toMatch(/May be HELD [^\n]*because T, which a newer deploy wrote/);
     // Main asks for the middle segment and stops at the oldest: so does the plan.
     expect(recheck.calls).toBe(1);
   });
@@ -186,7 +186,7 @@ describe('the plan leaves the run as main does (#9562)', () => {
     };
     recheck.calls = 0;
     const shown = await planText(journal);
-    expect(shown).toMatch(/May be REFUSED at run time: Not rolling back this journal segment: T,/);
+    expect(shown).toMatch(/May be HELD [^\n]*because T, which a newer deploy wrote/);
     expect(shown).not.toMatch(/^ *REFUSED:/m);
     expect(recheck.calls).toBe(1);
   });

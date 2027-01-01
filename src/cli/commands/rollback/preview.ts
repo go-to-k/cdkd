@@ -53,6 +53,7 @@ import {
   proofsInDoubt,
 } from './preview-apply.js';
 
+import { failedPasses, heldLine, holdsFor, olderNotRun } from './segment-finish.js';
 export { previewNestedChildRevert } from './preview-child.js';
 import { previewNestedChildRevert } from './preview-child.js';
 export {
@@ -67,14 +68,15 @@ import {
   keptOps,
   markPlannedLeft,
   MOVED_REFUSAL,
+  MOVED_HOLD,
   readersByUpstream,
   relabels,
   rowRepoints,
   UNDECIDED_REFUSAL,
+  UNDECIDED_HOLD,
   undecidedLabel,
 } from './preview-repoints.js';
 import {
-  newerReaderHit,
   newerReaderRefusal,
   copiesBeside,
   newerRetainedCreates,
@@ -156,11 +158,13 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
     const segment = journal.segments[s]!;
     // A newer row decided at run time decides what this segment's ops meet: show their worst case.
     let tail = undecided;
+    let heldHere: ReadonlySet<string> = new Set();
+    const nested = isNestedRecordName(stackName);
     logger.info(
       `\n  Segment ${s + 1}/${journal.segments.length} (${safe(segment.reason)}${segment.runId ? `, run ${safe(segment.runId)}` : ''}):`
     );
     const failedOps = splitImportedOps(segment.failedOperations ?? [], segment);
-    const completedOps = splitImportedOps(segment.operations, segment, orphanLogicalIds);
+    let completedOps = splitImportedOps(segment.operations, segment, orphanLogicalIds);
     loadSegmentMoves(moves, segment);
     repoints.nextSegment();
     gate.noteSegment(segment);
@@ -168,7 +172,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
     // As the run's pending set: only a completed op replays its moved record itself. A failed,
     // left or displaced op's resource is swept like any other reader.
     const segmentIds = new Set(completedOps.replay.map((op) => op.logicalId));
-    const failedToReplay = failedOpsToReplay(
+    let failedToReplay = failedOpsToReplay(
       failedOps.replay,
       options.revertFailed === true,
       orphanLogicalIds
@@ -191,17 +195,22 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       })),
       [planAtStart, planStateView]
     );
+    const passes = failedPasses(failedToReplay, planStateView, completedOps.replay);
+    const holdsBy = (ids: ReadonlySet<string>, kept: readonly LeftLiveReaderCopy[] = []) =>
+      holdsFor(
+        {
+          operations: completedOps.replay,
+          stateResources: planStateView,
+          newerIds: ids,
+          orphanLogicalIds,
+          moves,
+          orphanedReaders,
+          ...copiesBeside(undefined, journal, segment, kept),
+        },
+        passes
+      );
     const hitBy = (ids: ReadonlySet<string>, kept: readonly LeftLiveReaderCopy[] = []) =>
-      newerReaderHit({
-        operations: completedOps.replay,
-        failedOperations: failedToReplay,
-        stateResources: planStateView,
-        newerIds: ids,
-        orphanLogicalIds,
-        moves,
-        orphanedReaders,
-        ...copiesBeside(undefined, journal, segment, kept),
-      });
+      holdsBy(ids, kept).hits[0];
     // Only the message and this check take the ones in doubt: an older segment decides them anew.
     const sureHit = hitBy(newerIds);
     // A replayed failed op voids a proof only on an id a newer segment completed or this one
@@ -249,14 +258,35 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
           !(
             sureHit!.copy === undefined && mayYetSettle(planStateView, sureHit!.reader, strippable)
           );
+      const nestedChild = nested;
+      const wide = holdsBy(new Set([...newerIds, ...unsure, ...strippable]), mayLeave);
       if (!undecided && !moveDecides && stops) {
-        logger.info(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
-        break;
+        if (nestedChild) {
+          logger.info(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
+          break;
+        }
+        const sure = holdsBy(newerIds);
+        heldHere = sure.held;
+        logger.info(`    ${heldLine(sure)}`);
+        const unheld = (op: { logicalId: string }) => !sure.held.has(op.logicalId);
+        completedOps = { ...completedOps, replay: completedOps.replay.filter(unheld) };
+        failedToReplay = failedToReplay.filter(unheld);
+        failedOps.replay = failedOps.replay.filter(unheld);
+      } else if (nestedChild) {
+        // What a newer segment's undecided row leaves decides whether this one runs: show its ops.
+        logger.info(safeMsg`    May be REFUSED at run time: ${asIsMessage(refusal)}`);
       }
-      // What a newer segment's undecided row leaves decides whether this one runs: show its ops.
-      logger.info(safeMsg`    May be REFUSED at run time: ${asIsMessage(refusal)}`);
-    } else if (moveDecides) logger.info(MOVED_REFUSAL);
-    else if (undecided && newerIds.size > 0) logger.info(UNDECIDED_REFUSAL);
+      if (!nestedChild) {
+        const may = {
+          hits: wide.hits,
+          held: new Set([...wide.held].filter((id) => !heldHere.has(id))),
+        };
+        if (may.held.size > 0)
+          logger.info(`    May be HELD at run time: ${heldLine(may).slice(5)}`);
+      }
+    } else if (moveDecides) logger.info(nested ? MOVED_REFUSAL : MOVED_HOLD);
+    else if (undecided && newerIds.size > 0)
+      logger.info(nested ? UNDECIDED_REFUSAL : UNDECIDED_HOLD);
     // Main stops at a refusal it does not hold as undecided, so it never asks AWS about this or an
     // older segment's ops; past any other check main asks, and the run reuses what it leaves.
     if (mainStops) guessed = true;
@@ -505,6 +535,10 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       markPlannedLeft(moves, plan, held, planStateView, segment);
     }
     // What a row the run decides leaves is not known here. Main's own verdict: a move only adds lines.
+    if (heldHere.size > 0) {
+      if (s > 0) logger.info(olderNotRun(s, heldHere.size));
+      break;
+    }
     const restored = mainUndecided ? {} : restoredByReplay(segment, planStateView);
     popped = newerIdsLeftBy(segment, newerIds, popped, restored);
   }

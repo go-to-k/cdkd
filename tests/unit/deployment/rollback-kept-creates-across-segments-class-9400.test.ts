@@ -87,11 +87,11 @@ function failsInOneSegment(
   return verdict;
 }
 
-/** The older segment never ran: A untouched on its new copy, the run stopped on the refusal. */
+/** The older segment finished with A held: A untouched on its new copy, nothing held sent. */
 function expectRefused(run: Run): void {
-  expect((run.refusal as { code?: string } | undefined)?.code).toBe('ROLLBACK_SEGMENT_READ_BY_NEWER');
-  expect(run.result.failures).toBe(1);
-  expect(run.touched.filter((id) => id === 'A' || id === 'RA')).toEqual([]);
+  expect(run.refusal).toBeUndefined();
+  expect(run.held?.held.has('A')).toBe(true);
+  expect(run.touched.filter((id) => run.held!.held.has(id))).toEqual([]);
   expect(run.live.has('a-new')).toBe(true);
   expect(run.state['A']?.physicalId).toBe('a-new');
 }
@@ -121,6 +121,7 @@ describe('a record a newer segment left in state stops an older segment that wou
               // T deleted with the newer segment: nothing newer reads A, so the replay runs as one
               // segment would.
               expect(run.refusal).toBeUndefined();
+              expect(run.held).toBeUndefined();
               expect(run.deleted).toContain('t-new');
               expect(brokenReads(run)).toEqual([]);
               expect(untracked(run)).toEqual([]);
@@ -175,6 +176,7 @@ describe('every way a newer segment leaves T in state stops the older segment (#
           });
           if (skip === 'gone') {
             expect(run.refusal).toBeUndefined();
+            expect(run.held).toBeUndefined();
             expect(run.deleted).toContain('a-new');
           } else {
             expect(run.state['T']).toBeDefined();
@@ -207,6 +209,7 @@ describe('an older segment that replays T again (#9400)', () => {
       it(`runs when its op reverts T in place: T ${variant} by the newer segment, ${how} A`, async () => {
         const run = await runScenario({ ...base, olderTargetUpdate: true });
         expect(run.refusal).toBeUndefined();
+        expect(run.held).toBeUndefined();
         expect(run.state['T']?.properties).toEqual({ DisplayName: 't-older' });
       });
       for (const mismatch of ['create', 'replace', 'stale'] as const) {

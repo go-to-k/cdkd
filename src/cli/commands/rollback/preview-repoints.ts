@@ -97,6 +97,17 @@ export const UNDECIDED_REFUSAL =
   '    May be REFUSED at run time: what an earlier row decided at run time leaves decides ' +
   "whether a newer segment's resource reads what this segment changes";
 
+/** As `UNDECIDED_REFUSAL`, where the run holds what a newer resource reads and runs the rest. */
+export const UNDECIDED_HOLD =
+  '    May be HELD at run time: what an earlier row decided at run time leaves decides which ' +
+  "operations of this segment a newer segment's resource reads, and the run holds them";
+
+/** As `MOVED_REFUSAL`, where the run holds what a newer resource reads and runs the rest. */
+export const MOVED_HOLD =
+  '    May be HELD at run time: a resource this rollback may move is read here or by a newer ' +
+  "segment's resource, so which operations of this segment a newer resource reads, which the run " +
+  'holds, is decided when the run meets it';
+
 /** The newer-reader check a move may trip, which the plan cannot evaluate before the run moves. */
 export const MOVED_REFUSAL =
   '    May be REFUSED at run time: a resource this rollback may move is read here or by a newer ' +

@@ -154,6 +154,8 @@ export async function replayRollbackUnbound(
     revisionMoves?: RevisionMoves;
     reversalUpstreams?: readonly string[];
     heldReaders?: ReadonlySet<string>;
+    /** Ops a newer record still reads (`segmentHolds`): never stepped, so still pending. */
+    heldForNewer?: ReadonlySet<string>;
     /** Every entry the run's saves list, loaded ones included, read live. */
     listedCopies?: () => readonly SupersededResourceRecord[];
     recordReversal?: RecordReversal | undefined;
@@ -236,7 +238,9 @@ export async function replayRollbackUnbound(
   }
 
   if (!sweepOnly) {
-    ctx.logger.info(`Rolling back ${operations.length} completed operation(s)...`);
+    ctx.logger.info(
+      `Rolling back ${operations.filter((op) => options.heldForNewer?.has(op.logicalId) !== true).length} completed operation(s)...`
+    );
     ctx.recordEvent?.({ eventType: 'ROLLBACK_STARTED', stackName });
   }
 
@@ -648,6 +652,7 @@ export async function replayRollbackUnbound(
     const leftForRerun = new Set([
       ...[...failedOps].filter((f) => !supersededSkips.has(f)).map((failed) => failed.logicalId),
       ...(options.heldReaders ?? []),
+      ...(options.heldForNewer ?? []),
     ]);
     const { repoint, ambiguous, nested } = readersToRepoint(
       stateResources,
@@ -762,6 +767,7 @@ export async function replayRollbackUnbound(
       result.interrupted = true;
       break;
     }
+    if (options.heldForNewer?.has(op.logicalId) === true) continue;
     await runReadyLate(false);
     if (result.interrupted) break;
     await sweepReaders();

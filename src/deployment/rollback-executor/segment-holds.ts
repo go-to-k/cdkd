@@ -1,0 +1,72 @@
+import {
+  newerReaderHits,
+  type NewerReaderArgs,
+  type NewerReaderHit,
+} from './newer-readers-preflight.js';
+import { replaySteps } from './plan.js';
+import { stringDependencies } from './replay-completed-settle.js';
+import { replayRunOperations, replayRunView } from './replay-view.js';
+
+export interface SegmentHolds {
+  /** What a record that stays reads, in the order the refusal names them. */
+  readonly hits: readonly NewerReaderHit[];
+  /** The logical ids of this segment's ops its run leaves as they are. */
+  readonly held: ReadonlySet<string>;
+}
+
+/**
+ * The ops of a segment a record that stays still reads, and every op that must not run without
+ * them: what a held op's own record reads, every op a replay-order edge puts after a held one
+ * (taken before a cycle drops it), and, once a completed op is held, every failed op replayed
+ * after the completed ops. `laterFailed` names those failed ops.
+ */
+export function segmentHolds(
+  args: NewerReaderArgs & { readonly laterFailed: readonly string[] }
+): SegmentHolds {
+  const { hits, acting } = newerReaderHits(args);
+  const held = new Set<string>();
+  if (hits.length === 0) return { hits, held };
+  const { stateResources } = args;
+  const completedIds = new Set(args.operations.map((op) => op.logicalId));
+  const opIds = new Set([...completedIds, ...args.failedOperations.map((op) => op.logicalId)]);
+  const after = new Map<string, Set<string>>();
+  const view = replayRunView(args.moves, () => []);
+  replaySteps(
+    replayRunOperations(args.operations, stateResources, view),
+    stateResources,
+    new Set(args.orphanLogicalIds),
+    undefined,
+    view,
+    (first, then) => {
+      const next = after.get(first) ?? new Set<string>();
+      next.add(then);
+      after.set(first, next);
+    }
+  );
+  const todo: string[] = [];
+  const hold = (id: string): void => {
+    if (!opIds.has(id) || held.has(id)) return;
+    held.add(id);
+    todo.push(id);
+  };
+  const depsOf = (id: string): string[] =>
+    Object.hasOwn(stateResources, id) ? stringDependencies(stateResources[id]?.dependencies) : [];
+  for (const hit of hits) {
+    // A record outside the segment is sent a call only through the ops it reads.
+    if (opIds.has(hit.target)) hold(hit.target);
+    else for (const dep of depsOf(hit.target)) hold(dep);
+  }
+  for (;;) {
+    while (todo.length > 0) {
+      const id = todo.pop()!;
+      // A held op stays on its new copy: what it reads stays too.
+      for (const dep of depsOf(id)) if (dep !== id && acting.has(dep)) hold(dep);
+      for (const then of after.get(id) ?? []) hold(then);
+    }
+    if (![...held].some((id) => completedIds.has(id))) break;
+    const before = held.size;
+    for (const id of args.laterFailed) hold(id);
+    if (held.size === before) break;
+  }
+  return { hits, held };
+}
