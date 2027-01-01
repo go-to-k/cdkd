@@ -165,6 +165,9 @@ export interface UpdateContext extends SecretMaskingContext {
   /** Cloud Control accepted a request of this update; its marks follow only if the wait fails. */
   noteAcceptedRequest?: (() => void) | undefined;
 
+  /** Shared by every attempt of one update, so its retries do not start the count again. */
+  runningOperationWaits?: { count: number } | undefined;
+
   /**
    * Call only after the add succeeds, naming items AWS lacked before: convergence may remove them.
    * Name removed items only if `readUnsettled` expects them. A `*.heldBefore` path instead names

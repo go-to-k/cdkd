@@ -133,7 +133,7 @@ export async function updateWithRollbackRetry(
     resourceType,
     removal.properties,
     await convertReplayedScalars(resourceType, previous, [secrets, logOnlyNeedles]),
-    { ...context, ...removal.context },
+    { ...context, ...removal.context, runningOperationWaits: { count: 0 } },
   ];
   // An injected reset is sent but never recorded: the record keeps the template.
   const recorded = (result: ResourceUpdateResult | undefined): ResourceUpdateResult | undefined => {

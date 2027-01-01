@@ -26,15 +26,24 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => child };
 });
 
-const interrupted = vi.hoisted(() => ({ value: false }));
-vi.mock('../../../src/provisioning/interrupt-watch.js', async (importOriginal) => ({
+const identityCheck = vi.hoisted(() => vi.fn());
+vi.mock('../../../src/provisioning/cloud-control/delete-identity.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  startInterruptWatch: () => ({
-    isInterrupted: () => interrupted.value,
-    onInterrupted: () => new Error('interrupted'),
-    dispose: () => undefined,
-  }),
+  assertRecordedIdentityBeforeCcDelete: identityCheck,
 }));
+
+const interrupted = vi.hoisted(() => ({ value: false }));
+vi.mock('../../../src/provisioning/interrupt-watch.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../src/provisioning/interrupt-watch.js')>();
+  return {
+    ...real,
+    startInterruptWatch: () => ({
+      isInterrupted: () => interrupted.value,
+      onInterrupted: () => new real.InterruptedWaitError('interrupted'),
+      dispose: () => undefined,
+    }),
+  };
+});
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { ccProtectionProperty } from '../../../src/provisioning/cc-protection-properties.js';
@@ -160,7 +169,7 @@ describe('a call Cloud Control refuses because an earlier operation still runs (
   it('does not wait after Ctrl-C', async () => {
     interrupted.value = true;
     const calls = wire('SUCCESS');
-    await expect(update()).rejects.toThrow(/Concurrent operation found/);
+    await expect(update()).rejects.toThrow(/interrupted/);
     expect(calls).toEqual(['UpdateResourceCommand']);
   });
 
@@ -169,7 +178,7 @@ describe('a call Cloud Control refuses because an earlier operation still runs (
     async (end) => {
       const calls = wire(end, { onEnd: () => void (interrupted.value = true) });
       await expect(provider.delete('Rg', 'rg-1', TYPE, {})).rejects.toThrow(
-        /Concurrent operation found/
+        /interrupted/
       );
       expect(calls.filter((c) => c === 'DeleteResourceCommand')).toHaveLength(1);
     }
@@ -209,12 +218,61 @@ describe('a call Cloud Control refuses because an earlier operation still runs (
     expect(sends).toBe(MAX_RUNNING_OPERATION_WAITS + 2);
   });
 
-  it('restores a protection the operation it waited for had turned on', async () => {
+  it('counts the waits over every attempt that shares a context', async () => {
+    const calls = wire('SUCCESS', { refusals: Infinity, polls: 0 });
+    const context = { runningOperationWaits: { count: 0 } };
+    await expect(update(context)).rejects.toThrow(/Concurrent operation found/);
+    await expect(update(context)).rejects.toThrow(/Concurrent operation found/);
+    expect(calls.filter((c) => c === 'UpdateResourceCommand')).toHaveLength(
+      MAX_RUNNING_OPERATION_WAITS + 2
+    );
+  });
+
+  it('takes a delete it waited for as its own, and never deletes again', async () => {
+    const calls = wire('SUCCESS', { kind: 'DELETE' });
+    await provider.delete('Rg', 'rg-1', TYPE, {});
+    expect(calls.filter((c) => c === 'DeleteResourceCommand')).toHaveLength(1);
+  });
+
+  it('deletes after a running delete that failed', async () => {
+    const calls = wire('FAILED', { kind: 'DELETE' });
+    await provider.delete('Rg', 'rg-1', TYPE, {});
+    expect(calls.filter((c) => c === 'DeleteResourceCommand')).toHaveLength(2);
+  });
+
+  it('never updates what may have taken the identifier after a running delete', async () => {
+    const calls = wire('SUCCESS', { kind: 'DELETE' });
+    await expect(update()).rejects.toThrow(/Concurrent operation found/);
+    expect(calls.filter((c) => c === 'UpdateResourceCommand')).toHaveLength(1);
+  });
+
+  const unprotect = () =>
+    provider.delete('Db', 'db-1', 'AWS::DSQL::Cluster', {}, { removeProtection: true } as never);
+
+  it('deletes nothing when a create holds the identifier during the protection flip', async () => {
+    const calls = wire('SUCCESS', { kind: 'CREATE' });
+    await expect(unprotect()).rejects.toThrow(/Concurrent operation found/);
+    expect(calls).not.toContain('DeleteResourceCommand');
+  });
+
+  it('deletes nothing when the protection flip waited for a delete', async () => {
+    const calls = wire('SUCCESS', { kind: 'DELETE' });
+    await unprotect();
+    expect(calls).not.toContain('DeleteResourceCommand');
+  });
+
+  it.each([
+    ['turned it on', false, true, true],
+    ['turned it off', true, false, false],
+    ['left it unreadable', false, undefined, true],
+  ])('records the protection the operation it waited for left: %s', async (_, first, then, off) => {
     const DSQL = 'AWS::DSQL::Cluster';
-    let guarded = false;
-    wire('SUCCESS', { onEnd: () => void (guarded = true) });
+    let guarded: boolean | undefined = first;
+    wire('SUCCESS', { onEnd: () => void (guarded = then) });
     vi.spyOn(provider, 'getResourceState').mockImplementation(() =>
-      Promise.resolve({ DeletionProtectionEnabled: guarded })
+      guarded === undefined
+        ? Promise.reject(new Error('throttled'))
+        : Promise.resolve({ DeletionProtectionEnabled: guarded })
     );
     const flip = { flippedOffByThisRun: false };
     await provider.observeThenDisableCcProtection(
@@ -225,7 +283,21 @@ describe('a call Cloud Control refuses because an earlier operation still runs (
       flip as never,
       undefined
     );
-    expect(flip.flippedOffByThisRun).toBe(true);
+    expect(flip.flippedOffByThisRun).toBe(off);
+  });
+
+  it('deletes nothing when Ctrl-C lands while the protection flip waits', async () => {
+    const calls = wire('SUCCESS', { onEnd: () => void (interrupted.value = true) });
+    await expect(unprotect()).rejects.toThrow(/interrupted/);
+    expect(calls).not.toContain('DeleteResourceCommand');
+  });
+
+  it('compares the recorded identity again after the protection flip waited', async () => {
+    const calls = wire('SUCCESS');
+    const before = identityCheck.mock.calls.length;
+    await unprotect();
+    expect(calls.at(-1)).toBe('DeleteResourceCommand');
+    expect(identityCheck.mock.calls.length).toBe(before + 2);
   });
 
   it('reads the token through a wrapping error, and only from this refusal', () => {

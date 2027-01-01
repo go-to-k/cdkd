@@ -116,7 +116,10 @@ export function forceQuitFlusher(
     engine.interrupted = true;
     engine.interruptCause ??= 'user';
     const unrecorded = new Map<string, string>();
+    // One of these can fail before the second look below.
+    const caughtIds = new Set<string>();
     for (const op of inFlightOperationsAsFailed(run, live.executors())) {
+      caughtIds.add(op.logicalId);
       const physicalId = unrecordedPhysicalId(run, op);
       if (physicalId !== undefined) unrecorded.set(op.logicalId, physicalId);
     }
@@ -135,6 +138,7 @@ export function forceQuitFlusher(
     if (timer !== undefined) clearTimeout(timer);
     const saveLanded = landed;
     const inFlight = inFlightOperationsAsFailed(run, live.executors());
+    for (const op of inFlight) caughtIds.add(op.logicalId);
     const persisted = new Set<string>();
     if (saveLanded) {
       for (const op of inFlight) {
@@ -148,7 +152,7 @@ export function forceQuitFlusher(
     }
     const deps = engine.rollbackDeps();
     const startedAt = Date.now();
-    const failed = await journaledFailedOperations(run, inFlight, persisted);
+    const failed = await journaledFailedOperations(run, inFlight, persisted, caughtIds);
     const wrote = await writeRollbackJournalSegment(
       deps,
       stackName,
@@ -164,6 +168,7 @@ export function forceQuitFlusher(
           run,
           inFlight,
           persisted,
+          caughtIds,
           failed,
           (segment) =>
             segment.reason === 'interrupted' &&
@@ -195,7 +200,8 @@ export async function journaledFailedOperations(
     | 'reportedCreatesToSettle'
   >,
   inFlight: readonly FailedOperation[],
-  persisted: ReadonlySet<string>
+  persisted: ReadonlySet<string>,
+  caughtIds: ReadonlySet<string> = new Set(inFlight.map((op) => op.logicalId))
 ): Promise<FailedOperation[]> {
   const copies = new Map<FailedOperation, FailedOperation>();
   for (const op of run.failedOperations) copies.set(op, { ...op });
@@ -223,7 +229,6 @@ export async function journaledFailedOperations(
   const journaled = [...engineFailed, ...caught];
   stampOwnUpdateMarks(run.engine, journaled);
   // Read here, not when the operation was caught: AWS can accept it during the journal write.
-  const caughtIds = new Set(inFlight.map((op) => op.logicalId));
   for (const op of journaled) {
     if (
       op.changeType === 'UPDATE' &&
@@ -243,15 +248,16 @@ async function journalLateOutcomes(
   run: DeployRun,
   inFlight: readonly FailedOperation[],
   persisted: ReadonlySet<string>,
+  caughtIds: ReadonlySet<string>,
   written: readonly FailedOperation[],
   segmentMatch: (segment: RollbackJournalSegment) => boolean
 ): Promise<void> {
-  if (inFlight.length === 0) return;
+  if (caughtIds.size === 0) return;
   const { engine, stackName } = run;
   let journaled = written;
   for (let round = 0; round < MAX_LATE_OUTCOME_ROUNDS; round++) {
     const named = new Set(journaled.flatMap(resourceKeyOf));
-    const next = await journaledFailedOperations(run, inFlight, persisted);
+    const next = await journaledFailedOperations(run, inFlight, persisted, caughtIds);
     const gained = next.filter((op) => resourceKeyOf(op).some((key) => !named.has(key)));
     if (gained.length === 0) return;
     const ids = [...new Set(gained.map((op) => op.logicalId))].join(', ');

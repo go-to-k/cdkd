@@ -100,17 +100,14 @@ assert_ttl() { # usage: assert_ttl <label> <expected>
   fi
   echo "    OK: $1: default TTL $2"
 }
-running_updates() {
-  aws cloudcontrol list-resource-requests --region "${REGION}" \
-    --resource-request-status-filter 'Operations=UPDATE,OperationStatuses=PENDING,IN_PROGRESS' \
-    --output json | jq -s --arg id "${KEYSPACE}|${TABLE}" \
-    '[.[].ResourceRequestStatusSummaries[]? | select(.Identifier == $id)] | length'
+# The table's own status: listing Cloud Control's requests is throttled in a busy account.
+updating() {
+  [ "$(aws keyspaces get-table --keyspace-name "${KEYSPACE}" --table-name "${TABLE}" \
+    --region "${REGION}" --query status --output text)" = "UPDATING" ]
 }
 # Else AWS still holds the interrupted update, and a pass proves nothing.
 assert_update_running() { # usage: assert_update_running <label>
-  local running
-  running="$(running_updates)"
-  if [ "${running}" = "0" ]; then
+  if ! updating; then
     echo "FAIL: $1: premise: the interrupted update already ended" >&2
     exit 1
   fi
@@ -134,12 +131,12 @@ run_cdkd() { # usage: run_cdkd <log name> <args...>
 }
 
 force_quit_v2_deploy() { # usage: force_quit_v2_deploy <arm>
-  local log="${LOG_DIR}/$1-deploy.log" waited=0 rc=0 running=0 journal
+  local log="${LOG_DIR}/$1-deploy.log" waited=0 rc=0 journal
   echo "==> Arm $1: deploy v2, force-quit while Cloud Control runs the table's update"
   FIXTURE_VERSION=v2 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --region "${REGION}" --yes >"${log}" 2>&1 &
   DEPLOY_PID=$!
-  until running="$(running_updates)" && [ "${running}" != "0" ]; do
+  until updating; do
     if ! kill -0 "${DEPLOY_PID}" 2>/dev/null || [ "${waited}" -ge 120 ]; then
       echo "FAIL: $1: the table's update was not seen running" >&2
       cat "${log}" >&2
@@ -176,8 +173,7 @@ assert_ttl "after the v1 deploy" 3600
 
 force_quit_v2_deploy redeploy
 for _ in $(seq 1 40); do
-  running="$(running_updates)"
-  [ "${running}" = "0" ] && break
+  updating || break
   sleep 3
 done
 assert_ttl "once the interrupted update ended" 7200

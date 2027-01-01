@@ -517,6 +517,7 @@ async function deleteUnheld(
     run: async (flip) => {
       throwIfDeadlineExpired();
       let protectedEc2: ProtectedEc2Instance | undefined;
+      let earlier: 'waited' | 'deleted' | undefined;
       if (ec2Client !== undefined) {
         protectedEc2 = {
           client: ec2Client,
@@ -529,7 +530,7 @@ async function deleteUnheld(
         };
       } else {
         // Flip unconditionally: recorded properties can be stale against an out-of-band change.
-        await this.observeThenDisableCcProtection(
+        earlier = await this.observeThenDisableCcProtection(
           logicalId,
           physicalId,
           resourceType,
@@ -539,6 +540,16 @@ async function deleteUnheld(
         );
       }
       try {
+        if (earlier === 'deleted') return;
+        if (earlier === 'waited') {
+          await assertRecordedIdentityBeforeCcDelete.call(
+            this,
+            logicalId,
+            resourceType,
+            physicalId,
+            context
+          );
+        }
         result = await this.deleteThroughCloudControl(
           logicalId,
           physicalId,
@@ -808,13 +819,14 @@ export async function deleteThroughCloudControl(
           continue;
         }
       }
-      if (
-        !deleteSentThisAttempt &&
-        runningOperationWaits < MAX_RUNNING_OPERATION_WAITS &&
-        (await awaitRunningOperation(this, error, { logicalId, resourceType, operation: 'DELETE' }))
-      ) {
-        runningOperationWaits++;
-        continue;
+      if (!deleteSentThisAttempt && runningOperationWaits < MAX_RUNNING_OPERATION_WAITS) {
+        const target = { logicalId, resourceType, operation: 'DELETE' } as const;
+        const outcome = await awaitRunningOperation(this, error, target);
+        if (outcome === 'deleted') return withIndeterminateGuard(undefined, indeterminateGuard);
+        if (outcome === 'ended') {
+          runningOperationWaits++;
+          continue;
+        }
       }
       if (await waitedForStaging(error)) continue;
       const stageRefusal =

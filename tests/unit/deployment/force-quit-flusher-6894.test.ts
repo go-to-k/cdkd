@@ -144,6 +144,40 @@ describe('forceQuitFlusher', () => {
     expect(failed).toEqual([expect.objectContaining({ logicalId: 'Made', physicalId: 'phys-made' })]);
   });
 
+  it('journals an accepted Cloud Control update that failed while the state was being saved', async () => {
+    const run = fakeRun();
+    const id = 'Table';
+    (run.currentState as { resources: Record<string, unknown> }).resources = {
+      [id]: { physicalId: 'p', resourceType: 'AWS::Cassandra::Table', properties: {} },
+    };
+    run.engine.replacementRun.acceptedCcUpdates.add(id);
+    const node = {
+      id,
+      dependencies: new Set<string>(),
+      state: 'running',
+      data: { logicalId: id, changeType: 'UPDATE', resourceType: 'AWS::Cassandra::Table' },
+    };
+    const executor = new DagExecutor<ResourceChange>();
+    executor.add(node as never);
+    const saveChain = () => {
+      node.state = 'failed';
+      run.failedOperations.push({
+        logicalId: id,
+        changeType: 'UPDATE',
+        resourceType: 'AWS::Cassandra::Table',
+      });
+      return Promise.resolve();
+    };
+    await forceQuitFlusher(
+      run,
+      { executors: () => [executor], saveChain, saveRecords: () => Promise.resolve(false) },
+      false
+    )();
+    expect(writes.fn.mock.calls[0]![3]).toEqual([
+      expect.objectContaining({ logicalId: id, acceptedWrite: true }),
+    ]);
+  });
+
   // go-to-k/cdkd#8662: an in-flight update that already marked keys reached
   // AWS, so a later --revert-failed reads it as that update's own removal.
   it('journals ownUpdateMarked on an in-flight UPDATE with run marks only', async () => {

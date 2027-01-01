@@ -18,7 +18,9 @@ import { isAmbiguousCcHandlerErrorCode } from '../../deployment/retryable-errors
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import type { MaskerFn } from '../masked-retry-logger.js';
 import type { CcProtectionEntry } from '../cc-protection-properties.js';
+import { isInterruptedWaitError } from '../interrupt-watch.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
+import { runningOperationToken } from '../running-operation-token.js';
 import { type RunningOperationWaits, sendPastRunningOperation } from './running-operation.js';
 import { CloudControlOperationFailedError } from './shared.js';
 import { describePollFailure } from './poll-failure.js';
@@ -101,6 +103,8 @@ export async function disableCcProtection(
     this.logger.debug(`Disabled ${protectionProperty} on ${logicalId}`);
     return true;
   } catch (error) {
+    // The delete would meet the same operation, and could hit what a create made under the id.
+    if (isInterruptedWaitError(error) || runningOperationToken(error) !== undefined) throw error;
     // describePollFailure, not String(error): this catch must not throw, and String() throws on a
     // null-prototype object.
     const described = describePollFailure(error);
@@ -127,6 +131,10 @@ export async function disableCcProtection(
   }
 }
 
+/**
+ * `waited`: another operation ran first, so an earlier identity read is stale. `deleted`: that
+ * operation deleted the resource.
+ */
 export async function observeThenDisableCcProtection(
   this: CloudControlProvider,
   logicalId: string,
@@ -135,17 +143,18 @@ export async function observeThenDisableCcProtection(
   entry: CcProtectionEntry,
   flip: ProtectionFlipRecord,
   mask: MaskerFn | undefined
-): Promise<void> {
+): Promise<'waited' | 'deleted' | undefined> {
   const observe = async (): Promise<boolean> => {
     const model = await this.getResourceState(resourceType, physicalId);
     return model !== null && isDeepStrictEqual(model[entry.property], entry.onValue);
   };
   // The operation waited out may have turned the protection on since the first read.
   let onAfterWait = false;
-  const waits = {
+  const waits: RunningOperationWaits = {
     count: 0,
     onEnded: async () => {
-      onAfterWait = await observe().catch(() => false);
+      // Unread, it may be on: a needless re-enable only names the guard, a missing one loses it.
+      onAfterWait = await observe().catch(() => true);
     },
   };
   try {
@@ -162,10 +171,13 @@ export async function observeThenDisableCcProtection(
         }
       },
     });
-    if (onAfterWait) flip.flippedOffByThisRun = true;
-  } catch {
+    if (waits.count > 0) flip.flippedOffByThisRun = onAfterWait;
+  } catch (error) {
+    if (waits.deleted === true) return 'deleted';
+    if (isInterruptedWaitError(error) || runningOperationToken(error) !== undefined) throw error;
     // The flip did not land; the delete proceeds.
   }
+  return waits.count > 0 ? 'waited' : undefined;
 }
 
 export async function reEnableCcProtection(

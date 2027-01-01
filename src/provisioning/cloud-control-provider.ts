@@ -608,7 +608,7 @@ export class CloudControlProvider implements ResourceProvider {
     entry: CcProtectionEntry,
     flip: ProtectionFlipRecord,
     mask: MaskerFn | undefined
-  ): Promise<void> {
+  ): Promise<'waited' | 'deleted' | undefined> {
     return observeThenDisableCcProtection.call(
       this,
       logicalId,

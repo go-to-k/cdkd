@@ -105,7 +105,7 @@ export function updateWithConflictResend(
       ? previousProperties
       : { ...previousProperties, ...Object.fromEntries(dropped.map((k) => [k, properties[k]])) };
   const args = [logicalId, physicalId, resourceType, properties, previous, ctx] as const;
-  const waits = { count: 0 };
+  const waits = context?.runningOperationWaits ?? { count: 0 };
   const once = () =>
     sendPastRunningOperation(
       this,
