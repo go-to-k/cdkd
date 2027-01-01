@@ -22,15 +22,15 @@ export interface OutputsDeps {
   ) => Promise<unknown>;
 }
 
-/** What a dry run could not settle; `resolveOutputs` fills every field but `skipped`. */
+/** What a dry run could not settle; `resolveOutputs` fills the writable fields. */
 export interface OutputsPreview {
   /** Outputs the last deploy skipped under this same template. */
   readonly skipped: ReadonlySet<string>;
   outputNames: ReadonlySet<string>;
   /** Export names a deploy may publish, hold another value under, or refuse. */
   uncertainNames: Set<string>;
-  /** Some export name did not resolve, so it may be any name. */
-  nameUnknown: boolean;
+  /** Outputs whose export name did not resolve, so it may be any name. */
+  unknownNames: Set<string>;
 }
 
 /** Replaced per deploy(), never module-global (--stack-concurrency runs several engines). */

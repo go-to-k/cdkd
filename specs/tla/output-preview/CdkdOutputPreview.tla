@@ -33,7 +33,7 @@ Init ==
   /\ prior \in {"absent", "same", "renamed"}
   /\ wanted \in {"Alias", "Fresh", "Item", "none"}
   /\ different \in BOOLEAN
-  /\ sibling \in {"same", "added", "changed", "removed"}
+  /\ sibling \in {"same", "added", "changed", "removed", "exported"}
   /\ source \in {"skippedName", "producerBoth"} => wanted # "none"
   /\ CASE Witness = "alias" -> source = "producer" /\ prior = "renamed"
                                 /\ wanted = "Alias" /\ sibling = "same"
@@ -66,7 +66,10 @@ Delta(keys, names, edited) ==
   \cup ({"export+"} \X (names \ OldNames))
   \cup ({"export-"} \X (OldNames \ names))
 
-Other == IF sibling = "same" THEN {} ELSE {<<sibling, "Other">>}
+\* An "exported" sibling newly publishes its recorded key under its own name.
+Other == CASE sibling = "same" -> {}
+           [] sibling = "exported" -> {<<"export+", "Other">>}
+           [] OTHER -> {<<sibling, "Other">>}
 Complete == LET keys == {"Item"} \cup Names
             IN Delta(keys, Names, IF different THEN keys ELSE {}) \cup Other
 
@@ -75,7 +78,7 @@ MayName(key) == ~nameOK \/ key \in Names
 Partial ==
      {<<"removed", key>> : key \in {k \in OldKeys \ {"Item"} : ~MayName(k)}}
   \cup {<<"export-", name>> : name \in {n \in OldNames : ~MayName(n)}}
-  \cup (IF sibling = "removed" /\ MayName("Other") THEN {} ELSE Other)
+  \cup (IF sibling = "exported" \/ (sibling = "removed" /\ MayName("Other")) THEN {} ELSE Other)
 
 \* The "sibling" witness withholds every count while anything is unresolved.
 OldPreview ==
@@ -115,7 +118,7 @@ Expected ==
   IN <<Cardinality(keys \ OldKeys) + plus("added"),
        (IF different THEN Cardinality(keys \cap OldKeys) ELSE 0) + plus("changed"),
        Cardinality(OldKeys \ keys) + plus("removed"),
-       Cardinality(Names \ OldNames), Cardinality(OldNames \ Names)>>
+       Cardinality(Names \ OldNames) + plus("exported"), Cardinality(OldNames \ Names)>>
 
 NoFalseClean ==
   pc = "done" => verdict = (IF source # "known" THEN "incomplete"
@@ -124,12 +127,14 @@ NoFalseClean ==
 \* Every end the deploy may reach: an unknown Name is any name, a known one may be refused.
 Ends ==
   LET names == IF source = "producer" THEN {Names, {}}
-               ELSE {{}} \cup {{n} : n \in {"Alias", "Fresh", "Item", "Prior", "Other"}}
-      end(n, edited) ==
+               ELSE {{}} \cup {{n} : n \in {"Alias", "Fresh", "Item", "Prior"}
+                                   \cup (IF sibling = "removed" THEN {"Other"} ELSE {})}
+      end(n, edited, refused) ==
         Delta({"Item"} \cup n, n, edited)
-          \cup (IF sibling = "removed" /\ "Other" \in n THEN {} ELSE Other)
-  IN {end(n, edited) \ ({"added", "changed"} \X {"Item"}) :
-        n \in names, edited \in SUBSET {"Item", "Alias"}}
+          \cup (IF (sibling = "exported" /\ refused) \/ (sibling = "removed" /\ "Other" \in n)
+                 THEN {} ELSE Other)
+  IN {end(n, edited, refused) \ ({"added", "changed"} \X {"Item"}) :
+        n \in names, edited \in SUBSET {"Item", "Alias"}, refused \in BOOLEAN}
 Certain == {pair \in UNION Ends : \A end \in Ends : pair \in end}
 
 NoSpeculation ==

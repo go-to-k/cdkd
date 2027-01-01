@@ -150,9 +150,8 @@ const tally = (rows: Iterable<string>) => {
 // NoFalseClean, NoSpeculation and KnownChanges.
 describe('output preview properties', () => {
   const alias = 'OutputPreview-shared';
-  const otherAlias = 'OtherAlias';
   const sources = ['known', 'import', 'stackOutput', 'skippedName', 'pendingName', 'pendingBoth'] as const;
-  const siblings = ['same', 'added', 'changed', 'removed', 'exported', 'unexported', 'aliasChanged'] as const;
+  const siblings = ['same', 'added', 'changed', 'removed', 'exported', 'unexported', 'aliasChanged', 'exportedOwn', 'exportedStored', 'unexportedOwn'] as const;
   const scenarios = sources.flatMap((source) =>
     ['absent', 'same', 'renamed'].flatMap((prior) =>
       [alias, 'Fresh', 'New', 'none'].flatMap((wanted) =>
@@ -168,6 +167,7 @@ describe('output preview properties', () => {
   }) => {
     const valueKnown = ['known', 'skippedName', 'pendingName'].includes(source);
     const nameKnown = ['known', 'import', 'stackOutput'].includes(source);
+    const otherAlias = sibling === 'exportedOwn' || sibling === 'unexportedOwn' ? 'Other' : 'OtherAlias';
     const before: Bag = { outputs: {}, names: [] };
     if (prior !== 'absent') {
       before.outputs[prior === 'same' ? 'New' : 'Old'] = different ? 'old' : 'ready';
@@ -175,10 +175,11 @@ describe('output preview properties', () => {
       before.names.push(alias);
     }
     if (sibling !== 'added') before.outputs.Other = 'other';
-    if (sibling === 'unexported' || sibling === 'aliasChanged') {
+    if (['unexported', 'aliasChanged', 'unexportedOwn'].includes(sibling)) {
       before.outputs[otherAlias] = 'other';
       before.names.push(otherAlias);
     }
+    if (sibling === 'exportedStored') before.outputs[otherAlias] = 'other';
     const producerRead = { 'Fn::GetStackOutput': { StackName: 'Producer', OutputName: 'Data' } };
     const value = source === 'import' ? { 'Fn::ImportValue': 'Data' } : valueKnown ? 'ready' : producerRead;
     const name = source === 'skippedName'
@@ -187,7 +188,7 @@ describe('output preview properties', () => {
         ? { 'Fn::Sub': wanted === alias ? '${AWS::StackName}-shared' : wanted }
         : { 'Fn::Join': ['', [producerRead, wanted]] };
     const other = sibling === 'changed' || sibling === 'aliasChanged' ? 'edited' : 'other';
-    const otherExported = sibling === 'exported' || sibling === 'aliasChanged';
+    const otherExported = ['exported', 'aliasChanged', 'exportedOwn', 'exportedStored'].includes(sibling);
     const template: CloudFormationTemplate = {
       Resources: {},
       Outputs: {
@@ -210,12 +211,12 @@ describe('output preview properties', () => {
     expect(Boolean(counts)).toBe(messages.includes('Output keys'));
 
     // Every bag the deploy can end with: an unknown name can be any name, and a secret that an
-    // unresolved output reads can make the deploy refuse a new alias.
+    // unresolved output reads can make the deploy refuse an alias.
     const values = valueKnown ? ['ready'] : ['ready', 'old', 'third'];
     const names = !nameKnown
-      ? [alias, 'Fresh', 'New', 'Old', ...(sibling === 'removed' ? ['Other'] : []), otherAlias, undefined]
+      ? [alias, 'Fresh', 'New', 'Old', ...(sibling === 'removed' ? ['Other'] : []), ...(otherAlias === 'Other' ? [] : [otherAlias]), undefined]
       : wanted === 'none' ? [undefined] : source === 'known' ? [wanted] : [wanted, undefined];
-    const refusals = otherExported && source !== 'known' && !(otherAlias in before.outputs) ? [false, true] : [false];
+    const refusals = otherExported && source !== 'known' ? [false, true] : [false];
     const ends = values.flatMap((itemValue) => names.flatMap((itemName) => refusals.flatMap((refused) =>
       [true, false].map((itemLast) => {
         const end: Bag = { outputs: { New: itemValue }, names: [] };
@@ -227,11 +228,10 @@ describe('output preview properties', () => {
         return delta(before, end);
       })
     )));
-    // The unresolved output itself is never counted, nor is an alias whose key its name may take.
+    // The unresolved output itself is never counted.
     const certain = [...ends[0]!].filter((row) =>
       ends.every((end) => end.has(row)) &&
-      (source === 'known' || !/^(added|changed) New$/.test(row)) &&
-      (nameKnown || row !== `changed ${otherAlias}`)
+      (source === 'known' || !/^(added|changed) New$/.test(row))
     );
     const expected = tally(certain);
     expect(shown).toEqual(expected);
@@ -443,6 +443,31 @@ describe('a deploy with unchanged resources compares the outputs it would publis
     });
     expect(messages).toContain('1 added, 0 changed, 0 removed. Exports: 0 added, 0 removed');
     expect(messages).toContain('could not be resolved');
+  });
+
+  it('counts no export, of any spelling, that a sibling secret could refuse', async () => {
+    const { messages } = await run(true, { outputs: { Source: token, Local: 'a' }, exportNames: [] }, {
+      Resources: {},
+      Outputs: {
+        Source: { Value: token },
+        Local: { Value: 'b', Export: { Name: 'Literal' } },
+        Third: { Value: 'c', Export: { Name: { 'Fn::Sub': '${AWS::StackName}-shared' } as unknown as string } },
+      },
+    });
+    expect(messages).toContain('1 added, 1 changed, 0 removed. Exports: 0 added, 0 removed');
+    expect(messages).toContain('could not be resolved');
+  });
+
+  it.each([token, '***'])('does not count a value leaving %s beside an unresolved output', async (stored) => {
+    const { messages } = await run(true, { outputs: { Local: stored, Plain: 'a' }, exportNames: [] }, {
+      Resources: {},
+      Outputs: {
+        Local: { Value: 'admin' },
+        Plain: { Value: 'b' },
+        Pending: { Value: { 'Fn::GetAtt': ['Missing', 'Arn'] } },
+      },
+    });
+    expect(messages).toContain('0 added, 1 changed, 0 removed');
   });
 
   it('withholds counts for an uncertain old alias even beside a removal', async () => {

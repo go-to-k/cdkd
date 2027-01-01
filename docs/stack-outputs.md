@@ -78,10 +78,12 @@ No resource changes. Some outputs could not be resolved.
 Partial counts leave out:
 
 - the unresolved output itself
-- a new export name, because a deploy refuses one that contains a secret an
-  unresolved output reads
-- a removal, or a changed export alias, that an unresolved export name could
-  turn out to keep or replace
+- an export alias added or changed, because a deploy refuses an export name that
+  contains a secret an unresolved output reads
+- a removal that an unresolved output could turn out to cancel by exporting that
+  name
+- a value that replaces a stored secret, because an unresolved output may
+  resolve to the same secret
 
 With no certain change, only the second line appears. If a deploy also fails to
 resolve an output, it can keep all the previous outputs, so a counted change may

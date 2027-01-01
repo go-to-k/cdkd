@@ -274,7 +274,7 @@ export async function resolveOutputs(
           outputsPassSecrets,
           outputsPassInherited
         );
-        if (preview) preview.nameUnknown = true;
+        preview?.unknownNames.add(outputKey);
         continue;
       }
       if (
@@ -284,12 +284,14 @@ export async function resolveOutputs(
             (skippedNames?.size || keepsSecretReferenceToken(exportName))))
       ) {
         outputs[outputKey] = undefined;
-        preview.nameUnknown = true;
+        preview.unknownNames.add(outputKey);
         continue;
       }
       if (typeof exportName !== 'string') continue;
       if (value === undefined) {
-        preview?.uncertainNames.add(exportName);
+        if (!isExportAliasCollision(exportName, outputKey, publishedOutputNames)) {
+          preview?.uncertainNames.add(exportName);
+        }
         continue;
       }
       resolvedNames.push({
@@ -302,8 +304,17 @@ export async function resolveOutputs(
       });
     }
 
-    const someUnresolved =
-      preview !== undefined && Object.values(outputs).some((value) => value === undefined);
+    // A real pass can refuse a name containing a secret resolved by any sibling.
+    const namesUncertain =
+      preview !== undefined &&
+      (Object.values(outputs).some((value) => value === undefined) ||
+        (previewKeptSecret &&
+          resolvedNames.some(
+            ({ outputKey, exportName, nameSource }) =>
+              typeof nameSource === 'string' &&
+              !Object.hasOwn(storedOutputs ?? {}, exportName) &&
+              !isExportAliasCollision(exportName, outputKey, publishedOutputNames)
+          )));
     for (const {
       outputKey,
       exportName,
@@ -340,13 +351,8 @@ export async function resolveOutputs(
         );
       } else if (isExportAliasCollision(exportName, outputKey, publishedOutputNames)) {
         deps.logger.warn(exportAliasCollisionWarning(outputKey, exportName, outputsPassSecrets));
-      } else if (
-        preview &&
-        (someUnresolved || (previewKeptSecret && typeof nameSource === 'string')) &&
-        !Object.hasOwn(storedOutputs ?? {}, exportName)
-      ) {
-        // A real pass can refuse a name containing a secret resolved by any sibling.
-        preview.uncertainNames.add(exportName);
+      } else if (namesUncertain) {
+        preview?.uncertainNames.add(exportName);
       } else {
         outputs[exportName] = value;
         resolvedTexts[exportName] = resolvedTexts[outputKey];

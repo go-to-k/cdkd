@@ -168,6 +168,7 @@ preview() {
        "$(grep -cF 'Exports:' <<<"${output}")" == "${lines}" &&
        "$(grep -cF "${UNRESOLVED}" <<<"${output}")" == 1 &&
        "${output%%Dry run completed*}" == *"${expected}"* &&
+       "${output%%Dry run completed*}" != *'Partial counts'* &&
        "${output#*Dry run completed}" == *"${consumer}"*"${UNRESOLVED}"* ]] || {
       echo "FAIL: wrong producer or consumer verdict for ${step}: ${output}" >&2; exit 1
     }

@@ -39,6 +39,8 @@ import {
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { sameOutputTrims } from '../../reference-provenance-record.js';
 import { outputMapsEqual } from '../../deploy-value-equality.js';
+import { containsSecretReferenceText } from '../../../analyzer/outputs-diff/values.js';
+import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { withSharedDrainBudget } from '../../drain-budget.js';
 import { type NoChangeOutputsMerge, keptWholeReasonText } from '../../no-change-outputs-merge.js';
 import { mergeResolvedOutputs, settleOutputsMerge } from '../outputs/settle.js';
@@ -187,7 +189,7 @@ export async function deployWithoutChanges(
         skipped: bindingSkippedOutputs(outputsDigestSource, currentState.skippedOutputs),
         outputNames: new Set(),
         uncertainNames: new Set(),
-        nameUnknown: false,
+        unknownNames: new Set(),
       };
       const resolved = await withLogMuted(() => resolve(preview));
       const redacted = redactOutputs(engine.maskingDeps(), resolved);
@@ -195,7 +197,7 @@ export async function deployWithoutChanges(
       if (
         known.length === Object.keys(redacted).length &&
         preview.uncertainNames.size === 0 &&
-        !preview.nameUnknown
+        preview.unknownNames.size === 0
       ) {
         settle(redacted, undefined);
       } else {
@@ -704,20 +706,25 @@ function describeOutputChanges(
   after: ReadonlySet<string>,
   preview?: OutputsPreview
 ): void {
-  const mayName = (name: string): boolean =>
-    preview !== undefined && (preview.nameUnknown || preview.uncertainNames.has(name));
   const isOutput = (key: string): boolean => preview?.outputNames.has(key) === true;
-  // A deploy refuses an alias spelled as another output, so those keys keep their own value.
-  const mayAlias = (key: string): boolean => !isOutput(key) && mayName(key);
+  // A deploy refuses an alias spelled as another output.
+  const mayName = (name: string): boolean =>
+    preview !== undefined &&
+    (preview.uncertainNames.has(name) ||
+      (isOutput(name) ? preview.unknownNames.has(name) : preview.unknownNames.size > 0));
+  // The save stores a value equal to an unresolved output's secret as that secret's reference.
+  const mayStaySecret = (value: unknown): boolean =>
+    preview !== undefined && (containsSecretReferenceText(value) || holdsMaskLeaf(value));
   let added = 0;
   let changed = 0;
   let removed = 0;
   for (const [key, value] of Object.entries(desired)) {
     if (!Object.hasOwn(previous, key)) added++;
-    else if (!outputMapsEqual({ value: previous[key] }, { value }) && !mayAlias(key)) changed++;
+    else if (!outputMapsEqual({ value: previous[key] }, { value }) && !mayStaySecret(previous[key]))
+      changed++;
   }
   for (const key of Object.keys(previous)) {
-    if (!Object.hasOwn(desired, key) && !isOutput(key) && !mayAlias(key)) removed++;
+    if (!Object.hasOwn(desired, key) && !isOutput(key) && !mayName(key)) removed++;
   }
   const exportsAdded = [...after].filter((key) => !before.has(key)).length;
   const exportsRemoved = [...before].filter((key) => !after.has(key) && !mayName(key)).length;
