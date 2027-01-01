@@ -695,16 +695,22 @@ describe('segmentHolds shared names (#9469)', () => {
       for (const { property, parentTypes } of parentNamingProperties(childType)) {
         for (const parentType of parentTypes) {
           pairs++;
-          // A keyed child is held by its name (masked here); any other by type, naming another parent.
-          const named = KEYED_CHILD_TYPES.has(childType) ? ['***'] : 'other-parent';
-          const child = record(childType, { [property]: named }, 'child-id');
-          const held = heldWith(child, record(parentType, {}, 'parent-id'), created('X', parentType, 'parent-id'));
-          expect(held, `${childType} -> ${parentType}`).toEqual(['W', 'X']);
+          const parent = record(parentType, {}, 'parent-id');
+          const create = created('X', parentType, 'parent-id');
+          const list = ['Roles', 'Users', 'Groups', 'Queues', 'Topics'].includes(property);
+          const naming = (id: string) => ({ PolicyName: 'p', PolicyDocument: doc, [property]: list ? [id] : id });
+          const label = `${childType}.${property} -> ${parentType}`;
+          if (KEYED_CHILD_TYPES.has(childType)) {
+            // A keyed child is held by the name it gives, not by its type.
+            expect(heldWith(record(childType, naming('parent-id'), 'child-id'), parent, create), label).toEqual(['W', 'X']);
+            expect(heldWith(record(childType, naming('other-id'), 'child-id'), parent, create), label).toEqual(['W']);
+          } else {
+            expect(heldWith(record(childType, { [property]: 'other-parent' }, 'child-id'), parent, create), label).toEqual(['W', 'X']);
+          }
         }
       }
     }
     expect(pairs).toBeGreaterThan(15);
-    // A keyed child is held by its name, not its type (the keyed rows' own cases pin the name).
     for (const type of KEYED_CHILD_TYPES) expect(parentNamingProperties(type).length, type).toBeGreaterThan(0);
     // A child that survives its parent's delete is not held by type.
     const profile = record('AWS::IAM::InstanceProfile', { Unrelated: 'c-only' }, 'profile-id');
@@ -712,12 +718,27 @@ describe('segmentHolds shared names (#9469)', () => {
     expect(heldWith(profile, record('AWS::IAM::Role', {}, 'parent-id'), created('X', 'AWS::IAM::Role', 'parent-id'))).toEqual(['W']);
   });
 
-  it("holds a Lambda function's, alias's or version's delete when a held record names the function", () => {
+  it("holds a Lambda function's, alias's or version's op when a held record names the function", () => {
     const config = (fn: string) => record('AWS::Lambda::EventInvokeConfig', { FunctionName: fn, Qualifier: 'live', MaximumRetryAttempts: 0 }, `${fn}|live`);
     const aliasArn = 'arn:aws:lambda:us-east-1:123456789012:function:worker:live';
     const alias = record('AWS::Lambda::Alias', { FunctionName: 'worker', Name: 'live' }, aliasArn);
     expect(heldWith(config('worker'), alias, created('X', 'AWS::Lambda::Alias', aliasArn))).toEqual(['W', 'X']);
     expect(heldWith(config('other'), alias, created('X', 'AWS::Lambda::Alias', aliasArn))).toEqual(['W']);
+    // An alias revert repoints what a held mapping naming `worker:live` invokes.
+    const mapping2 = record('AWS::Lambda::EventSourceMapping', { FunctionName: 'worker:live', EventSourceArn: 'arn:aws:sqs:us-east-1:123456789012:q' }, 'uuid-2');
+    const aliasRevert: CompletedOperation = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::Lambda::Alias',
+      provisionedBy: 'sdk',
+      physicalId: aliasArn,
+      previousState: { ...alias, properties: { FunctionName: 'worker', Name: 'live', FunctionVersion: '1' } },
+    };
+    expect(heldWith(mapping2, { ...alias, properties: { FunctionName: 'worker', Name: 'live', FunctionVersion: '2' } }, aliasRevert)).toEqual(['W', 'X']);
+    // A failed function CREATE with no id answers to the name it asked for.
+    const failedFn: CompletedOperation = { logicalId: 'X', changeType: 'CREATE', resourceType: 'AWS::Lambda::Function', provisionedBy: 'sdk', attemptedProperties: { FunctionName: 'worker', Runtime: 'nodejs22.x' } } as never;
+    expect(heldWith(config('worker'), undefined, failedFn)).toEqual(['W', 'X']);
+    expect(heldWith(config('other'), undefined, failedFn)).toEqual(['W']);
     const fnArn = 'arn:aws:lambda:us-east-1:123456789012:function:worker';
     const mapping = record('AWS::Lambda::EventSourceMapping', { FunctionName: fnArn, EventSourceArn: 'arn:aws:sqs:us-east-1:123456789012:q' }, 'uuid-1');
     expect(heldWith(mapping, record('AWS::Lambda::Function', {}, 'worker'), created('X', 'AWS::Lambda::Function', 'worker'))).toEqual(['W', 'X']);

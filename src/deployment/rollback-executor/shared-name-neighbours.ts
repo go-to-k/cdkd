@@ -359,6 +359,15 @@ export function sharedNameNeighbours(
         byOwnId.set(key, (byOwnId.get(key) ?? new Set()).add(op.logicalId));
       }
     }
+    // A Lambda function, alias or version op that acts: any reader naming its function is a neighbour.
+    const opType = op.resourceType ?? current?.resourceType ?? '';
+    if (acts && LAMBDA_PARENT_TYPES.has(opType)) {
+      const asked = op.attemptedProperties?.['FunctionName'];
+      const names = [op.physicalId, current?.physicalId, op.previousState?.physicalId, asked]
+        .filter((id): id is string => typeof id === 'string' && readable(id) !== ANY)
+        .flatMap((id) => lambdaFunctionNameOf(id.toLowerCase()) ?? []);
+      lambdaNames.set(op.logicalId, new Set([...(lambdaNames.get(op.logicalId) ?? []), ...names]));
+    }
     childTypes.set(op.logicalId, [
       ...(childTypes.get(op.logicalId) ?? []),
       current?.resourceType,
@@ -368,16 +377,6 @@ export function sharedNameNeighbours(
     if (cascadeDeletes(op, current)) {
       const type = op.resourceType ?? current?.resourceType ?? '';
       parentType.set(op.logicalId, type);
-      if (LAMBDA_PARENT_TYPES.has(type))
-        lambdaNames.set(
-          op.logicalId,
-          new Set(
-            [op.physicalId, current?.physicalId, op.previousState?.physicalId].flatMap((id) => {
-              const name = typeof id === 'string' ? lambdaFunctionNameOf(id) : undefined;
-              return name === undefined ? [] : [name.toLowerCase()];
-            })
-          )
-        );
     }
     const found = named.get(op.logicalId) ?? new Set<string>();
     for (const r of [current?.properties, op.previousState?.properties, op.attemptedProperties])
@@ -404,11 +403,15 @@ export function sharedNameNeighbours(
   for (const twins of byOwnId.values()) for (const a of twins) for (const b of twins) link(a, b);
   for (const [a, types] of childTypes)
     for (const [b, type] of parentType) if (childOfType(types, type)) link(a, b);
-  // A value naming a deleted function, by any address form or qualifier, reads what goes with it.
-  for (const [a, found] of named)
-    for (const [b, names] of lambdaNames)
-      for (const value of found)
-        if (value !== OPAQUE && names.has(lambdaFunctionNameOf(value) ?? '')) link(a, b);
+  // A value naming a function, by any address form or qualifier, reads what that function's op writes.
+  const fnNamed = new Map(
+    [...named].map(([a, found]) => [
+      a,
+      new Set([...found].flatMap((v) => (v === OPAQUE ? [] : (lambdaFunctionNameOf(v) ?? [])))),
+    ])
+  );
+  for (const [a, fns] of fnNamed)
+    for (const [b, names] of lambdaNames) if ([...names].some((n) => fns.has(n))) link(a, b);
   for (const [a, found] of named) {
     // An unreadable value may name any principal or parent, whose delete takes what it writes.
     if (found.has(OPAQUE)) for (const b of cascading) link(a, b);
