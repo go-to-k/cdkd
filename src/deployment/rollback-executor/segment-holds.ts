@@ -1,5 +1,9 @@
-import type { FailedOperation } from './types.js';
+import type { CompletedOperation, FailedOperation, RollbackExecutorContext } from './types.js';
+import type { ReplayMoves } from './plan/classify.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import type { RevisionMoves } from './revision-readers.js';
 import {
+  actingCompleted,
   newerReaderHits,
   type NewerReaderArgs,
   type NewerReaderHit,
@@ -15,6 +19,8 @@ export interface SegmentHolds {
   readonly held: ReadonlySet<string>;
   /** The ops that send AWS a call: what a held op reads among them is held too. */
   readonly acting?: ReadonlySet<string>;
+  /** The failed ops replayed after the completed ops, which a held completed op holds too. */
+  readonly laterFailed?: readonly string[];
 }
 
 /**
@@ -72,7 +78,7 @@ export function segmentHolds(
     after,
   });
   for (const id of closed) held.add(id);
-  return { hits, held, acting };
+  return { hits, held, acting, laterFailed: args.laterFailed };
 }
 
 const depsOfIn =
@@ -120,38 +126,66 @@ function closeHeld(
 
 /**
  * Records the replay order's edges the run itself takes; `held()` closes the preflight's held set
- * over them and over the current records, as the preflight closes it. The same set when none.
+ * over them and over the current records, as the preflight closes it, with the ops the run's own
+ * verdicts send a call on acting too. The same set when none.
  */
 export function heldOrder(
   held: ReadonlySet<string> | undefined,
-  acting: ReadonlySet<string> = new Set(),
-  operations: readonly { logicalId: string }[] = [],
-  stateResources: NewerReaderArgs['stateResources'] = {}
+  run: Pick<SegmentHolds, 'acting' | 'laterFailed'> = {},
+  step: readonly [
+    operations: readonly CompletedOperation[],
+    stateResources: NewerReaderArgs['stateResources'],
+    orphans?: Set<string>,
+    logger?: unknown,
+    view?: ReplayMoves,
+  ] = [[], {}],
+  moves?: RevisionMoves
 ): {
+  holding: boolean;
   onEdge: (first: string, then: string) => void;
   held: () => ReadonlySet<string> | undefined;
 } {
   const after = new Map<string, Set<string>>();
+  const holding = held !== undefined && held.size > 0;
   return {
+    holding,
     onEdge: (first, then) => {
       const next = after.get(first) ?? new Set<string>();
       next.add(then);
       after.set(first, next);
     },
     held: () => {
-      if (held === undefined || held.size === 0) return held;
+      if (!holding || held === undefined) return held;
+      const [operations, stateResources, orphans = new Set(), , view] = step;
       const completedIds = new Set(operations.map((op) => op.logicalId));
+      const laterFailed = run.laterFailed ?? [];
+      const runActing =
+        view === undefined || moves === undefined
+          ? []
+          : actingCompleted(operations, stateResources, orphans, view, moves);
       const closed = closeHeld(held, {
-        opIds: new Set([...completedIds, ...held]),
+        opIds: new Set([...completedIds, ...held, ...laterFailed]),
         completedIds,
-        laterFailed: [],
+        laterFailed,
         depsOf: depsOfIn(stateResources),
-        acting,
+        acting: new Set([...(run.acting ?? []), ...runActing]),
         after,
       });
       return new Set([...held, ...closed]);
     },
   };
+}
+
+/** Logs and records the start of the completed ops' replay, counting only the ops that run. */
+export function rollbackStarted(
+  ctx: Pick<RollbackExecutorContext, 'logger' | 'recordEvent'>,
+  stackName: string,
+  operations: readonly { logicalId: string }[],
+  held: ReadonlySet<string> | undefined
+): void {
+  const running = operations.filter((op) => held?.has(op.logicalId) !== true);
+  ctx.logger.info(safeMsg`Rolling back ${running.length} completed operation(s)...`);
+  ctx.recordEvent?.({ eventType: 'ROLLBACK_STARTED', stackName });
 }
 
 /** A held failed op's copy stays live unreplayed: it is seeded as the failed pass would seed it. */

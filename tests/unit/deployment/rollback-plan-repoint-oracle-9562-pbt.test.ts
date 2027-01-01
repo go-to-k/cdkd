@@ -42,6 +42,7 @@ const hooks = vi.hoisted(() => ({
   stopAt: undefined as string | undefined,
   /** Every id a top-level run's `heldOrder` left unstepped. */
   ranHeld: new Set<string>(),
+  heldStart: undefined as Record<string, { properties?: unknown; dependencies?: string[] }> | undefined,
 }));
 
 const logger = vi.hoisted(() => {
@@ -169,6 +170,8 @@ vi.mock('../../../src/deployment/rollback-executor/segment-holds.js', async (imp
         held: () => {
           const held = order.held();
           if (!hooks.inPlan && topLevel()) {
+            // Before any step: the records as the held segment's completed ops start from.
+            if ((held?.size ?? 0) > 0) hooks.heldStart ??= structuredClone(args[2]?.[1]);
             for (const id of held ?? []) if (id !== '\u0000none') hooks.ranHeld.add(id);
           }
           return held;
@@ -294,6 +297,7 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
   hooks.readerHits = 0;
   hooks.heldAt = undefined;
   hooks.ranHeld = new Set();
+  hooks.heldStart = undefined;
   hooks.runOf = getNestedRevertRun;
   hooks.stackOf = getCurrentNestedStackContext;
   const nested = new NestedStackProvider();
@@ -352,6 +356,7 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
     readerHits: hooks.readerHits,
     heldAt: hooks.heldAt,
     ranHeld: [...hooks.ranHeld].sort(),
+    ...(hooks.heldStart !== undefined && { heldStart: hooks.heldStart }),
     listedAfter: (states['S']?.supersededResources ?? []).map((e) => `${e.logicalId}:${e.state.physicalId}`),
   };
 }
@@ -697,9 +702,11 @@ async function heldRunWider(s: Scenario, held: Outcome): Promise<string[]> {
       .map((op) => op.logicalId)
       .filter((id) => !ranHeld.has(id))
   );
-  // A created resource's own op, or an update its record already matches, sends no update: one it
-  // is sent re-points it to what a held op reads back, which the hold leaves as it is.
-  const record = s.states['S']?.resources ?? {};
+  // A created resource's own op, or an update its record already matches as the held segment
+  // starts, sends no update: one it is sent re-points it to what a held op reads back, which the
+  // hold leaves as it is. Only when every segment op it reads is held: any other re-point stays.
+  const record = held.heldStart ?? {};
+  const segmentIds = new Set([...unheld, ...ranHeld]);
   const repointOnly = new Set(
     heldSegment.operations
       .filter(
@@ -709,7 +716,10 @@ async function heldRunWider(s: Scenario, held: Outcome): Promise<string[]> {
             JSON.stringify(op.previousState?.properties) === JSON.stringify(record[op.logicalId]?.properties))
       )
       .map((op) => op.logicalId)
-      .filter((id) => (record[id]?.dependencies ?? []).some((dep) => ranHeld.has(dep)))
+      .filter((id) => {
+        const reads = (record[id]?.dependencies ?? []).filter((dep) => segmentIds.has(dep));
+        return reads.length > 0 && reads.every((dep) => ranHeld.has(dep));
+      })
   );
   const onUnheld = (o: Outcome) => [
     ...o.deleted
@@ -1008,6 +1018,16 @@ describe('a held segment runs its unheld ops as a run finding no reader does (#9
     // The run's own closed set, as the oracle reads it, is the preflight's here.
     expect(held.ranHeld).toEqual(['X']);
     expect(await heldRunWider(s, held)).toEqual([]);
+    // The checker: an update re-pointing R to X alone is exempt, one that also re-points what an
+    // unheld op of the segment moves is not.
+    const dropped = { ...held, calls: held.calls.filter((c) => !c.startsWith('UPDATE R ')) };
+    expect(held.calls.some((c) => c.startsWith('UPDATE R '))).toBe(true);
+    expect(await heldRunWider(s, dropped)).toEqual([]);
+    const start = structuredClone(held.heldStart!);
+    start['R']!.dependencies = ['X', 'B'];
+    expect(await heldRunWider(s, { ...dropped, heldStart: start })).toEqual([
+      expect.stringMatching(/^held-run-narrower UPDATE R /),
+    ]);
   });
 });
 

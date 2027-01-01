@@ -18,7 +18,7 @@ import {
 } from './revision-readers.js';
 import { replayRunOperations, replayRunView } from './replay-view.js';
 import { classifyFailedOp } from './plan/failed-ops.js';
-import { isReplacementOp, movedIdLeftForCleanup } from './plan/classify.js';
+import { isReplacementOp, movedIdLeftForCleanup, type ReplayMoves } from './plan/classify.js';
 import type {
   CompletedOperation,
   FailedOpActionKind,
@@ -105,6 +105,27 @@ export type NewerReaderArgs = {
 
 export function newerReaderHit(args: NewerReaderArgs): NewerReaderHit | undefined {
   return newerReaderHits(args).hits[0];
+}
+
+/** The completed ops whose verdict, on these records and moves, sends AWS a call. */
+export function actingCompleted(
+  operations: readonly CompletedOperation[],
+  stateResources: NewerReaderArgs['stateResources'],
+  orphans: Set<string>,
+  view: ReplayMoves,
+  moves: RevisionMoves
+): string[] {
+  return operations
+    .filter((op) => {
+      const verdict = classifyRollbackOp(
+        withRevisionReaderProperties(op, moves),
+        stateResources,
+        orphans,
+        view
+      );
+      return ACT[verdict] !== 'none';
+    })
+    .map((op) => op.logicalId);
 }
 
 /** Every hit, and which ids of this segment a record that stays may be sent a call on. */

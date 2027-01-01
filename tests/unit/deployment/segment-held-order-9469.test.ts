@@ -10,6 +10,7 @@ import {
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { laterFailedOpPasses } from '../../../src/cli/commands/rollback/deferred-readers.js';
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({}),
@@ -30,7 +31,7 @@ describe('heldOrder (#9469)', () => {
 
   it('closes the held set over every recorded edge, transitively, and no edge into it', () => {
     const ops = ['A', 'B', 'C', 'X', 'Y', 'Z'].map((logicalId) => ({ logicalId }));
-    const order = heldOrder(new Set(['A']), new Set(), ops);
+    const order = heldOrder(new Set(['A']), {}, [ops as unknown as CompletedOperation[], {}]);
     order.onEdge('B', 'C');
     order.onEdge('A', 'B');
     order.onEdge('X', 'A');
@@ -41,7 +42,10 @@ describe('heldOrder (#9469)', () => {
     const ops = ['A', 'B', 'C'].map((logicalId) => ({ logicalId }));
     const state = { A: rec('a', ['C', 'B'], 'after'), B: rec('b', [], 'after'), C: rec('c', [], 'after') };
     // B sends no call, so A staying on its new copy asks nothing of it.
-    const order = heldOrder(new Set(['A']), new Set(['C']), ops, state);
+    const order = heldOrder(new Set(['A']), { acting: new Set(['C']) }, [
+      ops as unknown as CompletedOperation[],
+      state,
+    ]);
     expect([...order.held()!].sort()).toEqual(['A', 'C']);
   });
 });
@@ -118,10 +122,80 @@ describe('replayRollback heldForNewer (#9469)', () => {
     const ops = [update('A'), update('B'), update('C')];
     const result = await replayRollback(ops, state, 'S', ctx, {
       heldForNewer: new Set(['A']),
-      heldActing: new Set(['A', 'B', 'C']),
+      heldRun: { acting: new Set(['A', 'B', 'C']) },
     });
     expect(reverted).toEqual(['b']);
     expect(state.C.properties).toEqual({ DisplayName: 'after' });
     expect([...(result.heldForNewer ?? [])].sort()).toEqual(['A', 'C']);
+  });
+
+  const runCtx = (reverted: string[]) =>
+    ({
+      region: 'us-east-1',
+      logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
+      providerRegistry: {
+        getProviderFor: () => ({
+          provider: {
+            update: vi.fn((_logicalId: string, physicalId: string) => {
+              reverted.push(physicalId);
+              return Promise.resolve({ physicalId, wasReplaced: false });
+            }),
+            readCurrentState: vi.fn().mockResolvedValue({ DisplayName: 'after' }),
+          },
+          provisionedBy: 'sdk',
+        }),
+      },
+      recordEvent: vi.fn(),
+    }) as unknown as RollbackExecutorContext;
+  it("holds what a held op reads that the run's own verdict acts on, though the preflight's did not", async () => {
+    const reverted: string[] = [];
+    const state = { A: rec('a', ['C'], 'after'), B: rec('b', [], 'after'), C: rec('c', [], 'after') };
+    const result = await replayRollback([update('A'), update('B'), update('C')], state, 'S', runCtx(reverted), {
+      heldForNewer: new Set(['A']),
+      heldRun: { acting: new Set() },
+    });
+    expect(reverted).toEqual(['b']);
+    expect([...(result.heldForNewer ?? [])].sort()).toEqual(['A', 'C']);
+  });
+  it('holds every later failed op once the run holds a completed op, and never runs a held late op', async () => {
+    const reverted: string[] = [];
+    const run = vi.fn().mockResolvedValue({ interrupted: false, movedUpstreams: [] });
+    const late = { logicalId: 'F', changeType: 'CREATE', resourceType: TYPE } as never;
+    const state = { A: rec('a', [], 'after'), B: rec('b', [], 'after') };
+    const result = await replayRollback([update('A'), update('B')], state, 'S', runCtx(reverted), {
+      heldForNewer: new Set(['A']),
+      heldRun: { acting: new Set(), laterFailed: ['F'] },
+      lateFailedOps: { ops: [late], run, awaits: new Map() },
+    });
+    expect([...(result.heldForNewer ?? [])].sort()).toEqual(['A', 'F']);
+    expect(run).not.toHaveBeenCalled();
+    expect(reverted).toEqual(['b']);
+  });
+  it('with nothing held, counts the ops before the order warns of a dropped cycle edge', async () => {
+    const ctx = runCtx([]);
+    const state = { A: rec('a', [], 'after'), B: rec('b', [], 'after') };
+    await replayRollback([update('A', ['B']), update('B', ['A'])], state, 'S', ctx);
+    const info = vi.mocked(ctx.logger.info);
+    const warn = vi.mocked(ctx.logger.warn);
+    const counted = info.mock.calls.findIndex(([m]) => String(m).startsWith('Rolling back 2 '));
+    expect(counted).toBeGreaterThanOrEqual(0);
+    expect(warn).toHaveBeenCalled();
+    expect(info.mock.invocationCallOrder[counted]).toBeLessThan(warn.mock.invocationCallOrder[0]!);
+  });
+});
+
+describe('the deferred failed-op pass (#9469)', () => {
+  it("replays none of the ops the completed ops' run held", async () => {
+    const tally = vi.fn();
+    const passes = laterFailedOpPasses({} as never, {} as never, true, tally);
+    const held = { logicalId: 'F' } as never;
+    const interrupted = await passes.deferred([held], {
+      failures: 0,
+      warnings: 0,
+      interrupted: false,
+      heldForNewer: new Set(['F']),
+    } as never);
+    expect(interrupted).toBe(false);
+    expect(tally).not.toHaveBeenCalled();
   });
 });

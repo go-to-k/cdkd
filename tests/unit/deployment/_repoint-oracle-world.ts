@@ -76,6 +76,8 @@ export interface Outcome {
   heldAt?: string;
   /** The ids the top-level run left unstepped, closed over its own order (`heldOrder`). */
   ranHeld?: string[];
+  /** The top-level records as the held segment's completed ops start from (`heldOrder`). */
+  heldStart?: Record<string, { properties?: unknown; dependencies?: string[] }>;
   /** `<logicalId>:<physicalId>` of each copy the top-level record lists after the run. */
   listedAfter?: string[];
 }

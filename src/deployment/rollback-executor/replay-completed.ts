@@ -68,7 +68,7 @@ import {
   replaySteps,
   revertReferences,
 } from './plan.js';
-import { heldFailedSeeds, heldOrder } from './segment-holds.js';
+import { heldFailedSeeds, heldOrder, rollbackStarted, type SegmentHolds } from './segment-holds.js';
 import { isReplacementOp } from './plan/classify.js';
 import { warnOfUnmatchableMove } from './unmatchable-move-warning.js';
 import { noteJournaledDeletedCopies, warnReaderOfDeletedCopy } from './delete-first-readers.js';
@@ -157,8 +157,8 @@ export async function replayRollbackUnbound(
     heldReaders?: ReadonlySet<string>;
     /** Ops a newer record still reads (`segmentHolds`): never stepped, so still pending. */
     heldForNewer?: ReadonlySet<string>;
-    /** The preflight's acting ops: what a run-held op reads among them is held too. */
-    heldActing?: ReadonlySet<string> | undefined;
+    /** The preflight's acting ops and later failed ops, which the run's closure holds as it does. */
+    heldRun?: Pick<SegmentHolds, 'acting' | 'laterFailed'> | undefined;
     /** Every entry the run's saves list, loaded ones included, read live. */
     listedCopies?: () => readonly SupersededResourceRecord[];
     recordReversal?: RecordReversal | undefined;
@@ -250,16 +250,14 @@ export async function replayRollbackUnbound(
   const { createOps } = partitionOps(operations);
   const createdInSegment = new Set(createOps.map((o) => o.logicalId));
 
-  const order = heldOrder(options.heldForNewer, options.heldActing, operations, stateResources);
   const stepArgs = [operations, stateResources, orphanLogicalIds, ctx.logger, movedView] as const;
+  const order = heldOrder(options.heldForNewer, options.heldRun, stepArgs, revisionMoves);
+  // Nothing held: the count comes before any warning the order gives, as with no holds.
+  if (!sweepOnly && !order.holding) rollbackStarted(ctx, stackName, operations, undefined);
   const steps = replaySteps(...stepArgs, order.onEdge);
   const heldForNewer = order.held();
   if (heldForNewer !== undefined) result.heldForNewer = heldForNewer;
-  if (!sweepOnly) {
-    const running = operations.filter((op) => heldForNewer?.has(op.logicalId) !== true);
-    ctx.logger.info(`Rolling back ${running.length} completed operation(s)...`);
-    ctx.recordEvent?.({ eventType: 'ROLLBACK_STARTED', stackName });
-  }
+  if (!sweepOnly && order.holding) rollbackStarted(ctx, stackName, operations, heldForNewer);
   // Read before any op rewrites a record.
   const discardedProducers = discardedNoEchoProducers(operations, stateResources);
   const masked = maskedUpdatesOf(operations, ctx.forwardRecords ?? stateResources);
@@ -720,7 +718,9 @@ export async function replayRollbackUnbound(
       }
     }
   };
-  const lateQueue = [...(options.lateFailedOps?.ops ?? [])];
+  const lateQueue = (options.lateFailedOps?.ops ?? []).filter(
+    (f) => !heldForNewer?.has(f.logicalId)
+  );
   const opIds = new Set(operations.map((o) => o.logicalId));
   // A split reversal's `recreate` part may defer to `delete-new`, so having started is not having
   // run.
