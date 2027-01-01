@@ -360,13 +360,21 @@ describe('movesToOwnRole', () => {
   });
 });
 
-describe('what an update that ended midway leaves marked (#9944)', () => {
-  it('marks the switch once the location is unregistered, before it is registered again', async () => {
-    const sent = serve(SLR);
-    const marks: string[] = [];
-    await new CloudControlProvider().update('Loc', ARN, T, own, slr, {
-      markUnsettled: (key: string) => void marks.push(`${key} after ${sent.at(-1)!.name}`),
-    } as never);
-    expect(marks).toContain('RoleArn after DeleteResourceCommand');
+describe('a role switch cut off midway (#9944)', () => {
+  it('says AWS accepted it once the location is unregistered, and marks nothing', async () => {
+    const sent = serve(SLR, ['FAILED', 'FAILED']);
+    const accepted: Array<[string, boolean]> = [];
+    const markUnsettled = vi.fn();
+    await expect(
+      new CloudControlProvider().update('Loc', ARN, T, own, slr, {
+        markUnsettled,
+        noteRequest: (answer: Promise<boolean>) => {
+          const after = sent.at(-1)!.name;
+          void answer.then((ok) => accepted.push([after, ok]));
+        },
+      } as never)
+    ).rejects.toThrow('not registered with Lake Formation now');
+    expect(accepted).toEqual([['DeleteResourceCommand', true]]);
+    expect(markUnsettled).not.toHaveBeenCalled();
   });
 });

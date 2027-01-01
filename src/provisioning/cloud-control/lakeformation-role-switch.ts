@@ -68,8 +68,8 @@ export interface LakeFormationRoleSwitchInput {
   properties: Record<string, unknown>;
   previousProperties: Record<string, unknown>;
   log: IdLogSink;
-  /** The location is unregistered from here on, whatever ends this update. */
-  markTouched?: (() => void) | undefined;
+  /** Not a mark: the next deploy would refuse an unsettled location that is gone. */
+  noteAccepted?: (() => void) | undefined;
 }
 
 async function readLiveRegistration(
@@ -164,7 +164,7 @@ export async function switchLakeFormationOffServiceLinkedRole(
           ),
         () => {
           accepted();
-          input.markTouched?.();
+          input.noteAccepted?.();
         }
       );
       deregistered = true;

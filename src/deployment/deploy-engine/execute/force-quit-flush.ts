@@ -16,7 +16,6 @@ import { stampOwnUpdateMarks } from './own-update-marks.js';
 import {
   journaledReads,
   NO_REPLACEMENT_ORPHAN_TYPES,
-  recordUnsettledMarks,
   type ReportedCreateToSettle,
   settleReportedCreates,
 } from './helpers.js';
@@ -129,12 +128,9 @@ export function forceQuitFlusher(
       const physicalId = late ? unrecordedPhysicalId(run, op) : undefined;
       if (physicalId !== undefined) unrecorded.set(op.logicalId, physicalId);
     }
-    // As when a deploy fails on its own: the next deploy converges these, and no key never sent.
-    const marked = [...engine.unsettledMarks.values()].some((names) => names.size > 0);
-    if (marked) recordUnsettledMarks(engine, run.newResources);
     let landed = false;
     const saved =
-      unrecorded.size === 0 && !marked
+      unrecorded.size === 0
         ? live.saveChain().then(() => false)
         : live.saveRecords().then((ok) => (landed = ok));
     let timer: NodeJS.Timeout | undefined;
@@ -244,8 +240,28 @@ export async function journaledFailedOperations(
     const id = op.logicalId;
     if (recordedAfterDeadline.has(id) || (caughtIds.has(id) && sentIfCutOff.has(id)))
       op.acceptedWrite = true;
+    else if (op.ownUpdateMarked === true && op.acceptedWrite !== true)
+      noteAsSentOnly(op, run.engine.unsettledMarks.get(id) ?? new Set());
   }
   return journaled;
+}
+
+/**
+ * The record may be saved without the marks, so the entry names what was sent. A key left unmarked
+ * was not: undoing it can remove a value set outside cdkd.
+ */
+function noteAsSentOnly(op: FailedOperation, marks: ReadonlySet<string>): void {
+  const attempted = op.attemptedProperties;
+  if (attempted === undefined) return;
+  const before = op.previousState?.properties ?? {};
+  const bag = { ...before };
+  for (const key of marks) {
+    if (Object.hasOwn(attempted, key)) bag[key] = attempted[key];
+    else delete bag[key];
+  }
+  op.attemptedProperties = bag;
+  op.sentAsChanged = [...marks].sort();
+  op.acceptedWrite = true;
 }
 
 const MAX_LATE_OUTCOME_ROUNDS = 3;

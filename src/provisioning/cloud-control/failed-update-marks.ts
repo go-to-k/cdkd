@@ -71,7 +71,8 @@ export function notingRequest(
   return answer;
 }
 
-const appliedKeys = new WeakMap<object, Set<string>>();
+// By the callback, which every copy of the context shares.
+const appliedKeys = new WeakMap<NonNullable<UpdateContext['markUnsettled']>, Set<string>>();
 
 /** Cloud Control can finish its part before a later step of the same update fails. */
 export async function markAppliedOnFailure<T>(
@@ -81,7 +82,8 @@ export async function markAppliedOnFailure<T>(
   try {
     return await update;
   } catch (error) {
-    for (const key of appliedKeys.get(context) ?? []) context.markUnsettled?.(key);
+    const mark = context.markUnsettled;
+    if (mark !== undefined) for (const key of appliedKeys.get(mark) ?? []) mark(key);
     throw error;
   }
 }
@@ -93,10 +95,11 @@ export async function markTouchedKeysOnFailure<T>(
 ): Promise<T> {
   try {
     const done = await wait;
-    if (context !== undefined) {
-      const applied = appliedKeys.get(context) ?? new Set();
+    const mark = context?.markUnsettled;
+    if (mark !== undefined) {
+      const applied = appliedKeys.get(mark) ?? new Set();
       for (const key of patchTouchedTopLevelKeys(ops)) applied.add(key);
-      appliedKeys.set(context, applied);
+      appliedKeys.set(mark, applied);
     }
     return done;
   } catch (error) {

@@ -23,6 +23,8 @@ import type { DeployRun } from '../../../src/deployment/deploy-engine/execute/ru
 import { DagExecutor } from '../../../src/deployment/dag-executor.js';
 import { CreatedResourceSink } from '../../../src/provisioning/created-resource-sink.js';
 import type { ResourceChange } from '../../../src/types/state.js';
+import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
+import { updatesToResend } from '../../../src/deployment/resent-updates.js';
 
 function fakeRun(parentStackInfo?: unknown): DeployRun {
   return {
@@ -32,7 +34,6 @@ function fakeRun(parentStackInfo?: unknown): DeployRun {
       options: { ...(parentStackInfo !== undefined && { parentStackInfo }) },
       rollbackDeps: () => ({ options: {} }),
       attemptedResolvedProps: new Map(),
-      noEchoRun: { noEchoMacSent: new Map() },
       replacementRun: {
         acceptedWrites: new Set(),
         ranAcceptedWrite: () => false,
@@ -212,43 +213,44 @@ describe('forceQuitFlusher', () => {
   );
 
   it.each(['in flight', 'failed before'])(
-    'saves what an update %s marked, and claims nothing else of it (#9944)',
+    'journals only what an update %s marked as sent, for the next deploy to send back (#9944)',
     async (when) => {
       const run = fakeRun();
-      const record = { physicalId: 'p', resourceType: 'T', properties: { Memory: 1 } };
-      (run.currentState as { resources: Record<string, unknown> }).resources = { R: record };
-      run.newResources['R'] = record as never;
+      const properties = { Memory: 1, Timeout: 3, Gone: 'x' };
+      const record = { physicalId: 'p', resourceType: 'T', properties } as never;
+      const attempted = { Memory: 2, Timeout: 3, Limit: 5 };
+      run.currentState.resources['R'] = record;
+      run.newResources['R'] = record;
+      run.engine.attemptedResolvedProps.set('R', attempted);
       run.engine.unsettledMarks.set('R', new Set(['Memory']));
-      (run.engine as unknown as { unsettledItemMarks: Map<string, unknown> }).unsettledItemMarks =
-        new Map();
       const executor = new DagExecutor<ResourceChange>();
+      const op = { logicalId: 'R', changeType: 'UPDATE', resourceType: 'T' } as const;
       if (when === 'in flight') {
-        executor.add({
-          id: 'R',
-          dependencies: new Set(),
-          state: 'running',
-          data: { logicalId: 'R', changeType: 'UPDATE', resourceType: 'T' } as never,
-        });
+        executor.add({ id: 'R', dependencies: new Set(), state: 'running', data: op as never });
       } else {
-        run.failedOperations.push({ logicalId: 'R', changeType: 'UPDATE', resourceType: 'T' });
+        run.failedOperations.push({
+          ...op,
+          physicalId: 'p',
+          previousState: record,
+          attemptedProperties: attempted,
+        });
       }
-      const saved: unknown[] = [];
       await forceQuitFlusher(
         run,
         {
           executors: () => [executor],
           saveChain: () => Promise.resolve(),
-          saveRecords: () => {
-            saved.push(run.newResources['R']!.unsettledProperties);
-            return Promise.resolve(true);
-          },
+          saveRecords: () => Promise.resolve(false),
         },
         false
       )();
-      expect(saved).toEqual([['Memory']]);
-      const [op] = writes.fn.mock.calls[0]![3] as Array<Record<string, unknown>>;
-      expect(op).toMatchObject({ logicalId: 'R', ownUpdateMarked: true });
-      expect(op).not.toHaveProperty('acceptedWrite');
+      const failedOperations = writes.fn.mock.calls[0]![3] as FailedOperation[];
+      const resent = updatesToResend({ resources: { R: record } }, [
+        { failedOperations, operations: [] } as never,
+      ]);
+      // Limit was never sent, and Gone never removed.
+      expect([...resent.get('R')!.keys]).toEqual(['Memory']);
+      expect(resent.get('R')!.attempts).toEqual([{ Memory: 2, Timeout: 3, Gone: 'x' }]);
     }
   );
 
