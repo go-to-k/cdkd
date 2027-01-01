@@ -379,8 +379,38 @@ const keptCopy = (reads: string[]) => ({ logicalId: 'Queue', physicalId: KEPT, r
 const copiesOn = (journal: RollbackJournal): unknown[] =>
   journal.segments.map((s) => (s.leftLiveCopies ?? []).map((c) => c.physicalId.split('/').at(-1)));
 /** The run's held lines, and the plan's sure ones. */
+const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const held = (): string[] => lines('warn').filter((l) => l.startsWith('  HELD '));
 const planHeld = (): string[] => lines('info').filter((l) => l.startsWith('    HELD '));
+/** Every create, update and delete the run sends: `<logicalId> <physicalId>`. */
+function recordCalls(): string[] {
+  const sent: string[] = [];
+  for (const method of ['create', 'update', 'delete'] as const) {
+    const call = holder.provider[method] as (...args: unknown[]) => unknown;
+    holder.provider[method] = (...args: unknown[]) => {
+      sent.push(`${String(args[0])} ${method === 'create' ? '' : String(args[1])}`);
+      return call(...args);
+    };
+  }
+  return sent;
+}
+/** Each held op stays on its new copy: recorded, live, and sent nothing. */
+function expectHeldUntouched(
+  w: ReturnType<typeof world>,
+  journal: RollbackJournal,
+  saved: StackState,
+  heldIds: readonly string[],
+  sent: readonly string[]
+): void {
+  const segment = journal.segments.at(-1)!;
+  for (const id of heldIds) {
+    const copy = segment.operations.find((op) => op.logicalId === id)!.physicalId!;
+    expect(saved.resources[id]?.physicalId).toBe(copy);
+    expect(w.live.has(copy)).toBe(true);
+    expect(sent.filter((line) => line === `${id} ${copy}` || line === `${id} `)).toEqual([]);
+  }
+  expect(sent.filter((line) => line.startsWith('Queue '))).toEqual([]);
+}
 const managedWarnings = (): string[] => warned().filter((l) => l.includes('no longer managed by cdkd'));
 
 describe('cdkd rollback over two failed renames of a queue and its subscription', () => {
@@ -397,9 +427,16 @@ describe('cdkd rollback over two failed renames of a queue and its subscription'
     ['over three deploys', { deploys: 3 }],
   ])('keeps the older segment held by the newer subscription, saving no copy, %s', async (_label, opts) => {
     const w = world(opts);
-    const { journal } = install(w);
+    const sent = recordCalls();
+    const { journal, box } = install(w);
     expect(await rollback()).toBe('PartialFailureError');
     expect(held()).toContainEqual(expect.stringContaining(REFUSED));
+    // Under a retain policy Sub's own revert keeps no copy it reads: only Queue is held.
+    const heldIds = opts.retainedOld === true ? ['Queue'] : ['Queue', 'Sub'];
+    expect(held()).toEqual([
+      `  HELD ${heldIds.join(', ')}: left as the newer deploy left them, because Sub, which a newer deploy wrote and its rollback left in state, reads Queue`,
+    ]);
+    expectHeldUntouched(w, journal, box.saved, heldIds, sent);
     expect(journal.segments.map((s) => s.timestamp)).toContain(1);
     expect(copiesOn(journal).flat()).toEqual([]);
     expect(journal.journalVersion).toBe(1);
@@ -572,12 +609,15 @@ describe('cdkd rollback over two failed renames of a queue and its subscription'
     w.segments[0]!.leftLiveCopies = [
       { logicalId: 'Other', physicalId: other, resourceType: QUEUE, reads: ['Sub'] },
     ];
-    const { journal } = install(w, { journalVersion: 2 });
+    const sent = recordCalls();
+    const { journal, box } = install(w, { journalVersion: 2 });
     expect(await rollback()).toBe('PartialFailureError');
     expect(journal.segments.map((s) => s.timestamp)).toEqual([1]);
     expect(held()).toContainEqual(
       expect.stringContaining(`the copy of Other at ${other}, which a newer segment's rollback left in AWS and cdkd no longer manages, reads Sub`)
     );
+    expect(held()).toEqual([expect.stringMatching(/^ {2}HELD Queue, Sub: /)]);
+    expectHeldUntouched(w, journal, box.saved, ['Queue', 'Sub'], sent);
   });
 
   it.each([
@@ -633,7 +673,7 @@ describe('cdkd rollback over two failed renames of a queue and its subscription'
     const { journal } = install(w);
     expect(await rollback({ revertFailed: true })).toBe('PartialFailureError');
     expect(lines('info')).toContainEqual(
-      expect.stringContaining(`because the copy of Extra at ${extra}`)
+      expect.stringMatching(new RegExp(`^ {4}May be HELD at run time: .*because ${escapeRe(`the copy of Extra at ${extra}`)}`))
     );
     expect(held()).toContainEqual(
       expect.stringContaining(`the copy of Extra at ${extra}, which a newer segment's rollback left in AWS and cdkd no longer manages, reads Dlq`)
@@ -683,7 +723,7 @@ describe('cdkd rollback over two failed renames of a queue and its subscription'
     install(w);
     await rollback();
     expect(lines('info')).toContainEqual(
-      expect.stringContaining(`because the copy of Extra at ${url('extra-1')}`)
+      expect.stringMatching(new RegExp(`^ {4}May be HELD at run time: .*because ${escapeRe(`the copy of Extra at ${url('extra-1')}`)}`))
     );
   });
 

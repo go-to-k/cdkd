@@ -5,8 +5,11 @@
  * refusal the run makes (a newer reader, a stale or unroutable op, a kept new copy in use, ...) is
  * shown as REFUSED or May be REFUSED in the same stack's block of the same segment, and (3) printing the plan first leaves the run's deletes, refusals, updates
  * and creates as they are. Each op a top-level run holds for a newer reader is named HELD or May be
- * HELD; a held run does no more than the same run finding no reader; with no reader, the plan and
- * the run are the ones before holds (`_pre-hold/`).
+ * HELD; a held run does no more than the same run finding no reader, and no less on the ops it
+ * leaves unheld; with no reader, the plan and the run are the ones before holds (`_pre-hold/`).
+ * `_pre-hold/` copies only the command's replay and plan entry files and imports every shared module
+ * from `src/`, the ones holds changed included, so no-reader-differs-from-main cannot see a
+ * regression inside those modules.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { splitImportedOps } from '../../../src/types/rollback-journal.js';
@@ -37,6 +40,8 @@ const hooks = vi.hoisted(() => ({
   heldAt: undefined as string | undefined,
   /** Under `noHolds`, the run stops after this segment as a held run does, holding nothing. */
   stopAt: undefined as string | undefined,
+  /** Every id a top-level run's `heldOrder` left unstepped. */
+  ranHeld: new Set<string>(),
 }));
 
 const logger = vi.hoisted(() => {
@@ -150,8 +155,24 @@ vi.mock('../../../src/deployment/rollback-executor/segment-holds.js', async (imp
   const actual = await importOriginal<typeof import('../../../src/deployment/rollback-executor/segment-holds.js')>();
   return {
     ...actual,
+    // Only the top level's: a nested child's refusal stays on in the free run, as in the held one.
     segmentHolds: (...args: Parameters<typeof actual.segmentHolds>) =>
-      hooks.noHolds && !hooks.inPlan ? { hits: [], held: new Set<string>() } : actual.segmentHolds(...args),
+      hooks.noHolds && !hooks.inPlan && hooks.stackOf?.() === undefined
+        ? { hits: [], held: new Set<string>() }
+        : actual.segmentHolds(...args),
+    heldOrder: (...args: Parameters<typeof actual.heldOrder>) => {
+      const order = actual.heldOrder(...args);
+      return {
+        ...order,
+        held: () => {
+          const held = order.held();
+          if (!hooks.inPlan && hooks.stackOf?.() === undefined) {
+            for (const id of held ?? []) if (id !== '\u0000none') hooks.ranHeld.add(id);
+          }
+          return held;
+        },
+      };
+    },
   };
 });
 vi.mock('../../../src/cli/commands/rollback/replay.js', async (importOriginal) => {
@@ -270,6 +291,7 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
   hooks.refusals = [];
   hooks.readerHits = 0;
   hooks.heldAt = undefined;
+  hooks.ranHeld = new Set();
   hooks.runOf = getNestedRevertRun;
   hooks.stackOf = getCurrentNestedStackContext;
   const nested = new NestedStackProvider();
@@ -280,7 +302,7 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
     return nestedUpdate(...args);
   };
   hooks.nested = nested;
-  const { backend, journals } = makeBucket(s.states, s.journals);
+  const { backend, journals, states } = makeBucket(s.states, s.journals);
   hooks.setup = {
     stateBackend: backend,
     lockManager: {
@@ -327,6 +349,11 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
     journals: structuredClone(journals),
     readerHits: hooks.readerHits,
     heldAt: hooks.heldAt,
+    ranHeld: [...hooks.ranHeld].sort(),
+    recordedAfter: [
+      ...Object.entries(states['S']?.resources ?? {}).map(([id, r]) => `${id}:${r.physicalId}`),
+      ...(states['S']?.supersededResources ?? []).map((e) => `${e.logicalId}:${e.state.physicalId}`),
+    ],
   };
 }
 
@@ -480,7 +507,7 @@ function callDiff(plan: readonly string[], main: readonly string[]): string[] {
 const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
 
 /** Survey-mode counts: how many scenarios reached each outcome. */
-const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0, holding: 0, holdOlder: 0, holdBeyond: 0, holdFailed: 0, noReader: 0 };
+const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0, holding: 0, holdOlder: 0, holdBeyond: 0, holdFailed: 0, holdRan: 0, noReader: 0 };
 
 /**
  * A newer segment's step may move what this reader's record depends on: a replaced or custom
@@ -647,6 +674,23 @@ async function heldRunWider(s: Scenario, held: Outcome): Promise<string[]> {
     ...o.calls.filter((c) => heldIds.has(c.split(' ')[1]!)),
   ];
   for (const c of left(on(held), on(pre))) found.push(`held-op-acted ${c}`);
+  // Every other op of the held segment acts as in the free run: the hold drops nothing it need not.
+  // A delete it leaves to a resource or copy its record still holds is deferred, not dropped.
+  const ranHeld = new Set([...heldIds, ...(held.ranHeld ?? [])]);
+  const heldSegment = before[at]!;
+  const unheld = new Set(
+    [...heldSegment.operations, ...(heldSegment.failedOperations ?? [])]
+      .map((op) => op.logicalId)
+      .filter((id) => !ranHeld.has(id))
+  );
+  const onUnheld = (o: Outcome) => [
+    ...o.deleted
+      .filter((d) => unheld.has(d.slice(0, d.indexOf(':'))) && !(held.recordedAfter ?? []).includes(d))
+      .map((d) => `DELETE ${d}`),
+    ...o.calls.filter((c) => unheld.has(c.split(' ')[1]!)),
+  ];
+  if (onUnheld(free).length > 0) stats.holdRan++;
+  for (const c of left(onUnheld(free), onUnheld(held))) found.push(`held-run-narrower ${c}`);
   return found;
 }
 
@@ -926,7 +970,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         writeFileSync(OUT, JSON.stringify({ stats, classes: Object.fromEntries(classes) }, null, 1));
         return;
       }
-      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0, holding: 0, holdOlder: 0, holdBeyond: 0, holdFailed: 0, noReader: 0 });
+      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0, holding: 0, holdOlder: 0, holdBeyond: 0, holdFailed: 0, holdRan: 0, noReader: 0 });
       await fc.assert(
         fc.asyncProperty(topSpec(DEPTH), async (spec) => {
           const s = build(spec);
@@ -963,6 +1007,8 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
       expect(stats.holdOlder).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.009));
       expect(stats.holdBeyond).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.004));
       expect(stats.noReader).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.46));
+      // Held runs whose free run acts on an op of the held segment the hold leaves (seed 9562: 0.026).
+      expect(stats.holdRan).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.013));
     },
     600_000
   );

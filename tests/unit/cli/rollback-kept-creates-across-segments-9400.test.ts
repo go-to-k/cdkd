@@ -244,6 +244,24 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     expect(backend.deleteRollbackJournal).not.toHaveBeenCalled();
   });
 
+  it('reverts the unheld op beside the held one in the older segment (#9469)', async () => {
+    const base = older();
+    const createB = { logicalId: 'B', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 'b-new' } as const;
+    live.add('b-new');
+    const backend = install([{ ...base, operations: [...base.operations, createB] }, newer], STACK, {
+      B: rec('b-new'),
+    });
+    expect(await run()).toBe('PartialFailureError');
+    expect(heldA(warned())).toBe(true);
+    expect(warned().some((line) => /HELD [^:]*\bB\b/.test(line))).toBe(false);
+    expect(touchedA()).toBe(false);
+    expect(deleted()).toContain('b-new');
+    expect(live.has('b-new')).toBe(false);
+    expect(deleted()).not.toContain('a-new');
+    expect(backend.popRollbackJournalSegment).toHaveBeenCalledTimes(1);
+    expect(backend.deleteRollbackJournal).not.toHaveBeenCalled();
+  });
+
   it('a re-run reads the op ids the popped newer segment carried onto the older one', async () => {
     const backend = install([older({ supersededLogicalIds: ['T'] })]);
     expect(await run()).toBe('PartialFailureError');
@@ -626,6 +644,12 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
       const because = 'HELD X: left as the newer deploy left them, because N, which a newer deploy wrote';
       expect(warned()).toContainEqual(expect.stringContaining(because));
       expect(infoLines()).toContainEqual(expect.stringContaining(because));
+      // X stays as the failed deploy left it: nothing is sent to it.
+      expect(
+        [...provider.create.mock.calls, ...provider.delete.mock.calls, ...provider.update.mock.calls].some(
+          (c) => c[0] === 'X'
+        )
+      ).toBe(false);
     });
   }
 });

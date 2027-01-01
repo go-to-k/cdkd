@@ -42,7 +42,9 @@ function expectRefused(
   reader: string,
   target: string,
   nested = false,
-  olderOnly: readonly string[] = ['A', 'RA', 'R']
+  olderOnly: readonly string[] = ['A', 'RA', 'R'],
+  /** The older segment's held set, when it ran. */
+  held: readonly string[] = ['A']
 ): void {
   if (nested) {
     expect(run.refusal).toBeDefined();
@@ -58,6 +60,7 @@ function expectRefused(
     expect(run.held?.hits.some((hit) => hit.reader === reader && hit.target === target)).toBe(true);
     expect(run.held?.held.has(target)).toBe(true);
     expect(run.held?.held.has('A')).toBe(true);
+    expect([...run.held!.held].sort()).toEqual([...held].sort());
     // A newer segment's run may send an older op's id a call of its own.
     expect(run.touched.filter((id) => olderOnly.includes(id) && run.held!.held.has(id))).toEqual([]);
   }
@@ -70,7 +73,7 @@ describe('an older segment finishes with what a newer record reads held (#9400)'
     for (const unlistable of [false, true]) {
       it(`the issue's repro: ${how} A, ${unlistable ? 'unlistable' : 'listable'}`, async () => {
         const run = await runScenario(issue({ targetReadsReplaced: how, unlistableRead: unlistable }));
-        expectRefused(run, 'T', 'A');
+        expectRefused(run, 'T', 'A', false, undefined, how === 'renamed' ? ['A', 'RA'] : ['A']);
         expect(run.state['T']?.physicalId).toBe(T_NEW);
       });
     }
@@ -89,7 +92,8 @@ describe('an older segment finishes with what a newer record reads held (#9400)'
 
   for (const mismatch of ['create', 'replace', 'stale'] as const) {
     it(`holds when the older segment's ${mismatch} op on T meets the newer record`, async () => {
-      expectRefused(await runScenario(issue({ olderTargetMismatch: mismatch })), 'T', 'A');
+      const run = await runScenario(issue({ olderTargetMismatch: mismatch }));
+      expectRefused(run, 'T', 'A', false, undefined, mismatch === 'replace' ? ['A', 'T'] : ['A']);
     });
   }
 
@@ -118,8 +122,8 @@ describe('an older segment finishes with what a newer record reads held (#9400)'
           return;
         }
         // The first reader the walk meets, by id: R itself when the newer deploy wrote it too.
-        if (chain === 'updated') expectRefused(run, 'R', 'A', false, ['A', 'RA']);
-        else expectRefused(run, 'T', 'R');
+        if (chain === 'updated') expectRefused(run, 'R', 'A', false, ['A', 'RA'], ['A', 'R']);
+        else expectRefused(run, 'T', 'R', false, undefined, ['A', 'R']);
         expect(run.state['R']?.physicalId).toBe('r-new');
         expect(run.live.has('r-new')).toBe(true);
       });

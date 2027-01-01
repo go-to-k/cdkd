@@ -74,6 +74,10 @@ export interface Outcome {
   readerHits?: number;
   /** The run and completed ops of the segment the run held, as JSON. */
   heldAt?: string;
+  /** The ids the top-level run left unstepped, closed over its own order (`heldOrder`). */
+  ranHeld?: string[];
+  /** `<logicalId>:<physicalId>` of each resource and listed copy the top-level record holds after the run. */
+  recordedAfter?: string[];
 }
 
 const clone = <T>(v: T): T => structuredClone(v);

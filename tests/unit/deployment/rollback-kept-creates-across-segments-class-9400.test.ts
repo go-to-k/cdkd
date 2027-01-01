@@ -87,10 +87,18 @@ function failsInOneSegment(
   return verdict;
 }
 
+/** A, the renamed A's reader RA, and T when the older op on T is a replacement T's record meets. */
+const heldOf = (how: string, mismatch?: string): string[] => [
+  'A',
+  ...(how === 'renamed' ? ['RA'] : []),
+  ...(mismatch === 'replace' ? ['T'] : []),
+];
+
 /** The older segment finished with A held: A untouched on its new copy, nothing held sent. */
-function expectRefused(run: Run): void {
+function expectRefused(run: Run, held: readonly string[]): void {
   expect(run.refusal).toBeUndefined();
   expect(run.held?.held.has('A')).toBe(true);
+  expect([...run.held!.held].sort()).toEqual([...held].sort());
   expect(run.touched.filter((id) => run.held!.held.has(id))).toEqual([]);
   expect(run.live.has('a-new')).toBe(true);
   expect(run.state['A']?.physicalId).toBe('a-new');
@@ -115,7 +123,7 @@ describe('a record a newer segment left in state stops an older segment that wou
             });
             if (shape === 'unheld') {
               // T kept for L stays on the newer deploy's copy, reading A.
-              expectRefused(run);
+              expectRefused(run, heldOf(how));
               expect(run.live.has('t-new')).toBe(true);
             } else {
               // T deleted with the newer segment: nothing newer reads A, so the replay runs as one
@@ -180,7 +188,7 @@ describe('every way a newer segment leaves T in state stops the older segment (#
             expect(run.deleted).toContain('a-new');
           } else {
             expect(run.state['T']).toBeDefined();
-            expectRefused(run);
+            expectRefused(run, heldOf(how));
           }
         });
       }
@@ -216,7 +224,7 @@ describe('an older segment that replays T again (#9400)', () => {
         cases++;
         it(`refuses when its op is a ${mismatch} mismatch: T ${variant} by the newer segment, ${how} A`, async () => {
           const run = await runScenario({ ...base, olderTargetMismatch: mismatch });
-          expectRefused(run);
+          expectRefused(run, heldOf(how, mismatch));
           expect(run.state['T']?.physicalId).toBe('t-new');
         });
       }

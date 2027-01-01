@@ -1,0 +1,96 @@
+/**
+ * The plan of a top-level segment a newer record reads for sure: past that hold the run, not the
+ * plan, proves what the segment's unheld rows meet, so those rows show as decided at run time.
+ */
+import { describe, expect, it } from 'vite-plus/test';
+import { planText, upstream, type Journal } from './_repoint-plan-harness.js';
+import type {
+  CompletedOperation,
+  FailedOperation,
+} from '../../../src/deployment/rollback-executor/types.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+const topic = (id: string, tag: string, dependencies: string[] = []): ResourceState => ({
+  ...upstream(id, tag),
+  dependencies,
+});
+const inPlace = (logicalId: string, id: string): CompletedOperation =>
+  ({
+    logicalId,
+    changeType: 'UPDATE',
+    resourceType: 'AWS::SNS::Topic',
+    provisionedBy: 'sdk',
+    physicalId: id,
+    properties: { Tag: 'new' },
+    previousState: topic(id, 'old'),
+  }) as unknown as CompletedOperation;
+
+/** A's segment, which T (a newer deploy's record) reads: A is held for sure. */
+const heldSegment = (failed: FailedOperation[], state: Record<string, ResourceState>): Journal => ({
+  segments: [{ ops: [inPlace('A', 'a-1')], failed, extra: { supersededLogicalIds: ['T'] } }],
+  state: { A: topic('a-1', 'new'), T: topic('t-1', 'new', ['A']), ...state },
+  revertFailed: true,
+});
+
+describe('the plan past a sure hold (#9469)', () => {
+  it('labels an unrechecked mismatched failed create as decided at run time', async () => {
+    const x = {
+      logicalId: 'X',
+      changeType: 'CREATE',
+      resourceType: 'AWS::SNS::Topic',
+      physicalId: 'x-1',
+    } as unknown as FailedOperation;
+    const shown = await planText(heldSegment([x], { X: topic('x-2', 'new') }));
+    expect(shown).toMatch(/^ {4}HELD A: /m);
+    expect(shown).toMatch(/decided at run time\) X \(/);
+  });
+
+  it("says an unheld failed nested-stack row's child is not previewed", async () => {
+    const child = {
+      physicalId: 'arn:aws:cloudformation:us-east-1:1:stack/S-Child/1',
+      resourceType: 'AWS::CloudFormation::Stack',
+      properties: { TemplateURL: 'https://example.com/old.json' },
+      attributes: {},
+      dependencies: [],
+      provisionedBy: 'sdk',
+    } as ResourceState;
+    const failed = {
+      logicalId: 'Child',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::CloudFormation::Stack',
+      physicalId: child.physicalId,
+      previousState: child,
+      attemptedProperties: { TemplateURL: 'https://example.com/new.json' },
+    } as unknown as FailedOperation;
+    const shown = await planText(heldSegment([failed], { Child: child }));
+    expect(shown).toMatch(/^ {4}HELD A: /m);
+    expect(shown).toContain(
+      '(nested stack S~Child: its revert is decided at run time, so the plan does not preview it)'
+    );
+  });
+
+  it('keeps a reader that may yet settle off the sure line: its op is a shown row the run may hold', async () => {
+    // T reads A and cannot settle; U reads B and carries an unsettled property the run may settle.
+    const journal: Journal = {
+      segments: [
+        { ops: [inPlace('A', 'a-1'), inPlace('B', 'b-1')], extra: { supersededLogicalIds: ['T', 'U'] } },
+      ],
+      state: {
+        A: topic('a-1', 'new'),
+        B: topic('b-1', 'new'),
+        T: topic('t-1', 'new', ['A']),
+        U: { ...topic('u-1', 'new', ['B']), unsettledProperties: ['Tag'] },
+      },
+    };
+    const shown = await planText(journal);
+    const lines = shown.split('\n');
+    expect(lines.filter((line) => /^ {4}HELD /.test(line))).toEqual([
+      expect.stringMatching(/^ {4}HELD A: left as the newer deploy left them, because T, which a newer deploy wrote and its rollback left in state, reads A$/),
+    ]);
+    const may = lines.filter((line) => line.startsWith('    May be HELD at run time: '));
+    expect(may).toHaveLength(1);
+    expect(may[0]).toMatch(/^ {4}May be HELD at run time: B: left as the newer deploy left them, because .*U, which a newer deploy wrote and its rollback left in state, reads B/);
+    expect(lines.some((line) => /^ {2}- revert +B \(/.test(line))).toBe(true);
+    expect(lines.some((line) => /^ {2}- \S+ +A \(/.test(line))).toBe(false);
+  });
+});

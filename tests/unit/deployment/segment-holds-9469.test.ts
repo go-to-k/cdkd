@@ -124,3 +124,28 @@ describe('segmentHolds (#9469)', () => {
     expect(heldOf(h)).toEqual(['A']);
   });
 });
+
+describe('segmentHolds closure edges (#9469)', () => {
+  it("orders a failed update's restore by its old record too: an op reading that op waits", () => {
+    // F's old record reads H; W's old record reads F. W's revert runs after H's through F.
+    const failed = {
+      logicalId: 'F',
+      changeType: 'UPDATE',
+      resourceType: TYPE,
+      physicalId: 'f',
+      previousState: rec('f', ['H'], 'before'),
+      attemptedProperties: { DisplayName: 'after' },
+    } as FailedOperation;
+    const state = { H: rec('h'), F: rec('f'), W: rec('w'), T: rec('t', ['H']) };
+    const h = holds([update('H'), update('W', ['F'])], state, ['T'], { failedOperations: [failed] });
+    expect(h.hits).toEqual([{ reader: 'T', target: 'H' }]);
+    expect(heldOf(h)).toEqual(['H', 'W']);
+  });
+
+  it('does not hold an op a held record reads when that op sends no call', () => {
+    // B has no record left: its op skips, so A staying on its new copy asks nothing of B.
+    const state = { A: rec('a', ['B']), T: rec('t', ['A']) };
+    const h = holds([update('A'), update('B')], state, ['T']);
+    expect(heldOf(h)).toEqual(['A']);
+  });
+});
