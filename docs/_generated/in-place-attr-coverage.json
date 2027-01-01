@@ -694,7 +694,7 @@
       "type": "AWS::DocDB::DBInstance",
       "attribute": "Port",
       "verdict": "never",
-      "reason": "the cluster's port; only the cluster's own update moves it"
+      "reason": "the cluster's port; an update of the cluster moves it (SIBLING_MOVED_ATTRS)"
     },
     {
       "type": "AWS::DynamoDB::GlobalTable",
@@ -2099,7 +2099,7 @@
       "type": "AWS::Neptune::DBInstance",
       "attribute": "Port",
       "verdict": "never",
-      "reason": "the cluster's port; only the cluster's own update moves it"
+      "reason": "the cluster's port; an update of the cluster moves it (SIBLING_MOVED_ATTRS)"
     },
     {
       "type": "AWS::Pipes::Pipe",

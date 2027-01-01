@@ -94,6 +94,18 @@ with what AWS holds now, so it is not reported as added. A change to the block
 is caught once the snapshot is taken again: on the next deploy that changes the
 resource, or at once with `cdkd state refresh-observed`.
 
+A top-level property your app declares is compared even when the snapshot has no
+key for it, because the cdkd version that took it did not read that property
+yet, such as a REST API method's `ApiKeyRequired`. Drift then compares it with
+the value your app declares, as it does for a resource without a snapshot, and
+the next snapshot keeps a difference reported. A read-only property that only an
+older version's snapshot holds is not reported as removed.
+
+One case stays unreported: such a property that AWS no longer returns at all, for
+example when every tag was deleted by hand. A removal that `--accept` recorded in
+an older version looks the same in state. The next deploy that changes the
+property puts it right.
+
 A snapshot taken after AWS was already changed out of band keeps that change
 visible. When cdkd records a snapshot for a property it did not just write
 (a deploy that updates other properties of the resource, the next deploy after

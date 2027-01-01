@@ -7,7 +7,7 @@ import {
 } from '@aws-sdk/client-firehose';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { markNotGone } from '../../not-gone.js';
-import { ProvisioningError } from '../../../utils/error-handler.js';
+import { CdkdError, ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
 import { FIREHOSE_DELETE_POLL_INTERVAL_MS, FIREHOSE_DELETE_MAX_WAIT_MS } from './shared.js';
@@ -23,10 +23,18 @@ export async function deleteImpl(
   this.logger.debug(`Deleting Firehose delivery stream ${logicalId}: ${physicalId}`);
 
   try {
-    await this.getClient().send(
-      new DeleteDeliveryStreamCommand({
-        DeliveryStreamName: physicalId,
-      })
+    await this.sendWhenSettled(
+      logicalId,
+      physicalId,
+      resourceType,
+      maskerOrIdentity(context?.maskSecrets),
+      async () => {
+        await this.getClient().send(
+          new DeleteDeliveryStreamCommand({
+            DeliveryStreamName: physicalId,
+          })
+        );
+      }
     );
   } catch (error) {
     if (error instanceof ResourceNotFoundException) {
@@ -35,6 +43,7 @@ export async function deleteImpl(
       this.logger.debug(`Firehose delivery stream ${physicalId} does not exist, skipping deletion`);
       return;
     }
+    if (error instanceof CdkdError) throw error;
     const cause = error instanceof Error ? error : undefined;
     const thrown = this.wrapCaughtError(
       maskerOrIdentity(context?.maskSecrets),

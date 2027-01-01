@@ -330,6 +330,16 @@ export interface ResourceProvider {
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }>;
 
   /**
+   * Add to an older cdkd's baseline the members `canonicalizeDriftPair` completes by a key it lacks:
+   * the caller is about to add that key. Same object if nothing applies.
+   */
+  completeOlderBaseline?(
+    resourceType: string,
+    baseline: Record<string, unknown>,
+    properties: Record<string, unknown>
+  ): Record<string, unknown>;
+
+  /**
    * Respell in `aws` only members unset on both sides; one the baseline sets must stay compared.
    * Pure; same object if nothing applies.
    */

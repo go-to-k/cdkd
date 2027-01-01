@@ -67,6 +67,15 @@ const verify = (env: Record<string, string> = {}) =>
   track(['verify', '--state-bucket', 'b', '--region', 'us-east-1'], env);
 
 describe('bughunt-track.sh verify', () => {
+  it('checks the nested state key and the generated Lambda name separately', () => {
+    track(['add', 'CdkdBughuntr1Fn~Child~Leaf']);
+    const prefix = '/aws/lambda/CdkdBughuntr1Fn-Child-Leaf-';
+    const r = verify({ FAKE_STATE: '1', FAKE_LOGS_PREFIX: prefix, FAKE_LOGS: `${prefix}Handler` });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('cdkd/CdkdBughuntr1Fn~Child~Leaf/us-east-1/state.json');
+    expect(r.stderr).toContain(`STILL PRESENT: log groups under ${prefix}`);
+  });
+
   it(
     'passes once state.json and the Lambda log groups are gone (positive control)',
     () => {

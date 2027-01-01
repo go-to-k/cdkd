@@ -334,6 +334,7 @@
         "cc-to-sdk-reroute-common-types-7",
         "cc-to-sdk-reroute-rest-api",
         "drift-nested-unset-members",
+        "drift-older-release-baseline",
         "drift-sdk-unset-keys",
         "local-start-api-user-pool-authorizer",
         "sdk-to-cc-identifier",
@@ -391,6 +392,10 @@
         ],
         "drift-nested-unset-members": [
           "l1"
+        ],
+        "drift-older-release-baseline": [
+          "l1",
+          "literal"
         ],
         "drift-sdk-unset-keys": [
           "l1"
@@ -462,6 +467,7 @@
         "cc-to-sdk-reroute-rest-api",
         "destroy-nested-cross-region",
         "drift-nested-unset-members",
+        "drift-older-release-baseline",
         "drift-sdk-unset-keys",
         "drift-unread-properties",
         "language-extensions",
@@ -534,6 +540,9 @@
           "literal"
         ],
         "drift-nested-unset-members": [
+          "l1"
+        ],
+        "drift-older-release-baseline": [
           "l1"
         ],
         "drift-sdk-unset-keys": [
@@ -1066,6 +1075,7 @@
       "integs": [
         "appconfig",
         "appconfig-environment-delete-protection",
+        "drift-older-release-baseline",
         "export-composite-identifiers",
         "force-delete-options",
         "migrate-from-cfn"
@@ -1075,6 +1085,9 @@
           "literal"
         ],
         "appconfig-environment-delete-protection": [
+          "literal"
+        ],
+        "drift-older-release-baseline": [
           "literal"
         ],
         "export-composite-identifiers": [
@@ -1144,6 +1157,7 @@
       "resourceType": "AWS::AppSync::GraphQLApi",
       "integs": [
         "appsync",
+        "appsync-merged-api",
         "appsync-schema-update-drift",
         "cc-patch-read-back-paths",
         "cc-read-back-resends",
@@ -1161,6 +1175,9 @@
       "signals": {
         "appsync": [
           "l1"
+        ],
+        "appsync-merged-api": [
+          "l2"
         ],
         "appsync-schema-update-drift": [
           "l1",
@@ -2728,6 +2745,7 @@
         "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
+        "drift-older-release-baseline",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -2955,6 +2973,10 @@
         ],
         "drift-no-snapshot-spellings": [
           "l2"
+        ],
+        "drift-older-release-baseline": [
+          "l1",
+          "literal"
         ],
         "drift-revert-arrays": [
           "l2"
@@ -10619,6 +10641,7 @@
         "export",
         "export-imported-bucket-notification",
         "failed-update-accepted-write",
+        "firehose-encryption-switch",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-kms-refused-create",
@@ -11052,6 +11075,9 @@
         ],
         "failed-update-accepted-write": [
           "l1"
+        ],
+        "firehose-encryption-switch": [
+          "l2"
         ],
         "firehose-iceberg-destination": [
           "l1"
@@ -12048,6 +12074,7 @@
         "create-only-resolved-move",
         "drift-nested-unset-members",
         "drift-revert-firehose",
+        "firehose-encryption-switch",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-kms-refused-create",
@@ -12076,6 +12103,10 @@
         ],
         "drift-revert-firehose": [
           "l1"
+        ],
+        "firehose-encryption-switch": [
+          "l1",
+          "literal"
         ],
         "firehose-iceberg-destination": [
           "l1",
@@ -12390,6 +12421,7 @@
         "stack-lock-renewal",
         "stage-assets",
         "stepfunctions",
+        "stepfunctions-s3-definition",
         "stepfunctions-sync-managed-rule",
         "tags-propagation",
         "update-replace",
@@ -13045,6 +13077,9 @@
         "stepfunctions": [
           "l2"
         ],
+        "stepfunctions-s3-definition": [
+          "l2"
+        ],
         "stepfunctions-sync-managed-rule": [
           "l2"
         ],
@@ -13470,6 +13505,7 @@
         "tags-propagation",
         "type-change-replacement",
         "unrecognized-key-autoroute",
+        "update-deleted-outside",
         "wide-independent"
       ],
       "signals": {
@@ -13727,6 +13763,9 @@
           "l1",
           "literal"
         ],
+        "update-deleted-outside": [
+          "l1"
+        ],
         "wide-independent": [
           "l2",
           "literal"
@@ -13773,6 +13812,7 @@
       "integs": [
         "db-cluster-major-upgrade",
         "docdb-neptune",
+        "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore"
       ],
@@ -13783,6 +13823,10 @@
         ],
         "docdb-neptune": [
           "l1"
+        ],
+        "neptune-cluster-port": [
+          "l1",
+          "literal"
         ],
         "neptune-fix-forward-orphan": [
           "l1"
@@ -14368,6 +14412,7 @@
         "event-driven",
         "export",
         "failed-update-accepted-write",
+        "firehose-encryption-switch",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-kms-refused-create",
@@ -14429,6 +14474,7 @@
         "stream-delete-redeploy",
         "synthetics-canary",
         "tags-propagation",
+        "update-deleted-outside",
         "update-policy-mutations",
         "update-replace",
         "vpc-lambda-cr-race"
@@ -14591,6 +14637,9 @@
         ],
         "failed-update-accepted-write": [
           "l1"
+        ],
+        "firehose-encryption-switch": [
+          "l2"
         ],
         "firehose-iceberg-destination": [
           "l1"
@@ -14789,6 +14838,9 @@
         ],
         "tags-propagation": [
           "l2"
+        ],
+        "update-deleted-outside": [
+          "l1"
         ],
         "update-policy-mutations": [
           "l2",
@@ -15115,6 +15167,7 @@
         "diff-cross-stack-ssm",
         "drift-cc-unset-keys",
         "drift-no-snapshot-spellings",
+        "drift-older-release-baseline",
         "drift-revert",
         "drift-revert-arrays",
         "drift-sdk-unset-keys",
@@ -15279,6 +15332,9 @@
         ],
         "drift-no-snapshot-spellings": [
           "l2"
+        ],
+        "drift-older-release-baseline": [
+          "l1"
         ],
         "drift-revert": [
           "l2"
@@ -17515,6 +17571,7 @@
           "literal"
         ],
         "update-deleted-outside": [
+          "l1",
           "l2"
         ],
         "update-policy-mutations": [
@@ -18067,6 +18124,7 @@
     "AWS::AppConfig::DeploymentStrategy",
     "AWS::AppConfig::HostedConfigurationVersion",
     "AWS::AppSync::FunctionConfiguration",
+    "AWS::AppSync::SourceApiAssociation",
     "AWS::ApplicationAutoScaling::ScalableTarget",
     "AWS::ApplicationAutoScaling::ScalingPolicy",
     "AWS::Assurance::Environment",

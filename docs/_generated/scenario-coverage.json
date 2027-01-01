@@ -554,6 +554,11 @@
       "scenarios": []
     },
     {
+      "name": "appsync-merged-api",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "appsync-schema-update-drift",
       "annotated": false,
       "scenarios": []
@@ -1683,6 +1688,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-older-release-baseline",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-revert",
       "annotated": true,
       "scenarios": [
@@ -2251,6 +2261,11 @@
     },
     {
       "name": "final-snapshot-delete-parameters",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "firehose-encryption-switch",
       "annotated": false,
       "scenarios": []
     },
@@ -5787,6 +5802,7 @@
     "app-autoscaling-recreate",
     "appconfig",
     "appconfig-environment-delete-protection",
+    "appsync-merged-api",
     "appsync-schema-update-drift",
     "aps-workspace-late-default",
     "asg-destroy-running-instances",
@@ -5944,6 +5960,7 @@
     "drift-mirrored-values",
     "drift-nested-unset-members",
     "drift-no-snapshot-spellings",
+    "drift-older-release-baseline",
     "drift-revert-autoscaling",
     "drift-revert-batch-fargate",
     "drift-revert-cc-sg-rule-direction",
@@ -6024,6 +6041,7 @@
     "fallback-recreate-children",
     "fifo-sqs-event-source",
     "final-snapshot-delete-parameters",
+    "firehose-encryption-switch",
     "firehose-iceberg-destination",
     "firehose-kinesis-source-replace",
     "firehose-kms-refused-create",

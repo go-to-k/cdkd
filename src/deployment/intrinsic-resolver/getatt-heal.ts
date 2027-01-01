@@ -1,3 +1,4 @@
+import { safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { displayMasked, logOperand, logRender, maskValueLeaves } from './masking-display.js';
@@ -33,6 +34,12 @@ import { describeFailureObserved } from './getatt-refusals.js';
 import { warnAnomalyDetectorDescriptorServed } from './getatt/anomaly-detector-fallback.js';
 import { constructAttribute, noteAttributeSecrecy } from './getatt.js';
 import { assembleFlatObjectAttribute } from './getatt/flat-object-attributes.js';
+import {
+  memberPortAttributes,
+  memberPortMayBeOld,
+  portOfRecordedCluster,
+  withClusterPort,
+} from '../../provisioning/db-cluster-member-port.js';
 import { needsStaleShapeRead, staleShapeAbsenceIsStale } from './getatt-stale-shape.js';
 
 export function staleRecordRemedy(
@@ -395,6 +402,35 @@ export function isMaskedOwnIdCopy(
   );
 }
 
+const warnedOutcomes = new WeakSet<object>();
+
+/** A member's port where AWS did not give it: its cluster's recorded one, else its own, warned of. */
+function unreadMemberPort(
+  resolver: IntrinsicFunctionResolver,
+  logicalId: string,
+  resource: ResourceState,
+  attributeName: string,
+  context: ResolverContext,
+  outcome: StaleAttributeHealOutcome | undefined
+): { readonly kind: 'served'; readonly value: unknown } | undefined {
+  const port = portOfRecordedCluster(resource, context.resources);
+  if (port !== undefined) {
+    const held =
+      readHealedAttribute(resource.attributes ?? {}, attributeName) ??
+      assembleFlatObjectAttribute(resource.resourceType, attributeName, resource.attributes);
+    return held === undefined ? undefined : { kind: 'served', value: withClusterPort(held, port) };
+  }
+  if (outcome !== undefined && !warnedOutcomes.has(outcome)) {
+    warnedOutcomes.add(outcome);
+    resolver.logger.warn(
+      safeMsg`Could not read the current port of ${displayMasked(resolver, logicalId, context)} from AWS, and its cluster is not recorded in this stack. ` +
+        `Using the port recorded earlier, which is wrong if the cluster's port has changed since. ` +
+        `Check that the credentials can describe this resource, then deploy again.`
+    );
+  }
+  return undefined;
+}
+
 export function healStaleShapeAttribute(
   resolver: IntrinsicFunctionResolver,
   logicalId: string,
@@ -406,12 +442,25 @@ export function healStaleShapeAttribute(
       { readonly kind: 'served'; readonly value: unknown } | { readonly kind: 'absent' } | undefined
     >
   | undefined {
-  if (context.attributeHealer === undefined || !needsStaleShapeRead(resource, attributeName)) {
+  const portMayBeOld =
+    memberPortAttributes(resource.resourceType).includes(attributeName) &&
+    memberPortMayBeOld(resource, context.resources) &&
+    // A port this deploy recorded is current unless its cluster's record says otherwise.
+    (portOfRecordedCluster(resource, context.resources) !== undefined ||
+      context.attributeHealer?.wroteRecord?.(logicalId, resource) !== true);
+  if (
+    context.attributeHealer === undefined ||
+    !(portMayBeOld || needsStaleShapeRead(resource, attributeName))
+  ) {
     return undefined;
   }
   return (async () => {
     const outcome = await healStaleAttributes(resolver, logicalId, resource, context);
-    if (outcome?.kind !== 'read') return undefined;
+    const unread = (): { readonly kind: 'served'; readonly value: unknown } | undefined =>
+      portMayBeOld
+        ? unreadMemberPort(resolver, logicalId, resource, attributeName, context, outcome)
+        : undefined;
+    if (outcome?.kind !== 'read') return unread();
     const healed = usableHealedAttribute(resolver, outcome, attributeName, resource.resourceType);
     if (healed !== undefined) {
       return {
@@ -426,6 +475,7 @@ export function healStaleShapeAttribute(
         ),
       };
     }
+    if (portMayBeOld) return unread();
     if (!staleShapeAbsenceIsStale(resource, attributeName)) return undefined;
     if (outcome.pendingKeys?.includes(attributeName) === true) return undefined;
     const reported =

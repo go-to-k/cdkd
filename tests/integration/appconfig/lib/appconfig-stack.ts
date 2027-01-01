@@ -38,7 +38,8 @@ export class AppConfigStack extends cdk.Stack {
 
     const strategy = new appconfig.CfnDeploymentStrategy(this, 'Strategy', {
       name: `${id}-strategy`,
-      deploymentDurationInMinutes: 0,
+      // Long enough for the second deployment to meet the first (#9927).
+      deploymentDurationInMinutes: 1,
       growthFactor: 100,
       finalBakeTimeInMinutes: 0,
       replicateTo: 'NONE',
@@ -59,6 +60,25 @@ export class AppConfigStack extends cdk.Stack {
       deploymentStrategyId: strategy.ref,
     });
     deployment.addDependency(version);
+
+    const limitsProfile = new appconfig.CfnConfigurationProfile(this, 'LimitsProfile', {
+      applicationId: app.ref,
+      name: `${id}-limits`,
+      locationUri: 'hosted',
+    });
+    const limitsVersion = new appconfig.CfnHostedConfigurationVersion(this, 'LimitsVersion', {
+      applicationId: app.ref,
+      configurationProfileId: limitsProfile.ref,
+      contentType: 'application/json',
+      content: JSON.stringify({ limit: 10 }),
+    });
+    new appconfig.CfnDeployment(this, 'LimitsDeployment', {
+      applicationId: app.ref,
+      environmentId: environment.ref,
+      configurationProfileId: limitsProfile.ref,
+      configurationVersion: limitsVersion.ref,
+      deploymentStrategyId: strategy.ref,
+    });
 
     const flagsType = process.env.CDKD_TEST_PROFILE_TYPE_CHANGE === 'true';
     const flagsTypeRemoved = process.env.CDKD_TEST_PROFILE_TYPE_REMOVED === 'true';

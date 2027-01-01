@@ -219,7 +219,7 @@ export async function withRetry<T>(
         throw settle(error);
       }
 
-      const shapeRefused = isRequestShapeRefusal(error);
+      const shapeRefused = isRequestShapeRefusal(error, now());
       const lateRole = lateRoleRefusalOf(error);
       const lateRoleRetry =
         lateRole?.resendable === true &&

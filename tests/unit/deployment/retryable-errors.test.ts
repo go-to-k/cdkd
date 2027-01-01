@@ -1112,6 +1112,10 @@ describe('isIamPropagationError', () => {
       'CloudTrail CW Logs delivery role',
     ],
     [
+      'Failed to update CloudTrail Trail Trail: Access denied. Verify in IAM that the role has adequate permissions.',
+      'CloudTrail CW Logs delivery role, granted just before',
+    ],
+    [
       'Failed to create Cognito User Pool UserIdentityUserPoolA179CDAC: Role does not have a trust relationship allowing Cognito to assume the role',
       'Cognito fresh SMS role',
     ],

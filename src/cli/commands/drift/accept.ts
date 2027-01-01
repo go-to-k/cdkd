@@ -63,6 +63,10 @@ import { readersThatKeep, withAcceptedAttributes } from './accept-attributes.js'
 import { ReplacementRulesRegistry } from '../../../analyzer/replacement-rules.js';
 import { withheldAcceptRefusal } from './withheld-members.js';
 import { stampAcceptedLateReadPaths } from '../../../provisioning/late-read-paths.js';
+import {
+  declaredKeysHeldByTemplate,
+  olderBaselineCompleted,
+} from '../../../provisioning/uncaptured-keys.js';
 import { settleUnreadKeysAtCapture } from '../../../provisioning/unread-keys.js';
 import { displayDriftPath } from './report.js';
 
@@ -273,7 +277,7 @@ export async function runAccept(
           outcome.logicalId,
           report.crossStackWriters?.siblings
         );
-        const newBaseline =
+        let newBaseline =
           existing.observedProperties === undefined
             ? structuredClone(outcome.awsProperties)
             : (JSON.parse(
@@ -291,6 +295,37 @@ export async function runAccept(
         for (const [key, value] of outcome.recordedInstead ?? []) {
           if (value === undefined) delete newBaseline[key];
           else newBaseline[key] = structuredClone(value);
+        }
+        const isRefused = (change: PropertyDrift): boolean =>
+          withheldAcceptRefusal(change, outcome.withheld) !== undefined ||
+          acceptRefusalReason(change, outcome.maskedPaths) !== undefined;
+        if (existing.observedProperties !== undefined) {
+          const { provider } = regionScope(report.region).registry.getProviderFor({
+            resourceType: outcome.resourceType,
+            provisionedBy: existing.provisionedBy,
+          });
+          newBaseline = olderBaselineCompleted(
+            provider,
+            outcome.resourceType,
+            newBaseline,
+            existing.properties
+          );
+        }
+        // A path below a key the baseline lacks would record that member alone.
+        for (const key of declaredKeysHeldByTemplate(existing, outcome.awsProperties)) {
+          const changes = outcome.changes.filter(
+            (change) => segmentsOf(changeAddress(change))[0] === key
+          );
+          if (changes.every(isRefused)) continue;
+          defineOwnKey(newBaseline, key, structuredClone(outcome.awsProperties[key]));
+          for (const change of changes.filter(isRefused)) {
+            const address = changeAddress(change);
+            setAtPath(
+              newBaseline,
+              address,
+              structuredClone(getAtPath(existing.properties, address))
+            );
+          }
         }
         const recorded = [existing.properties, existing.observedProperties];
         const rawValueAt = (path: string): ReturnType<typeof acceptRawReadValue> =>

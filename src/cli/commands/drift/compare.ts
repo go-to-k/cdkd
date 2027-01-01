@@ -1,3 +1,4 @@
+import { sentAsRead } from '../../../provisioning/cloud-control/kms-key-spelling.js';
 import { stripRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
 import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
@@ -67,6 +68,12 @@ import {
   withFailedTagCaptureUnread,
   withUnreadFromBaseline,
 } from '../../../provisioning/unread-keys.js';
+import {
+  keysProviderCompletes,
+  withUncapturedKeysUnread,
+  withoutKeys,
+} from '../../../provisioning/uncaptured-keys.js';
+import { writeOnlyDriftPaths } from './baseline-keys.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
@@ -120,7 +127,8 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     ownStackResources,
   } = args;
   const publicTokens = new Set([region, ...(stackName === undefined ? [] : [stackName])]);
-  const captured = withFailedTagCaptureUnread(args.resource, awsRead);
+  const tagsChecked = withFailedTagCaptureUnread(args.resource, awsRead);
+  const captured = withUncapturedKeysUnread(tagsChecked, awsRead);
   const {
     compared: resource,
     shown: maskedRecord,
@@ -216,7 +224,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   const unreadNow = new Set([
     ...(readContext?.unreadKeys ?? []),
     ...unreadElementsAtCaptureOf(resource),
-    ...(captured.observedProperties !== args.resource.observedProperties ? ['Tags'] : []),
+    ...(tagsChecked.observedProperties !== args.resource.observedProperties ? ['Tags'] : []),
   ]);
   const unreadBefore = unreadAtCaptureOf(resource);
   // `--revert` and `--accept` address the read by the keys of the resolved baseline.
@@ -225,13 +233,10 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     comparisonBaseline,
     withUnreadFromBaseline(awsRead, comparisonBaseline, unreadNow)
   );
-  const allCompared = await computeDriftChanges({
+  const shared = {
     resource,
     logicalId,
     provider,
-    logger,
-    comparisonBaseline,
-    recordedBaseline: baseline,
     aws,
     resolvePrincipalUniqueId,
     ...(readContext && { readContext }),
@@ -239,12 +244,72 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     ...(writeOnlyPathsLookup && { writeOnlyPathsLookup }),
     ...(notComparedPolicyArns && { notComparedPolicyArns }),
     ...(ownStackResources && { ownStackResources }),
-  });
-  // The template says nothing about the members AWS fills in.
-  const compared = allCompared.filter(
-    (change) =>
-      change.stateValue !== undefined || !unreadBefore.includes(change.path.split(/[.[]/, 1)[0]!)
+  };
+  const sentKeys = new Set(
+    unreadBefore.filter((key) => hasOwnKey(resource.properties ?? {}, key) && !unreadNow.has(key))
   );
+  const notedUnread = unreadAtCaptureOf(tagsChecked);
+  const completedKeys = useObserved
+    ? await keysProviderCompletes(
+        provider,
+        resource,
+        withoutKeys(baseline, sentKeys),
+        aws,
+        [...sentKeys].filter((key) => !notedUnread.includes(key))
+      )
+    : [];
+  const topLevelKey = (change: PropertyDrift): string =>
+    String(change.keys?.[0] ?? change.path.split(/[.[]/, 1)[0]);
+  const asRead = (sent: Record<string, unknown>): Record<string, unknown> =>
+    sentAsRead(resource.resourceType, resource.physicalId, sent, aws);
+  const compared = await computeDriftChanges({
+    ...shared,
+    logger,
+    // Without them: a provider tells an older release's baseline by the keys it lacks.
+    comparisonBaseline: useObserved
+      ? withoutKeys(comparisonBaseline, sentKeys)
+      : asRead(comparisonBaseline),
+    recordedBaseline: withoutKeys(baseline, sentKeys),
+  });
+  const againstTemplate =
+    sentKeys.size === 0
+      ? []
+      : await computeDriftChanges({
+          ...shared,
+          againstTemplate: true,
+          comparisonBaseline: asRead(
+            secretResolutionFailed ? (resource.properties ?? {}) : resolvedProperties
+          ),
+          recordedBaseline: resource.properties ?? {},
+          ...(readOnlyPathsLookup && {
+            writeOnlyPathsLookup: writeOnlyDriftPaths(resource.resourceType),
+          }),
+        });
+  // A provider that completes a key compares members only AWS holds too, but may complete it from a
+  // default or from AWS: it decides only where it reports all that the template does.
+  const providerKeys = new Set(
+    completedKeys.filter((key) => {
+      const paths = new Set(
+        compared.filter((change) => topLevelKey(change) === key).map(({ path }) => path)
+      );
+      return (
+        paths.size > 0 &&
+        againstTemplate.every((change) => topLevelKey(change) !== key || paths.has(change.path))
+      );
+    })
+  );
+  const isTemplateKey = (key: string): boolean => sentKeys.has(key) && !providerKeys.has(key);
+  const allCompared = [
+    ...compared.filter((change) => {
+      const key = topLevelKey(change);
+      return (
+        !isTemplateKey(key) &&
+        // Nothing says what AWS held at a key no one declared and the capture could not read.
+        (change.stateValue !== undefined || providerKeys.has(key) || !unreadBefore.includes(key))
+      );
+    }),
+    ...againstTemplate.filter((change) => isTemplateKey(topLevelKey(change))),
+  ];
   const unreadKeys = [
     ...new Set([
       ...unreadNow,
@@ -262,7 +327,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       resource.properties,
       readContext
     ).aws,
-    changes: compared,
+    changes: allCompared,
   });
   // Partition masks, then redact, before deciding clean/drifted: redaction masks AWS values and
   // can drop changes.
@@ -457,6 +522,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       ...reported,
       ...(withheld && { withheld }),
       ...(recordedInstead.length > 0 && { recordedInstead }),
+      ...(providerKeys.size > 0 && { providerKeys: [...providerKeys] }),
       withoutStrayKeys: (path) => {
         const keys = path.split('.');
         const at = keys.findIndex((key, i) => i > 0 && isStrayName(keys[0]!, key));

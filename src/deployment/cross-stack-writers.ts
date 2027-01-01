@@ -11,6 +11,13 @@ import { droppedMembers, droppedRedactedSiblings } from './sibling-redacted-base
 
 export type WriterRecord = NonNullable<ReadCurrentStateContext['siblings']>[string];
 
+export function writerStackLabel(
+  source: { stackName: string; region: string },
+  region: string
+): string {
+  return source.region === region ? source.stackName : `${source.stackName} (${source.region})`;
+}
+
 export interface CrossStackWriters {
   /**
    * Keyed `injectiveKey(stackName, logicalId)`, so it never equals a logical id of the drifted
@@ -205,7 +212,7 @@ export function createCrossStackWriterLoader(
     const siblings: Record<string, WriterRecord> = {};
     for (const { ref, rec } of loaded) {
       const here = ref.region === region;
-      const label = here ? ref.stackName : `${ref.stackName} (${ref.region})`;
+      const label = writerStackLabel(ref, region);
       const unreadable = here ? unreadableWriterStacks : unreadableElsewhere;
       if (!rec.ok) {
         unreadable.push(label);

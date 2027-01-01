@@ -115,6 +115,7 @@ import { restoredBaseline, withUnprovenUnsettled } from '../unsettled-convergenc
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 import { noteDeletedCopy } from './delete-first-readers.js';
 import { noteNewCopyKept } from './reversal-stamp.js';
+import { followPortMove } from '../../provisioning/db-cluster-member-port.js';
 
 /**
  * No `reason` for a deferred delete that was never sent: a reason on the event marks a survivor
@@ -875,6 +876,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   const left = { op, current, noEcho, stateResources, stackName, ctx };
   stateResources[op.logicalId] = withMaskedValuesLeft(stateResources[op.logicalId]!, left);
   noteRevertOnRecreatedCopy(op, current, s.moves);
+  followPortMove(stateResources, op.logicalId, current);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   // This run's revert left the previous copy on a moved or answered id: an older op on the
   // previous id owns it (#9435).

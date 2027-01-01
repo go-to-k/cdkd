@@ -345,6 +345,7 @@ of the report.
 | A NAT gateway's secondary private IP addresses when you specify only `SecondaryPrivateIpAddressCount` | AWS chooses the addresses. Drift compares the count and Cloud Control restores it on `--revert`. |
 | A NAT gateway's secondary address count when you specify only `SecondaryPrivateIpAddresses` | Drift compares the addresses you specified and Cloud Control restores them on `--revert`. |
 | A tag whose key starts with `aws:` | CDK and AWS add these. |
+| A change made outside cdkd to a property that the type's CloudFormation schema lists as write-only, on a resource managed through Cloud Control, such as the `AccessString` of an ElastiCache user or the `LaunchTemplateData` of a launch template | Cloud Control does not return it, so cdkd cannot compare it. CloudFormation drift detection leaves it out too. |
 | A Network Load Balancer's `EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic` missing on one side and `on` on the other | `on` is the default, and AWS returns it only while an endpoint service uses the load balancer. `off` is always reported. |
 | An ELBv2 attribute AWS stopped returning | AWS changes that set on its own. |
 | A name with the stack-name prefix | It is the same name. |

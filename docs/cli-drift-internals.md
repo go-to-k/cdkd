@@ -952,6 +952,10 @@ the live resource.
 
 The `--revert` plan names each preserved key before the confirmation prompt.
 
+Where the snapshot does not hold a declared property, an added tag or list entry
+is removed too, but a map keeps the members AWS holds beside the declared ones:
+drift does not report those. The plan names them.
+
 The carve-out applies to a top-level property NAMED `Tags`, or one whose name
 ends in `Tags` — the `[{Key, Value}]` shape alone is not tag-exclusive, as
 `LoadBalancerAttributes` shows — and it applies even when the recorded

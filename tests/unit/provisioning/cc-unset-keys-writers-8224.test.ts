@@ -73,6 +73,8 @@ const LEAVES: Readonly<Record<string, string>> = {
     'puts what a save writes in place of a reference text at a key the bag already holds; keys unchanged',
   'src/provisioning/unread-keys.ts':
     'called after the stamp: takes the keys the read could not get out of the bag and out of the list',
+  'src/deployment/expected-baseline.ts':
+    'a copy for the drift comparator, never saved; only members of a held key are added (go-to-k/cdkd#9920)',
   'src/deployment/unsent-baseline.ts': 'a copy for the drift comparator, never saved (go-to-k/cdkd#8969)',
   'src/deployment/unsent-members.ts': 'a copy for the drift comparator, never saved (go-to-k/cdkd#9714)',
   'src/deployment/rollback-executor/replay-masked-baseline.ts':

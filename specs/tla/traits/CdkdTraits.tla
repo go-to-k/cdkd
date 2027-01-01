@@ -182,6 +182,11 @@
             checked: create-held-key.ts `unnamedReplayCollides` decides it
             (cloud-control-remnant-retry-8375.test.ts).  TRUE on main;
             FALSE = main before #9025, the `R-9025-prefix` witness.
+            ClassifyReasonless: over an indirect reference the retry also
+            needs the refusal to give no reason or to speak of permission, and it knows the handler
+            framework's sentence for that ("... did not stabilize", #9946: an
+            AppSync merged API's association; `isOpaqueHandlerText`).  TRUE on
+            main; FALSE = main before #9946, the `R-9946-prefix` witness.
      asyncC/asyncP  a delete returns, the resource stays "deleting" Bound
             ticks, holding its name and its reference to P            trait 2
      pend   P is "pending" Bound ticks after create; C refused        trait 3
@@ -227,7 +232,8 @@ CONSTANTS Bound, MaxEnv, CrBudget, UpdBudget, RbDelBudget, DestroyDelBudget,
           RefuseRead, RetryConflict, ConflictBudget, RepointReaders,
           RepointRecreated, SettleLost, LateArm, HeldFromSweep,
           ClassifyPolicyWording, ClassifyFreshWording, ProvenanceRetry,
-          IndirectRef, IndirectProvenance, ClassifyRelease, PendingDelete
+          IndirectRef, IndirectProvenance, ClassifyReasonless,
+          ClassifyRelease, PendingDelete
 
 Res == {"P", "C", "F"}
 Dep(d, r) == d = "C" /\ r = "P"
@@ -431,7 +437,7 @@ NextPhaseFromFwd(failed) ==
 \* delete-first replacement) sends it and P was created in this run.
 Provenance(o) ==
   /\ ProvenanceRetry
-  /\ (IndirectRef => IndirectProvenance)
+  /\ (IndirectRef => IndirectProvenance /\ ClassifyReasonless)
   /\ o.r = "C" /\ o.k \in {"cr", "crLate", "upd", "rp"}
   /\ (phase = "fwd" \/ (phase = "replace" /\ arm = "deploy"))
   /\ \E i \in DOMAIN created : created[i] = "P"

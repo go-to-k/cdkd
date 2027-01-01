@@ -64,6 +64,17 @@ export interface ProvenanceChange {
   readonly changeType: string;
   readonly resourceType: string;
   readonly desiredProperties?: Record<string, unknown> | undefined;
+  readonly currentProperties?: Record<string, unknown> | undefined;
+}
+
+function mayEnableVersioning(change: ProvenanceChange, kind: 'create' | 'update'): boolean {
+  if (change.resourceType !== 'AWS::S3::Bucket') return false;
+  const wanted = change.desiredProperties?.['VersioningConfiguration'];
+  if (wanted === undefined) return false;
+  return (
+    kind === 'create' ||
+    JSON.stringify(wanted) !== JSON.stringify(change.currentProperties?.['VersioningConfiguration'])
+  );
 }
 
 export interface RoleRecord {
@@ -101,6 +112,8 @@ export class FreshPrincipalWrites {
   ): void {
     this.bind(changes);
     const change = changes.get(logicalId);
+    if (change !== undefined && mayEnableVersioning(change, kind))
+      noteVersionedBucketWrite(this.now());
     if (change === undefined || !FRESH_PRINCIPAL_TYPES.has(change.resourceType)) return;
     const at = this.now();
     this.writes.set(logicalId, at);
@@ -224,6 +237,16 @@ const OPAQUE_WORDS: ReadonlySet<string> = new Set([
   'null',
 ]);
 
+/**
+ * The handler framework's fixed sentences (its `ExceptionMessages`) that give no reason. A handler
+ * can put its reason into the quoted operation, so that part stays for the word check.
+ */
+const REASONLESS_SENTENCES: readonly RegExp[] = [
+  /\bResource of type '[^'\s]*' with identifier '[^'\s]*' did not stabilize\b/gi,
+  /\bInternal error reported from downstream service(?= during operation ')/gi,
+  /\bInternal error occurred in the handler\b/gi,
+];
+
 function namesRemnant(link: Record<string, unknown>): boolean {
   return typeof link['physicalId'] === 'string' && link['physicalId'] !== '';
 }
@@ -250,7 +273,10 @@ function opaqueCandidateText(link: Record<string, unknown>): string | undefined 
 }
 
 export function isOpaqueHandlerText(text: string): boolean {
-  const stripped = text
+  const stripped = REASONLESS_SENTENCES.reduce(
+    (rest, sentence) => rest.replace(sentence, ' '),
+    text
+  )
     // Strip only space-free brackets: a bracketed sentence is a reason.
     .replace(/\bAWS::[A-Za-z0-9]+::[A-Za-z0-9]+(?:::[A-Za-z0-9]+)?/g, ' ')
     .replace(/\[[^\]\s]*\]/g, ' ')
@@ -333,8 +359,42 @@ const MALFORMED_INPUT_CODES: ReadonlySet<string> = new Set([
   'InvalidDocumentContent',
 ]);
 
-/** AWS refused the request's own shape, which no propagation changes. */
-export function isRequestShapeRefusal(error: unknown): boolean {
+// AWS: for 15 minutes after versioning is first enabled, a new object can answer `NoSuchKey`
+// although it is there. Held for the whole process, as another stack may read it.
+const VERSIONING_SETTLE_MS = 15 * 60_000;
+let versionedBucketWrittenAtMs: number | undefined;
+
+export function noteVersionedBucketWrite(atMs: number | undefined): void {
+  versionedBucketWrittenAtMs = atMs;
+}
+
+// S3's answers about the object itself. `NoSuchBucket` and `AccessDenied` are left out: a new
+// bucket or policy can still settle.
+const S3_OBJECT_CODES: ReadonlySet<string> = new Set(['NoSuchKey', 'NoSuchVersion']);
+// A service that read the object itself (Lambda, for code) relays S3's answer in its message.
+const RELAYED_S3_OBJECT_REFUSAL =
+  /\bError occurred while \w+\. S3 Error Code: (NoSuchKey|NoSuchVersion|InvalidArgument|PermanentRedirect)\. S3 Error Message: /;
+// S3 gives `InvalidArgument` for other reasons too, so its text has to match as well.
+const MALFORMED_S3_VERSION = /^Invalid version id specified\b/;
+
+function s3ObjectRefusal(name: unknown, message: unknown): string | undefined {
+  if (typeof name === 'string' && S3_OBJECT_CODES.has(name)) return name;
+  if (typeof message !== 'string') return undefined;
+  if (name === 'InvalidArgument' && MALFORMED_S3_VERSION.test(message)) return name;
+  return RELAYED_S3_OBJECT_REFUSAL.exec(message)?.[1];
+}
+
+function isFinalS3ObjectRefusal(name: unknown, message: unknown, nowMs: number): boolean {
+  const code = s3ObjectRefusal(name, message);
+  if (code !== 'NoSuchKey') return code !== undefined;
+  return (
+    versionedBucketWrittenAtMs === undefined ||
+    nowMs - versionedBucketWrittenAtMs >= VERSIONING_SETTLE_MS
+  );
+}
+
+/** AWS refused what the request itself says or names, which no propagation changes. */
+export function isRequestShapeRefusal(error: unknown, nowMs: number = Date.now()): boolean {
   let current: unknown = error;
   for (
     let depth = 0;
@@ -343,6 +403,7 @@ export function isRequestShapeRefusal(error: unknown): boolean {
   ) {
     const { name, message } = current as { name?: unknown; message?: unknown };
     if (typeof name === 'string' && MALFORMED_INPUT_CODES.has(name)) return true;
+    if (isFinalS3ObjectRefusal(name, message, nowMs)) return true;
     if (
       typeof message === 'string' &&
       (MODEL_SCHEMA_REFUSAL.test(message) ||

@@ -28,12 +28,16 @@ export function buildRevertNewProperties(
   desiredProperties: Record<string, unknown>,
   awsProperties: Record<string, unknown>,
   options: {
-    preserveUntemplated?: boolean;
+    /** `true`: every key. A set: map members only, as a comparison reports an added list entry. */
+    preserveUntemplated?: boolean | ReadonlySet<string>;
     absentMeansDefault?: readonly string[];
     verbatimKeys?: readonly string[];
   } = {}
 ): Record<string, unknown> {
-  const preserveUntemplated = options.preserveUntemplated === true;
+  const preserved = options.preserveUntemplated;
+  const preservesUntemplated = (key: string): boolean =>
+    preserved === true ||
+    (preserved instanceof Set && preserved.has(key) && isPlainRecord(desiredProperties[key]));
   const absentMeansDefault = options.absentMeansDefault ?? [];
   const verbatimKeys = options.verbatimKeys ?? [];
   // defineOwnKey below: assigning a top-level `__proto__` key would set the prototype and drop it
@@ -47,12 +51,12 @@ export function buildRevertNewProperties(
       const awsValue = ownValue(awsProperties, topLevelKey);
       // An EMPTY baseline list counts as a tag list too, or AWS-service tags such as
       // AmazonECSManaged get stripped.
-      if (preserveUntemplated && !verbatimKeys.includes(topLevelKey)) {
+      if (preservesUntemplated(topLevelKey) && !verbatimKeys.includes(topLevelKey)) {
         defineOwnKey(
           result,
           topLevelKey,
           withNestedVerbatim(
-            mergeUntemplatedValue(awsValue, desiredValue),
+            mergeUntemplatedValue(awsValue, desiredValue, preserved === true),
             desiredValue,
             nestedVerbatimPaths(verbatimKeys, topLevelKey)
           )
