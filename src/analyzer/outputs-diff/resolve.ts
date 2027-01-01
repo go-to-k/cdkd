@@ -29,6 +29,7 @@ import { stripForDisplay } from '../../utils/regexp.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { safeStringify } from '../../utils/aws-failure-text.js';
 import { keepsSecretReferenceToken } from '../../deployment/intrinsic-resolver/context.js';
+import { exportNameText } from '../../deployment/intrinsic-resolver/number-text.js';
 import type { ResolvedTemplateOutputs } from './types.js';
 import { containsSecretDynamicReference, isUnresolvedValue, templateUsesSub } from './values.js';
 import { type HeldVersionSources, holdVersion } from '../../deployment/same-content-versions.js';
@@ -328,8 +329,8 @@ export async function resolveTemplateOutputs(
       const declaredExportIsIntrinsic = typeof output.Export.Name !== 'string';
       if (typeof exportName !== 'string') {
         try {
-          exportName = await (outputsPass?.resolveInto(nameBag) ?? resolveFn)(
-            structuredClone(exportName)
+          exportName = exportNameText(
+            await (outputsPass?.resolveInto(nameBag) ?? resolveFn)(structuredClone(exportName))
           );
         } catch (error) {
           logger.debug(

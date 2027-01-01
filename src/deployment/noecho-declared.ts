@@ -13,3 +13,13 @@ export function declaresNoEcho(definition: unknown): boolean {
     isNoEchoDeclared((definition as { NoEcho?: unknown }).NoEcho)
   );
 }
+
+export function noEchoParameterNames(template: {
+  Parameters?: Readonly<Record<string, unknown>> | undefined;
+}): ReadonlySet<string> {
+  return new Set(
+    Object.entries(template.Parameters ?? {}).flatMap(([name, definition]) =>
+      declaresNoEcho(definition) ? [name] : []
+    )
+  );
+}

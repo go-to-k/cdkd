@@ -25,6 +25,7 @@ import {
   replacementCreateRoutesToCloudControl,
   replacementCreatesWithSdk,
 } from '../update-policy.js';
+import { numberSpellingExportHint } from '../../number-spelling-refusal.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { promoteRecreateTargets, recreateTargetIdsFor } from '../../recreate-target-promotion.js';
@@ -662,7 +663,7 @@ async function refuseInUseExportChanges(
     conditions,
     changes,
     currentState,
-    resolve: (value) => engine.resolver.resolve(value, diffResolverContext),
+    resolve: (value) => engine.resolver.resolve(value, { ...diffResolverContext, publishes: true }),
     replaces,
     legacyMaskedReads,
     // A row of its own can read an unmeasured attribute too.
@@ -722,7 +723,18 @@ async function refuseInUseExportChanges(
     }
   } catch (error) {
     const hint = legacySpellingHint(changes, replaces, stackName, effectiveTemplate);
-    if (error instanceof ExportInUseError && hint !== undefined) engine.logger.warn(hint);
+    if (error instanceof ExportInUseError) {
+      if (hint !== undefined) engine.logger.warn(hint);
+      const respelled = await numberSpellingExportHint({
+        stackName,
+        outputs: effectiveTemplate.Outputs,
+        published: currentState.outputs,
+        refusedExports: new Set(error.changes.map((change) => change.exportName)),
+        resolve: judged.resolve,
+        spellings: engine.replacementRun.numberSpellings,
+      });
+      if (respelled !== undefined) engine.logger.warn(respelled);
+    }
     throw error;
   }
   const unmeasured = found.filter((a) => a.unmeasured === true);

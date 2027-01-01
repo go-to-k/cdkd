@@ -1,3 +1,4 @@
+import { declaresNoEcho } from '../deployment/noecho-declared.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { pseudoParameterValue } from '../deployment/intrinsic-resolver/pseudo-parameter-values.js';
 import { boundParameterText } from '../utils/parameter-types.js';
@@ -184,8 +185,6 @@ function staticString(
   const [fn, arg] = entries[0]!;
   if (fn === 'Ref') {
     if (typeof arg !== 'string') return undefined;
-    // A Number parameter is a number until Fn::Sub / Fn::Join turns it into text.
-    if (depth === 0 && parameterType(arg, scope) === 'Number') return undefined;
     return staticRef(arg, scope);
   }
   if (fn === 'Fn::Join') {
@@ -217,14 +216,6 @@ function staticString(
   return undefined;
 }
 
-function parameterType(name: string, scope: CrossStackNameScope): unknown {
-  const parameters = scope.template.Parameters as Record<string, unknown> | undefined;
-  const definition = parameters && Object.hasOwn(parameters, name) ? parameters[name] : undefined;
-  return definition && typeof definition === 'object'
-    ? (definition as Record<string, unknown>)['Type']
-    : undefined;
-}
-
 function staticRef(name: string, scope: CrossStackNameScope): string | undefined {
   if (name.startsWith('AWS::')) {
     // No account: the deploy answers AWS::AccountId with the caller's, not the synthesized env's.
@@ -237,16 +228,16 @@ function staticRef(name: string, scope: CrossStackNameScope): string | undefined
   const parameters = scope.template.Parameters as Record<string, unknown> | undefined;
   const definition = parameters && Object.hasOwn(parameters, name) ? parameters[name] : undefined;
   if (!definition || typeof definition !== 'object') return undefined;
+  // cdkd publishes and reads no export under a NoEcho parameter's value.
+  if (declaresNoEcho(definition)) return undefined;
   const { Type: type, Default: fallback } = definition as Record<string, unknown>;
   // An SSM-typed parameter's Default is a parameter name, not the value the deploy reads.
   if (type !== 'String' && type !== 'Number') return undefined;
   if (typeof fallback !== 'string' && typeof fallback !== 'number') return undefined;
   if (type === 'String') return boundParameterText(String(fallback));
-  // The deploy coerces a Number parameter, so "05" reaches Fn::Sub as 5.
-  const coerced = Number(fallback);
-  return typeof fallback === 'number' || (fallback.trim() !== '' && Number.isFinite(coerced))
-    ? String(coerced)
-    : undefined;
+  if (typeof fallback === 'number') return String(fallback);
+  const given = boundParameterText(fallback);
+  return given.trim() !== '' && Number.isFinite(Number(given)) ? given : undefined;
 }
 
 type OnCrossStackRef = (

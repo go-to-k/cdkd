@@ -289,7 +289,7 @@ describe('DeployEngine - effectiveProperties overrides what is recorded in state
               // deploy of a still-invalid template.
               propertyChanges: [
                 {
-                  propertyPath: 'DestinationIpv6CidrBlock',
+                  path: 'DestinationIpv6CidrBlock',
                   changeType: 'ADD',
                   requiresReplacement: true,
                 },
