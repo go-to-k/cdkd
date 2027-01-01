@@ -26,7 +26,13 @@ import {
   type PlannedEarlyDelete,
 } from '../deployment/rollback-executor/early-deleted-old.js';
 
-export type DestructiveImpact = 'WILL_REPLACE' | 'MAY_REPLACE' | 'WILL_DESTROY' | 'WILL_ORPHAN';
+export type DestructiveImpact =
+  | 'WILL_REPLACE'
+  | 'MAY_REPLACE'
+  | 'WILL_DESTROY'
+  | 'MAY_DESTROY'
+  | 'WILL_ORPHAN'
+  | 'MAY_ORPHAN';
 
 export interface DestructiveChange {
   stackName: string;
@@ -266,8 +272,12 @@ export function describeDestructiveImpact(impact: DestructiveImpact): string {
       return 'may be replaced';
     case 'WILL_DESTROY':
       return 'will be destroyed';
+    case 'MAY_DESTROY':
+      return 'may be destroyed';
     case 'WILL_ORPHAN':
       return 'will be orphaned';
+    case 'MAY_ORPHAN':
+      return 'may be orphaned';
   }
 }
 

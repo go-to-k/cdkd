@@ -27,6 +27,7 @@ const RETAIN_DECISION =
 // its key through the choke point, or record why it drops no key record), then update the count.
 const DECISIONS: Record<string, number> = {
   'src/analyzer/destructive-changes.ts': 2,
+  'src/analyzer/undecided-gates.ts': 2,
   'src/cli/commands/destroy-runner/child-records.ts': 1,
   'src/cli/commands/destroy-runner/delete-resource.ts': 2,
   'src/cli/commands/destroy-runner/helpers.ts': 2,
@@ -112,6 +113,7 @@ const REVIEWED: Record<string, string> = {
   'src/cli/commands/rollback/preview-holds.ts': 'plan text only',
   'src/state/recorded-policies.ts': 'reads a recorded policy; the delete sites act on it',
   'src/analyzer/destructive-changes.ts': 'plan warnings only',
+  'src/analyzer/undecided-gates.ts': 'plan warnings only',
   'src/cli/commands/destroy-runner/child-records.ts': 'nested stack rows only',
   'src/cli/commands/destroy-runner/delete-resource.ts':
     'collects the kept record; under-lock.ts keeps its key before the state goes',

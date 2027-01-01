@@ -130,6 +130,8 @@ import {
   withCutParameters,
 } from '../../../deployment/secret-redaction/cut-parameter-scope.js';
 import type { UnsettledSuspectReader } from './unsettled-suspects.js';
+import { withUndecidedDeletes } from '../../../analyzer/undecided-gates.js';
+import { parentRowInputs } from './undecided-inputs.js';
 import { childPreflight, childRowRunsEngine } from './node-refusals.js';
 import { nestedTemplatesUnder, templatesMayWriteSsm, type MayWriteSsm } from './run-written-ssm.js';
 
@@ -264,7 +266,7 @@ export async function buildDiffTree(args: {
     keptOldCopiesFor,
   } = args;
   const handedDownTokens = isNestedChild ? referenceTokensIn(parameters) : undefined;
-  const unboundHealer = attributeHealerFor?.(stackName, region);
+  const attributeHealer = attributeHealerFor?.(stackName, region);
   const settleStackTags = prepareStackTags(synthTemplate, stackTags, (line) => logger.warn(line));
 
   const { state, unreadable, unreadableContainers, deployRefusals, found } = await loadStateOrEmpty(
@@ -276,7 +278,6 @@ export async function buildDiffTree(args: {
   const template = await settleStackTags(state.resources);
   const unsettledRefusal = await readUnsettledSuspects?.(stackName, region, state, template);
   if (unsettledRefusal !== undefined) deployRefusals.push(unsettledRefusal);
-  const attributeHealer = unboundHealer;
   const createOnlyPrefetch = prefetchCreateOnlyPropertyPaths(
     templateResourceTypes(recordedTemplateResources(template, state))
   );
@@ -377,6 +378,7 @@ export async function buildDiffTree(args: {
           ...(parameters && { parameters }),
           ...(parentUnresolvedParameters && { parentUnresolvedParameters }),
           ...(parentMovedParameters && { parentMovedParameters }),
+          ...(parentRow && { parentRow }),
           ...(settledParentParameter && { settledParentParameter }),
           ...(parentSecretParameters && { parentSecretParameters }),
           ...(mayWriteSsm && { mayWriteSsm }),
@@ -511,9 +513,15 @@ export async function buildDiffTree(args: {
     unreadableContainers,
     unreadableOrphans,
     destructiveChanges: [
-      ...findDestructiveChanges(
+      ...withUndecidedDeletes(
         stackName,
-        changes.values(),
+        findDestructiveChanges(
+          stackName,
+          changes.values(),
+          stateAfterAdoption.resources,
+          effectiveTemplate
+        ),
+        stackDiff.undecidedGates.deletes,
         stateAfterAdoption.resources,
         effectiveTemplate
       ),
@@ -525,6 +533,7 @@ export async function buildDiffTree(args: {
       keptOldCopies: keptOldCopies(stackName, stateAfterAdoption, kept),
     }),
     ...(ownNameHolders.length > 0 && { ownNameHolders }),
+    undecidedOutputs: stackDiff.undecidedOutputs,
     children: [],
   };
   if (found && !isNestedChild && node.blocking.length === 0) {
@@ -750,7 +759,8 @@ export async function buildDiffTree(args: {
       template,
       ...nestedTemplatesUnder(nestedTemplates, logicalId),
     ]);
-    const childRuns = childRowRunsEngine(changes.get(logicalId));
+    const childRuns =
+      outsideReads.unprovenRows.has(logicalId) || childRowRunsEngine(changes.get(logicalId));
     const preceding = childRuns
       ? precedingLogicalIds(effectiveTemplate, logicalId)
       : new Set<string>();
@@ -785,8 +795,8 @@ export async function buildDiffTree(args: {
         onMovedOutputs: (names) => movedNestedOutputs.set(logicalId, names),
         parentRow: {
           changedParameters: changedChildParameters(changes.get(logicalId)),
+          ...parentRowInputs(logicalId, resource, stackDiff, stateAfterAdoption, outsideReads),
           runsForRead: changes.get(logicalId)?.nestedChildMaskedRead === true,
-          record: stateAfterAdoption.resources[logicalId],
           recordedAttributes: stateAfterAdoption.resources[logicalId]?.attributes,
         },
         mayWriteSsm: (path) => mayWriteSsm?.(path) === true || rowsBesideMayWriteSsm(path),
