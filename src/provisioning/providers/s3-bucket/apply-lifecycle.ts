@@ -338,8 +338,6 @@ export function parseBucketEncryption(
     ) {
       blocked = undefined;
     }
-    // An empty BlockedEncryptionTypes is refused by S3; omitting it instead makes S3 KEEP the live
-    // block.
     if (blocked != null && isEmptyBlockedEncryptionTypes(blocked)) {
       const message =
         `BucketEncryption.ServerSideEncryptionConfiguration[${index}].BlockedEncryptionTypes ` +
@@ -348,7 +346,10 @@ export function parseBucketEncryption(
       if (!onUnusable) {
         throw new Error(`${message}; list the type to block, or remove the block`);
       }
-      onUnusable(`${message}. Not sending it; state records the block the bucket keeps instead`);
+      onUnusable(
+        `${message}. Omitting it lets S3 apply its default, which can reset NONE to SSE-C. ` +
+          `cdkd records the setting S3 returns`
+      );
       blocked = undefined;
     }
     return {
@@ -368,10 +369,6 @@ export function parseBucketEncryption(
   return { ServerSideEncryptionConfiguration: { Rules: rules } };
 }
 
-/**
- * Record the block S3 holds, never the desired `{}`, which would hide the live block from drift
- * for good.
- */
 export async function effectiveBucketEncryption(
   desired: unknown,
   readLive: () => Promise<unknown>,
@@ -400,8 +397,8 @@ export async function effectiveBucketEncryption(
   } catch {
     // Do not quote the error: it can echo the bucket name unmasked.
     warn(
-      `Could not read back the bucket's BlockedEncryptionTypes after the replay; recording ` +
-        `none, so cdkd drift does not compare it`
+      `Could not read back the bucket's BlockedEncryptionTypes after the replay. ` +
+        `Leaving it out of state. Check the bucket's encryption settings`
     );
   }
   return {

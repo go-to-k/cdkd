@@ -120,16 +120,31 @@ const ROWS: Row[] = [
     change: { DefaultValue: 'y' },
     reported: true,
   },
-  {
-    name: 'S3 blocked encryption types',
-    type: 'AWS::S3::Bucket',
-    around: (entry) => ({ BucketEncryption: { ServerSideEncryptionConfiguration: [entry] } }),
-    entry: { ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' }, BucketKeyEnabled: true },
-    kept: { BlockedEncryptionTypes: { EncryptionType: ['SSE-C'] } },
-    change: { ServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms' } },
-    reported: false,
-  },
 ];
+
+it('S3 settles the reset from NONE to SSE-C while still checking the declared algorithm', async () => {
+  const type = 'AWS::S3::Bucket';
+  const encryption = (algorithm: string, blocked?: string) => ({
+    BucketEncryption: {
+      ServerSideEncryptionConfiguration: [{
+        ServerSideEncryptionByDefault: { SSEAlgorithm: algorithm },
+        BucketKeyEnabled: true,
+        ...(blocked && { BlockedEncryptionTypes: { EncryptionType: [blocked] } }),
+      }],
+    },
+  });
+  const before = encryption('AES256', 'NONE');
+  const desired = encryption('AES256');
+  const read = encryption('AES256', 'SSE-C');
+  const { record, warns } = await drain(type, before, before, desired, read);
+  expect(record.unsettledProperties).toBeUndefined();
+  expect(record.sentUnshownKeys).toBeUndefined();
+  expect(record.observedProperties).toEqual(read);
+  expect(warns).toEqual([]);
+  expect(await resend(type, desired, read)).toEqual([]);
+  const changed = await drain(type, read, read, encryption('aws:kms'), read);
+  expect(changed.record.unsettledProperties).toEqual(['BucketEncryption']);
+});
 
 describe('a member kept on purpose settles', () => {
   for (const row of ROWS) {
