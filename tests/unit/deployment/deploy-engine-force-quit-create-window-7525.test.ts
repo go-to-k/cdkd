@@ -324,7 +324,6 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
           acceptedWrites: new Set<string>(),
           ranAcceptedWrite: () => false,
           recordedAfterDeadline: new Set<string>(),
-          markedWrites: new Set<string>(),
           updateAttemptFields: () => ({}),
           sentIfCutOff: new Set(),
           oldDeletedBeforeCreate: new Set(),
@@ -504,6 +503,7 @@ describe('forceQuitFlusher, a record built in flight (go-to-k/cdkd#7525)', () =>
         {
           engine: {
             interrupted: false,
+            unsettledMarks: new Map(),
             interruptCause: null,
             options: {},
             rollbackDeps: () => ({ options: {} }),

@@ -11,6 +11,7 @@ import {
 import { createRestoresDeleted, deployStopCause } from '../deferred-readiness.js';
 import { handlerVerdict, waitUnlessInterrupted } from './handler-settle.js';
 import { mayHaveMadeResource } from './shared.js';
+import { markAppliedOnFailure } from './failed-update-marks.js';
 import { sendPastRunningOperation } from './running-operation.js';
 import { underReportedKeys } from '../readback-key-aliases.js';
 import { unsettledWithoutNeverApplied } from '../write-only-kept-immutable.js';
@@ -148,7 +149,10 @@ export function updateWithConflictResend(
   const once = () =>
     sendPastRunningOperation(
       this,
-      () => this.updateOnce(...args),
+      () =>
+        ctx === undefined
+          ? this.updateOnce(...args)
+          : markAppliedOnFailure(this.updateOnce(...args), ctx),
       { logicalId, resourceType, operation: 'UPDATE' },
       waits
     );

@@ -68,6 +68,8 @@ export interface LakeFormationRoleSwitchInput {
   properties: Record<string, unknown>;
   previousProperties: Record<string, unknown>;
   log: IdLogSink;
+  /** The location is unregistered from here on, whatever ends this update. */
+  markTouched?: (() => void) | undefined;
 }
 
 async function readLiveRegistration(
@@ -160,7 +162,10 @@ export async function switchLakeFormationOffServiceLinkedRole(
           provider.cloudControlClient.send(
             new DeleteResourceCommand({ TypeName: resourceType, Identifier: physicalId })
           ),
-        accepted
+        () => {
+          accepted();
+          input.markTouched?.();
+        }
       );
       deregistered = true;
     },

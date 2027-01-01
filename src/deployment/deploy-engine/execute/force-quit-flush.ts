@@ -16,6 +16,7 @@ import { stampOwnUpdateMarks } from './own-update-marks.js';
 import {
   journaledReads,
   NO_REPLACEMENT_ORPHAN_TYPES,
+  recordUnsettledMarks,
   type ReportedCreateToSettle,
   settleReportedCreates,
 } from './helpers.js';
@@ -128,9 +129,12 @@ export function forceQuitFlusher(
       const physicalId = late ? unrecordedPhysicalId(run, op) : undefined;
       if (physicalId !== undefined) unrecorded.set(op.logicalId, physicalId);
     }
+    // As when a deploy fails on its own: the next deploy converges these, and no key never sent.
+    const marked = [...engine.unsettledMarks.values()].some((names) => names.size > 0);
+    if (marked) recordUnsettledMarks(engine, run.newResources);
     let landed = false;
     const saved =
-      unrecorded.size === 0
+      unrecorded.size === 0 && !marked
         ? live.saveChain().then(() => false)
         : live.saveRecords().then((ok) => (landed = ok));
     let timer: NodeJS.Timeout | undefined;
@@ -236,11 +240,9 @@ export async function journaledFailedOperations(
   // Read here, not when the operation was caught: AWS can accept it during the journal write.
   for (const op of journaled) {
     if (op.changeType !== 'UPDATE') continue;
-    const { recordedAfterDeadline, markedWrites, sentIfCutOff } = run.engine.replacementRun;
+    const { recordedAfterDeadline, sentIfCutOff } = run.engine.replacementRun;
     const id = op.logicalId;
-    // No state save may have carried its marks yet.
-    const unsaved = caughtIds.has(id) || op.ownUpdateMarked === true;
-    if (recordedAfterDeadline.has(id) || markedWrites.has(id) || (unsaved && sentIfCutOff.has(id)))
+    if (recordedAfterDeadline.has(id) || (caughtIds.has(id) && sentIfCutOff.has(id)))
       op.acceptedWrite = true;
   }
   return journaled;

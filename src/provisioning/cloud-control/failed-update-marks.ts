@@ -54,6 +54,13 @@ function handlerFoundNoResource(error: unknown): boolean {
   );
 }
 
+export function markTouched(
+  ops: Parameters<typeof patchTouchedTopLevelKeys>[0],
+  context: Pick<UpdateContext, 'markUnsettled'> | undefined
+): void {
+  for (const key of patchTouchedTopLevelKeys(ops)) context?.markUnsettled?.(key);
+}
+
 export function notingRequest(
   answer: Promise<UpdateResourceCommandOutput>,
   context: Pick<UpdateContext, 'noteRequest'> | undefined
@@ -64,13 +71,34 @@ export function notingRequest(
   return answer;
 }
 
+const appliedKeys = new WeakMap<object, Set<string>>();
+
+/** Cloud Control can finish its part before a later step of the same update fails. */
+export async function markAppliedOnFailure<T>(
+  update: Promise<T>,
+  context: Pick<UpdateContext, 'markUnsettled'>
+): Promise<T> {
+  try {
+    return await update;
+  } catch (error) {
+    for (const key of appliedKeys.get(context) ?? []) context.markUnsettled?.(key);
+    throw error;
+  }
+}
+
 export async function markTouchedKeysOnFailure<T>(
   wait: Promise<T>,
   ops: ReadonlyArray<{ readonly op?: unknown; readonly path?: unknown }>,
   context: Pick<UpdateContext, 'markUnsettled'> | undefined
 ): Promise<T> {
   try {
-    return await wait;
+    const done = await wait;
+    if (context !== undefined) {
+      const applied = appliedKeys.get(context) ?? new Set();
+      for (const key of patchTouchedTopLevelKeys(ops)) applied.add(key);
+      appliedKeys.set(context, applied);
+    }
+    return done;
   } catch (error) {
     if (handlerRefusedUpdate(error)) {
       Object.defineProperty(error, TOUCHED, {
@@ -78,7 +106,7 @@ export async function markTouchedKeysOnFailure<T>(
         configurable: true,
       });
     } else if (!handlerFoundNoResource(error)) {
-      for (const key of patchTouchedTopLevelKeys(ops)) context?.markUnsettled?.(key);
+      markTouched(ops, context);
     }
     throw error;
   }

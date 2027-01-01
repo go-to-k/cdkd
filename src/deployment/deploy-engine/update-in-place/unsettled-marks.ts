@@ -120,7 +120,7 @@ export function acceptedWriteNoter(
   if (update.resourceType === 'AWS::CloudFormation::Stack') {
     return { note: undefined, noteRequest: undefined, stop };
   }
-  const { acceptedWrites, markedWrites, sentIfCutOff, unansweredRequests } = engine.replacementRun;
+  const { acceptedWrites, sentIfCutOff, unansweredRequests } = engine.replacementRun;
   if (update.provisionedBy === 'cc-api') {
     const noteAccepted = (): void => {
       if (!replacing) sentIfCutOff.add(update.logicalId);
@@ -161,10 +161,8 @@ export function acceptedWriteNoter(
       if (
         update.provider.marksEveryWrite === true &&
         (engine.unsettledMarks.get(update.logicalId)?.size ?? 0) > 0
-      ) {
-        if (!replacing) markedWrites.add(update.logicalId);
+      )
         return;
-      }
       if (!replacing) acceptedWrites.add(update.logicalId);
     },
     noteRequest: undefined,

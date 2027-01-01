@@ -27,7 +27,7 @@ describe('an accepted write of a failed update is noted for every SDK type (go-t
     const engine = {
       replacementRun: {
         acceptedWrites,
-        sentIfCutOff: new Set(), markedWrites: new Set(),
+        sentIfCutOff: new Set(),
         unansweredRequests: new Map(),
       },
       unsettledMarks: new Map(),
@@ -47,7 +47,7 @@ describe('a Cloud Control update is noted apart, for a force-quit only (go-to-k/
   const noter = () => {
     const replacementRun = {
       acceptedWrites: new Set(),
-      sentIfCutOff: new Set(), markedWrites: new Set(),
+      sentIfCutOff: new Set(),
       unansweredRequests: new Map(),
     };
     const made = acceptedWriteNoter({ replacementRun, unsettledMarks: new Map() } as never, {
@@ -103,7 +103,7 @@ describe('a provider that marks its own keys (go-to-k/cdkd#9326)', () => {
   ])('%s, with a key marked: %j', (resourceType, expected) => {
     const acceptedWrites = new Set<string>();
     const engine = {
-      replacementRun: { acceptedWrites, sentIfCutOff: new Set(), markedWrites: new Set(), unansweredRequests: new Map() },
+      replacementRun: { acceptedWrites, sentIfCutOff: new Set(), unansweredRequests: new Map() },
       unsettledMarks: new Map([['R', new Set(['X'])]]),
     };
     acceptedWriteNoter(engine as never, {
@@ -154,7 +154,7 @@ describe("a custom resource's handler answers only when it is done (go-to-k/cdkd
   const noter = () => {
     const replacementRun = {
       acceptedWrites: new Set(),
-      sentIfCutOff: new Set(), markedWrites: new Set(),
+      sentIfCutOff: new Set(),
       unansweredRequests: new Map(),
     };
     const made = acceptedWriteNoter({ replacementRun, unsettledMarks: new Map() } as never, {

@@ -32,11 +32,11 @@ function fakeRun(parentStackInfo?: unknown): DeployRun {
       options: { ...(parentStackInfo !== undefined && { parentStackInfo }) },
       rollbackDeps: () => ({ options: {} }),
       attemptedResolvedProps: new Map(),
+      noEchoRun: { noEchoMacSent: new Map() },
       replacementRun: {
         acceptedWrites: new Set(),
         ranAcceptedWrite: () => false,
         recordedAfterDeadline: new Set<string>(),
-          markedWrites: new Set<string>(),
         sentIfCutOff: new Set(),
         oldDeletedBeforeCreate: new Set(),
         sentCustomRequests: new Map(),
@@ -208,6 +208,47 @@ describe('forceQuitFlusher', () => {
       expect(writes.fn.mock.calls[0]![3]).toEqual([
         expect.objectContaining({ logicalId: 'R', acceptedWrite: true }),
       ]);
+    }
+  );
+
+  it.each(['in flight', 'failed before'])(
+    'saves what an update %s marked, and claims nothing else of it (#9944)',
+    async (when) => {
+      const run = fakeRun();
+      const record = { physicalId: 'p', resourceType: 'T', properties: { Memory: 1 } };
+      (run.currentState as { resources: Record<string, unknown> }).resources = { R: record };
+      run.newResources['R'] = record as never;
+      run.engine.unsettledMarks.set('R', new Set(['Memory']));
+      (run.engine as unknown as { unsettledItemMarks: Map<string, unknown> }).unsettledItemMarks =
+        new Map();
+      const executor = new DagExecutor<ResourceChange>();
+      if (when === 'in flight') {
+        executor.add({
+          id: 'R',
+          dependencies: new Set(),
+          state: 'running',
+          data: { logicalId: 'R', changeType: 'UPDATE', resourceType: 'T' } as never,
+        });
+      } else {
+        run.failedOperations.push({ logicalId: 'R', changeType: 'UPDATE', resourceType: 'T' });
+      }
+      const saved: unknown[] = [];
+      await forceQuitFlusher(
+        run,
+        {
+          executors: () => [executor],
+          saveChain: () => Promise.resolve(),
+          saveRecords: () => {
+            saved.push(run.newResources['R']!.unsettledProperties);
+            return Promise.resolve(true);
+          },
+        },
+        false
+      )();
+      expect(saved).toEqual([['Memory']]);
+      const [op] = writes.fn.mock.calls[0]![3] as Array<Record<string, unknown>>;
+      expect(op).toMatchObject({ logicalId: 'R', ownUpdateMarked: true });
+      expect(op).not.toHaveProperty('acceptedWrite');
     }
   );
 

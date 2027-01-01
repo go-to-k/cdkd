@@ -125,13 +125,6 @@ export class ReplacementRunState {
    */
   readonly sentIfCutOff = new Set<string>();
 
-  /**
-   * Accepted writes the provider also marked. A force-quit saves no marks, so it reads this. The
-   * automatic rollback must not: a later property may be unsent, and undoing it can remove a value
-   * set outside cdkd.
-   */
-  readonly markedWrites = new Set<string>();
-
   /** Updates the resource deadline ended while their provider went on. */
   readonly cutOffAtDeadline = new Set<string>();
 

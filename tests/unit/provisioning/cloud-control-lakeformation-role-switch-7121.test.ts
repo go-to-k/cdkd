@@ -359,3 +359,14 @@ describe('movesToOwnRole', () => {
     });
   });
 });
+
+describe('what an update that ended midway leaves marked (#9944)', () => {
+  it('marks the switch once the location is unregistered, before it is registered again', async () => {
+    const sent = serve(SLR);
+    const marks: string[] = [];
+    await new CloudControlProvider().update('Loc', ARN, T, own, slr, {
+      markUnsettled: (key: string) => void marks.push(`${key} after ${sent.at(-1)!.name}`),
+    } as never);
+    expect(marks).toContain('RoleArn after DeleteResourceCommand');
+  });
+});

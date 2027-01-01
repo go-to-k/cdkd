@@ -179,6 +179,22 @@ describe('CloudControlProvider.update on a provisioned product Tags change (go-t
     expect(result.effectiveProperties?.['ProductId']).toBe('prod-1');
   });
 
+  it('marks what Cloud Control applied when the tag step then fails (#9944)', async () => {
+    serve(Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' }));
+    const marked: string[] = [];
+    await expect(
+      new CloudControlProvider().update(
+        'PP',
+        PP,
+        T,
+        { ...BASE, ProvisioningParameters: [{ Key: 'P1', Value: 'x2' }], Tags: K2 },
+        { ...BASE, Tags: K1 },
+        { markUnsettled: (key: string) => void marked.push(key) } as never
+      )
+    ).rejects.toThrow('Service Catalog');
+    expect(marked).toContain('ProvisioningParameters');
+  });
+
   it('makes no Service Catalog call when Tags did not change', async () => {
     serve();
     await provider().update(

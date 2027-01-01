@@ -81,11 +81,7 @@ import {
   writesTopLevelObject,
 } from '../cc-nested-create-only-patch.js';
 import { patchWrittenTopLevelKeys } from '../cc-readback-omitted-removals.js';
-import {
-  markTouchedKeysOnFailure,
-  notingRequest,
-  patchTouchedTopLevelKeys,
-} from './failed-update-marks.js';
+import { markTouched, markTouchedKeysOnFailure, notingRequest } from './failed-update-marks.js';
 import { retryHandlerToken } from './handler-token-retry.js';
 import { settleSecondCallRefusal } from './feature-group-second-call.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
@@ -696,6 +692,7 @@ export async function applyUpdateInIdLogScope(
         classicElbAttachedPorts: context?.classicElbAttachedPorts,
         replaying: context?.replayingState === true,
         markAttempted: context?.markAttempted,
+        markTouched: () => markTouched(patch, context),
         stickinessSentBefore: context?.unsettledItems?.get(CLASSIC_ELB_STICKINESS_SENT_PATH),
         log: idLog,
         patch,
@@ -796,8 +793,7 @@ export async function applyUpdateInIdLogScope(
         if (rest) {
           // AWS holds these now. At --resource-timeout the engine saves the marks at once, not when
           // the tag calls end; a success clears them.
-          for (const key of [...patchTouchedTopLevelKeys(rest.patch), 'Tags'])
-            context?.markUnsettled?.(key);
+          markTouched([...rest.patch, { op: 'replace', path: '/Tags' }], context);
           segment = await rest.finish();
           if (segment?.sent)
             sent.push(...patchWrittenTopLevelKeys(patch.filter((op) => op.path === '/Tags')));

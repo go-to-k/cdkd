@@ -282,7 +282,6 @@ describe('journaledFailedOperations (go-to-k/cdkd#7528)', () => {
           acceptedWrites: new Set<string>(),
           ranAcceptedWrite: () => false,
           recordedAfterDeadline: new Set<string>(),
-          markedWrites: new Set<string>(),
           updateAttemptFields: () => ({}),
           sentIfCutOff: new Set(),
           oldDeletedBeforeCreate: new Set(),
@@ -341,25 +340,14 @@ describe('journaledFailedOperations (go-to-k/cdkd#7528)', () => {
     expect(op!.acceptedWrite).toBeUndefined();
   });
 
-  it.each([
-    ['timed out, then succeeded', 'recordedAfterDeadline', false],
-    ['failed after writes its SDK provider marked', 'markedWrites', true],
-    ['failed on Cloud Control, which then marked it', 'sentIfCutOff', true],
-  ] as const)('says so for an update that %s before the force-quit (#9944)', async (_what, set, marked) => {
+  it('says so for a timed-out update that succeeded before the force-quit (#9944)', async () => {
     const { journaledFailedOperations } = await import(
       '../../../src/deployment/deploy-engine/execute/force-quit-flush.js'
     );
     const run = fakeRun([{ logicalId: SLOW, changeType: 'UPDATE', resourceType: TYPE }], []);
-    const engine = (
-      run as {
-        engine: {
-          replacementRun: Record<string, Set<string>>;
-          unsettledMarks: Map<string, Set<string>>;
-        };
-      }
-    ).engine;
-    engine.replacementRun[set]!.add(SLOW);
-    if (marked) engine.unsettledMarks.set(SLOW, new Set(['Name']));
+    (
+      run as { engine: { replacementRun: { recordedAfterDeadline: Set<string> } } }
+    ).engine.replacementRun.recordedAfterDeadline.add(SLOW);
     const [op] = await journaledFailedOperations(run, [], new Set());
     expect(op!.acceptedWrite).toBe(true);
   });
@@ -464,7 +452,6 @@ describe('forceQuitFlusher, an op settling during the write, in isolation (go-to
           acceptedWrites: new Set<string>(),
           ranAcceptedWrite: () => false,
           recordedAfterDeadline: new Set<string>(),
-          markedWrites: new Set<string>(),
           updateAttemptFields: () => ({}),
           sentIfCutOff: new Set(),
           oldDeletedBeforeCreate: new Set(),
