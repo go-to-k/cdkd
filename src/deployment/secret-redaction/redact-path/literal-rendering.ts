@@ -1,3 +1,4 @@
+import { subVariableText } from '../../../utils/json-text-mark.js';
 import { type RecordedSecretValues } from '../pairs.js';
 import { type PathSourceRules, isPlainObject } from '../rules.js';
 import { dynamicReferenceSpans } from './reference-tokens.js';
@@ -417,7 +418,11 @@ function subSegments(
     } else if (Object.hasOwn(variables, name)) {
       const part = renderSegments(variables[name], depth + 1);
       if (part === undefined) return undefined;
-      out.push(...part);
+      out.push(
+        ...part.map((segment) =>
+          'text' in segment ? { ...segment, text: subVariableText(name, segment.text) } : segment
+        )
+      );
       if (out.length > MAX_SEGMENTS) return undefined;
     } else {
       out.push({ gap: true });

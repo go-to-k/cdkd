@@ -6,7 +6,7 @@ import {
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import { displayMasked } from '../masking-display.js';
 import { rememberLogTwin } from '../masking.js';
-import { resolveDynamicReferencesWithLogTwin } from '../dynamic-refs.js';
+import { refuseUnescapedReference, resolveDynamicReferencesWithLogTwin } from '../dynamic-refs.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { StackState } from '../../../types/state.js';
 import { outputReferenceProvenanceOf, outputTrimsOf } from '../../reference-provenance-record.js';
@@ -242,6 +242,7 @@ export async function reresolveCrossStackValue(
         undefined,
         true
       );
+      refuseUnescapedReference(v, pass.result, pinnedContext.referencePins);
       if (v === value && sourceKey !== undefined && context.recordedSecretValues !== undefined) {
         noteCrossStackReadResolution(context.recordedSecretValues, sourceKey, {
           input: v,

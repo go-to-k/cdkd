@@ -285,7 +285,16 @@ Measured comparisons with CloudFormation are in [Benchmarks](benchmarks.md).
 - A macro that writes the stack name, the stack ID or a parameter value in as
   a literal (`AWS::LanguageExtensions` does) has each one turned back into a
   reference. cdkd refuses the deploy when one lands in a key, or only part of
-  one remains, such as a custom macro's cut of the stack ID.
+  one remains, such as a custom macro's cut of the stack ID, or when a list or
+  a value inside JSON text cannot be put back.
+- When `AWS::Serverless` hashes a parameter whose value only the deploy knows
+  into the ID of a function version or an API deployment, each deploy publishes
+  a new one. Pass a literal from the parent stack to avoid it. cdkd warns when
+  such a value reaches a custom macro, or a property `AWS::Serverless` reads to
+  choose what it generates, as `DeploymentPreference.Type`, and refuses it where `AWS::Serverless` decides
+  by it who may call an endpoint, as at `DefaultAuthorizer` or
+  `FunctionUrlConfig.AuthType`. A user pool or function an authorizer names may
+  come from the parent stack.
 
 ## Related
 
