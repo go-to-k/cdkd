@@ -39,7 +39,7 @@ cleanup() {
   set +eu
   rm -f "${DEPLOY_LOG}"
   if [ "${DEPLOY_STARTED}" = "1" ] && [ -n "${STATE_BUCKET:-}" ]; then
-    if node "${LOCAL_DIST}" state destroy "${STACK}" --yes --state-bucket "${STATE_BUCKET:-}" --region "${REGION}"; then
+    if node "${LOCAL_DIST}" state destroy "${STACK}" --yes --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --stack-region "${REGION}"; then
       aws s3 rm "s3://${STATE_BUCKET:-}/${STATE_KEY}" >/dev/null 2>&1 || true
       aws s3 rm "s3://${STATE_BUCKET:-}/${LOCK_KEY}" >/dev/null 2>&1 || true
     fi
@@ -105,15 +105,15 @@ assert_merged() { # $1 = expected sorted comma-separated descriptions
 }
 
 # The merged API answers with both sources' fields only when both merges reached its schema.
-assert_query() {
+assert_query() { # $1 = query fields; a field that never merged answers with an error
   local url key answer=""
   url="$(aws appsync get-graphql-api --api-id "${MERGED_ID}" --region "${REGION}" --query graphqlApi.uris.GRAPHQL --output text)" || return 1
   key="$(aws appsync list-api-keys --api-id "${MERGED_ID}" --region "${REGION}" --query 'apiKeys[0].id' --output text)" || return 1
   for _ in $(seq 1 24); do
     answer="$(curl -s -m 10 -H "x-api-key: ${key}" -H 'content-type: application/json' \
-      --data-raw '{"query":"{ book author }"}' "${url}" || true)"
-    if [ "$(jq -r '[.data.book, .data.author] | join(",")' <<<"${answer}" 2>/dev/null)" = "book-ok,author-ok" ]; then
-      echo "    OK: the merged API answers from both sources"
+      --data-raw "{\"query\":\"{ $1 }\"}" "${url}" || true)"
+    if [ "$(jq -r 'if .errors then "error" else [.data.book, .data.author] | join(",") end' <<<"${answer}" 2>/dev/null)" = "book-ok,author-ok" ]; then
+      echo "    OK: the merged API answers { $1 }"
       return 0
     fi
     sleep 5
@@ -136,12 +136,12 @@ ROLE_NAME="$(read_state '.resources | to_entries[] | select(.value.resourceType 
 SOURCE_IDS="$(aws appsync list-source-api-associations --api-id "${MERGED_ID}" --region "${REGION}" \
   --query 'sourceApiAssociationSummaries[].sourceApiId' --output json | jq -r '.[]')"
 assert_merged "None,books"
-assert_query
+assert_query "book author"
 
 echo "==> Phase 2: change one source's schema and its association"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
 assert_merged "None,books two"
-assert_query
+assert_query "book author isbn"
 
 echo "==> Phase 3: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force

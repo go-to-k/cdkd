@@ -32,7 +32,7 @@ app-autoscaling-recreate	2026-11-29T12:35:41Z	PASS	106	verify.sh	rc ok, orph cle
 appconfig	2027-01-01T01:33:13Z	PASS	441	verify.sh	PR #9930 at 068465fba: rc ok, orph clean
 appconfig-environment-delete-protection	2026-11-29T12:49:57Z	PASS	88	verify.sh	rc ok, orph clean; #7208 full sweep
 appsync	2026-12-25T19:42:42Z	PASS	322	verify.sh	rc ok, orph clean (#9342)
-appsync-merged-api	2027-01-01T05:20:50Z	PASS	114	verify.sh	#9946: rc ok, orph clean
+appsync-merged-api	2027-01-01T05:28:22Z	PASS	123	verify.sh	#9946: rc ok, orph clean
 appsync-schema-update-drift	2026-12-24T08:29:34Z	PASS	280	verify.sh	#9099/#9124: rc ok, orph clean
 aps-workspace-late-default	2026-12-25T04:30:04Z	PASS	296	verify.sh	rc ok, orph clean; red on pre-fix build
 asg-destroy-running-instances	2026-12-31T06:54:28Z	PASS	381	verify.sh	PR 9892 at b4684aad53; rc ok, orph clean

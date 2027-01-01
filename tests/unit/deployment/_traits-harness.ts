@@ -163,7 +163,7 @@ export interface Live {
   stale?: true;
 }
 
-/** What Cloud Control reports for a gateway target refused over its gateway's role (measured). */
+/** What Cloud Control reports for a merged API's association refused over the API's role (measured). */
 const notStabilizedRefusal = (logicalId: string): Error =>
   new CloudControlOperationFailedError(
     `CREATE failed for ${logicalId}: Resource of type '${GENERIC}' with identifier 'null' did not stabilize.`,
@@ -174,6 +174,7 @@ const notStabilizedRefusal = (logicalId: string): Error =>
     'CREATE'
   );
 
+/** What Cloud Control reports for a gateway target refused over its gateway's role (measured). */
 const hiddenRefusal = (logicalId: string): Error =>
   markUnnamedReplayCollides(
     new CloudControlOperationFailedError(

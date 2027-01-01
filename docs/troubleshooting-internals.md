@@ -208,8 +208,8 @@ CREATE`, `Resource of type 'AWS::AppSync::SourceApiAssociation' with identifier
 word beyond the operation, the type, its identifier and the handler framework's
 own fixed sentences) is retried when its
 template properties reference an IAM role, instance profile or role policy
-this deploy created or updated less than 120 seconds earlier. No retry starts
-once that principal is older. It runs only inside `cdkd deploy`: deletes,
+this deploy created or updated less than 120 seconds earlier. A failure
+once that principal is older is not retried. It runs only inside `cdkd deploy`: deletes,
 `cdkd destroy` and rollback replays do not get it.
 
 **Any refusal against a principal created in this deploy**

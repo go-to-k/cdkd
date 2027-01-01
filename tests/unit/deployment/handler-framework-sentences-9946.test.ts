@@ -21,7 +21,7 @@ const FRAMEWORK_MESSAGES: readonly (readonly [code: string, template: string, ve
   ['InternalFailure', 'Internal error occurred.', 'reasonless'],
   ['HandlerInternalFailure', 'Internal error occurred in the handler.', 'reasonless'],
   ['InvalidRequest', 'Invalid request provided: %s', 'reasonless'],
-  // The `transient` table retries this code on its own.
+  // The network is its own reason, whatever the role's age.
   ['NetworkFailure', "Network failure occurred during operation '%s'.", 'code explains'],
   ['Unknown', 'Unknown error occurred.', 'code explains'],
   ['AccessDenied', "Access denied for operation '%s'.", 'explains'],
