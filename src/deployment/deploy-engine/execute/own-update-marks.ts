@@ -87,8 +87,8 @@ export function refreshAcceptedWrites(
 ): void {
   for (const op of failedOperations) {
     if (op.changeType !== 'UPDATE') continue;
-    const returned = engine.replacementRun.returnedAfterDeadline.has(op.logicalId);
-    if (returned || ranAcceptedWrite(engine, op.logicalId)) op.acceptedWrite = true;
+    const late = engine.replacementRun.recordedAfterDeadline.has(op.logicalId);
+    if (late || ranAcceptedWrite(engine, op.logicalId)) op.acceptedWrite = true;
     else delete op.acceptedWrite;
   }
 }

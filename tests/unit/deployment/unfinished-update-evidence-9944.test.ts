@@ -158,8 +158,13 @@ const NOT_A_CELL = {
 
 async function endUpdate(
   route: (typeof ROUTES)[string],
-  ending: Ending
-): Promise<{ state: StackState; segments: RollbackJournalSegment[] }> {
+  ending: Ending,
+  noRollback = true
+): Promise<{
+  state: StackState;
+  segments: RollbackJournalSegment[];
+  update: { mock: { calls: unknown[][] } };
+}> {
   const record: ResourceState = {
     physicalId: 'phys',
     resourceType: route.type,
@@ -237,7 +242,7 @@ async function endUpdate(
     } as never,
     {
       concurrency: 1,
-      noRollback: true,
+      noRollback,
       ...(ending.startsWith('times out') && { resourceTimeoutMs: 60, resourceWarnAfterMs: 30 }),
     } as never,
     'us-east-1'
@@ -254,7 +259,7 @@ async function endUpdate(
   } else {
     await deploying;
   }
-  return { state, segments };
+  return { state, segments, update };
 }
 
 describe('an update AWS accepted leaves something the next deploy acts on (#9944)', () => {
@@ -292,6 +297,34 @@ describe('an update AWS accepted leaves something the next deploy acts on (#9944
     // One cell outlasts the wait for an answer after a timeout.
     15_000
   );
+
+  it('is reverted by the automatic rollback when it ended before that began', async () => {
+    const first = ROUTES['an SDK provider']!.provider(
+      'times out, succeeds while the state is saved'
+    ) as { update: (...args: unknown[]) => Promise<unknown> };
+    const { state, update } = await endUpdate(
+      {
+        type: SDK_TYPE,
+        provisionedBy: 'sdk',
+        provider: () => {
+          let call = 0;
+          return {
+            update: (...args: unknown[]) =>
+              call++ === 0
+                ? first.update(...args)
+                : Promise.resolve({ physicalId: 'phys', wasReplaced: false }),
+          };
+        },
+      },
+      'times out, succeeds while the state is saved',
+      false
+    );
+    expect(update.mock.calls.map((args) => args[3])).toEqual([
+      { Name: 'sent' },
+      { Name: 'recorded' },
+    ]);
+    expect(state.resources[ID]!.properties).toEqual({ Name: 'recorded' });
+  });
 
   it('names a reason for what is not in the table', () => {
     expect(Object.values(NOT_A_CELL).every((reason) => reason !== '')).toBe(true);

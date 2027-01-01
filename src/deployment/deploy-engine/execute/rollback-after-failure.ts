@@ -282,7 +282,12 @@ export async function rollbackFailedDeploy(
           names: engine.unsettledMarks.get(logicalId) ?? new Set(),
           items: engine.unsettledItemMarks.get(logicalId) ?? new Map(),
         }),
-        stillRunning: (logicalId) => engine.inFlightBodies.get(logicalId),
+        // One that ended since its deadline is reverted from the record it wrote, too.
+        stillRunning: (logicalId) =>
+          engine.inFlightBodies.get(logicalId) ??
+          (engine.replacementRun.recordedAfterDeadline.has(logicalId)
+            ? Promise.resolve(true)
+            : undefined),
         recordMarks: (logicalId) => recordUnsettledMarks(engine, newResources, logicalId),
         acceptedWrite: (logicalId) => ranAcceptedWrite(engine, logicalId),
         onReverted: (logicalId, settled) => {

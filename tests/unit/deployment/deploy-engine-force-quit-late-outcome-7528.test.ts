@@ -281,6 +281,7 @@ describe('journaledFailedOperations (go-to-k/cdkd#7528)', () => {
           sentCustomRequests: new Map(),
           acceptedWrites: new Set<string>(),
           ranAcceptedWrite: () => false,
+          recordedAfterDeadline: new Set<string>(),
           updateAttemptFields: () => ({}),
           sentIfCutOff: new Set(),
           oldDeletedBeforeCreate: new Set(),
@@ -337,6 +338,18 @@ describe('journaledFailedOperations (go-to-k/cdkd#7528)', () => {
     ).engine.replacementRun.sentIfCutOff.add(SLOW);
     const [op] = await journaledFailedOperations(run, [], new Set());
     expect(op!.acceptedWrite).toBeUndefined();
+  });
+
+  it('says so for a timed-out update that succeeded before the force-quit (#9944)', async () => {
+    const { journaledFailedOperations } = await import(
+      '../../../src/deployment/deploy-engine/execute/force-quit-flush.js'
+    );
+    const run = fakeRun([{ logicalId: SLOW, changeType: 'UPDATE', resourceType: TYPE }], []);
+    (
+      run as { engine: { replacementRun: { recordedAfterDeadline: Set<string> } } }
+    ).engine.replacementRun.recordedAfterDeadline.add(SLOW);
+    const [op] = await journaledFailedOperations(run, [], new Set());
+    expect(op!.acceptedWrite).toBe(true);
   });
 
   it("settles a deadline-failed create's provider report on a copy, leaving the engine's op as it was", async () => {
@@ -438,6 +451,7 @@ describe('forceQuitFlusher, an op settling during the write, in isolation (go-to
           sentCustomRequests: new Map(),
           acceptedWrites: new Set<string>(),
           ranAcceptedWrite: () => false,
+          recordedAfterDeadline: new Set<string>(),
           updateAttemptFields: () => ({}),
           sentIfCutOff: new Set(),
           oldDeletedBeforeCreate: new Set(),

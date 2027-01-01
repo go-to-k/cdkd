@@ -136,20 +136,26 @@ export class ReplacementRunState {
     );
   }
 
-  /** The state can be saved before such an update's record; the automatic rollback reads the record. */
-  readonly returnedAfterDeadline = new Set<string>();
+  /** Timed-out updates whose record came later: the state may be saved without it. */
+  readonly recordedAfterDeadline = new Set<string>();
 
-  noteUpdateReturned(logicalId: string, sentNothing: boolean): void {
-    if (this.cutOffAtDeadline.has(logicalId) && !sentNothing) {
-      this.returnedAfterDeadline.add(logicalId);
-    }
+  noteUpdateRecorded(
+    logicalId: string,
+    result: Pick<ResourceUpdateResult, 'sentNothing' | 'wasReplaced'>
+  ): void {
+    const late = this.cutOffAtDeadline.has(logicalId);
     this.forgetAcceptedWrite(logicalId);
+    if (result.sentNothing === true) return;
+    if (late) this.recordedAfterDeadline.add(logicalId);
+    // A force-quit right after this does not save the record, except for a new resource.
+    if (!result.wasReplaced) this.sentIfCutOff.add(logicalId);
   }
 
   /** AWS holds the recorded values again. */
   forgetAcceptedWrite(logicalId: string): void {
     this.acceptedWrites.delete(logicalId);
     this.cutOffAtDeadline.delete(logicalId);
+    this.recordedAfterDeadline.delete(logicalId);
   }
 
   /** Settles, never rejects, once Cloud Control answered the request this update sent. */

@@ -232,8 +232,8 @@ export async function journaledFailedOperations(
   for (const op of journaled) {
     if (
       op.changeType === 'UPDATE' &&
-      caughtIds.has(op.logicalId) &&
-      run.engine.replacementRun.sentIfCutOff.has(op.logicalId)
+      (run.engine.replacementRun.recordedAfterDeadline.has(op.logicalId) ||
+        (caughtIds.has(op.logicalId) && run.engine.replacementRun.sentIfCutOff.has(op.logicalId)))
     ) {
       op.acceptedWrite = true;
     }

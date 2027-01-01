@@ -114,6 +114,26 @@ describe('an update the resource deadline cut off (go-to-k/cdkd#9944)', () => {
   });
 });
 
+describe('noteUpdateRecorded (go-to-k/cdkd#9944)', () => {
+  it.each([
+    ['an ordinary update', false, { wasReplaced: false }, [true, false]],
+    ['one cut off at its deadline', true, { wasReplaced: false }, [true, true]],
+    ['a replacement: a force-quit saves the new resource itself', false, { wasReplaced: true }, [false, false]],
+    ['one that sent nothing', true, { wasReplaced: false, sentNothing: true }, [false, false]],
+  ] as const)('%s', (_what, cutOff, result, [forceQuit, late]) => {
+    const run = runState(['A']);
+    if (cutOff) run.cutOffAtDeadline.add('A');
+    run.noteUpdateRecorded('A', result);
+    expect(run.ranAcceptedWrite('A')).toBe(false);
+    expect([run.sentIfCutOff.has('A'), run.recordedAfterDeadline.has('A')]).toEqual([
+      forceQuit,
+      late,
+    ]);
+    run.forgetAcceptedWrite('A');
+    expect(run.recordedAfterDeadline.has('A')).toBe(false);
+  });
+});
+
 describe('refreshAcceptedWrites (go-to-k/cdkd#9944)', () => {
   it('follows an answer that came after the stamp, both ways, and leaves the own marks', () => {
     const run = runState();
