@@ -77,14 +77,12 @@ function indexOwner(record: WriterRecord, live: Set<string>): void {
   }
 }
 
-// Resource revisions are local to a parent. EngineVersion and other software releases can be shared.
-function isResourceVersion(type: string, name: string): boolean {
-  if (/Version(Number|Id)$/.test(name)) return true;
-  if (!name.endsWith('Version') || name === 'IsDefaultVersion') return false;
-  return (
-    /^(Current|Latest|Live|Target|Resolved|Lock)?Version$/.test(name) ||
-    type.endsWith('Version') ||
-    name.endsWith(type.split('::').pop()! + 'Version')
+// Revisions belong to one parent, even when every new state machine reports INITIAL.
+function isResourceRevision(name: string): boolean {
+  if (!/(Version|Revision)(Number|Id|Token)?$/.test(name)) return false;
+  // Software releases and the default flag are shared metadata.
+  return !/(Engine|EngineFull|Software|SoftwareSet|Server|Platform|Db|Cluster|Mlflow|LatestAvailable|IsDefault)Version$/.test(
+    name
   );
 }
 
@@ -97,10 +95,10 @@ function deletedIds(record: WriterRecord, live: ReadonlySet<string>): string[] {
   for (const [name, value] of Object.entries(record.attributes ?? {})) {
     if (
       typeof value === 'string' &&
+      !isResourceRevision(name) &&
       (live.has(injectiveKey('identity', name.toLowerCase(), value)) ||
         live.has(injectiveKey('identity', (type + name).toLowerCase(), value)) ||
         (!parts.includes(value) &&
-          !isResourceVersion(type, name) &&
           !(value.startsWith('arn:') && isOwnArnAttribute(type, name)) &&
           live.has(injectiveKey('attribute', name, value))))
     )

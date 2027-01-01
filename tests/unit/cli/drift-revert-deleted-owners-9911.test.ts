@@ -1,5 +1,6 @@
 import { expect, it } from 'vite-plus/test';
 import { createCrossStackWriterLoader } from '../../../src/deployment/cross-stack-writers.js';
+import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
 import type { StackDriftReport, DriftedOutcome } from '../../../src/cli/commands/drift/outcome.js';
 import { deletedReferenceRefusals, deletedResourceIds } from '../../../src/cli/commands/drift/revert-deleted-refs.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -129,11 +130,32 @@ it.each([
   ['AWS::CloudFormation::ResourceVersion', 'VersionId', '00000001'],
   ['AWS::IAM::ManagedPolicy', 'DefaultVersionId', 'v1'],
   ['AWS::Bedrock::Prompt', 'Version', '1'],
+  ['AWS::StepFunctions::StateMachine', 'StateMachineRevisionId', 'INITIAL'],
+  ['AWS::Lambda::MicrovmImage', 'LatestActiveImageVersion', '1.0'],
+  ['AWS::Lambda::MicrovmImage', 'LatestFailedImageVersion', '1.0'],
 ])('%s scopes %s to its own resource', (resourceType, key, value) => {
   const target = { resourceType, physicalId: 'first', properties: {}, attributes: { [key]: value } };
   const peer = { ...target, physicalId: 'second' };
   const source = report('S', { Target: target, Peer: peer }, [{ ...deleted, resourceType }]);
   expect(deletedResourceIds([source])[0]!.ids).toEqual([value, 'first']);
+});
+
+it('keeps read-only revisions local across the registry except for software releases and flags', () => {
+  const shared = new Set([
+    'IsDefaultVersion', 'SoftwareVersion', 'LatestAvailableVersion', 'ServerlessV2PlatformVersion',
+    'FullEngineVersion', 'EngineVersion', 'DbVersion', 'DbServerVersion', 'StorageServerVersion',
+    'ClusterVersion', 'EngineFullVersion', 'MlflowVersion', 'PendingSoftwareSetVersion',
+  ]);
+  for (const [resourceType, paths] of READ_ONLY_PATHS_SNAPSHOT) {
+    for (const [key, ...rest] of paths) {
+      if (!key || rest.length || !/(Version|Revision)(Number|Id|Token)?$/.test(key)) continue;
+      const target = { resourceType, physicalId: 'first', properties: {}, attributes: { [key]: '1' } };
+      const peer = { ...target, physicalId: 'second' };
+      const source = report('S', { Target: target, Peer: peer }, [{ ...deleted, resourceType }]);
+      const ids = deletedResourceIds([source])[0]!.ids;
+      expect(ids.includes('1'), resourceType + '.' + key).toBe(!shared.has(key));
+    }
+  }
 });
 
 it('a second function with the same version number cannot authorize an alias revert', () => {
