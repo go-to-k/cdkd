@@ -376,8 +376,7 @@ A stack whose output another stack still imports is refused on its own; see
 [What can stop a destroy](#what-can-stop-a-destroy).
 
 `--all` does not reach into a CDK Stage. It leaves the stacks inside a Stage
-running and names them in one warning line, except a Stage stack that depends
-on a top-level stack, which is destroyed with it. If every stack of the app is
+running and names them in one warning line. If every stack of the app is
 inside a Stage, `--all` is refused; use `'**'`.
 
 A name that matches nothing is reported with a warning, as in the AWS CDK CLI.

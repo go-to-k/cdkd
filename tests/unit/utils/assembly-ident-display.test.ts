@@ -264,7 +264,7 @@ describe("cdkd local invoke: a Lambda's logical id", () => {
       stackName: 'Stk',
       displayName: 'Stk',
       artifactId: 'Stk',
-      dependencyNames: [],
+      dependencyNames: [], dependencyIds: [],
       template: {
         Resources: {
           [logicalId]: {
@@ -326,7 +326,7 @@ describe("cdkd local invoke: a contained Lambda asset directory that does not ex
       artifactId: 'Stk',
       assetManifestPath: join(outdir, 'Stk.assets.json'),
       assetOutdir: outdir,
-      dependencyNames: [],
+      dependencyNames: [], dependencyIds: [],
       template: {
         Resources: {
           [logicalId]: {
@@ -354,7 +354,7 @@ describe("cdkd local start-api: a Lambda's logical id", () => {
       stackName: 'Stk',
       displayName: 'Stk',
       artifactId: 'Stk',
-      dependencyNames: [],
+      dependencyNames: [], dependencyIds: [],
       template: {
         Resources: {
           [logicalId]: {

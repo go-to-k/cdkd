@@ -55,7 +55,7 @@ function makeStack(overrides: Partial<StackInfo> & { stackName: string }): Stack
     artifactId: overrides.stackName,
     displayName: overrides.displayName ?? overrides.stackName,
     template: TEMPLATE,
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: 'eu-west-3',
     account: '111111111111',
     ...overrides,

@@ -745,11 +745,11 @@ describe('an SSM parameter this run may write before the stack binds is no refus
   });
 
   it('counts the dependency stacks the deploy adds, and never the reader itself', () => {
-    const stack = (stackName: string, name: string, dependencyNames: string[] = []) => ({
+    const stack = (stackName: string, name: string, dependencyIds: string[] = []) => ({
       stackName,
       displayName: stackName,
       artifactId: stackName,
-      dependencyNames,
+      dependencyIds,
       template: as({ Resources: { W: parameter({ Name: name }) } }),
     });
     const writer = stack('Writer', '/gone');

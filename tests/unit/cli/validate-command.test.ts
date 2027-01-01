@@ -81,7 +81,7 @@ const stack = (stackName: string, resources: object, extra: object = {}) => ({
   artifactId: stackName,
   region: 'us-east-1',
   template: { Resources: resources },
-  dependencyNames: [],
+  dependencyNames: [], dependencyIds: [],
   ...extra,
 });
 
@@ -211,8 +211,8 @@ describe('cdkd validate', () => {
 
   it('also checks the stacks a selected one depends on, as its deploy runs them', async () => {
     app(
-      stack('Main', { Q: QUEUE }, { dependencyNames: ['Mid'] }),
-      stack('Mid', { Q: QUEUE }, { dependencyNames: ['Leaf'] }),
+      stack('Main', { Q: QUEUE }, { dependencyNames: ['Mid'], dependencyIds: ['Mid'] }),
+      stack('Mid', { Q: QUEUE }, { dependencyNames: ['Leaf'], dependencyIds: ['Leaf'] }),
       stack('Leaf', { Q: BAD_SHAPE }),
       stack('Other', { Q: BAD_SHAPE })
     );
@@ -226,8 +226,8 @@ describe('cdkd validate', () => {
 
   it('leaves out a dependency CloudFormation manages, as the deploy does', async () => {
     app(
-      stack('Main', { Q: QUEUE }, { dependencyNames: ['Mid'] }),
-      stack('Mid', { Q: BAD_SHAPE }, { dependencyNames: ['Leaf'] }),
+      stack('Main', { Q: QUEUE }, { dependencyNames: ['Mid'], dependencyIds: ['Mid'] }),
+      stack('Mid', { Q: BAD_SHAPE }, { dependencyNames: ['Leaf'], dependencyIds: ['Leaf'] }),
       stack('Leaf', { Q: BAD_SHAPE })
     );
     inCloudFormation.add('Mid');
@@ -240,7 +240,7 @@ describe('cdkd validate', () => {
 
   it('without a state bucket still checks the dependencies it can, and says why the rest failed', async () => {
     app(
-      stack('Main', { Q: QUEUE }, { dependencyNames: ['Mid'] }),
+      stack('Main', { Q: QUEUE }, { dependencyNames: ['Mid'], dependencyIds: ['Mid'] }),
       stack('Mid', { Q: QUEUE }, { messages: [{ level: 'error', path: '/Mid', message: 'broken' }] })
     );
     resolveBucket.mockRejectedValue(new Error('no bucket'));
@@ -391,7 +391,7 @@ describe('cdkd validate', () => {
 
   it('reports a name that a stack the selected one depends on shares', async () => {
     app(
-      stack('Main', { Q: QUEUE }, { dependencyNames: ['A'] }),
+      stack('Main', { Q: QUEUE }, { dependencyNames: ['A'], dependencyIds: ['A'] }),
       stack('A', { Q: QUEUE }, { displayName: 'S1/A' }),
       stack('A', { Q: QUEUE }, { displayName: 'S2/A' })
     );

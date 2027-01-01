@@ -379,6 +379,9 @@ BUG_CONFIGS="$BUG_CONFIGS drift-revert-order/V-prefix:OneRunReverts"
 # recorded-cycle/CdkdRecordedCycle.tla (#9519).
 CI_CONFIGS="$CI_CONFIGS recorded-cycle/RC"
 BUG_CONFIGS="$BUG_CONFIGS recorded-cycle/RC-prefix:NeverRefused"
+# declared-destroy-order/CdkdDeclaredDestroyOrder.tla (#9975).
+CI_CONFIGS="$CI_CONFIGS declared-destroy-order/DD"
+BUG_CONFIGS="$BUG_CONFIGS declared-destroy-order/DD-prefix:DeclaredOrder"
 # destroy-consumer-recheck/CdkdDestroyConsumerRecheck.tla (#9169).
 CI_CONFIGS="$CI_CONFIGS destroy-consumer-recheck/R"
 BUG_CONFIGS="$BUG_CONFIGS destroy-consumer-recheck/R-prefix:NoImportedProducerDestroyed destroy-consumer-recheck/R-orphans-prefix:NoUnlistedOrphanDropped destroy-consumer-recheck/R-empty-prefix:NoImportedProducerDestroyed"
@@ -521,6 +524,7 @@ module_for() {
     destroy-consumer-recheck) echo CdkdDestroyConsumerRecheck.tla ;;
     drift-revert-order) echo CdkdDriftRevertOrder.tla ;;
     recorded-cycle) echo CdkdRecordedCycle.tla ;;
+    declared-destroy-order) echo CdkdDeclaredDestroyOrder.tla ;;
     export-index-removal) echo CdkdExportIndexRemoval.tla ;;
     export-index-region) echo CdkdExportIndexRegion.tla ;;
     import-destroy-race) echo CdkdImportDestroyRace.tla ;;

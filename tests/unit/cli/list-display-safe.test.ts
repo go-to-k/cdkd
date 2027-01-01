@@ -19,7 +19,7 @@
  * interpolated value.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
-import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../../src/synthesis/assembly-reader.js';
 
 const mockSynthesize = vi.fn();
 vi.mock('../../../src/synthesis/synthesizer.js', () => ({
@@ -62,16 +62,16 @@ const HOSTILE = {
   dependency: { raw: `Dep${ST}Stack`, clean: 'Dep Stack' },
 } as const;
 
-function makeStack(overrides: Partial<StackInfo> & { stackName: string }): StackInfo {
+function makeStack(overrides: Partial<AssemblyStack> & { stackName: string }): AssemblyStack {
   return {
     artifactId: overrides.stackName,
     displayName: overrides.displayName ?? overrides.stackName,
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: 'us-east-1',
     account: '111111111111',
     ...overrides,
-  } as StackInfo;
+  } as AssemblyStack;
 }
 
 async function runList(args: string[]): Promise<string> {
@@ -97,7 +97,7 @@ function expectNoForgingLine(payload: string): void {
   for (const line of payload.split('\n')) expect(hasForgingCharacter(line)).toBe(false);
 }
 
-function primeStacks(stacks: StackInfo[]): void {
+function primeStacks(stacks: AssemblyStack[]): void {
   mockSynthesize.mockResolvedValue({
     stacks,
     manifest: {},
@@ -161,7 +161,7 @@ describe('cdkd list renders manifest-derived values display-safe (#3479)', () =>
           displayName: HOSTILE.displayName.raw,
           account: HOSTILE.account.raw,
           region: HOSTILE.region.raw,
-          dependencyNames: [HOSTILE.dependency.raw],
+          dependencyNames: [HOSTILE.dependency.raw], dependencyIds: [HOSTILE.dependency.raw],
         }),
       ]);
       const stdout = await runList(['--long', '--show-dependencies', '--json']);
@@ -183,7 +183,7 @@ describe('cdkd list renders manifest-derived values display-safe (#3479)', () =>
           displayName: 'MyStage/Api',
           account: '111111111111',
           region: 'us-east-1',
-          dependencyNames: ['MyStage-Db'],
+          dependencyNames: ['MyStage-Db'], dependencyIds: ['MyStage-Db'],
         }),
         makeStack({ stackName: 'MyStage-Db', displayName: 'MyStage/Db' }),
       ]);
@@ -300,7 +300,7 @@ describe('cdkd list renders manifest-derived values display-safe (#3479)', () =>
         makeStack({
           stackName: HOSTILE.stackName.raw,
           displayName: HOSTILE.displayName.raw,
-          dependencyNames: [HOSTILE.dependency.raw],
+          dependencyNames: [HOSTILE.dependency.raw], dependencyIds: [HOSTILE.dependency.raw],
         }),
       ]);
       const stdout = await runList(['--show-dependencies', '--json']);
@@ -314,7 +314,7 @@ describe('cdkd list renders manifest-derived values display-safe (#3479)', () =>
     });
 
     it('leaves an ordinary record byte-identical', async () => {
-      primeStacks([makeStack({ stackName: 'StackA', dependencyNames: ['StackB'] }), makeStack({ stackName: 'StackB' })]);
+      primeStacks([makeStack({ stackName: 'StackA', dependencyNames: ['StackB'], dependencyIds: ['StackB'] }), makeStack({ stackName: 'StackB' })]);
       const stdout = await runList(['--show-dependencies', '--json']);
       expect(JSON.parse(stdout)).toEqual([
         { id: 'StackB', dependencies: [] },

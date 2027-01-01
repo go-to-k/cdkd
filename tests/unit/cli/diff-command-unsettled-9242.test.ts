@@ -113,7 +113,7 @@ describe('cdkd diff over a marked record, through the command (#9242)', () => {
             Resources: { Q: { Type: 'AWS::SQS::Queue', Properties: { QueueName: 'q' } } },
           },
           nestedTemplates: {},
-          dependencyNames: [],
+          dependencyNames: [], dependencyIds: [],
           assets: [],
         },
       ],

@@ -16,7 +16,7 @@ import {
   refuseMalformedResourcesForDeploy,
 } from '../../../state/malformed-resources-bag.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
-import type { StackInfo } from '../../../synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../../synthesis/assembly-reader.js';
 import { STATE_SCHEMA_VERSION_CURRENT, type StackState } from '../../../types/state.js';
 import { AwsClients, runWithStackAwsClients } from '../../../utils/aws-clients.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -39,10 +39,10 @@ export interface PlannedRecreate {
 }
 
 interface RecreatePlanInput {
-  targetStacks: readonly StackInfo[];
-  regionOf: (stack: StackInfo) => string;
+  targetStacks: readonly AssemblyStack[];
+  regionOf: (stack: AssemblyStack) => string;
   /** Tells apart stacks of one name in several regions. */
-  labelOf: (stack: StackInfo) => string;
+  labelOf: (stack: AssemblyStack) => string;
   options: DeployCommandOptions;
   providerClasses: ProviderClasses;
   stateBackend: S3StateBackend;
@@ -50,11 +50,11 @@ interface RecreatePlanInput {
   baseRegion: string;
   skipPrefix: boolean;
   refusalRecovery: LockRecoveryContext;
-  inRunConsumers: (stack: StackInfo) => InRunConsumers;
+  inRunConsumers: (stack: AssemblyStack) => InRunConsumers;
 }
 
 interface ValidatedStack {
-  stackInfo: StackInfo;
+  stackInfo: AssemblyStack;
   state: StackState;
   validation: RecreateTargetsValidation;
 }
@@ -66,10 +66,10 @@ interface ValidatedStack {
  */
 export async function planRecreateTargets(
   input: RecreatePlanInput
-): Promise<ReadonlyMap<StackInfo, PlannedRecreate> | undefined> {
-  const planned = new Map<StackInfo, PlannedRecreate>();
+): Promise<ReadonlyMap<AssemblyStack, PlannedRecreate> | undefined> {
+  const planned = new Map<AssemblyStack, PlannedRecreate>();
   const inStackScope = async <T>(
-    stackInfo: StackInfo,
+    stackInfo: AssemblyStack,
     run: (clients: AwsClients) => Promise<T>
   ) => {
     const clients = new AwsClients({
@@ -84,7 +84,7 @@ export async function planRecreateTargets(
       clients.destroy();
     }
   };
-  const judge = (stackInfo: StackInfo) =>
+  const judge = (stackInfo: AssemblyStack) =>
     inStackScope(stackInfo, (clients) =>
       validateStack(
         input,
@@ -158,7 +158,7 @@ function refuseUnconfirmed(
 
 async function validateStack(
   input: RecreatePlanInput,
-  stackInfo: StackInfo,
+  stackInfo: AssemblyStack,
   own: { viaCcApi: string[]; viaSdkProvider: string[] },
   clients: AwsClients
 ): Promise<ValidatedStack> {
@@ -230,7 +230,7 @@ async function validateStack(
 
 async function confirmStack(
   input: RecreatePlanInput,
-  stackInfo: StackInfo,
+  stackInfo: AssemblyStack,
   state: StackState,
   validation: RecreateTargetsValidation
 ): Promise<boolean> {

@@ -146,7 +146,7 @@ function stageStack(
     stagePath: stage,
     artifactId: `${stage}${id}`,
     template,
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     ...(region !== undefined && { region }),
   };
 }
@@ -244,7 +244,7 @@ function soloStack(region: string | undefined) {
     displayName: 'Shared',
     artifactId: 'Shared',
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     ...(region !== undefined && { region }),
   };
 }

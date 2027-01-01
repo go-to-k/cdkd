@@ -387,7 +387,7 @@ describe('AssemblyReader renders assembly-controlled values display-safe (#3277)
   });
 
   describe('the debug lines a successful read emits', () => {
-    it('sanitizes the stack name, the asset-manifest artifact id and each dependency name', () => {
+    it('sanitizes the stack name, the asset-manifest artifact id and each dependency id', () => {
       const manifest: AssemblyManifest = {
         version: '38.0.0',
         artifacts: {
@@ -395,11 +395,11 @@ describe('AssemblyReader renders assembly-controlled values display-safe (#3277)
             type: 'cdk:asset-manifest',
             properties: { file: 'assets.json' },
           },
-          Producer: {
+          [HOSTILE.otherStack.raw]: {
             type: 'aws:cloudformation:stack',
             properties: {
               templateFile: 'Producer.template.json',
-              stackName: HOSTILE.otherStack.raw,
+              stackName: 'Producer',
             },
           },
           Consumer: {
@@ -408,7 +408,7 @@ describe('AssemblyReader renders assembly-controlled values display-safe (#3277)
               templateFile: 'Consumer.template.json',
               stackName: HOSTILE.stackName.raw,
             },
-            dependencies: [HOSTILE.assetArtifact.raw, 'Producer'],
+            dependencies: [HOSTILE.assetArtifact.raw, HOSTILE.otherStack.raw],
           },
         },
       };

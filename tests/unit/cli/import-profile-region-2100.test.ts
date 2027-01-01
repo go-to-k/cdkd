@@ -188,7 +188,7 @@ function envAgnostic(name: string) {
     displayName: name,
     artifactId: name,
     template: bucketTemplate(),
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
   };
 }
 

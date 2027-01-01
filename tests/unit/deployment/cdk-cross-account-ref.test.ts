@@ -11,7 +11,7 @@ import {
   roleArnShape,
   type RoleArnReference,
 } from '../../../src/deployment/intrinsic-resolver/cdk-cross-account-ref.js';
-import { inferCrossStackStackDeps } from '../../../src/analyzer/cross-stack-deps.js';
+import { inferCrossStackDepsByStack } from '../../../src/analyzer/cross-stack-deps.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import {
   CONSUMER_ACCOUNT,
@@ -364,15 +364,11 @@ describe('the refusal message', () => {
 });
 
 describe('the deploy pre-flight', () => {
-  const consumerOf =
-    (app: SynthesizedApp) =>
-    (name: string): { region?: string | undefined; account?: string | undefined } => {
-      const stack = app.stacks.find((s) => s.stackName === name);
-      return { region: stack?.region, account: stack?.account };
-    };
+  const named = (app: SynthesizedApp, name: string) =>
+    new Set(app.stacks.filter((s) => s.stackName === name));
   const refsOf = (app: SynthesizedApp): RoleArnReference[] => {
     const refs: RoleArnReference[] = [];
-    inferCrossStackStackDeps(app.stacks, {
+    inferCrossStackDepsByStack(app.stacks, {
       onRoleArnReference: (consumer, args) => refs.push({ consumer, args }),
     });
     return refs;
@@ -380,9 +376,9 @@ describe('the deploy pre-flight', () => {
 
   it('the cross-stack walk hands over exactly the RoleArn-carrying references', () => {
     const refs = refsOf(generated);
-    expect(refs).toEqual([{ consumer: 'Consumer', args: generated.reference }]);
+    expect(refs).toEqual([{ consumer: generated.consumer, args: generated.reference }]);
     const spy = vi.fn();
-    inferCrossStackStackDeps(
+    inferCrossStackDepsByStack(
       [
         {
           stackName: 'C',
@@ -407,8 +403,8 @@ describe('the deploy pre-flight', () => {
     expect(() =>
       refuseUnreadableCdkCrossAccountRefs(
         refsOf(generated),
-        new Set(['Consumer']),
-        consumerOf(generated),
+        named(generated, 'Consumer'),
+        undefined,
         producerLookupOver(generated.stacks)
       )
     ).not.toThrow();
@@ -422,8 +418,8 @@ describe('the deploy pre-flight', () => {
     try {
       refuseUnreadableCdkCrossAccountRefs(
         refsOf(generated),
-        new Set(['Consumer']),
-        consumerOf(generated),
+        named(generated, 'Consumer'),
+        undefined,
         producerLookupOver(stacks)
       );
     } catch (error) {
@@ -440,23 +436,49 @@ describe('the deploy pre-flight', () => {
     expect(() =>
       refuseUnreadableCdkCrossAccountRefs(
         refsOf(generated),
-        new Set(['Consumer']),
-        consumerOf(generated),
+        named(generated, 'Consumer'),
+        undefined,
         producerLookupOver([generated.consumer])
       )
     ).toThrow(/not in this app's cloud assembly/);
   });
 
+  it('does not refuse a stack for what its namesake in another Region reads (#9975)', () => {
+    const west = { ...generated.consumer, region: 'us-west-2' };
+    const east = { ...generated.consumer, region: 'us-east-1', template: { Resources: {} } };
+    const refs = refsOf({ ...generated, stacks: [west, east] });
+    const lookup = producerLookupOver([west, east]);
+    expect(refs).toHaveLength(1);
+    expect(() =>
+      refuseUnreadableCdkCrossAccountRefs(refs, new Set([east]), undefined, lookup)
+    ).not.toThrow();
+    expect(() =>
+      refuseUnreadableCdkCrossAccountRefs(refs, new Set([west]), undefined, lookup)
+    ).toThrow(/not in this app's cloud assembly/);
+  });
+
+  it('judges a region-agnostic consumer by the Region the user named', () => {
+    const agnostic = { ...generated.consumer, region: undefined };
+    const refs = refsOf({ ...generated, stacks: [agnostic] }).map((ref) => {
+      const { Region: _region, ...args } = ref.args;
+      return { ...ref, args };
+    });
+    const check = (named: string | undefined) => () =>
+      refuseUnreadableCdkCrossAccountRefs(refs, new Set([agnostic]), named, producerLookupOver([agnostic]));
+    expect(check('us-east-1')).toThrow(/not in this app's cloud assembly/);
+    expect(check(undefined)).not.toThrow();
+  });
+
   it('checks only the stacks being deployed, and leaves user roles alone', () => {
     const lookup = producerLookupOver([generated.consumer]);
     expect(() =>
-      refuseUnreadableCdkCrossAccountRefs(refsOf(generated), new Set(['Producer']), consumerOf(generated), lookup)
+      refuseUnreadableCdkCrossAccountRefs(refsOf(generated), named(generated, 'Producer'), undefined, lookup)
     ).not.toThrow();
     expect(() =>
       refuseUnreadableCdkCrossAccountRefs(
         refsOf(userFormatArn),
-        new Set(['Consumer']),
-        consumerOf(userFormatArn),
+        named(userFormatArn, 'Consumer'),
+        undefined,
         producerLookupOver(userFormatArn.stacks)
       )
     ).not.toThrow();
@@ -471,8 +493,8 @@ describe('the deploy pre-flight', () => {
       try {
         refuseUnreadableCdkCrossAccountRefs(
           refsOf(app),
-          new Set([consumer]),
-          consumerOf(app),
+          named(app, consumer),
+          undefined,
           producerLookupOver(stacks)
         );
       } catch (error) {
@@ -503,15 +525,16 @@ describe('the deploy pre-flight', () => {
       Outputs: { O: { Value: { 'Fn::GetStackOutput': ref } } },
     };
     const refs: RoleArnReference[] = [];
-    const deps = inferCrossStackStackDeps(
-      [{ stackName: 'Consumer', template }, generated.producer],
+    const consumer = { stackName: 'Consumer', template };
+    const deps = inferCrossStackDepsByStack(
+      [consumer, generated.producer],
       { onRoleArnReference: (consumer, args) => refs.push({ consumer, args }) }
     );
     expect(refs).toEqual([]);
     // The ordering edge still sees every reference, as before.
-    expect([...(deps.get('Consumer') ?? [])]).toEqual(['Producer']);
+    expect([...(deps.get(consumer) ?? [])]).toEqual([generated.producer]);
     const plain = { Resources: { Q: { Type: 'AWS::SQS::Queue', Properties: { QueueName: { 'Fn::GetStackOutput': ref } } } } };
-    inferCrossStackStackDeps([{ stackName: 'Consumer', template: plain }], {
+    inferCrossStackDepsByStack([{ stackName: 'Consumer', template: plain }], {
       onRoleArnReference: (consumer, args) => refs.push({ consumer, args }),
     });
     expect(refs).toHaveLength(1);

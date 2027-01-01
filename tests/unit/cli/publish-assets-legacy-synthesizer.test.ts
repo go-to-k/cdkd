@@ -101,7 +101,7 @@ function legacyStack(): StackInfo {
     displayName: 'Legacy',
     region: 'us-east-1',
     template: { Parameters: { BucketP: { Type: 'String' } }, Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     legacyAssets: {
       assemblyDir: '/tmp/cdk.out',
       entries: [

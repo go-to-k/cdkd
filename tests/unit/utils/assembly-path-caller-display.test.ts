@@ -537,7 +537,7 @@ describe('every other refusal subject keeps a forging value inside one boundary'
       artifactId: 'Stk',
       assetManifestPath: join(outdir, 'Stk.assets.json'),
       assetOutdir: outdir,
-      dependencyNames: [],
+      dependencyNames: [], dependencyIds: [],
       template: {
         Resources: {
           Fn: {

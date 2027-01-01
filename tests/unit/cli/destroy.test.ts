@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
-import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../../src/synthesis/assembly-reader.js';
 
 const errorSpy = vi.hoisted(() => vi.fn());
 const infoSpy = vi.hoisted(() => vi.fn());
@@ -98,7 +98,7 @@ vi.mock('../../../src/cli/commands/deployment-events-run.js', () => ({
   recordRunOutcome: vi.fn(),
 }));
 
-// Mock the synthesizer so we can return arbitrary StackInfo[] (including
+// Mock the synthesizer so we can return arbitrary AssemblyStack[] (including
 // with terminationProtection set on individual stacks).
 const mockSynthesize = vi.hoisted(() => vi.fn());
 vi.mock('../../../src/synthesis/synthesizer.js', () => ({
@@ -154,13 +154,13 @@ function makeStackInfo(
   stackName: string,
   region = 'us-east-1',
   terminationProtection?: boolean
-): StackInfo {
+): AssemblyStack {
   return {
     stackName,
     displayName: stackName,
     artifactId: stackName,
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region,
     ...(terminationProtection !== undefined && { terminationProtection }),
   };

@@ -31,7 +31,7 @@ function makeStack(stackName: string, displayName?: string): StackInfo {
     stackName,
     displayName: displayName ?? stackName,
     template: templateFor(stackName),
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: 'eu-west-3',
     account: '111111111111',
   } as unknown as StackInfo;

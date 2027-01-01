@@ -195,7 +195,7 @@ beforeEach(() => {
         displayName: 'MyStack',
         artifactId: 'MyStack',
         template: { Resources: {} },
-        dependencyNames: [],
+        dependencyNames: [], dependencyIds: [],
       },
     ],
   });

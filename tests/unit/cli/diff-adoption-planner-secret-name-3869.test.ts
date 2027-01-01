@@ -101,7 +101,7 @@ describe("cdkd diff runs the adoption planner under the orphan records' bag (go-
           artifactId: 'S',
           region: 'us-east-1',
           template: { Resources: { Kept: { Type: 'AWS::S3::Bucket', Properties: {} } } },
-          dependencyNames: [],
+          dependencyNames: [], dependencyIds: [],
           assets: [],
         },
       ],

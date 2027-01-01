@@ -189,8 +189,9 @@ function stackInfo(
   artifactId: string;
   template: CloudFormationTemplate;
   dependencyNames: string[];
+  dependencyIds: string[];
 } {
-  return { stackName, displayName: stackName, artifactId: stackName, dependencyNames: [], template };
+  return { stackName, displayName: stackName, artifactId: stackName, dependencyNames: [], dependencyIds: [], template };
 }
 
 /** One leaked secret in a resource, so a scrub that runs to the end REWRITES. */

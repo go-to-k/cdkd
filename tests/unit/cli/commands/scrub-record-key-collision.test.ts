@@ -59,10 +59,10 @@ describe("the re-export chain walk's visited set keys coordinates injectively", 
     const hopKey = `Export${NUL}Two`;
 
     const templates = new Map<string, unknown>([
-      [seedStack, templateWith('Two', { 'Fn::ImportValue': hopKey })],
-      [hopStack, templateWith(hopKey, '{{resolve:secretsmanager:db:SecretString:password}}')],
+      [seedStack, [{ template: templateWith('Two', { 'Fn::ImportValue': hopKey }) }]],
+      [hopStack, [{ template: templateWith(hopKey, '{{resolve:secretsmanager:db:SecretString:password}}') }]],
     ]);
-    const exportOwners = new Map<string, readonly string[]>([[hopKey, [hopStack]]]);
+    const exportOwners = new Map([[hopKey, [{ stack: hopStack, region: undefined }]]]);
 
     const verdict = producerPublishesSecretExpression(
       templates as never,

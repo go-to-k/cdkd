@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { AppExecutor } from './app-executor.js';
-import { AssemblyReader, type StackInfo } from './assembly-reader.js';
+import { AssemblyReader, type AssemblyStack, type StackInfo } from './assembly-reader.js';
 import { rememberSynthesizedStacks, synthesizedStacks } from './synthesized-stacks.js';
 import { ContextStore, isTransientContextValue } from './context-store.js';
 import { failedLookupsError, type FailedLookup } from './failed-lookups.js';
@@ -85,7 +85,7 @@ export interface SynthesisResult {
 
   assemblyDir: string;
 
-  stacks: StackInfo[];
+  stacks: AssemblyStack[];
 
   failedLookups?: FailedLookup[];
 }
