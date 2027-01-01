@@ -234,7 +234,7 @@ docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 f
 docker-image-asset	2026-12-25T03:12:30Z	PASS	110	verify.sh	#9248 us-east-1; rc 0, orph clean
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean
 drift-cc-unset-keys	2026-12-29T15:24:45Z	PASS	391	verify.sh	PR 9678: us-west-2, rc ok, orph clean; literal contact list name at destroy
-drift-cross-stack-writers	2026-12-28T08:35:24Z	PASS	556	verify.sh	PR #9577; rc ok, orph clean
+drift-cross-stack-writers	2027-01-01T02:36:48Z	PASS	331	verify.sh	us-west-2, PR #9914 50a9a284a7, rc ok, orph clean
 drift-dependent-readers	2026-12-30T15:11:00Z	PASS	190	verify.sh	PR 9850 at 9511056663: rc ok, orph clean
 drift-ecs-capacity-association	2026-12-31T06:33:41Z	PASS	271	verify.sh	PR 9892 at da8d061aa7; rc ok, orph clean
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
@@ -811,7 +811,7 @@ termination-protection	2026-12-24T16:58:54Z	PASS	60	verify.sh	rc ok, orph clean;
 throttle-wide-dag	2026-12-28T08:28:52Z	PASS	387	verify.sh	PR 9578 at ff92a73f97: rc ok, orph clean
 type-change-replacement	2026-11-29T11:22:24Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 unrecognized-key-autoroute	2026-12-09T20:42:38Z	PASS	203	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
-update-deleted-outside	2026-12-25T16:08:13Z	PASS	322	verify.sh	us-east-1, PR 9321 2cf79d47e; rc ok, orph clean
+update-deleted-outside	2027-01-01T02:38:13Z	PASS	421	verify.sh	us-west-2, PR #9914 50a9a284a7, rc ok, orph clean
 update-policy-mutations	2026-11-29T12:57:27Z	PASS	73	verify.sh	rc ok, orph clean; #7208 full sweep
 update-replace	2026-12-24T14:34:39Z	PASS	93	verify.sh	PR 9116 (#9131, #9134): rc ok, orph clean
 validate-command	2026-12-24T22:01:13Z	PASS	125	verify.sh	PR 9192 at db805a2937: rc ok, orph clean
