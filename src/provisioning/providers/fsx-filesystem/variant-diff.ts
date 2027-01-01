@@ -105,7 +105,7 @@ export function computeVariantConfigDiff(
         `AWS FSx FileSystem ${configKey}.${key} is immutable on AWS — UpdateFileSystem cannot change it after creation. Re-deploy with ${deployReplaceCommand(true)} (the type is in cdkd's stateful-recreate guard set, so a bare --replace is refused a second time with STATEFUL_REPLACE_BLOCKED), or destroy + redeploy the stack.`
       );
     }
-    if (nextVal === undefined && key !== 'RouteTableIds') {
+    if (nextVal === undefined) {
       leftInPlace.push(key);
       continue;
     }

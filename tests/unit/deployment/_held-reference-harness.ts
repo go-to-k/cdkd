@@ -27,6 +27,7 @@ export const SECRETS = [SECRET, SHORT, SECURE, SSM_SECURE];
 export async function deployOnce(input: {
   template: Bag;
   resources?: StackState['resources'];
+  journalSegments?: Bag[];
   outputs?: Bag;
   options?: Bag;
   stateVersion?: number;
@@ -80,7 +81,9 @@ export async function deployOnce(input: {
         return found === undefined ? null : { state: found, etag: 'e0' };
       }),
       saveState,
-      loadRollbackJournal: vi.fn().mockResolvedValue(null),
+      loadRollbackJournal: vi.fn().mockResolvedValue(
+        input.journalSegments ? { version: 1, stackName: 's', segments: input.journalSegments } : null
+      ),
       purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
       rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
       warmConnections: vi.fn().mockResolvedValue(undefined),

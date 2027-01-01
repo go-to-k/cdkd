@@ -56,6 +56,16 @@ export function sdkWaitCapMs(resourceType: string, ownCapMs: number): number {
   return withinEnclosingDeadlineMs(Math.max(ownCapMs, explicit));
 }
 
+export interface SdkWaitDeadline {
+  readonly expiresAt: number;
+  readonly capMs: number;
+}
+
+/** Keep the original cap for diagnostics even after the enclosing budget is spent. */
+export function sdkWaitDeadline(capMs: number): SdkWaitDeadline {
+  return { expiresAt: Date.now() + capMs, capMs };
+}
+
 export function withinEnclosingDeadlineMs(capMs: number): number {
   const remainingMs = enclosingDeadlineRemainingMs();
   if (!Number.isFinite(remainingMs)) return capMs;

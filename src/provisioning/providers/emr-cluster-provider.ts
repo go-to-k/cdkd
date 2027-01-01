@@ -11,6 +11,7 @@ import {
   type ManagedScalingPolicy,
   type AutoTerminationPolicy,
 } from '@aws-sdk/client-emr';
+import type { SdkWaitDeadline } from '../resource-timeout-registry.js';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
@@ -329,7 +330,7 @@ export class EMRClusterProvider implements ResourceProvider, DriftOnlyReadKeysSo
     logicalId: string,
     clusterId: string,
     targets: InstancesTargets,
-    deadline: number,
+    deadline: SdkWaitDeadline,
     mask: MaskerFn | undefined
   ): Promise<void> {
     return applyInstancesResizes.call(this, logicalId, clusterId, targets, deadline, mask);

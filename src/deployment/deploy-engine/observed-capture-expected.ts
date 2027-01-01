@@ -17,6 +17,7 @@ import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { keysReadDifferently, unsentKeys, withLeftOutKeys } from '../unsent-baseline.js';
 import type { TagSend } from '../../provisioning/tag-sends.js';
+import { type FsxRouteAttempts, withSettledRoutes } from '../../provisioning/fsx-route-tables.js';
 import { withoutUnreadAt } from '../../provisioning/unread-keys.js';
 import { changedTagKeys, withUnsentTags } from '../unsent-tags.js';
 import { changedMemberKeys, withSecretsResolved, withUnsentMembers } from '../unsent-members.js';
@@ -40,7 +41,8 @@ export async function installExpectedBaseline(
   keptInAws: readonly ResourceState[] = [],
   journaled?: JournaledBaseline,
   tagSends?: readonly TagSend[],
-  leftOut?: readonly string[]
+  leftOut?: readonly string[],
+  routeAttempts?: FsxRouteAttempts
 ): Promise<void> {
   let provider: ResourceProvider | undefined;
   try {
@@ -56,7 +58,10 @@ export async function installExpectedBaseline(
     unsentKeys(target.resourceType, since.properties, target.properties);
   // An older snapshot may hold a member with a sibling's secret.
   const recordedOf = (since: ResourceState | undefined): Record<string, unknown> | undefined => {
-    const recorded = since?.observedProperties;
+    const recorded =
+      routeAttempts && since === prior
+        ? withSettledRoutes(prior, target, read, routeAttempts)
+        : since?.observedProperties;
     return (
       recorded &&
       withoutRedactedSiblingMembers(

@@ -373,8 +373,7 @@ export class ObservedCapture {
       } else if (target && observed !== undefined) delete target.observedCaptureMissed;
       if (target && observed !== undefined) {
         installed++;
-        // Mark a copy same-generation (a provider may return `properties` itself); never mark a
-        // masked re-capture.
+        // A provider can return `properties` itself. Mark only a copy, never a masked re-capture.
         const mark = ownWrites.get(logicalId);
         const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
         const { prior, journaled } = earlierOf(logicalId, entries[i]![1]);
@@ -417,7 +416,8 @@ export class ObservedCapture {
             kept,
             journaled,
             sent?.tagSends,
-            sent?.leftOut
+            sent?.leftOut,
+            sent?.fsxRouteAttempts
           );
         } else {
           const read = settle ? await settle(carried) : carried;

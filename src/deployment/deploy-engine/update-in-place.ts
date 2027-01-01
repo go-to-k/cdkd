@@ -70,6 +70,7 @@ import {
 import { withAcceptedWrites } from '../../utils/accepted-writes.js';
 import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
 import { previousAsSent } from '../resent-updates.js';
+import { fsxRouteAttempts } from './own-write-omissions.js';
 import { undoSent } from '../refused-undo.js';
 import { withPendingRemovalReadds } from './update-in-place/pending-removal-readds.js';
 import { removedReferentsContext } from './update-in-place/removed-referents.js';
@@ -479,7 +480,7 @@ export async function updateInPlace(
               ...sinks,
               ...(accepted.noteRequest && { noteRequest: accepted.noteRequest }),
               ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
-              ...recordObservedContext(unsettled, currentResource),
+              ...recordObservedContext(unsettled, currentResource, resent?.keys),
               recordSecretProperties: secretPropertiesOf(currentResource.properties),
               ...removedReferentsContext(engine.stackRecordsView, currentResource),
               ...(unsettledItems.size > 0 && { unsettledItems }),
@@ -884,7 +885,12 @@ export async function updateInPlace(
       },
       updateSecrets,
       undefined,
-      ownWriteSentOf({ ...result, ...reported }, currentResource, tagSends)
+      ownWriteSentOf(
+        { ...result, ...reported },
+        currentResource,
+        tagSends,
+        resourceType === 'AWS::FSx::FileSystem' ? fsxRouteAttempts(resent) : undefined
+      )
     );
   }
 

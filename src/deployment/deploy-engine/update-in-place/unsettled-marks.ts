@@ -5,7 +5,7 @@ import {
 import { type DeployEngine } from '../../deploy-engine.js';
 import { isAmbiguousOutcomeError } from '../../retryable-errors/transient.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
-import type { ResourceProvider } from '../../../types/resource.js';
+import type { ResourceProvider, UpdateContext } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 
@@ -19,12 +19,49 @@ export function unsettledObservedContext(
 
 export function recordObservedContext(
   unsettled: ReadonlySet<string>,
-  currentResource: ResourceState
+  currentResource: ResourceState,
+  resendKeys?: ReadonlySet<string>
 ): {
   currentRecordObservedProperties?: Readonly<Record<string, unknown>>;
+  recordedFsxAudit?: UpdateContext['recordedFsxAudit'];
+  fsxRouteResend?: UpdateContext['fsxRouteResend'];
   observedBeforeUpdate?: Readonly<Record<string, unknown>>;
   readModelOmittedKeys?: readonly string[];
 } {
+  // FSx needs observed routes for its deltas and declaration evidence before disabling audits.
+  if (
+    currentResource.resourceType === 'AWS::FSx::FileSystem' &&
+    currentResource.provisionedBy !== 'cc-api'
+  ) {
+    const { observedProperties, awsReadRecordedKeys } = currentResource;
+    const windows = currentResource.properties?.['WindowsConfiguration'] as
+      | Record<string, unknown>
+      | undefined;
+    const audit = windows?.['AuditLogConfiguration'] as Record<string, unknown> | undefined;
+    const routeKey = resendKeys?.has('OntapConfiguration')
+      ? 'OntapConfiguration'
+      : resendKeys?.has('OpenZFSConfiguration')
+        ? 'OpenZFSConfiguration'
+        : undefined;
+    return {
+      ...(routeKey && {
+        fsxRouteResend: {
+          key: routeKey,
+          omitted: !Object.hasOwn(currentResource.properties?.[routeKey] ?? {}, 'RouteTableIds'),
+        },
+      }),
+      ...(observedProperties !== undefined && {
+        currentRecordObservedProperties: observedProperties,
+      }),
+      recordedFsxAudit:
+        audit && !awsReadRecordedKeys?.includes('WindowsConfiguration')
+          ? {
+              levels: [audit['FileAccessAuditLogLevel'], audit['FileShareAccessAuditLogLevel']],
+              resend: resendKeys?.has('WindowsConfiguration') === true,
+            }
+          : null,
+    };
+  }
   const base = unsettledObservedContext(unsettled, currentResource);
   if (
     currentResource.provisionedBy !== 'cc-api' ||

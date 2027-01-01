@@ -4618,6 +4618,7 @@
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
+        "fsx-route-tables",
         "fsx-windows",
         "generated-name-lifecycle",
         "getatt-asg-arn-rule-name",
@@ -4917,6 +4918,9 @@
         ],
         "fsx-openzfs": [
           "l2"
+        ],
+        "fsx-route-tables": [
+          "l1"
         ],
         "fsx-windows": [
           "l2"
@@ -5749,6 +5753,7 @@
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
+        "fsx-route-tables",
         "fsx-windows",
         "generated-name-lifecycle",
         "getatt-asg-arn-rule-name",
@@ -6120,6 +6125,9 @@
         ],
         "fsx-openzfs": [
           "l2"
+        ],
+        "fsx-route-tables": [
+          "l1"
         ],
         "fsx-windows": [
           "l2"
@@ -7114,6 +7122,7 @@
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
+        "fsx-route-tables",
         "fsx-windows",
         "generated-name-lifecycle",
         "generated-name-security-group",
@@ -7559,6 +7568,9 @@
         "fsx-openzfs": [
           "l2",
           "literal"
+        ],
+        "fsx-route-tables": [
+          "l1"
         ],
         "fsx-windows": [
           "l2",
@@ -9879,6 +9891,7 @@
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
+        "fsx-route-tables",
         "fsx-windows",
         "stack-copy-create-tokens"
       ],
@@ -9890,6 +9903,9 @@
           "literal"
         ],
         "fsx-openzfs": [
+          "literal"
+        ],
+        "fsx-route-tables": [
           "literal"
         ],
         "fsx-windows": [
@@ -11768,6 +11784,7 @@
         "eventbridge",
         "firehose-kms-refused-create",
         "force-delete-options",
+        "fsx-windows",
         "infra-security",
         "kms-encryption",
         "kms-pending-deletion",
@@ -11866,6 +11883,9 @@
         "force-delete-options": [
           "l1",
           "literal"
+        ],
+        "fsx-windows": [
+          "l1"
         ],
         "infra-security": [
           "l2"
@@ -13472,6 +13492,7 @@
         "export-stale-import",
         "fallback-recreate-children",
         "fsx-lustre",
+        "fsx-windows",
         "full-stack-demo",
         "generated-name-lifecycle",
         "getatt-rds-docdb-attributes",
@@ -13644,6 +13665,9 @@
         "fsx-lustre": [
           "l2",
           "literal"
+        ],
+        "fsx-windows": [
+          "l1"
         ],
         "full-stack-demo": [
           "l2"
@@ -15757,6 +15781,7 @@
         "export",
         "export-common-shapes",
         "fifo-sqs-event-source",
+        "fsx-route-tables",
         "full-stack-demo",
         "generated-name-lifecycle",
         "getstackoutput-crossregion",
@@ -16152,6 +16177,9 @@
         "fifo-sqs-event-source": [
           "l2",
           "literal"
+        ],
+        "fsx-route-tables": [
+          "l1"
         ],
         "full-stack-demo": [
           "l2"
@@ -17654,6 +17682,7 @@
         "elasticache-replicationgroup-getatt",
         "event-driven",
         "final-snapshot-delete-parameters",
+        "fsx-windows",
         "full-stack-demo",
         "global-cluster-and-force-options",
         "glue-update-hardening",
@@ -17760,6 +17789,9 @@
         "final-snapshot-delete-parameters": [
           "l1",
           "literal"
+        ],
+        "fsx-windows": [
+          "l1"
         ],
         "full-stack-demo": [
           "l2"

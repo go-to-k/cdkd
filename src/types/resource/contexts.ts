@@ -207,6 +207,11 @@ export interface UpdateContext extends SecretMaskingContext {
 
   currentRecordObservedProperties?: Readonly<Record<string, unknown>> | undefined;
 
+  /** Persisted declaration, excluding imports and values attempted by failed updates. */
+  recordedFsxAudit?: { levels: readonly [unknown, unknown]; resend: boolean } | null | undefined;
+
+  fsxRouteResend?: { key: string; omitted: boolean } | undefined;
+
   observedBeforeUpdate?: Readonly<Record<string, unknown>> | undefined;
 
   readModelOmittedKeys?: readonly string[] | undefined;

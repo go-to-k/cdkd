@@ -403,7 +403,6 @@ const FSX_CASE: TypeCase = {
           'WindowsConfiguration.WeeklyMaintenanceStartTime': CFN_UNMEASURED,
           'WindowsConfiguration.DailyAutomaticBackupStartTime': CFN_UNMEASURED,
           'WindowsConfiguration.AutomaticBackupRetentionDays': CFN_UNMEASURED,
-          'WindowsConfiguration.AuditLogConfiguration': CFN_UNMEASURED,
           'WindowsConfiguration.DiskIopsConfiguration': CFN_UNMEASURED,
           'WindowsConfiguration.FsrmConfiguration': CFN_UNMEASURED,
         }),
@@ -432,6 +431,12 @@ const FSX_CASE: TypeCase = {
           'WindowsConfiguration.SelfManagedActiveDirectoryConfiguration': CFN_UNMEASURED,
         }),
         ...blockVary('WindowsConfiguration', ['ThroughputCapacity']),
+        ...Object.fromEntries(
+          ['DomainName', 'FileSystemAdministratorsGroup', 'OrganizationalUnitDistinguishedName'].map(key => [
+            `update-vary:WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.${key}`,
+            `Changing ${key} replaces the file system (src/analyzer/replacement-rules/evidence-fsx.ts); Windows refuses it in UpdateFileSystem, so only create sends it (${SRC}/mappers.ts)`,
+          ])
+        ),
       },
       expectedRemovalThrows: { 'create:FileSystemType': UNSUPPORTED_TYPE },
     },
@@ -451,6 +456,7 @@ const FSX_CASE: TypeCase = {
           'OntapConfiguration.ThroughputCapacity': CFN_UNMEASURED,
           'OntapConfiguration.ThroughputCapacityPerHAPair': CFN_UNMEASURED,
           'OntapConfiguration.HAPairs': CFN_UNMEASURED,
+          'OntapConfiguration.RouteTableIds': CFN_KEEPS_OTHER_SHAPE('MULTI_AZ_1'),
         }),
         ...blockVary('OntapConfiguration', [
           'AutomaticBackupRetentionDays',
@@ -482,6 +488,7 @@ const FSX_CASE: TypeCase = {
           'OpenZFSConfiguration.DailyAutomaticBackupStartTime': CFN_KEEPS,
           'OpenZFSConfiguration.WeeklyMaintenanceStartTime': CFN_KEEPS,
           'OpenZFSConfiguration.DiskIopsConfiguration': CFN_KEEPS,
+          'OpenZFSConfiguration.RouteTableIds': CFN_KEEPS,
           'OpenZFSConfiguration.ReadCacheConfiguration': CFN_KEEPS_OTHER_SHAPE('INTELLIGENT_TIERING storage'),
         }),
         ...blockVary('OpenZFSConfiguration', [

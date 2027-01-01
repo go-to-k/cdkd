@@ -57,6 +57,7 @@ BUG_CONFIGS="$BUG_CONFIGS cognito-removals/C-prefix:NoStaleText cognito-removals
 BUG_CONFIGS="$BUG_CONFIGS cognito-removals/R-prefix:NoUnrelatedRestore cognito-removals/D-prefix:NoSiblingLoss"
 # observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
 CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1 observed-restore/LL observed-restore/RX"
+CI_CONFIGS="$CI_CONFIGS observed-restore/Routes"
 CI_CONFIGS="$CI_CONFIGS create-settle/S"
 # capture-baseline/CdkdCaptureBaseline.tla (#8569, #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141, #9184, #9606, #9673, #9789).
 CI_CONFIGS="$CI_CONFIGS capture-baseline/B"
@@ -193,7 +194,13 @@ observed-restore/BlindUnsettledReset:UnsettledRetryNeverInvents
 observed-restore/K1-prefix:DeclaredIsApplied observed-restore/K2:RollbackRestoresPreDeployStrict
 observed-restore/L:UnsettledRetryNeverInvents
 observed-restore/LL-prefix:RollbackRestoresPreDeploy
-observed-restore/RX-prefix:RevertCompletes"
+observed-restore/RX-prefix:RevertCompletes
+observed-restore/Routes-prefix:RollbackRestoresPreDeploy
+observed-restore/Audit-prefix:RemovalKeepsLive
+observed-restore/RouteOmit-prefix:DeclaredIsApplied
+observed-restore/RoutePending-prefix:DeclaredIsApplied
+observed-restore/RouteRetry-prefix:DeclaredIsApplied
+observed-restore/AuditRetry-prefix:DeclaredIsApplied"
 # late-apply/CdkdLateApply.tla (#8098; SR: #8453; removals: #8464, #8493, #8509; DR: #8610; LV: #9108).
 CI_CONFIGS="$CI_CONFIGS late-apply/LA late-apply/SR late-apply/DR late-apply/DR-add late-apply/LV"
 BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores late-apply/SR-prefix:SettledShown late-apply/LA-removal-prefix:RollbackRestores late-apply/LA-detect-removal-prefix:RecordTruthful late-apply/LA-fwd-prefix:RollbackRestores late-apply/DR-prefix:RecordTruthful late-apply/DR-add-prefix:RecordTruthful late-apply/LV-prefix:RevertKeepsDeploy late-apply/LV-partial-prefix:RevertKeepsDeploy late-apply/LV-removal-cc-prefix:RevertKeepsRemoval"
@@ -285,7 +292,8 @@ BUG_CONFIGS="$BUG_CONFIGS response-url/U-prefix:NoLostAnswer response-url/U-stop
 CI_CONFIGS="$CI_CONFIGS dependent-release/W"
 BUG_CONFIGS="$BUG_CONFIGS dependent-release/W-prefix:NoLeftover dependent-release/W-9887-prefix:NoLeftover dependent-release/W-always:NoLongWaitOnStandingHold dependent-release/W-named:NoLongWaitOnStandingHold"
 # deadline-retry/CdkdDeadlineRetry.tla (#8836).
-CI_CONFIGS="$CI_CONFIGS deadline-retry/D"
+CI_CONFIGS="$CI_CONFIGS deadline-retry/D deadline-retry/Elapsed"
+BUG_CONFIGS="$BUG_CONFIGS deadline-retry/Elapsed-prefix:NoEarlyPollTimeout"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-prefix:NoAttemptAfterTimeout"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-unshared-final:NoGuardLeftStripped"
 # #8837: provider loops stop at the deadline; cleanups keep going.

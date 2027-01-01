@@ -28,6 +28,7 @@
      src/deployment/rollback-executor/replay-observed-refresh.ts
      src/deployment/rollback-executor/replay-revert-unapplied.ts
      src/cli/commands/rollback/replay.ts
+     src/provisioning/providers/fsx-filesystem/update.ts
      src/provisioning/providers/s3-bucket/accelerate-restore.ts
      src/provisioning/providers/s3-bucket/apply-diffs.ts
      src/provisioning/providers/kinesis/retention-restore.ts
@@ -596,6 +597,97 @@ Next ==
   \/ Oob
 
 Spec == Init /\ [][Next]_vars
+
+\* One FSx association, or one Windows audit level. An interrupted update
+\* leaves the member absent in the template that the next command sees.
+\* The two possible route readings span journals on either side of #9925.
+FsxInit ==
+  /\ n = 0 /\ oob = 0 /\ drift = FALSE /\ preAttempt = None
+  /\ ev = Ev("init")
+  /\ \E v \in Vals \ {Default} :
+      \/ /\ phase = "noRb" /\ live \in {v, Default}
+         /\ rec = Rec(None, None, FALSE)
+         /\ seg = [NoSeg EXCEPT !.prev = Rec(v, v, FALSE), !.pre = v]
+      \/ /\ phase = "retry" /\ live \in Vals
+         /\ rec = Rec(None, live, FALSE)
+         /\ seg = [NoSeg EXCEPT !.failedDecl = v]
+      \/ /\ phase = "retry" /\ live \in Vals
+         /\ rec = Rec(v, live, FALSE)
+         /\ seg = [NoSeg EXCEPT !.failedDecl = Default]
+      \/ /\ phase = "routes" /\ live \in {v, Default}
+         /\ rec = Rec(None, v, FALSE)
+         /\ seg = [NoSeg EXCEPT !.failedDecl = Default]
+      \/ /\ phase \in {"pending", "omit"} /\ live = Default
+         /\ rec = Rec(None, Default, FALSE)
+         /\ seg = [NoSeg EXCEPT !.failedDecl = v]
+
+\* Omission keeps B. The next explicit clear needs that settled observation.
+FsxOmission(keepOld) ==
+  \/ /\ phase = "omit" /\ phase' = "clear"
+     /\ live' = seg.failedDecl
+     /\ rec' = Rec(None, IF keepOld THEN rec.obs ELSE live', FALSE)
+     /\ UNCHANGED <<seg, n, oob, drift, preAttempt, ev>>
+  \/ /\ phase = "clear" /\ phase' = "idle"
+     /\ live' = IF rec.obs = live THEN Default ELSE live
+     /\ ev' = [Ev("deploy") EXCEPT !.fwdDone = TRUE, !.before = live, !.mid = live',
+                                  !.t = Default]
+     /\ UNCHANGED <<rec, seg, n, oob, drift, preAttempt>>
+
+\* The prior write is still adding B. The next template excludes B.
+FsxPending(wait) ==
+  /\ phase = "pending"
+  /\ LET settled == seg.failedDecl
+         read == IF wait THEN settled ELSE live
+         remove == read = seg.failedDecl
+     IN live' = IF remove THEN Default ELSE settled
+  /\ ev' = [Ev("deploy") EXCEPT !.fwdDone = TRUE, !.before = live, !.mid = live',
+                               !.t = Default]
+  /\ phase' = "idle"
+  /\ UNCHANGED <<rec, seg, n, oob, drift, preAttempt>>
+
+\* Re-declaring B should remove A, whether the first attempt removed it or not.
+FsxRouteRetry(ignoreObserved) ==
+  /\ phase = "routes"
+  /\ LET known == {seg.failedDecl} \cup (IF ignoreObserved THEN {} ELSE {rec.obs})
+         remove == known \ {seg.failedDecl}
+     IN live' = IF live \in remove THEN Default ELSE live
+  /\ ev' = [Ev("deploy") EXCEPT !.fwdDone = TRUE, !.before = live, !.mid = live',
+                               !.t = Default]
+  /\ phase' = "idle"
+  /\ UNCHANGED <<rec, seg, n, oob, drift, preAttempt>>
+
+FsxRecover(trustAttempt) ==
+  /\ phase \in {"noRb", "retry"}
+  /\ IF phase = "noRb"
+     \* An omitted list alone proves neither that a route is gone nor that
+     \* it remains. Compare the old declaration against its live membership.
+     THEN LET previous == IF SkipUnsentReadd THEN None ELSE live
+              rv == Revert(seg.prev, previous, FALSE, live)
+          IN /\ live' = rv[1]
+             /\ ev' = [Ev("rollback") EXCEPT !.rb = TRUE, !.before = seg.pre,
+                                              !.after = rv[1], !.rbFrom = live]
+     \* A retry's synthetic previous value includes the attempt, even when
+     \* the last successful template never declared the audit block (#9934).
+     ELSE LET prior == IF BlindUnsettledReset THEN seg.failedDecl ELSE rec.decl
+              \* The last attempt may not have reached AWS.
+              skip == trustAttempt /\ seg.failedDecl = Default
+          IN /\ live' = IF prior = None \/ skip THEN live ELSE Default
+             /\ ev' = [Ev("deploy") EXCEPT !.fwdDone = TRUE, !.before = live, !.mid = live',
+                        !.t = IF rec.decl = None THEN None ELSE Default]
+  /\ phase' = "idle"
+  /\ UNCHANGED <<rec, seg, n, oob, drift, preAttempt>>
+
+FsxNext(fault) ==
+  \/ FsxRecover(fault = "audit")
+  \/ FsxRouteRetry(fault = "routes")
+  \/ FsxPending(fault # "pending")
+  \/ FsxOmission(fault = "omit")
+
+FsxSpec == FsxInit /\ [][FsxNext("fixed")]_vars
+FsxRetryPrefixSpec == FsxInit /\ [][FsxNext("audit")]_vars
+FsxRouteRetryPrefixSpec == FsxInit /\ [][FsxNext("routes")]_vars
+FsxPendingPrefixSpec == FsxInit /\ [][FsxNext("pending")]_vars
+FsxOmitPrefixSpec == FsxInit /\ [][FsxNext("omit")]_vars
 
 \* ------------------------------------------------- properties
 TypeOK ==

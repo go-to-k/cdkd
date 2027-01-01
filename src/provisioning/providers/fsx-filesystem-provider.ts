@@ -22,6 +22,7 @@ import {
   type OpenZFSFileSystemConfiguration,
   type FileSystem,
 } from '@aws-sdk/client-fsx';
+import type { SdkWaitDeadline } from '../resource-timeout-registry.js';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
@@ -393,7 +394,7 @@ export class FSxFileSystemProvider implements ResourceProvider {
     logicalId: string,
     resourceType: string,
     delta: { add: string[]; remove: string[] },
-    deadline: number
+    deadline: SdkWaitDeadline
   ): Promise<void> {
     return applyAliasDelta.call(this, physicalId, logicalId, resourceType, delta, deadline);
   }
@@ -406,7 +407,7 @@ export class FSxFileSystemProvider implements ResourceProvider {
     physicalId: string,
     logicalId: string,
     resourceType: string,
-    deadline: number
+    deadline: SdkWaitDeadline
   ): Promise<void> {
     return waitForNoAdministrativeAction.call(this, physicalId, logicalId, resourceType, deadline);
   }
@@ -416,7 +417,7 @@ export class FSxFileSystemProvider implements ResourceProvider {
     logicalId: string,
     resourceType: string,
     command: () => AssociateFileSystemAliasesCommand | DisassociateFileSystemAliasesCommand,
-    deadline: number
+    deadline: SdkWaitDeadline
   ): Promise<void> {
     return sendAliasCall.call(this, physicalId, logicalId, resourceType, command, deadline);
   }
@@ -427,7 +428,7 @@ export class FSxFileSystemProvider implements ResourceProvider {
     resourceType: string,
     names: string[],
     target: 'AVAILABLE' | 'gone',
-    deadline: number
+    deadline: SdkWaitDeadline
   ): Promise<void> {
     return waitForAliases.call(this, physicalId, logicalId, resourceType, names, target, deadline);
   }
@@ -505,9 +506,9 @@ export class FSxFileSystemProvider implements ResourceProvider {
     fileSystemId: string,
     logicalId: string,
     resourceType: string,
-    actionThresholdMs: number,
+    actionThresholdMs: number | 'prior',
     requireActionObservation: boolean,
-    deadline: number,
+    deadline: SdkWaitDeadline,
     mask?: MaskerFn
   ): Promise<FileSystem> {
     return waitForUpdateActionComplete.call(
