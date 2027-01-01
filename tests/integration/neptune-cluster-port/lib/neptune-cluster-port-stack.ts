@@ -6,7 +6,7 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 
 /**
  * Use only properties the Neptune SDK provider handles, so the cluster stays on the SDK route.
- * covers: AWS::Neptune::DBCluster, AWS::Neptune::DBSubnetGroup, AWS::SSM::Parameter
+ * covers: AWS::Neptune::DBCluster, AWS::Neptune::DBInstance, AWS::Neptune::DBSubnetGroup, AWS::SSM::Parameter
  */
 export class NeptuneClusterPortStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -43,5 +43,24 @@ export class NeptuneClusterPortStack extends cdk.Stack {
       stringValue: cluster.attrPort,
     });
     new cdk.CfnOutput(this, 'ClusterPort', { value: cluster.attrPort });
+
+    // Its template never changes: only the cluster's update moves the port it listens on.
+    const instance = new neptune.CfnDBInstance(this, 'Instance', {
+      dbInstanceIdentifier: `${this.stackName.toLowerCase()}-instance`,
+      dbInstanceClass: 'db.t4g.medium',
+      dbClusterIdentifier: cluster.ref,
+    });
+    instance.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    new ssm.StringParameter(this, 'InstancePortReader', {
+      parameterName: `/${id}/instance-port`,
+      stringValue: instance.attrPort,
+    });
+    new cdk.CfnOutput(this, 'InstancePort', { value: instance.attrPort });
+    if (process.env['CDKD_TEST_LATE_READER'] === 'true') {
+      new ssm.StringParameter(this, 'LateInstancePortReader', {
+        parameterName: `/${id}/late-instance-port`,
+        stringValue: instance.attrPort,
+      });
+    }
   }
 }

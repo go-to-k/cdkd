@@ -13773,6 +13773,7 @@
       "integs": [
         "db-cluster-major-upgrade",
         "docdb-neptune",
+        "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore"
       ],
@@ -13783,6 +13784,10 @@
         ],
         "docdb-neptune": [
           "l1"
+        ],
+        "neptune-cluster-port": [
+          "l1",
+          "literal"
         ],
         "neptune-fix-forward-orphan": [
           "l1"

@@ -503,7 +503,7 @@ const HAND_CLASSIFICATION: Classification = {
   },
   'AWS::DocDB::DBInstance': {
     Endpoint: FIXED_ENDPOINT,
-    Port: never("the cluster's port; only the cluster's own update moves it"),
+    Port: never("the cluster's port; an update of the cluster moves it (SIBLING_MOVED_ATTRS)"),
   },
   'AWS::DynamoDB::GlobalTable': {
     Arn: ARN,
@@ -805,7 +805,7 @@ const HAND_CLASSIFICATION: Classification = {
   },
   'AWS::Neptune::DBInstance': {
     Endpoint: FIXED_ENDPOINT,
-    Port: never("the cluster's port; only the cluster's own update moves it"),
+    Port: never("the cluster's port; an update of the cluster moves it (SIBLING_MOVED_ATTRS)"),
   },
   'AWS::Pipes::Pipe': {
     Arn: ARN,
