@@ -1157,6 +1157,7 @@
       "resourceType": "AWS::AppSync::GraphQLApi",
       "integs": [
         "appsync",
+        "appsync-merged-api",
         "appsync-schema-update-drift",
         "cc-patch-read-back-paths",
         "cc-read-back-resends",
@@ -1174,6 +1175,9 @@
       "signals": {
         "appsync": [
           "l1"
+        ],
+        "appsync-merged-api": [
+          "l2"
         ],
         "appsync-schema-update-drift": [
           "l1",
@@ -12235,6 +12239,7 @@
         "bench-cdk-sample",
         "bootstrap-free-region",
         "cache-streaming",
+        "cc-force-quit-update",
         "cc-removal-read-back-groups",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-2",
@@ -12472,6 +12477,9 @@
           "l2"
         ],
         "cache-streaming": [
+          "l2"
+        ],
+        "cc-force-quit-update": [
           "l2"
         ],
         "cc-removal-read-back-groups": [
@@ -13428,6 +13436,7 @@
         "apigw-stage-props",
         "apigw-stage-throttling",
         "cache-streaming",
+        "cc-force-quit-update",
         "cc-kept-removal-omission",
         "cc-protection-flip",
         "cc-read-back-resends",
@@ -13517,6 +13526,9 @@
           "literal"
         ],
         "cache-streaming": [
+          "l2"
+        ],
+        "cc-force-quit-update": [
           "l2"
         ],
         "cc-kept-removal-omission": [
@@ -18120,6 +18132,7 @@
     "AWS::AppConfig::DeploymentStrategy",
     "AWS::AppConfig::HostedConfigurationVersion",
     "AWS::AppSync::FunctionConfiguration",
+    "AWS::AppSync::SourceApiAssociation",
     "AWS::ApplicationAutoScaling::ScalableTarget",
     "AWS::ApplicationAutoScaling::ScalingPolicy",
     "AWS::Assurance::Environment",

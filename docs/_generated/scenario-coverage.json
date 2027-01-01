@@ -554,6 +554,11 @@
       "scenarios": []
     },
     {
+      "name": "appsync-merged-api",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "appsync-schema-update-drift",
       "annotated": false,
       "scenarios": []
@@ -5802,6 +5807,7 @@
     "app-autoscaling-recreate",
     "appconfig",
     "appconfig-environment-delete-protection",
+    "appsync-merged-api",
     "appsync-schema-update-drift",
     "aps-workspace-late-default",
     "asg-destroy-running-instances",

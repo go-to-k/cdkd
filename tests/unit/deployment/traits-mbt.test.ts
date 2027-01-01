@@ -1,7 +1,7 @@
 /**
  * Model-based test of specs/tla/traits/CdkdTraits.tla: every trace of
  * `tests/fixtures/tla-mbt/traits.json` (the `-prefix` witnesses of #7532,
- * #7619, #7632, #7653, #7723, #7725, #7747, #8534, #8803, #9025, #9106 and #9121, and a coverage sample of
+ * #7619, #7632, #7653, #7723, #7725, #7747, #8534, #8803, #9025, #9106, #9121 and #9946, and a coverage sample of
  * traits/R-7632's state graph, written by `specs/tla/run.sh mbt traits`)
  * replayed on the REAL code through the traits harness (`_traits-harness.ts`),
  * with the harness's invariants (P1, P2, P3rb, P3destroy,
@@ -269,7 +269,7 @@ export function mapTraits(trace: Trace): Mapped {
       },
     };
   }
-  if (trace.config.startsWith('traits/R-9025')) {
+  if (/^traits\/R-(9025|9946)/.test(trace.config)) {
     // IndirectRef: C (R2) reaches the role P (R0) only through R1.
     return {
       scenario: {
@@ -280,6 +280,7 @@ export function mapTraits(trace: Trace): Mapped {
         concurrency: 1,
         cmds: [plain([false, false, false, false])],
         via: 1,
+        viaNotStabilized: trace.config.startsWith('traits/R-9946'),
       },
       path: 'fwd:indirect',
       names: { P: 'R0', C: 'R2', F: 'R3' },

@@ -237,6 +237,16 @@ const OPAQUE_WORDS: ReadonlySet<string> = new Set([
   'null',
 ]);
 
+/**
+ * The handler framework's fixed sentences (its `ExceptionMessages`) that give no reason. A handler
+ * can put its reason into the quoted operation, so that part stays for the word check.
+ */
+const REASONLESS_SENTENCES: readonly RegExp[] = [
+  /\bResource of type '[^'\s]*' with identifier '[^'\s]*' did not stabilize\b/gi,
+  /\bInternal error reported from downstream service(?= during operation ')/gi,
+  /\bInternal error occurred in the handler\b/gi,
+];
+
 function namesRemnant(link: Record<string, unknown>): boolean {
   return typeof link['physicalId'] === 'string' && link['physicalId'] !== '';
 }
@@ -263,7 +273,10 @@ function opaqueCandidateText(link: Record<string, unknown>): string | undefined 
 }
 
 export function isOpaqueHandlerText(text: string): boolean {
-  const stripped = text
+  const stripped = REASONLESS_SENTENCES.reduce(
+    (rest, sentence) => rest.replace(sentence, ' '),
+    text
+  )
     // Strip only space-free brackets: a bracketed sentence is a reason.
     .replace(/\bAWS::[A-Za-z0-9]+::[A-Za-z0-9]+(?:::[A-Za-z0-9]+)?/g, ' ')
     .replace(/\[[^\]\s]*\]/g, ' ')
