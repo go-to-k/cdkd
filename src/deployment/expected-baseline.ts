@@ -2,6 +2,7 @@
  * A baseline taken from a fresh read must keep every difference drift would report, else drift
  * compares AWS with itself.
  */
+import { isServiceManagedTagKey } from '../cli/commands/drift/revert-merge.js';
 import { declaredKeysHeldByTemplate } from '../provisioning/uncaptured-keys.js';
 import { withoutEfsAddedResource } from '../provisioning/settle-after-own-write.js';
 import { computeDriftChanges } from '../cli/commands/drift/compare-changes.js';
@@ -67,6 +68,8 @@ export interface ExpectedBaselineArgs {
   sentFrom?: readonly Record<string, unknown>[] | undefined;
   /** Later ones, some maybe refused: only for a member AWS chooses at each write. */
   sentSince?: readonly Record<string, unknown>[] | undefined;
+  /** The record has a baseline without its tags: only the template can explain a tag AWS holds. */
+  ownTagsOnly?: boolean | undefined;
   /** Of `keys`, the ones to compare with the template only. */
   byTemplate?: ((key: string) => boolean) | undefined;
   /** Asked last, about what is really stored: a seeded key no longer holds what AWS added. */
@@ -126,7 +129,12 @@ async function seedByRecord(
           (key) => args.keys?.has(key) !== false
         );
   if (byTemplate.length === 0) return seedExpected(args);
-  const first = await seedExpected({ ...args, against: 'template', keys: new Set(byTemplate) });
+  const first = await seedExpected({
+    ...args,
+    against: 'template',
+    keys: new Set(byTemplate),
+    ownTagsOnly: true,
+  });
   const rest = await seedExpected({ ...args, read: first.baseline }, new Set(byTemplate));
   const memberSeeded = [...(first.memberSeeded ?? []), ...(rest.memberSeeded ?? [])].sort();
   return {
@@ -217,7 +225,9 @@ export async function seedExpected(
     } else {
       if (key === 'EngineVersion' && isWithinVersion(read[key], declared[key])) continue;
       if (!hasOwnKey(read, key) && !readsKeyWhenSet(args.provider, record, key, read)) continue;
-      const outcome = seedKey(baseline, read, declared, key, keyChanges, record.resourceType);
+      const held =
+        args.ownTagsOnly === true && key === TAGS ? withOwnTagsOnly(read, declared) : read;
+      const outcome = seedKey(baseline, held, declared, key, keyChanges, record.resourceType);
       if (outcome === 'tags-shape') unseeded.push({ key, reason: 'tags-shape' });
       if (outcome !== 'wrote') continue;
       const { differs, standsIn } = keepReadAtIntrinsics(baseline, read, declared, key, record);
@@ -676,6 +686,19 @@ export function groupByKey(
   return out;
 }
 
+function withOwnTagsOnly(
+  read: Record<string, unknown>,
+  declared: Record<string, unknown>
+): Record<string, unknown> {
+  const [live, own] = [read[TAGS], tagMap(declared[TAGS])];
+  if (!Array.isArray(live) || own === undefined || holdsIntrinsic(declared[TAGS])) return read;
+  const isOwn = (tag: unknown): boolean => {
+    const key = isPlainRecord(tag) ? tag['Key'] : undefined;
+    return typeof key !== 'string' || own.has(key) || isServiceManagedTagKey(key);
+  };
+  return { ...read, [TAGS]: live.filter(isOwn) };
+}
+
 export function seedKey(
   baseline: Record<string, unknown>,
   live: Record<string, unknown>,
@@ -694,7 +717,7 @@ export function seedKey(
     }
     const tags = expectedTagsOverLive(knownTagsOf(declared[TAGS], tagMap(held)), held);
     if (tags === undefined) return 'tags-shape';
-    if (isDeepStrictEqual(tags, held)) return 'same';
+    if (isDeepStrictEqual(tags, held) && isDeepStrictEqual(tags, baseline[TAGS])) return 'same';
     setOwn(baseline, TAGS, tags);
     return 'wrote';
   }

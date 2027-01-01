@@ -306,6 +306,70 @@ describe('a declared property the baseline does not hold (#9920)', () => {
     });
   });
 
+  describe.each([
+    ['the baseline lacks', {}],
+    ['a capture could not read', { unreadKeysAtCapture: ['Tags'] }],
+  ])('a tag added by hand at a key %s', (_, extra) => {
+    const tag = (Key: string, Value: string) => ({ Key, Value });
+    const properties = { CidrBlock: 'c', Tags: [tag('team', 'a')] };
+    const old = { observedProperties: { CidrBlock: 'c' }, ...extra };
+    const added = [tag('aws:x', 's'), tag('extra', '1'), tag('team', 'a')];
+
+    it('is drift, and a revert removes it beside one AWS manages', async () => {
+      live = { CidrBlock: 'c', Tags: added };
+      record('AWS::EC2::VPC', properties, old);
+      expect((await report()).paths).toEqual(['Tags']);
+      await runDrift(['--revert', '--yes']);
+      expect(updates[0]!.desired['Tags']).toEqual([tag('team', 'a'), tag('aws:x', 's')]);
+    });
+
+    it('stays out of a new baseline of the whole record', async () => {
+      const { baseline } = await baselineHoldingExpected({
+        logicalId: 'R',
+        record: { physicalId: 'id', resourceType: 'AWS::EC2::VPC', properties, ...old } as ResourceState,
+        read: { CidrBlock: 'c', Tags: added },
+        provider: provider as unknown as ResourceProvider,
+        against: 'drift-baseline',
+      });
+      expect(baseline['Tags']).toEqual([tag('aws:x', 's'), tag('team', 'a')]);
+      live = { CidrBlock: 'c', Tags: added };
+      record('AWS::EC2::VPC', properties, { observedProperties: baseline });
+      expect((await report()).paths).toEqual(['Tags']);
+    });
+  });
+
+  it('an update of another property keeps a tag added by hand reported', async () => {
+    const Tags = [{ Key: 'team', Value: 'a' }];
+    const read = { CidrBlock: 'c', New: 2, Tags: [...Tags, { Key: 'extra', Value: '1' }] };
+    const { baseline } = await keepUnsent({
+      logicalId: 'R',
+      record: {
+        physicalId: 'id',
+        resourceType: 'AWS::EC2::VPC',
+        properties: { CidrBlock: 'c', New: 2, Tags },
+      } as ResourceState,
+      read,
+      provider: provider as unknown as ResourceProvider,
+      keys: new Set(['CidrBlock', 'Tags']),
+      unsent: { CidrBlock: 'c' },
+      sentFrom: [{ CidrBlock: 'c', New: 1, Tags }],
+    });
+    expect(baseline['Tags']).toEqual(Tags);
+  });
+
+  it('a revert sends a list inside a map as declared, and names the members it leaves', async () => {
+    live = { Keep: 'k', New: { a: '2', list: [{ Key: 'x' }, { Key: 'y' }], extra: 'e' } };
+    record(TYPE, { Keep: 'k', New: { a: '1', list: [{ Key: 'x' }] } }, { observedProperties: { Keep: 'k' } });
+    const printed = await runDrift(['--revert', '--yes']);
+    expect(JSON.parse(JSON.stringify(updates[0]!.desired['New']))).toEqual({
+      a: '1',
+      list: [{ Key: 'x' }],
+      extra: 'e',
+    });
+    expect(printed + logged.lines.join('\n')).toContain('New.extra');
+    expect(await report()).toEqual(CLEAN);
+  });
+
   it('an accept at a key a capture could not read records its other members too', async () => {
     live = { Keep: 'k', New: { a: '3', b: '2' } };
     const properties = { Keep: 'k', New: { a: '1', b: '2' } };

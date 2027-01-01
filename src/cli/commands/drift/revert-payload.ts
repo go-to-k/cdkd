@@ -28,7 +28,7 @@ export function buildRevertNewProperties(
   desiredProperties: Record<string, unknown>,
   awsProperties: Record<string, unknown>,
   options: {
-    /** `true`: every key. */
+    /** `true`: every key. A set: map members only, as a comparison reports an added list entry. */
     preserveUntemplated?: boolean | ReadonlySet<string>;
     absentMeansDefault?: readonly string[];
     verbatimKeys?: readonly string[];
@@ -36,7 +36,8 @@ export function buildRevertNewProperties(
 ): Record<string, unknown> {
   const preserved = options.preserveUntemplated;
   const preservesUntemplated = (key: string): boolean =>
-    preserved === true || (preserved instanceof Set && preserved.has(key));
+    preserved === true ||
+    (preserved instanceof Set && preserved.has(key) && isPlainRecord(desiredProperties[key]));
   const absentMeansDefault = options.absentMeansDefault ?? [];
   const verbatimKeys = options.verbatimKeys ?? [];
   // defineOwnKey below: assigning a top-level `__proto__` key would set the prototype and drop it
@@ -55,7 +56,7 @@ export function buildRevertNewProperties(
           result,
           topLevelKey,
           withNestedVerbatim(
-            mergeUntemplatedValue(awsValue, desiredValue),
+            mergeUntemplatedValue(awsValue, desiredValue, preserved === true),
             desiredValue,
             nestedVerbatimPaths(verbatimKeys, topLevelKey)
           )

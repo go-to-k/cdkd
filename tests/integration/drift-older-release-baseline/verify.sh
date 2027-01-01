@@ -152,7 +152,7 @@ patch_method POST /requestValidatorId ""
 aws apigateway update-method --region "${REGION}" --rest-api-id "${API_ID}" --resource-id "${ROOT_ID}" --http-method POST \
   --patch-operations "op=replace,path=/requestParameters/method.request.querystring.q,value=false" \
   "op=add,path=/requestParameters/method.request.querystring.x,value=true" >/dev/null
-aws ec2 create-tags --region "${REGION}" --resources "${GATEWAY_ID}" --tags Key=team,Value=b
+aws ec2 create-tags --region "${REGION}" --resources "${GATEWAY_ID}" --tags Key=team,Value=b Key=extra,Value=x
 assert_drift "Phase 3" 1 "Gateway.Tags Get.ApiKeyRequired Post.RequestParameters.method.request.querystring.q Post.RequestValidatorId"
 
 echo "==> Phase 4: --revert restores them"
@@ -167,9 +167,9 @@ if [ "${PARAMETERS}" != '{"method.request.querystring.q":true,"method.request.qu
   echo "FAIL: Phase 4: the request parameters are ${PARAMETERS} after --revert (want q restored, x kept)" >&2
   exit 1
 fi
-TEAM="$(aws ec2 describe-tags --region "${REGION}" --filters "Name=resource-id,Values=${GATEWAY_ID}" Name=key,Values=team --query 'Tags[0].Value' --output text)"
-if [ "${TEAM}" != "a" ]; then
-  echo "FAIL: Phase 4: the gateway tag is ${TEAM} after --revert (want a)" >&2
+GATEWAY_TAGS="$(aws ec2 describe-tags --region "${REGION}" --filters "Name=resource-id,Values=${GATEWAY_ID}" --query 'Tags[].[Key,Value]' --output json | jq -c .)"
+if [ "${GATEWAY_TAGS}" != '[["team","a"]]' ]; then
+  echo "FAIL: Phase 4: the gateway tags are ${GATEWAY_TAGS} after --revert (want team=a alone)" >&2
   exit 1
 fi
 assert_drift "Phase 4" 0 ""

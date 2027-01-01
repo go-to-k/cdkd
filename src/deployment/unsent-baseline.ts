@@ -358,6 +358,7 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
     read: baseline,
     against: 'template',
     keys: byTemplate,
+    ownTagsOnly: notCaptured.has('Tags'),
     // A key the proof lacks would count as moved there too.
     proof: {
       ...unsent,
