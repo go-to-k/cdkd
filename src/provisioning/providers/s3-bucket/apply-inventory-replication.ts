@@ -368,13 +368,16 @@ export function buildReplicationDestination(
   return sdkDest;
 }
 
+export type ReplicationInput = 'template' | 'readback';
+
 export async function applyReplicationConfiguration(
   this: S3BucketProvider,
   bucketName: string,
   replConfig: Record<string, unknown>,
+  input: ReplicationInput,
   onUnusable?: (message: string) => void
 ): Promise<boolean> {
-  const parsed = parseReplicationConfiguration(replConfig, onUnusable);
+  const parsed = parseReplicationConfiguration(replConfig, input, onUnusable);
   if (parsed === undefined) return false;
   await sendReplicationConfiguration.call(this, bucketName, parsed);
   return true;
@@ -382,6 +385,7 @@ export async function applyReplicationConfiguration(
 
 export function parseReplicationConfiguration(
   replConfig: Record<string, unknown>,
+  input: ReplicationInput,
   onUnusable?: (message: string) => void
 ): ParsedReplicationConfiguration | undefined {
   const rules = replConfig['Rules'] as Array<Record<string, unknown>> | undefined;
@@ -459,6 +463,7 @@ export function parseReplicationConfiguration(
         }
 
         // S3 requires either a V2 Filter (even {}) or a legacy Prefix ('' matches all keys).
+        const dmr = rule['DeleteMarkerReplication'] as Record<string, unknown> | undefined;
         const filter = rule['Filter'] as Record<string, unknown> | undefined;
         if (filter != null) {
           const and = filter['And'] as Record<string, unknown> | undefined;
@@ -483,11 +488,19 @@ export function parseReplicationConfiguration(
         } else if (rule['Prefix'] !== undefined) {
           sdkRule['Prefix'] = rule['Prefix'] as string;
         } else if (filter === undefined) {
-          sdkRule['Prefix'] = '';
+          if (rule['Priority'] === undefined && dmr === undefined) {
+            sdkRule['Prefix'] = '';
+          } else if (
+            input === 'readback' &&
+            Number.isInteger(rule['Priority']) &&
+            (dmr?.['Status'] === 'Enabled' || dmr?.['Status'] === 'Disabled')
+          ) {
+            // readReplication omits an empty Filter. A V2 template must declare it explicitly.
+            sdkRule['Filter'] = {};
+          }
         }
 
-        if (rule['DeleteMarkerReplication']) {
-          const dmr = rule['DeleteMarkerReplication'] as Record<string, unknown>;
+        if (dmr) {
           sdkRule['DeleteMarkerReplication'] = {
             Status: dmr['Status'] as string,
           };

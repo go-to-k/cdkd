@@ -5741,6 +5741,7 @@
     "--remove-middlebox-attachment-ids",
     "--remove-replica-regions",
     "--replica-updates",
+    "--replication-configuration",
     "--replication-group-id",
     "--report-group-arn",
     "--report-group-arns",

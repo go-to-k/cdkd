@@ -87,3 +87,64 @@ for (const op of ['create', 'update']) {
     }
   }
 }
+
+const propsFor = (rule: object) => ({
+  BucketName,
+  ReplicationConfiguration: { Role, Rules: [{ Status: 'Disabled', Destination, ...rule }] },
+});
+
+it.each(scopes)('drift --revert restores the selector from a read of $wire', async ({ sent, wire }) => {
+  const provider = new S3BucketProvider();
+  const common = { ID: 'test-rule', Status: 'Disabled', Destination, ...('Filter' in sent && modern) };
+  const rule = { ...common, ...wire };
+  send.mockResolvedValueOnce({ ReplicationConfiguration: { Role, Rules: [rule] } });
+  const saved = { BucketName, ReplicationConfiguration: await provider.readReplication(BucketName) };
+  if (wire.Filter !== undefined && Object.keys(wire.Filter).length === 0) {
+    expect(saved).toEqual(propsFor({ Id: 'test-rule', ...modern }));
+  }
+  send.mockResolvedValueOnce({ ReplicationConfiguration: { Role, Rules: [{ ...rule, Status: 'Enabled' }] } });
+  const live = { BucketName, ReplicationConfiguration: await provider.readReplication(BucketName) };
+  expect(calculateResourceDrift(saved, live, { resourceType: type })).not.toEqual([]);
+  await provider.update('Source', BucketName, type, saved, live, { desiredFromAwsReadback: true });
+  const puts = send.mock.calls.map(([cmd]) => cmd).filter((cmd) => cmd instanceof PutBucketReplicationCommand);
+  expect(puts.map((cmd) => cmd.input.ReplicationConfiguration)).toEqual([{ Role, Rules: [rule] }]);
+});
+
+for (const op of ['create', 'update', 'replay-create', 'replay-update', 'readback']) {
+  it.each([
+    { Priority: 0 },
+    { DeleteMarkerReplication: modern.DeleteMarkerReplication },
+    { ...modern, Filter: null },
+    { ...modern, Prefix: null },
+    { ...modern, DeleteMarkerReplication: {} },
+    { ...modern, Priority: null },
+    ...(op === 'readback' ? [] : [modern]),
+  ])(`${op} never supplies a match-all selector to an invalid V2 rule: %j`, async (markers) => {
+    const provider = new S3BucketProvider();
+    const props = propsFor(markers);
+    const replayingState = op.startsWith('replay');
+    if (op.endsWith('create')) {
+      await provider.create('Source', type, props, { replayingState });
+    } else {
+      await provider.update('Source', BucketName, type, props, { BucketName }, {
+        replayingState, desiredFromAwsReadback: op === 'readback',
+      });
+    }
+    const puts = send.mock.calls.map(([cmd]) => cmd).filter((cmd) => cmd instanceof PutBucketReplicationCommand);
+    expect(puts).toHaveLength(1);
+    const applied = puts[0]!.input.ReplicationConfiguration!.Rules![0]!;
+    expect(applied.Filter).toBeUndefined();
+    expect(applied.Prefix).not.toBe('');
+  });
+}
+
+it('restores only the missing selector beside a scoped rule, even at priority zero', async () => {
+  const provider = new S3BucketProvider();
+  const first = { DeleteMarkerReplication: { Status: 'Enabled' }, Status: 'Enabled', Priority: 0, Destination };
+  const second = { ...modern, Status: 'Disabled', Filter: { Prefix: 'archive/' }, Destination };
+  const saved = { BucketName, ReplicationConfiguration: { Role, Rules: [first, second] } };
+  await provider.update('Source', BucketName, type, saved, { BucketName }, { desiredFromAwsReadback: true });
+  const put = send.mock.calls.map(([cmd]) => cmd).find((cmd) => cmd instanceof PutBucketReplicationCommand);
+  expect(put!.input.ReplicationConfiguration!.Rules).toEqual([{ ...first, Filter: {} }, second]);
+  expect(first).not.toHaveProperty('Filter');
+});

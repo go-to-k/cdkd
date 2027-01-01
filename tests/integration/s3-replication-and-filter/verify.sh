@@ -66,9 +66,21 @@ LOG_BUCKET="cdkd-repl-log-${ACCOUNT_ID}"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
+MARKER_KEY="cdkd-identity-$$-${RANDOM}"
+MARKER_VERSION=""
+delete_marker_version() {
+  case "${MARKER_VERSION}" in
+    ""|None|null) return 0 ;;
+  esac
+  aws s3api delete-object --bucket "${SRC_BUCKET}" --region "${REGION}" \
+    --key "${MARKER_KEY}" --version-id "${MARKER_VERSION}" >/dev/null || return 1
+  MARKER_VERSION=""
+}
+
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
+  delete_marker_version
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
@@ -218,9 +230,12 @@ assert_legacy_rule Enabled ""
 assert_self_logging "self/" "phase 1 create"
 assert_drift_clean "after the phase-1 deploy"
 
-CREATION_P1="$(aws s3api list-buckets \
-  --query "Buckets[?Name=='${SRC_BUCKET}'].CreationDate | [0]" --output text)"
-echo "    baseline source-bucket CreationDate=${CREATION_P1}"
+# S3 can change CreationDate on an in-place update. This key matches neither replication filter.
+MARKER_VERSION="$(aws s3api put-object --bucket "${SRC_BUCKET}" --region "${REGION}" \
+  --key "${MARKER_KEY}" --query VersionId --output text)"
+case "${MARKER_VERSION}" in
+  ""|None|null) echo "FAIL: source bucket returned no marker version" >&2; exit 1 ;;
+esac
 
 echo "==> Phase 2: re-deploy (And prefix logs/ -> data/, tag unchanged)"
 CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=false node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -236,13 +251,13 @@ if [ "${AND_PREFIX_P2}" != "data/" ] || [ "${AND_TAG_KEY_P2}" != "replicate" ]; 
 fi
 echo "    And filter updated in place: prefix=data/, tag replicate still present"
 
-CREATION_P2="$(aws s3api list-buckets \
-  --query "Buckets[?Name=='${SRC_BUCKET}'].CreationDate | [0]" --output text)"
-if [ "${CREATION_P1}" != "${CREATION_P2}" ]; then
-  echo "FAIL: source bucket was REPLACED (CreationDate ${CREATION_P1} -> ${CREATION_P2})" >&2
+if ! aws s3api head-object --bucket "${SRC_BUCKET}" --region "${REGION}" \
+  --key "${MARKER_KEY}" --version-id "${MARKER_VERSION}" >/dev/null; then
+  echo "FAIL: could not read the original source bucket's marker version after update" >&2
   exit 1
 fi
-echo "    source bucket identity preserved (CreationDate unchanged) — no replacement"
+delete_marker_version
+echo "    the original source bucket's marker version survived the update"
 
 # Test key presence with jq on raw output: the CLI's --query prints nothing for {}, same as for an
 # absent key.
@@ -302,6 +317,57 @@ if [ "${LOG_ENC_STATE}" != '"absent"' ]; then
 fi
 echo "    refused deploy left the log bucket's record without BucketEncryption"
 assert_drift_clean "after the refused phase-2b deploy"
+
+echo "==> Phase 2c: revert an out-of-band status change on a V2 rule with an empty Filter"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_EMPTY_FILTER=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+if ! aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -e '
+    .resources.LegacyBucket | .provisionedBy == "sdk" and
+    (.properties.ReplicationConfiguration.Rules[0].Filter == {}) and
+    (.observedProperties.ReplicationConfiguration.Rules[0] |
+      .Status == "Disabled" and .Priority == 12 and .DeleteMarkerReplication.Status == "Disabled" and
+      (has("Filter") | not) and (has("Prefix") | not))
+  ' >/dev/null; then
+  echo "FAIL: expected a declared empty Filter and an observed V2 rule with both selectors omitted" >&2
+  exit 1
+fi
+read_v2() {
+  aws s3api get-bucket-replication --bucket "${LEGACY_BUCKET}" --region "${REGION}" --output json |
+    jq -ce '.ReplicationConfiguration'
+}
+V2_BASELINE="$(read_v2)"
+if ! jq -e --arg dst "arn:aws:s3:::${DST_BUCKET}" '
+    .Rules | length == 1 and (.[0] | .ID == "test-rule" and .Destination.Bucket == $dst and
+      .Status == "Disabled" and .Priority == 12 and .DeleteMarkerReplication.Status == "Disabled" and
+      .Filter == {} and (has("Prefix") | not))
+  ' <<<"${V2_BASELINE}" >/dev/null; then
+  echo "FAIL: S3 did not return the disabled V2 rule with an empty Filter" >&2
+  exit 1
+fi
+assert_drift_clean "before changing the V2 rule"
+V2_CHANGED="$(jq -c '.Rules[0].Status = "Enabled"' <<<"${V2_BASELINE}")"
+aws s3api put-bucket-replication --bucket "${LEGACY_BUCKET}" --region "${REGION}" \
+  --replication-configuration "${V2_CHANGED}"
+if ! read_v2 | jq -e --argjson changed "${V2_CHANGED}" '. == $changed' >/dev/null; then
+  echo "FAIL: S3 did not apply the out-of-band status change" >&2
+  exit 1
+fi
+DRIFT_RC=0
+DRIFT_JSON="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)" || DRIFT_RC=$?
+if [ "${DRIFT_RC}" != 1 ] || ! jq -e '
+    [.[].drifted[]] | length == 1 and (.[0] | .logicalId == "LegacyBucket" and
+      any(.changes[]; .path == "ReplicationConfiguration" or (.path | startswith("ReplicationConfiguration."))))
+  ' <<<"${DRIFT_JSON}" >/dev/null; then
+  echo "FAIL: expected drift on the V2 replication rule (rc=${DRIFT_RC})" >&2
+  printf '%s\n' "${DRIFT_JSON}" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+if ! read_v2 | jq -e --argjson baseline "${V2_BASELINE}" '. == $baseline' >/dev/null; then
+  echo "FAIL: drift --revert did not restore the disabled V2 rule with an empty Filter" >&2
+  exit 1
+fi
+assert_drift_clean "after reverting the V2 rule"
 
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

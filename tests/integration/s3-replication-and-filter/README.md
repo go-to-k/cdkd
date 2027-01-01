@@ -44,8 +44,9 @@ bug-hunt sweep.
    skipped/unsupported resource).
 2. **Re-deploy** with `CDKD_TEST_UPDATE=true` — changes the `And` prefix
    `logs/` → `data/` (tag unchanged). Assert the new prefix reached AWS via an
-   in-place `PutBucketReplication` (the source bucket was **not** replaced — same
-   `CreationDate`) and the tag filter is still present, then `cdkd drift` clean
+   in-place `PutBucketReplication` and the tag filter is still present. Read the
+   exact version of an untagged marker object written outside both prefixes
+   before the update, then delete that version. Check `cdkd drift` is clean
    again on the updated state (issue #1530). The same phase empties
    `TargetObjectKeyFormat.PartitionedPrefix` to `{}` and asserts the block
    still reaches AWS (issue #7774). The legacy rule now has status `Disabled`,
@@ -59,6 +60,11 @@ bug-hunt sweep.
 2b. **Re-deploy** with `CDKD_TEST_BLOCKED_EMPTY=true` too — the log bucket
    declares `BlockedEncryptionTypes: {}`, which CloudFormation refuses. Assert
    the deploy exits non-zero with cdkd's refusal (issue #7775).
+2c. **Revert** a status change on the second source. Deploy a disabled V2
+   rule with `Filter: {}`. Verify S3 returns the empty filter and the saved
+   snapshot omits it. Enable the rule directly in S3 and check that drift names
+   the replication configuration. Run `cdkd drift --revert` and check the full
+   S3 configuration matches the original and drift is clean.
 3. **Destroy** — assert all buckets are gone, the replica KMS key is
    `PendingDeletion` (a KMS key cannot be deleted synchronously, so that IS the
    terminal state of a deleted key — not an orphan), and the cdkd state file is

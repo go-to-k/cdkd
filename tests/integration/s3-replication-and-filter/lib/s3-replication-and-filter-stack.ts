@@ -104,6 +104,7 @@ export class S3ReplicationAndFilterStack extends cdk.Stack {
     );
 
     // A V2 filter on any rule would require V2 selectors on every rule in the bucket.
+    const emptyFilter = process.env.CDKD_TEST_EMPTY_FILTER === 'true';
     const legacy = new s3.CfnBucket(this, 'LegacyBucket', {
       bucketName: legacyName,
       versioningConfiguration: { status: 'Enabled' },
@@ -114,7 +115,9 @@ export class S3ReplicationAndFilterStack extends cdk.Stack {
             status: update ? 'Disabled' : 'Enabled',
             destination: { bucket: dst.attrArn },
             ...(update && { id: 'test-rule' }),
-            ...(update && process.env.CDKD_TEST_REMOVAL !== 'true' && { prefix: 'archive/' }),
+            ...(emptyFilter
+              ? { filter: {}, priority: 12, deleteMarkerReplication: { status: 'Disabled' } }
+              : update && process.env.CDKD_TEST_REMOVAL !== 'true' && { prefix: 'archive/' }),
           },
         ],
       },
