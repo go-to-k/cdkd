@@ -10,6 +10,7 @@ import {
   keepsSecretReferenceToken,
   type ResolverContext,
 } from '../../intrinsic-resolver/context.js';
+import { exportNameText } from '../../intrinsic-resolver/number-text.js';
 import { containsSecretReferenceText } from '../../../analyzer/outputs-diff/values.js';
 import { withLogMuted } from '../../../utils/log-mute.js';
 import { collectSkippedOutputs } from '../../../analyzer/skipped-outputs.js';
@@ -95,6 +96,7 @@ export async function resolveOutputs(
   // Separate print-only bag: this pass's own bag decides which export names are refused and must
   // not change.
   context.printingSecrets = new Map();
+  context.publishes = true;
   run.outputsPrintingBags.push(context.printingSecrets);
 
   /**
@@ -257,13 +259,15 @@ export async function resolveOutputs(
         exportName =
           typeof output.Export.Name === 'string'
             ? output.Export.Name
-            : await deps.resolver.resolve(output.Export.Name, {
-                ...context,
-                ...(skippedNames && { skippedSecretReferences: skippedNames }),
-                recordedSecretValues: nameSecrets,
-                redactedAttributeReads: nameReads,
-                servesHeldOutputs: true,
-              });
+            : exportNameText(
+                await deps.resolver.resolve(output.Export.Name, {
+                  ...context,
+                  ...(skippedNames && { skippedSecretReferences: skippedNames }),
+                  recordedSecretValues: nameSecrets,
+                  redactedAttributeReads: nameReads,
+                  servesHeldOutputs: true,
+                })
+              );
         refuseMaskedOutputReads(outputKey, nameReads);
       } catch (error) {
         handleOutputResolutionFailure(

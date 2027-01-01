@@ -38,7 +38,7 @@ import { markSecretCut, operandDisplayTainted } from './display-taint.js';
 import { maskedOperands, taintComputedResult } from './computed-taint.js';
 import { composedOfTemplateText } from '../secret-redaction/public-provenance.js';
 import { boundValueScope, cfnIndexOfText, isPublicIndexText } from '../scalar-spelling.js';
-import { givenNumberText, givenNumberTexts } from './number-text.js';
+import { givenNumberText, givenNumberTexts, noteSelectedPosition } from './number-text.js';
 import {
   splitOutsideDynamicReferences,
   standsForInheritedSecret,
@@ -270,6 +270,7 @@ export async function resolveSelect(
   }
 
   context.selectedPositions?.set(selectSource, position);
+  noteSelectedPosition(selectSource, position);
   const { value: resolvedList, ...from } = await resolveKeepingHeldText(resolver, list, context);
   // After the list's own lines: only what the index picks is computed from it.
   taintComputedResult(indexMasked);

@@ -48,6 +48,7 @@ async function outputsMayChange(
     recordedImports: [],
     recordedOutputReads: [],
     crossStackReads: new Map(),
+    publishes: true,
   };
   const sources = noEchoPositionSources(engine.noEchoRun, state.resources, template, conditions);
   const resolved = await resolveTemplateOutputs(

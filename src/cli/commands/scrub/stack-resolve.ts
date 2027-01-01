@@ -39,6 +39,7 @@ import {
   foldAbandonedUnitVerdict,
 } from './abandoned-scan.js';
 import { SharedEntriesSecrets } from './shared-entries-secrets.js';
+import { exportNameText } from '../../../deployment/intrinsic-resolver/number-text.js';
 import { isSupersededResourceRecord } from '../../../deployment/superseded-resources.js';
 import type { ScrubStackResolveInput, ScrubStackResolveOutput } from './stack.js';
 
@@ -357,7 +358,9 @@ export async function scrubStackResolvePass({
           }
         );
         try {
-          exportName = await resolver.resolve(nameSource, nameContext);
+          exportName = exportNameText(
+            await resolver.resolve(nameSource, { ...nameContext, publishes: true })
+          );
         } catch (err) {
           if (isRegionAmbiguousRefusal(err) || isNamelessDynamicReferenceFailure(err)) throw err;
           const leafVerdict = abandonedScanVerdict(nameSource, err);

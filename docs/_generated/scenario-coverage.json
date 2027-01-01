@@ -871,6 +871,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-oversized-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-patch-absent-key",
       "annotated": false,
       "scenarios": []
@@ -1219,6 +1224,11 @@
     },
     {
       "name": "cognito-schema-rollback",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "cognito-ui-customization",
       "annotated": false,
       "scenarios": []
     },
@@ -5876,6 +5886,7 @@
     "cc-nat-secondary-count",
     "cc-nested-create-only-update",
     "cc-notification-rule-removals",
+    "cc-oversized-update",
     "cc-patch-absent-key",
     "cc-patch-read-back-paths",
     "cc-rds-instance-updates",
@@ -5937,6 +5948,7 @@
     "cognito-lambda-triggers",
     "cognito-remove-protection-temp-password",
     "cognito-schema-rollback",
+    "cognito-ui-customization",
     "cognito-userpool-user-ref",
     "connect-campaigns",
     "connect-instance",

@@ -905,6 +905,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "a masked value cannot show whether it moved; a hit at most runs the nested stack's own deploy, and nothing is saved or printed",
   },
+  'src/deployment/nested-outside-reads.ts#publishesEarlierNumber#mentionsMask(recorded)': {
+    count: 1,
+    why: 'a masked output cannot show a spelling, so it is left alone; nothing is saved or printed',
+  },
   'src/deployment/nested-outside-reads.ts#readsMaskedImport#mentionsMask(await resolve(node))': {
     count: 1,
     why: "a masked value cannot show whether it moved; a hit at most runs the nested stack's own deploy, and nothing is saved or printed",

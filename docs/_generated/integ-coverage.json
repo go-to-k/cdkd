@@ -1941,6 +1941,7 @@
         "cognito-remove-protection-temp-password",
         "cognito-resource-server",
         "cognito-schema-rollback",
+        "cognito-ui-customization",
         "cognito-userpool-user-ref",
         "drift-mirrored-values",
         "drift-no-snapshot-spellings",
@@ -2020,6 +2021,9 @@
           "l2"
         ],
         "cognito-schema-rollback": [
+          "l2"
+        ],
+        "cognito-ui-customization": [
           "l2"
         ],
         "cognito-userpool-user-ref": [
@@ -15774,6 +15778,7 @@
         "cc-getatt-readback",
         "cc-kept-removal-omission",
         "cc-late-apply-rollback",
+        "cc-oversized-update",
         "cc-read-only-block-removals",
         "cc-removal-cfn-completes",
         "cc-to-sdk-reroute-cloudfront-distribution",
@@ -16019,6 +16024,9 @@
         "cc-late-apply-rollback": [
           "l1",
           "literal"
+        ],
+        "cc-oversized-update": [
+          "l1"
         ],
         "cc-read-only-block-removals": [
           "literal"
@@ -17749,6 +17757,7 @@
         "apigw-stage-props",
         "cc-datasync-object-storage-subdirectory",
         "cc-final-snapshot-handlers",
+        "cc-oversized-update",
         "cc-rds-instance-updates",
         "cc-rds-omissions",
         "cc-service-tags",
@@ -17814,6 +17823,9 @@
           "literal"
         ],
         "cc-final-snapshot-handlers": [
+          "l2"
+        ],
+        "cc-oversized-update": [
           "l2"
         ],
         "cc-rds-instance-updates": [
@@ -18317,6 +18329,7 @@
     "AWS::Cognito::UserPoolGroup",
     "AWS::Cognito::UserPoolIdentityProvider",
     "AWS::Cognito::UserPoolResourceServer",
+    "AWS::Cognito::UserPoolUICustomizationAttachment",
     "AWS::Cognito::UserPoolUser",
     "AWS::Cognito::UserPoolUserToGroupAttachment",
     "AWS::Connect::ContactFlow",

@@ -8,6 +8,8 @@ import {
   IntrinsicFunctionResolver,
   type ResolverContext,
 } from '../../../src/deployment/intrinsic-function-resolver.js';
+import { givenNumberTexts } from '../../../src/deployment/scalar-spelling.js';
+import { exportNameText } from '../../../src/deployment/intrinsic-resolver/number-text.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -32,6 +34,10 @@ const NAMES: unknown[] = [
   { 'Fn::Sub': '${!Literal}-${Env}' },
   { 'Fn::Join': ['-', [{ Ref: 'AWS::StackName' }, { Ref: 'Env' }, { Ref: 'Padded' }]] },
   { Ref: 'Env' },
+  { Ref: 'Port' },
+  { Ref: 'Padded' },
+  { Ref: 'Decimal' },
+  { Ref: 'Spaced' },
 ];
 
 describe('static cross-stack names agree with the deploy resolver (go-to-k/cdkd#9250)', () => {
@@ -43,16 +49,11 @@ describe('static cross-stack names agree with the deploy resolver (go-to-k/cdkd#
       resolver.coerceParameterValue(String(Default), Type),
     ])
   );
-  const context = { template, resources: {}, parameters, stackName: 'Producer' } as ResolverContext;
+  const context = { template, resources: {}, parameters, stackName: 'Producer', publishes: true, givenNumberTexts: givenNumberTexts(template, parameters, undefined) } as ResolverContext;
 
   it.each(NAMES.map((name) => [JSON.stringify(name), name]))('%s', async (_label, name) => {
     const expected = staticCrossStackName(name, { stackName: 'Producer', template });
     expect(expected).toBeDefined();
-    expect(await resolver.resolve(name, context)).toBe(expected);
-  });
-
-  it('reads no name from a bare Ref to a Number parameter, which the deploy resolves to a number', async () => {
-    expect(staticCrossStackName({ Ref: 'Decimal' }, { stackName: 'Producer', template })).toBeUndefined();
-    expect(typeof (await resolver.resolve({ Ref: 'Decimal' }, context))).toBe('number');
+    expect(exportNameText(await resolver.resolve(name, context))).toBe(expected);
   });
 });

@@ -33,6 +33,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `reboot-busy/CdkdRebootBusy.tla` | An RDS instance update that ends with a reboot for its parameter group, while RDS still works on a change that neither the status nor the pending values show. The model retries only the refused reboot. | #9866 (RebootLands) |
 | `late-default/CdkdLateDefault.tla` | AWS changes a member the template never declared from an interim value to its own default some time after the create, with no status to wait on; drift compares the create's baseline with a later read and `--revert` writes the baseline back | #9273 (NoPhantomDrift, RevertKeepsAwsDefault) |
 | `late-supplier/CdkdLateSupplier.tla` | A resource reading an attribute its owner holds only after a sibling supplies it (a VPC's IPv6 block and its `VPCCidrBlock`), with no dependency on the sibling in the template | #9507 (NoReadBeforeSupply, AllCreated) |
+| `pool-default/CdkdPoolDefault.tla` | Creates of a pool's `ALL` UI customization beside per-client ones, whose handler reads first and is answered with the `ALL` one | #9979 (NoRefusedClient, AllCreated) |
 | `sibling-derived/CdkdSiblingDerived.tla` | AWS computes an undeclared member from resources beside the one that holds it, and the same deploy creates such a sibling after the baseline was captured; drift compares the baseline with a later read | #9426 (NoPhantomDrift, MovedCheckpointIsDrift) |
 | `late-fill/CdkdLateFill.tla` | AWS always holds a key but reports it only some time after the create returns; the capture may read first and stamps absent readback keys as unset, and drift reports a stamped key AWS later holds, a record an older binary stamped included | #9351 (NoPhantomDrift, OutOfBandSetReported) |
 | `late-role-refusal/CdkdLateRoleRefusal.tla` | ECS accepts a service create or update, then fails its deployment because it cannot assume a role written seconds before: the cleanup delete, the draining name, the bounded second request for a role this run wrote, a forced deployment, Ctrl-C and `--resource-timeout` | #9346 (fixed by the engine sending the request again, modelled as `Budget = 3`) |
@@ -403,6 +404,8 @@ the model changed so that an invariant that held on main no longer does.
 | `late-default/LD-prefix` | as LD without the late-default heal (main before #9273) | NoPhantomDrift | **violated: #9273**, pre-fix |
 | `late-supplier/LS` | two readers, the implicit edge from the supplier (main) | NoReadBeforeSupply, AllCreated | holds (CI) |
 | `late-supplier/LS-prefix` | as LS without the edge (main before #9507) | NoReadBeforeSupply | **violated: #9507**, pre-fix |
+| `pool-default/PD` | two clients, the `ALL` create waits for both (main) | NoRefusedClient, AllCreated | holds (CI) |
+| `pool-default/PD-prefix` | as PD without the edge (main before #9979) | NoRefusedClient | **violated: #9979**, pre-fix |
 | `sibling-derived/SD` | siblings are created at any time after the capture, and a user may move the checkpoint (main) | NoPhantomDrift, MovedCheckpointIsDrift | holds (CI) |
 | `sibling-derived/SD-prefix` | as SD without the heal (main before #9426) | NoPhantomDrift | **violated: #9426**, pre-fix |
 | `late-fill/LF` | the capture may read before AWS fills the key; another key may be set out of band later; the record may come from an older binary (main) | NoPhantomDrift, OutOfBandSetReported | holds (CI) |

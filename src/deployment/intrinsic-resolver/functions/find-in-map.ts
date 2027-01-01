@@ -1,4 +1,4 @@
-import { givenNumberText } from '../number-text.js';
+import { forgetMappingDefault, givenNumberText, noteMappingDefault } from '../number-text.js';
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import { logOperand, maskValueLeaves } from '../masking-display.js';
 import { markNonRetryable } from '../../retryable-errors.js';
@@ -61,6 +61,7 @@ export async function resolveFindInMap(
   const resolveDefault = async (): Promise<unknown> => {
     const node = (rawOptions as Record<string, unknown>)['DefaultValue'];
     const value = await resolver.resolveValue(node, context);
+    noteMappingDefault(source, node);
     if (context.recordedSecretValues !== undefined && readsHeldText(node, context.template)) {
       recordIntrinsicLeafResolutionAs(context.recordedSecretValues, source, node);
     }
@@ -131,6 +132,7 @@ export async function resolveFindInMap(
     );
   }
 
+  forgetMappingDefault(source);
   const result = topLevel[secondLevelKey];
   logResolved(JSON.stringify(maskValueLeaves(resolver, result, context)));
   return await resolveHeldReferences(resolver, result, context, source, true);

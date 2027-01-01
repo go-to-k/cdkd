@@ -33,6 +33,7 @@ not a property-based test.)
 | `export-index-removal/` | `tests/unit/state/export-index-removal-9202-pbt.test.ts` | (in the test) | — | — |
 | `events-index/` | `tests/unit/state/events-index-9293-pbt.test.ts` | (in the test) | — | — |
 | `late-supplier/` | `tests/unit/analyzer/moved-attr-reader-edges-9507-pbt.test.ts` | (in the test) | — | — |
+| `pool-default/` | `tests/unit/analyzer/pool-default-edges-9979-pbt.test.ts` | (in the test) | — | — |
 | `unfinished-nested-create/` | `tests/unit/deployment/unfinished-nested-create-table-9540.test.ts` (exhaustive) | `tests/unit/deployment/_nested-failure-world.ts` | — | — |
 | `in-run-consumer-order/` | `tests/unit/cli/deploy-in-run-consumer-ordering-9250.test.ts` (exhaustive), `tests/unit/cli/deploy-consumer-cleanup-hold-7012.test.ts` (the hold) | (in the test) | — | — |
 | `nested-cleanup-order/` | `tests/unit/deployment/nested-cleanup-order-9633.test.ts` (generated) | `tests/unit/deployment/_removal-cleanup-harness.ts` | — | — |

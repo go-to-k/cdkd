@@ -13,6 +13,7 @@ const REVIEWED: Readonly<Record<string, string>> = {
   'cognito-identity-provider UpdateUserPool': RESENDS,
   'codebuild UpdateProject': RESENDS,
   'application-auto-scaling RegisterScalableTarget': 'sent without tags',
+  'cloudwatch PutDashboard': 'sent without tags',
   'cloudwatch PutMetricAlarm': 'measured: tags are ignored on an existing alarm',
   'cloudwatch-logs PutDeliveryDestination': 'sent by the create alone',
   'cloudwatch-logs PutDeliverySource': 'sent by the create alone',

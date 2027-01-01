@@ -22,6 +22,7 @@ import {
   movedValueReader,
 } from '../../../analyzer/cross-stack-preview.js';
 import { logger } from './logger.js';
+import { exportNameText } from '../../../deployment/intrinsic-resolver/number-text.js';
 import { outputChangesAfterResolutionFailure } from './outputs-failure.js';
 
 /** The outputs a deploy would write, compared with the recorded ones. */
@@ -149,7 +150,9 @@ export async function previewOutputChanges({
       const exported = (effectiveTemplate.Outputs?.[name] as { Export?: { Name?: unknown } })
         ?.Export?.Name;
       if (exported === undefined) continue;
-      const alias = await resolveFn(structuredClone(exported)).catch(() => undefined);
+      const alias = exportNameText(
+        await resolveInto(new Map())(structuredClone(exported)).catch(() => undefined)
+      );
       if (typeof alias !== 'string' || !resolved.exportNames.has(alias)) continue;
       const stored = currentState.outputs?.[alias];
       // Only while the alias holds this output's value: another output may publish it last.
