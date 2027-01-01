@@ -27,7 +27,7 @@ export class RollbackStackedUpdatesStack extends cdk.Stack {
     addPair(nested, 'child');
 
     // Two policies write one inline policy name on one role; the subscription reads the first. The
-    // role predates the failed deploys, so only the policies' shared name can hold the second.
+    // role is in every phase, so no failed deploy touches it and only the shared name holds the second.
     const role = new iam.CfnRole(this, 'SharedRole', {
       roleName: 'cdkd-integ-9601-role',
       assumeRolePolicyDocument: {

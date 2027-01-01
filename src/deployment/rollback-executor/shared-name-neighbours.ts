@@ -179,24 +179,80 @@ const collide = (a: readonly string[][], b: readonly string[][]): boolean =>
     )
   );
 
+/** Every readable string a record holds in its properties, however deep. */
+function literals(value: unknown, out: Set<string>, depth = 0): void {
+  if (typeof value === 'string') {
+    if (readable(value) !== ANY) out.add(value);
+  } else if (depth < 32 && value !== null && typeof value === 'object') {
+    for (const v of Object.values(value)) literals(v, out, depth + 1);
+  }
+}
+
+/** Whether a record of either op lists the other: the dependency rule decides that pair. */
+function recordedEdge(
+  a: string,
+  b: string,
+  stateResources: Readonly<Record<string, ResourceState>>,
+  ops: readonly Op[]
+): boolean {
+  const lists = (x: string, y: string): boolean =>
+    [
+      Object.hasOwn(stateResources, x) ? stateResources[x] : undefined,
+      ...ops.filter((op) => op.logicalId === x).map((op) => op.previousState),
+    ].some((r) => Array.isArray(r?.dependencies) && r.dependencies.includes(y));
+  return lists(a, b) || lists(b, a);
+}
+
+/** The ids an op's resource answers to: its physical ids and recorded ARNs. */
+function idsOf(op: Op, current: ResourceState | undefined): string[] {
+  return [op.physicalId, current, op.previousState].flatMap((v) => {
+    const r = typeof v === 'object' && v !== null ? v : undefined;
+    const ids = r === undefined ? [v] : [r.physicalId, r.attributes?.['Arn']];
+    return ids.filter((id): id is string => typeof id === 'string' && readable(id) !== ANY);
+  });
+}
+
 /**
  * For each op, the other ops whose records (current, old or attempted) may name one AWS-side object
  * written in place: an inline policy on a principal, a Route 53 record set, a queue's, topic's or
- * bucket's policy, a subnet's ACL or route table. Replaying one while the other stays writes over
- * or removes what the other's record holds.
+ * bucket's policy, a subnet's ACL or route table, a managed policy attachment. An op whose record
+ * names another's resource by a literal id (no recorded dependency) is one too, both ways.
  */
 export function sharedNameNeighbours(
   ops: readonly Op[],
   stateResources: Readonly<Record<string, ResourceState>>
 ): Map<string, string[]> {
   const keysOf = new Map<string, string[][]>();
+  const byId = new Map<string, Set<string>>();
+  const named = new Map<string, Set<string>>();
   for (const op of ops) {
+    const current = Object.hasOwn(stateResources, op.logicalId)
+      ? stateResources[op.logicalId]
+      : undefined;
     const keys = opKeys(op, stateResources);
     if (keys.length > 0) keysOf.set(op.logicalId, [...(keysOf.get(op.logicalId) ?? []), ...keys]);
+    // A completed CREATE whose record is gone sends nothing: no one reads what it would touch.
+    const acts =
+      op.changeType !== 'CREATE' || current !== undefined || op.attemptedProperties !== undefined;
+    const own = idsOf(op, current);
+    if (acts) for (const id of own) byId.set(id, (byId.get(id) ?? new Set()).add(op.logicalId));
+    const found = named.get(op.logicalId) ?? new Set<string>();
+    for (const r of [current?.properties, op.previousState?.properties, op.attemptedProperties])
+      literals(r, found);
+    // A record's own name is no reference to another resource.
+    for (const id of own) found.delete(id);
+    named.set(op.logicalId, found);
   }
-  const out = new Map<string, string[]>();
-  for (const [a, ka] of keysOf)
-    for (const [b, kb] of keysOf)
-      if (a !== b && collide(ka, kb)) out.set(a, [...(out.get(a) ?? []), b]);
-  return out;
+  const out = new Map<string, Set<string>>();
+  const link = (a: string, b: string): void => {
+    if (a === b) return;
+    out.set(a, (out.get(a) ?? new Set()).add(b));
+    out.set(b, (out.get(b) ?? new Set()).add(a));
+  };
+  for (const [a, ka] of keysOf) for (const [b, kb] of keysOf) if (collide(ka, kb)) link(a, b);
+  for (const [a, found] of named)
+    for (const value of found)
+      for (const b of byId.get(value) ?? [])
+        if (!recordedEdge(a, b, stateResources, ops)) link(a, b);
+  return new Map([...out].map(([id, set]) => [id, [...set]]));
 }

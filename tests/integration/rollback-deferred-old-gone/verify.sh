@@ -763,7 +763,7 @@ HELD_LINE="HELD ReadRole: left as the newer deploy left them, because Reader, wh
 grep -qF "${HELD_LINE}" <<<"${SRB_FLAT}" ||
   { echo "FAIL: the run did not hold ReadRole although the kept Reader names it (issues #9400, #9469)" >&2; exit 1; }
 # The plan cannot know what the newer segment's run keeps, so it says the hold is decided then.
-grep -qF "May be HELD at run time:" <<<"${SRB_FLAT}" ||
+grep -qF "May be HELD at run time: what an earlier row decided at run time leaves decides which operations of this segment a newer segment's resource reads" <<<"${SRB_FLAT}" ||
   { echo "FAIL: the plan did not say the older segment may be held at run time (issue #9469)" >&2; exit 1; }
 grep -qF "Rollback held 1 operation(s) that a newer deploy's resources still read" <<<"${SRB_FLAT}" ||
   { echo "FAIL: the exit message does not name the one held operation (issue #9469)" >&2; exit 1; }
@@ -803,7 +803,7 @@ grep -qF "${HELD_LINE}" <<<"${RRB_FLAT}" ||
   { echo "FAIL: the re-run did not hold ReadRole again (rc=${RRB_RC}, issue #9469)" >&2; exit 1; }
 grep -qF "Rollback held 1 operation(s) that a newer deploy's resources still read" <<<"${RRB_FLAT}" ||
   { echo "FAIL: the re-run's exit message does not name the one held operation (issue #9469)" >&2; exit 1; }
-if grep -qF "Not rolling back this journal segment" <<<"${RRB_FLAT}" || grep -qF -- "deleting old ReadRole" <<<"${RRB_FLAT}"; then
+if grep -qF "Not rolling back this journal segment" <<<"${RRB_FLAT}" || grep -qF "Reversing replacement of ReadRole" <<<"${RRB_FLAT}"; then
   echo "FAIL: the re-run refused the segment whole or acted on ReadRole (issues #9400, #9469)" >&2
   exit 1
 fi

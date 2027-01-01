@@ -408,7 +408,8 @@ describe('segmentHolds shared names (#9469)', () => {
         ])
       );
     expect(run(true)).toEqual(['B', 'W']);
-    expect(run(false)).toEqual(['W']);
+    // In place, it is held too: the policy names it by a literal, as a dependency would.
+    expect(run(false)).toEqual(['B', 'W']);
   });
 
   it('holds the CREATE of the queue, topic or bucket a held policy names, whose delete takes it', () => {
@@ -437,9 +438,27 @@ describe('segmentHolds shared names (#9469)', () => {
     });
     const role = (id: string) => record('AWS::IAM::Role', { ManagedPolicyArns: [arn] }, id);
     expect(heldWith(w, role('a'), roleOp('a'))).toEqual(['W', 'X']);
-    expect(heldWith(w, role('b'), roleOp('b'))).toEqual(['W']);
-    const otherArn = record('AWS::IAM::Role', { ManagedPolicyArns: [`${arn}2`] }, 'a');
-    expect(heldWith(w, otherArn, roleOp('a'))).toEqual(['W']);
+    const elsewhere = record('AWS::IAM::Role', { ManagedPolicyArns: [`${arn}2`] }, 'b');
+    expect(heldWith(w, elsewhere, roleOp('b'))).toEqual(['W']);
+    // A role attaching the policy by its ARN, which the policy does not list, is held by the literal.
+    const attaching = record('AWS::IAM::Role', { ManagedPolicyArns: [arn] }, 'b');
+    expect(heldWith(record('AWS::IAM::ManagedPolicy', { PolicyDocument: doc }, arn), attaching, roleOp('b'))).toEqual(['W', 'X']);
+    const other = record('AWS::IAM::Role', { ManagedPolicyArns: [`${arn}2`] }, 'b');
+    expect(heldWith(record('AWS::IAM::ManagedPolicy', { PolicyDocument: doc }, arn), other, roleOp('b'))).toEqual(['W']);
+  });
+
+  it('holds an op whose resource a held record names by a literal id, both ways', () => {
+    const topicArn = 'arn:aws:sns:us-east-1:123456789012:t';
+    const sub = record('AWS::SNS::Subscription', { TopicArn: topicArn, Protocol: 'sqs' }, 'sub-1');
+    const topic = record('AWS::SNS::Topic', {}, topicArn);
+    expect(heldWith(sub, topic, created('X', 'AWS::SNS::Topic', topicArn))).toEqual(['W', 'X']);
+    const member = record('AWS::IAM::UserToGroupAddition', { GroupName: 'g', Users: ['u1'] }, 'm');
+    const user = (id: string) => record('AWS::IAM::User', {}, id);
+    expect(heldWith(member, user('u1'), created('X', 'AWS::IAM::User', 'u1'))).toEqual(['W', 'X']);
+    expect(heldWith(member, user('u2'), created('X', 'AWS::IAM::User', 'u2'))).toEqual(['W']);
+    // A masked value names nothing.
+    const masked = record('AWS::SNS::Subscription', { TopicArn: '***', Protocol: 'sqs' }, 'sub-1');
+    expect(heldWith(masked, record('AWS::SNS::Topic', {}, '***'), created('X', 'AWS::SNS::Topic', '***'))).toEqual(['W']);
   });
 });
 
