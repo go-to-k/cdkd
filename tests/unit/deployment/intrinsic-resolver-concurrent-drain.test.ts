@@ -1392,6 +1392,8 @@ describe('the drain covers every concurrent site the resolver has (issue #2563)'
         'hand-rolled fan-outs are NOT fenced here; see the comment above)',
     ).toEqual([
       { api: 'all', inside: 'allSettledKeepingFirstRejection' },
+      // Its workers never reject, so none is left running behind a refusal.
+      { api: 'all', inside: 'readSsmBatches' },
       { api: 'race', inside: 'allSettledKeepingFirstRejection' },
     ]);
   });

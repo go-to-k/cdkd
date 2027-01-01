@@ -46,7 +46,7 @@
                service says the resource is gone; any other status (busy with
                another change) fails with the refusal
      Miss      FSx DeleteFileSystem can report FileSystemNotFound even on
-               a busy file system (ONTAP in CREATING, #9951).
+               a file system that still exists (ONTAP in CREATING, #9951).
      Confirm   fsx-filesystem/delete.ts#deleteImpl checks the region, then queries that id.
                lifecycle.ts#describeDeleteTarget requires an exact result.
                Only a typed miss confirms absence, including in the wait.

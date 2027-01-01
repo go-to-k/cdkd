@@ -44,7 +44,6 @@ import { movedPermissionReads } from './moved-permissions.js';
 import { planMaskedReadRuns } from './masked-read-runs.js';
 import { movedOutputsReader, previewOutputsForOthers } from './moved-outputs.js';
 import { producerStatesFrom } from './producer-states-from.js';
-import { referenceTokensIn } from '../../../deployment/reference-provenance-record.js';
 import { crossStackOutputProvenanceSource } from '../../../deployment/read-provenance-sources.js';
 import { logger } from './logger.js';
 import { warnLegacySpelling } from '../../../deployment/deploy-engine/deploy-flow/plan-checks.js';
@@ -78,14 +77,7 @@ import {
   diffPrintingSecrets,
   createDiffPrintingMasker,
 } from './printing.js';
-import {
-  bindParametersAndConditions,
-  conditionsWithout,
-  once,
-  unknownConditionNames,
-  warnConditionsOverResolvedText,
-  warnMovedConditions,
-} from './parameters-conditions.js';
+import { bindParametersAndConditions, conditionsWithout, once } from './parameters-conditions.js';
 import { previewOrphanSplice } from './orphan-splice.js';
 import { previewOutputChanges } from './output-changes.js';
 import { trustedResourceNames } from './trust.js';
@@ -97,10 +89,8 @@ import { healerUnderRecordPrintingBag } from './child-parameters.js';
 import { previewStackPseudoFields } from '../../../state/nested-stack-name.js';
 import { previewNoEchoMacChanges } from './noecho-macs.js';
 import {
-  type MovedInputs,
   type MovedValueInput,
   movedValueReader,
-  namesCondition,
   readsPreviewedOutput,
 } from '../../../analyzer/cross-stack-preview.js';
 import { previewReplaceResourcePlan, withoutWarnings } from './replace-resource-preview.js';
@@ -116,6 +106,8 @@ import {
 } from '../../../analyzer/run-ssm-writes.js';
 import { templatesMayWriteSsm } from './run-written-ssm.js';
 import { ssmReadersOf, ssmWritesOf } from './ssm-readers.js';
+import { undecidedInputsOf, undecidedAs } from './undecided-inputs.js';
+import { undecidedGatesOf } from '../../../analyzer/undecided-gates.js';
 import { noteNoEchoMoves, noteUnchangedNoEchoReaders } from './noecho-notes.js';
 
 type BoundInputs = Awaited<ReturnType<typeof bindParametersAndConditions>> & BoundForChildren;
@@ -253,6 +245,7 @@ async function stackDiffOf(
       inheritedSecrets,
       hiddenParameters: inheritedNoEchoParameters,
       parentUnresolvedParameters,
+      parentRow: options.parentRow,
       attributeHealer,
       deployBinds,
       mayWriteSsm,
@@ -266,12 +259,11 @@ async function stackDiffOf(
         secrets: inheritedForResolver,
       }),
     }));
+  const bound = asEarlier ?? (await bindWith(options.parameters));
   const {
     refusals: bindingRefusals,
     mergedParameters,
     unboundParameterNames,
-    effectiveTemplate,
-    conditions,
     trustedParameters,
     everyConditionKnown,
     trustedConditions,
@@ -281,37 +273,19 @@ async function stackDiffOf(
     padding,
     numberText,
     givenTexts,
-  } = asEarlier ?? (await bindWith(options.parameters));
+  } = bound;
 
   const ssmFed = ssmFedParameters(template, parameters, previewedSsm);
-  const movedParameters = new Set([...(parentMovedParameters ?? []), ...ssmFed.unknown]);
-  const movedInputs: MovedInputs | undefined =
-    movedParameters.size > 0
-      ? {
-          parameters: movedParameters,
-          conditions: unknownConditionNames(template, movedParameters),
-        }
-      : undefined;
-  if (movedInputs !== undefined && Object.keys(currentState.resources ?? {}).length > 0) {
-    warnMovedConditions(template, movedInputs.conditions, stackName);
-  }
-  if (Object.keys(currentState.resources ?? {}).length > 0) {
-    warnConditionsOverResolvedText(
-      template,
-      stillUnknown,
-      Object.entries(parameters ?? {})
-        .filter(([name, value]) =>
-          [...referenceTokensIn(value)].some(
-            (token) =>
-              inheritedNoEchoParameters?.has(name) === true ||
-              options.inheritedReferenceProvenance?.get(token)?.throughParameter === true
-          )
-        )
-        .map(([name]) => name),
-      stackName
-    );
-  }
-
+  const undecidedInputs = await undecidedInputsOf({
+    template,
+    stackName,
+    options,
+    moved: [...(parentMovedParameters ?? []), ...ssmFed.unknown],
+    bound,
+    isDeployed: Object.keys(currentState.resources ?? {}).length > 0,
+  });
+  const { movedInputs, readsUndecided, conditions, effectiveTemplate } = undecidedInputs;
+  diffCalculator = undecidedInputs.calculatorOver(diffCalculator);
   // `diffSecrets` log-only needles are for printing only and must not drive decisions.
   const diffSecrets: RecordedSecretValues = new Map();
   const splitPieces: RecordedSecretValues = new Map();
@@ -465,7 +439,11 @@ async function stackDiffOf(
   );
   const untrimmedBinding =
     asEarlier === undefined && (padded || options.untrimmed !== undefined)
-      ? once(() => withLogMuted(() => bindWith(untrimmedParameters, false, true, reuse)))
+      ? once(() =>
+          withLogMuted(() =>
+            bindWith(untrimmedParameters, false, true, reuse).then((was) => undecidedAs(was, bound))
+          )
+        )
       : undefined;
   // What an earlier cdkd sent was built from the untrimmed texts.
   const asBound = untrimmedBinding && (await untrimmedBinding()).mergedParameters;
@@ -501,7 +479,11 @@ async function stackDiffOf(
     (options.earlier !== undefined ||
       valueMentionsDynamicReference([mergedParameters, effectiveTemplate.Mappings]))
       ? once(() =>
-          withLogMuted(() => bindWith(options.earlier?.parameters ?? parameters, false, true))
+          withLogMuted(() =>
+            bindWith(options.earlier?.parameters ?? parameters, false, true).then((was) =>
+              undecidedAs(was, bound)
+            )
+          )
         )
       : undefined;
   noteAdoptedSsmNameHeals(currentState, adoptedRecords, template, stackName);
@@ -556,7 +538,11 @@ async function stackDiffOf(
   if (nestedChild) {
     maskedInputs.nestedSources = inputSources;
     maskedInputs.nestedPublicReferences = publicReferences;
-    maskedInputs.readsMovedInput = nestedMovedInputReader(template, inputSources, movedParameters);
+    maskedInputs.readsMovedInput = nestedMovedInputReader(
+      template,
+      inputSources,
+      movedInputs?.parameters ?? new Set()
+    );
     // The untrimmed comparison judges masked inputs as this one does.
     if ((!asEarlier || referenceText === 'resolved') && options.inheritedInputs !== undefined)
       maskedInputs.readsOtherInputs = (record, key, properties) =>
@@ -715,6 +701,7 @@ async function stackDiffOf(
   const { changes, settled: childStackTags } = planned;
   markUnfinishedChildRuns(changes, options.unfinishedChildren);
   ssmKeyRuns.mark(changes);
+  undecidedInputs.markReplacements(changes, diffCalculator);
   await planMaskedReadRuns(
     { changes, stackName, template: effectiveTemplate, resources: stateForDiff.resources },
     { conditions: knownConditions, options, stateBackend, region, logger }
@@ -924,7 +911,16 @@ async function stackDiffOf(
     holdsSecret: secretReaders.holds,
   });
 
+  const undecidedGates = undecidedGatesOf({
+    template: effectiveTemplate,
+    changes,
+    records: stateForDiff.resources,
+    undecided: movedInputs?.conditions,
+    wholeStack: options.parentRow?.undecided,
+  });
   return {
+    undecidedGates,
+    undecidedOutputs: undecidedInputs.outputsBeside(shown.outputChanges),
     changes: shown.changes,
     childStackTags,
     passedInputs: async (rowParameters) => ({
@@ -941,9 +937,11 @@ async function stackDiffOf(
       readsUnknownSsm,
       readsUnknownRunValue,
       holdsSecret,
+      gated: undecidedGates.gated,
     }),
     movedOutputs,
     readsSecret: secretReaders.holds,
+    readsUndecided,
     ...changeChecks(
       stackName,
       changes,
@@ -953,9 +951,10 @@ async function stackDiffOf(
       resolved,
       knownConditions,
       options.replaceResources,
-      movedInputs && ((value) => namesCondition(value, movedInputs.conditions)),
+      readsUndecided,
       secretReaders.holds,
-      movedGrants
+      movedGrants,
+      undecidedGates
     ),
     ...permissionReads,
     outputChanges: shown.outputChanges,

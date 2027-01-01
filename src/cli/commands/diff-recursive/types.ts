@@ -21,6 +21,7 @@ import type { LiveDbInstanceZoneReader } from '../../../deployment/zoneless-db-i
 import type { DestructiveChange, KeptOldCopy } from '../../../analyzer/destructive-changes.js';
 import type { SettledRead } from '../../../analyzer/moved-grants.js';
 import type { SecurityDiff } from '../../../analyzer/security-diff.js';
+import type { UndecidedGates } from '../../../analyzer/undecided-gates.js';
 import type { AllowedChange, ChangeAllowance } from '../../../analyzer/allow-change.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import type { ReferenceProvenance } from '../../../types/state.js';
@@ -42,6 +43,8 @@ export interface DiffTreeNode {
   ccApiRoutes: Map<string, string[]>;
   refactorHints?: ReadonlyMap<string, MovedTo>;
   refactorSides?: RefactorSides;
+  /** Outputs the deploy may add, change or remove, by a value this diff does not know. */
+  undecidedOutputs?: readonly string[];
   outputChanges: OutputChange[];
   adoptedOrphans: string[];
   blocking: string[];
@@ -64,7 +67,13 @@ export type UnreadableContainer = 'resources' | 'orphans';
 
 /** What the parent's record and plan say about the row of the nested stack being diffed. */
 export interface ParentRowInputs {
+  /** A condition this diff cannot decide may take the row, and the nested stack, away. */
+  undecided?: boolean;
   changedParameters: ReadonlySet<string>;
+  /** Parameters fed by a value the parent's diff does not know. */
+  unread?: ReadonlySet<string>;
+  /** The deploy runs the nested stack although the row may be unchanged. */
+  mayRun?: boolean;
   record?: ResourceState | undefined;
   /** The deploy runs it only to give a masked output again. */
   runsForRead?: boolean;
@@ -73,6 +82,8 @@ export interface ParentRowInputs {
 
 export interface StackDiffResult {
   changes: Map<string, ResourceChange>;
+  undecidedGates: UndecidedGates;
+  undecidedOutputs: readonly string[];
   constructPath: (logicalId: string) => string | undefined;
   checkChanges: (
     allowance: ChangeAllowance,
@@ -102,6 +113,7 @@ export interface StackDiffResult {
   ) => ReadonlySet<string>;
   /** Whether an unresolved value of this stack's template holds a reference to a secret. */
   readsSecret: (value: unknown) => boolean;
+  readsUndecided: ((value: unknown) => boolean) | undefined;
   /** Reads UNMASKED changes; nothing unmasked may leave except through this node's printing mask. */
   securityDiff: (allowance?: ChangeAllowance) => Promise<SecurityDiff>;
   /** Before a nested stack is walked, every output of an updated one counts as moved. */
@@ -182,6 +194,7 @@ export interface ComputeStackDiffOptions {
   parentUnresolvedParameters?: ReadonlySet<string>;
   /** Parameters fed by a value the parent's own plan moves: their readers are unknown here. */
   parentMovedParameters?: ReadonlySet<string>;
+  parentRow?: ParentRowInputs;
   settledParentParameter?: (name: string) => Promise<SettledRead>;
   /** The caller walks the nested stacks and then takes the rows of `outputChangesAfter`. */
   nestedStacksWalked?: boolean;

@@ -42,7 +42,7 @@ export async function resolveIf(
   if (context.movedInputs?.conditions.has(conditionName)) {
     throw markNonRetryable(
       new IntrinsicResolutionRefusalError(
-        `Condition ${displayMasked(resolver, conditionName, context)} reads a parameter whose value is known only after the parent stack deploys`
+        `Condition ${displayMasked(resolver, conditionName, context)} reads a parameter whose value only the deploy knows`
       )
     );
   }

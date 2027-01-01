@@ -2267,9 +2267,9 @@ every condition it names, and the inputs of the parameters they read. A
 secret-fed parameter contributes its `{{resolve:...}}` reference, never its
 value, and a value carrying a secret is never an input, except a value equal
 to the parameter's `Default`, which is template text. `cdkd diff` reuses a
-verdict only when the fingerprint it recomputes is equal; otherwise it takes
-the condition's FALSE branch, as before
-([`cdkd diff`](cli-diff-nested-stacks.md#conditions-over-a-secret-fed-parameter)).
+verdict only when the fingerprint it recomputes is equal. With a record that
+does not match it leaves the condition undecided, and with none it takes the
+FALSE branch ([`cdkd diff`](cli-diff-nested-stacks.md#conditions-over-a-secret-fed-parameter)).
 
 - **Written** by a deploy's final save and by its no-change save (the latter
   also when only the record changed). Only a nested child records anything,

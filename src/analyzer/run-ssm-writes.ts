@@ -115,6 +115,8 @@ export interface PlannedSsmWritesInput {
   /** Whether only the deploy knows what this template value resolves to. */
   readsUnknown: (value: unknown) => boolean;
   holdsSecret: (text: string) => boolean;
+  /** The logical ids the deploy may leave without a resource. */
+  gated: ReadonlySet<string>;
   mayWriteFrom: (template: CloudFormationTemplate) => (path: string) => boolean;
 }
 
@@ -140,6 +142,15 @@ export async function plannedSsmWrites(
         custom: [{ mayWrite, writerStack: input.stackName }],
       });
     }
+  }
+  for (const id of input.gated) {
+    const writes = planned.get(id);
+    if (writes === undefined) continue;
+    const parameters = new Map<string, SsmWrite>();
+    for (const [key, { writerStack }] of writes.parameters) {
+      parameters.set(key, { kind: 'unknown', writerStack });
+    }
+    planned.set(id, { ...writes, parameters });
   }
   return planned;
 }
@@ -245,7 +256,15 @@ async function parameterWrites(
   const row = input.template.Resources?.[logicalId];
   const desired = (key: string): Promise<unknown> => resolved(input, row?.Properties?.[key]);
   const name = (await desired('Name')) ?? (change.changeType === 'UPDATE' ? oldName : undefined);
-  if (typeof name !== 'string') return writes;
+  if (typeof name !== 'string' || input.readsUnknown(row?.Properties?.['Name'])) {
+    // The write may leave either path, or give it a new value.
+    for (const path of [oldName, name]) {
+      if (typeof path === 'string') {
+        writes.set(keyOf(region, path), { kind: 'unknown', writerStack });
+      }
+    }
+    return writes;
+  }
   const renamed = oldName !== undefined && keyOf(region, oldName) !== keyOf(region, name);
   const policy: unknown = row?.UpdateReplacePolicy;
   if (renamed && !(typeof policy === 'string' && policy.startsWith('Retain'))) {

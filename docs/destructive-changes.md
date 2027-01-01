@@ -151,6 +151,7 @@ already exists. Additions and in-place updates are not.
 | `may be replaced` | Whether the resource is replaced depends on a value only the deploy can resolve. |
 | `will be destroyed` | The resource leaves the template. |
 | `will be orphaned` | The resource leaves the template with `DeletionPolicy: Retain` or `RetainExceptOnCreate`. |
+| `may be destroyed` / `may be orphaned` | The resource's `Condition` reads a value only the deploy knows, and the deploy removes the resource when the condition is false. `cdkd diff` only: see [conditions the diff cannot decide](cli-diff.md#conditions-the-diff-cannot-decide). |
 
 A construct renamed, or moved within its stack or to another stack, shows up as a `will be destroyed`
 row for the old logical ID beside an addition of the new one. Run

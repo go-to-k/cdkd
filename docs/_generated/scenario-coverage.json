@@ -1606,6 +1606,11 @@
       "scenarios": []
     },
     {
+      "name": "diff-unreadable-condition-parameter",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "dlm-lifecycle-policy",
       "annotated": true,
       "scenarios": []
@@ -5952,6 +5957,7 @@
     "diff-orphan-retained-removal",
     "diff-prefix-migration",
     "diff-superseded-old-copy",
+    "diff-unreadable-condition-parameter",
     "docdb-fix-forward-orphan",
     "docdb-global-cluster",
     "docdb-restore",
