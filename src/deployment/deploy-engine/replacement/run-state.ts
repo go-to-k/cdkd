@@ -120,10 +120,17 @@ export class ReplacementRunState {
 
   /**
    * Updates that reached AWS, read only when a force-quit or the resource deadline cuts them off:
-   * Cloud Control and some SDK providers leave marks when they fail on their own, and a custom
-   * resource's handler answers only when it is done.
+   * Cloud Control leaves marks when it fails on its own, and a custom resource's handler answers
+   * only when it is done.
    */
   readonly sentIfCutOff = new Set<string>();
+
+  /**
+   * Accepted writes the provider also marked. A force-quit saves no marks, so it reads this. The
+   * automatic rollback must not: a later property may be unsent, and undoing it can remove a value
+   * set outside cdkd.
+   */
+  readonly markedWrites = new Set<string>();
 
   /** Updates the resource deadline ended while their provider went on. */
   readonly cutOffAtDeadline = new Set<string>();

@@ -166,7 +166,8 @@ const NOT_A_CELL = {
 async function endUpdate(
   route: (typeof ROUTES)[string],
   ending: Ending,
-  noRollback = true
+  noRollback = true,
+  alsoSent: Record<string, unknown> = {}
 ): Promise<{
   state: StackState;
   segments: RollbackJournalSegment[];
@@ -196,7 +197,7 @@ async function endUpdate(
     changeType: 'UPDATE',
     resourceType: route.type,
     currentProperties: record.properties,
-    desiredProperties: { Name: 'sent' },
+    desiredProperties: { Name: 'sent', ...alsoSent },
     propertyChanges: [
       { path: 'Name', oldValue: 'recorded', newValue: 'sent', requiresReplacement: false },
     ],
@@ -256,7 +257,7 @@ async function endUpdate(
   );
   const deploying = engine
     .deploy('S', {
-      Resources: { [ID]: { Type: route.type, Properties: { Name: 'sent' } } },
+      Resources: { [ID]: { Type: route.type, Properties: { Name: 'sent', ...alsoSent } } },
     })
     .catch(() => undefined);
   await vi.waitFor(() => expect(update).toHaveBeenCalled());
@@ -296,7 +297,8 @@ describe('an update AWS accepted leaves something the next deploy acts on (#9944
         ...(updatesToResend(state, segments).get(ID)?.keys.has('Name') ? ['sent again'] : []),
       ];
       expect(kept).not.toEqual([]);
-      if (ending.startsWith('times out')) {
+      // Its marks are saved after a timeout, and say what was sent.
+      if (ending.startsWith('times out') && !route.includes('marks every write')) {
         const ops = segments.flatMap((segment) => segment.failedOperations ?? []);
         expect(ops.map((op) => op.acceptedWrite)).toEqual([true]);
       }
@@ -331,6 +333,34 @@ describe('an update AWS accepted leaves something the next deploy acts on (#9944
       { Name: 'recorded' },
     ]);
     expect(state.resources[ID]!.properties).toEqual({ Name: 'recorded' });
+  });
+
+  it('reverts only what a provider marked when its update timed out midway', async () => {
+    const { update } = await endUpdate(
+      {
+        type: SDK_TYPE,
+        provisionedBy: 'sdk',
+        provider: () => {
+          let call = 0;
+          return {
+            marksEveryWrite: true,
+            update: async (...args: unknown[]) => {
+              if (call++ > 0) return { physicalId: 'phys', wasReplaced: false };
+              (args[5] as { markUnsettled: (name: string) => void }).markUnsettled('Name');
+              noteAcceptedCall({ clientName: 'ThingClient', commandName: 'UpdateThingCommand' });
+              await new Promise((r) => setTimeout(r, LATE_MS));
+              throw new Error('stopped before it sent Limit');
+            },
+          };
+        },
+      },
+      'times out',
+      false,
+      { Limit: 5 }
+    );
+    expect(update.mock.calls).toHaveLength(2);
+    // As the previous side, an unsent Limit would read as one to remove.
+    expect(update.mock.calls[1]![4]).not.toHaveProperty('Limit');
   });
 
   it('names a reason for what is not in the table', () => {

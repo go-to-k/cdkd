@@ -36,6 +36,7 @@ function fakeRun(parentStackInfo?: unknown): DeployRun {
         acceptedWrites: new Set(),
         ranAcceptedWrite: () => false,
         recordedAfterDeadline: new Set<string>(),
+          markedWrites: new Set<string>(),
         sentIfCutOff: new Set(),
         oldDeletedBeforeCreate: new Set(),
         sentCustomRequests: new Map(),

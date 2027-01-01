@@ -238,7 +238,9 @@ export async function journaledFailedOperations(
     if (
       op.changeType === 'UPDATE' &&
       (run.engine.replacementRun.recordedAfterDeadline.has(op.logicalId) ||
-        (caughtIds.has(op.logicalId) && run.engine.replacementRun.sentIfCutOff.has(op.logicalId)))
+        (caughtIds.has(op.logicalId) &&
+          (run.engine.replacementRun.sentIfCutOff.has(op.logicalId) ||
+            run.engine.replacementRun.markedWrites.has(op.logicalId))))
     ) {
       op.acceptedWrite = true;
     }
