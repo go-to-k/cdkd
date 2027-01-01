@@ -35,6 +35,7 @@ import {
   maskedPropertyFingerprintsOf,
 } from '../masked-property-fingerprints.js';
 import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
+import { createOnlyByValueKeys } from '../../provisioning/write-only-refused-on-update.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 import { completeLiveRead } from '../complete-live-read.js';
 import type { ResourceProvider } from '../../types/resource.js';
@@ -273,10 +274,20 @@ export async function substituteMarkedNoEchoLeaves(input: {
     substituted: [],
   };
   if (desired === undefined) return identity;
-  const pending = (noEchoLeavesOf(baseline) ?? []).filter((coordinate) =>
-    holdsMaskLeaf(valueAtCoordinate(desired, coordinate))
+  // Cloud Control leaves these out of a replay: AWS still holds them as they were created.
+  const createOnly =
+    live.resourceType === baseline.resourceType &&
+    live.provisionedBy !== 'sdk' &&
+    !routedVia.includes('sdk')
+      ? createOnlyByValueKeys(baseline.resourceType, baseline.properties ?? {})
+      : [];
+  const unsent: NoEchoCoordinate[] = createOnly.map((key) => [key]);
+  const pending = (noEchoLeavesOf(baseline) ?? []).filter(
+    (coordinate) =>
+      !isMarkedCoordinate(coordinate, unsent) &&
+      holdsMaskLeaf(valueAtCoordinate(desired, coordinate))
   );
-  if (pending.length === 0) return identity;
+  if (pending.length === 0) return { ...identity, inert: unsent };
   // Substituting a whole list would copy the current response codes over the old ones, silently
   // keeping additions and removals.
   checkedResponses(desired, pending);
@@ -344,7 +355,7 @@ export async function substituteMarkedNoEchoLeaves(input: {
     substituted = replaceAtCoordinate(substituted, coordinate, value);
   }
   return {
-    inert: [],
+    inert: unsent,
     substituted: values,
     desired: substituted,
     onPreviousSide: (previous) => {

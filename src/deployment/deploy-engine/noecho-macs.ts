@@ -17,6 +17,7 @@ import {
   rawPassedSecretMember,
   type PassedSecretMacsMember,
 } from '../noecho-value-macs.js';
+import { createOnlyByValueKeys } from '../../provisioning/write-only-refused-on-update.js';
 import { noEchoPositionSources } from './noecho.js';
 import { readsOnlyNoEchoParameters } from './update/noecho-macs.js';
 
@@ -137,11 +138,20 @@ export function noEchoUpdateContext(
   engine: Pick<DeployEngine, 'noEchoRun'>,
   logicalId: string,
   noEchoOnly: ReadonlySet<string>,
-  sent: ReadonlySet<string>
+  sent: ReadonlySet<string>,
+  changedAsWritten: ReadonlySet<string> | undefined
 ): Pick<UpdateContext, 'noEchoOnlyChangedProperties' | 'keptNoEchoOnlyProperty'> {
   return {
     noEchoOnlyChangedProperties: noEchoOnly,
-    keptNoEchoOnlyProperty: keptNoEchoMacSink(engine, logicalId, noEchoOnly, sent),
+    // A provider may leave any key unsent that it cannot tell was changed.
+    keptNoEchoOnlyProperty: keptNoEchoMacSink(
+      engine,
+      logicalId,
+      changedAsWritten === undefined
+        ? noEchoOnly
+        : new Set([...sent].filter((key) => !changedAsWritten.has(key))),
+      sent
+    ),
   };
 }
 
@@ -168,11 +178,13 @@ export function dropFailedUpdateMacs(
     const record = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
     const macs = record?.noEchoValueMacs;
     if (record === undefined || macs === undefined) continue;
+    // AWS still holds the value of a key it takes only at create.
+    const createOnly = createOnlyByValueKeys(record.resourceType, record.properties ?? {});
     // A dropped passed-secret member stays as one: the key must never read as a record that never
     // had one.
     const left = Object.fromEntries(
       Object.entries(macs).flatMap(([key, entry]) =>
-        !sent.has(key)
+        !sent.has(key) || createOnly.includes(key)
           ? [[key, entry]]
           : rawPassedSecretMember(record, key) !== undefined
             ? [[key, { [PASSED_SECRET_MACS]: { ...DROPPED_PASSED_SECRET_MACS } }]]

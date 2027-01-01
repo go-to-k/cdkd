@@ -82,6 +82,7 @@ import {
 } from '../cc-nested-create-only-patch.js';
 import { patchWrittenTopLevelKeys } from '../cc-readback-omitted-removals.js';
 import { markTouched, markTouchedKeysOnFailure, notingRequest } from './failed-update-marks.js';
+import { sendWithoutRefusedUnchanged, unchangedResentKeys, type UpdateMarks } from './unchanged-write-only-resend.js'; // prettier-ignore
 import { retryHandlerToken } from './handler-token-retry.js';
 import { settleSecondCallRefusal } from './feature-group-second-call.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
@@ -634,7 +635,7 @@ export async function applyUpdateInIdLogScope(
     );
 
     await requireFeatureKeysModel(target, patch, cleanProperties, context, live, idLog);
-    const submitOnce = async (ops: readonly JsonPatchOp[]) => {
+    const submitOnce = async (ops: readonly JsonPatchOp[], marks: UpdateMarks) => {
       const command = new UpdateResourceCommand({
         TypeName: resourceType,
         Identifier: target.physicalId,
@@ -664,15 +665,16 @@ export async function applyUpdateInIdLogScope(
           debug: (message) => idLog.debug(message),
         }
       );
-      const event = await markTouchedKeysOnFailure(wait, ops, context);
+      const event = await markTouchedKeysOnFailure(wait, ops, marks);
       await moveTarget();
       return event;
     };
-    const submit = (ops: readonly JsonPatchOp[]) =>
-      retryHandlerToken(resourceType, () => submitOnce(ops), {
-        sleep: (ms) => this.sleep(ms),
-        debug: (message) => idLog.debug(message),
-      });
+    const debug = (message: string) => idLog.debug(message);
+    const unchanged = unchangedResentKeys(resourceType, patch, cleanProperties, cleanPreviousProperties, context); // prettier-ignore
+    const sendOnce = (ops: readonly JsonPatchOp[], marks: UpdateMarks) =>
+      retryHandlerToken(resourceType, () => submitOnce(ops, marks), { sleep: (ms) => this.sleep(ms), debug }); // prettier-ignore
+    const submit = (ops: readonly JsonPatchOp[], written?: string[]) =>
+      sendWithoutRefusedUnchanged(ops, { unchanged, written, debug, marks: context }, sendOnce);
     const sent: string[] = [];
     const stepUnapplied: string[][] = [];
     let preSendLive: Record<string, unknown> | undefined;
@@ -756,8 +758,7 @@ export async function applyUpdateInIdLogScope(
                 live.invalidate();
                 const submitRecorded = (patch: readonly JsonPatchOp[]) => {
                   stopInterruptedResend(idLog);
-                  sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(patch));
-                  return submit(patch);
+                  return submit(patch, sent);
                 };
                 const submitHeld = (patch: readonly JsonPatchOp[]) =>
                   resendWhileSecretNameHeld(resourceType, patch, submitRecorded, {

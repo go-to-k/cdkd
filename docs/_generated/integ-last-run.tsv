@@ -13,6 +13,7 @@ agentcore-tools	2026-12-31T06:33:21Z	PASS	125	verify.sh	PR 9892 at da8d061aa7; r
 alb	2026-12-30T15:34:27Z	PASS	726	verify.sh	PR 9801 at 60f36acf0d: rc ok, orph clean
 alb-advanced	2026-11-29T14:47:59Z	PASS	145	standard	rc ok, orph clean; #7208 full sweep
 alb-listener-rule-update	2026-12-30T13:45:40Z	PASS	1093	verify.sh	PR 9840 at 61515fea49 (us-west-2): rc ok, orph clean
+amazonmq-rabbitmq-update	2027-01-01T11:12:40Z	PASS	3090	verify.sh	PR 9958 at 84eed4ed0b: rc ok, orph clean
 api-cognito	2026-11-29T13:01:46Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
 api-gateway-retained-references	2026-12-23T15:26:04Z	PASS	216	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 apigateway	2026-12-26T14:57:10Z	PASS	160	verify.sh	PR 9409 at 0c826d3dd: rc ok, orph clean
@@ -97,7 +98,7 @@ cc-protection-flip-eks	2026-12-11T03:03:40Z	PASS	767	verify.sh	PR #8034 0cd10b49
 cc-rds-instance-updates	2026-12-20T16:24:00Z	PASS	1873	verify.sh	c0f0e3f91: replica tag + SQL volume removal in place, no credential reset (Sql, Src); destroy 0 errors, 0 orphans
 cc-rds-omissions	2026-12-20T15:24:50Z	PASS	1167	verify.sh	rc ok, orph clean (batch11 #8741 re-run)
 cc-read-back-empty-lists	2026-12-18T01:45:04Z	PASS	937	verify.sh	rc ok
-cc-read-back-resends	2027-01-01T01:48:07Z	PASS	574	verify.sh	PR #9930 at 068465fba: rc ok, orph clean
+cc-read-back-resends	2027-01-01T09:27:19Z	PASS	572	verify.sh	PR 9958 at e05e96c585: rc ok, orph clean
 cc-read-masked-members	2026-12-20T08:36:08Z	PASS	185	verify.sh	rc ok, orph clean; Phase 3c SSE step (#8729) passed
 cc-read-only-block-removals	2026-12-23T01:59:44Z	PASS	902	verify.sh	PR 8958 at 3d6fc6761: rc ok, orph clean incl. harness log groups
 cc-readback-omitted-removal	2026-12-22T17:46:29Z	PASS	145	verify.sh	#8874 rc ok, orph clean
@@ -132,10 +133,10 @@ cc-to-sdk-reroute-rest-api	2026-11-29T10:57:38Z	PASS	237	verify.sh	rc ok, orph c
 cc-to-sdk-reroute-vpc-endpoint	2026-11-29T14:29:35Z	PASS	298	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-update-read-back-defaults	2026-12-20T06:46:17Z	PASS	1888	verify.sh	rc ok, orph clean; #8696 ASG singular NotificationConfiguration arms
 cc-write-only-create-only	2026-12-15T13:42:43Z	PASS	175	verify.sh	862a2ecf9 rc ok, orph clean
-cc-write-only-kept-beside	2026-12-30T19:05:48Z	PASS	391	verify.sh	us-east-1, PR 9830 at 8c32c41c65: rc ok, orph clean
+cc-write-only-kept-beside	2027-01-01T09:17:48Z	PASS	466	verify.sh	PR 9958 at e05e96c585: rc ok, orph clean
 cc-write-only-list-removals	2026-12-30T13:31:49Z	PASS	316	verify.sh	PR 9819 at 0d8ea7bdb4: rc ok, orph clean
-cc-write-only-reapplied-inputs	2026-12-15T18:33:08Z	PASS	181	verify.sh	rc ok, orph clean, us-east-1, CA 1 to 2
-cc-write-only-secret-version	2026-12-31T04:39:40Z	PASS	4564	verify.sh	PR 9824 at cabe691b37: rc ok, orph clean
+cc-write-only-reapplied-inputs	2027-01-01T08:39:57Z	PASS	206	verify.sh	PR 9958 at e05e96c585: rc ok, orph clean
+cc-write-only-secret-version	2027-01-01T09:09:56Z	PASS	4831	verify.sh	PR 9958 at e05e96c585: rc ok, orph clean
 cc-write-only-unread-removals	2026-12-30T18:13:09Z	PASS	621	verify.sh	at 74acab0312: rc ok, orph clean (#9856)
 cdk-cross-account-lookup-role	2026-11-29T19:17:25Z	PASS	155	verify.sh	rc ok, dedicated STATE_BUCKET, orph clean (#7308)
 cfn-managed-dependency	2026-12-24T22:08:19Z	PASS	551	verify.sh	PR 9192 at db805a2937: rc ok, orph clean
@@ -583,8 +584,8 @@ no-wait-cr-nat-egress	2026-11-29T13:59:14Z	PASS	924	verify.sh	rc ok, orph clean;
 no-wait-getatt-rds-endpoint	2026-11-29T15:26:24Z	PASS	434	verify.sh	rc ok, orph clean; #7208 full sweep
 nodejs-function	2026-11-29T12:54:43Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
 noecho-named-producer	2026-12-31T04:02:04Z	PASS	306	verify.sh	PR 9810 at 55de9a5982: rc ok, orph clean (us-west-2)
-noecho-parameter-masking	2026-12-30T07:04:33Z	PASS	2496	verify.sh	PR 9755 at 6b63a983e3: rc ok, orph clean
-noecho-restapi-body-mac	2026-12-30T05:46:26Z	PASS	140	verify.sh	PR 9755 at 3cd700183c: rc ok, orph clean
+noecho-parameter-masking	2027-01-01T08:33:52Z	PASS	2666	verify.sh	PR 9958 at e05e96c585: rc ok, orph clean
+noecho-restapi-body-mac	2027-01-01T08:36:28Z	PASS	155	verify.sh	PR 9958 at e05e96c585: rc ok, orph clean
 omics-workflow-update	2026-12-21T13:44:04Z	PASS	91	verify.sh	rc ok, orph clean; #8821 rebased on #8823, Omics updates in place (integ VM)
 opaque-fresh-role	2026-12-23T13:58:46Z	PASS	105	verify.sh	#9025; rc 0, orph clean
 opensearch-application-tags	2026-12-24T11:32:44Z	PASS	312	verify.sh	PR 9116 at 7e0a29ba38: rc ok, orph clean

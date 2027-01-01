@@ -243,6 +243,49 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
     expect(lines.join('\n')).toContain('holds a NoEcho value only as the redaction mask');
   });
 
+  it.each([
+    ['RABBITMQ', 'cc-api', 0, [['Users', 0, 'Password']]],
+    // A value an intrinsic derived from a secret is masked without a marked leaf.
+    ['RABBITMQ', 'cc-api', 0, []],
+    ['ACTIVEMQ', 'cc-api', 1, [['Users', 0, 'Password']]],
+    // Only Cloud Control leaves the key out of a replay.
+    ['RABBITMQ', 'sdk', 1, [['Users', 0, 'Password']]],
+  ] as Array<[string, 'cc-api' | 'sdk', number, (string | number)[][]]>)(
+    'the masked user of a %s broker on %s: only one AWS takes at create alone needs no readback (#9953)',
+    async (EngineType, provisionedBy, failures, noEchoLeaves) => {
+      const update = vi.fn().mockResolvedValue({ physicalId: 'b-1', wasReplaced: false });
+      const readCurrentState = vi.fn().mockResolvedValue({ EngineType, Logs: { General: true } });
+      const broker = (general: boolean) =>
+        res({
+          physicalId: 'b-1',
+          resourceType: 'AWS::AmazonMQ::Broker',
+          provisionedBy,
+          properties: {
+            EngineType,
+            Logs: { General: general },
+            Users: [{ Username: 'admin', Password: SECRET_MASK }],
+          },
+          noEchoLeaves,
+        });
+      const state: Record<string, ResourceState> = { Br: broker(true) };
+      const ops: CompletedOperation[] = [
+        {
+          logicalId: 'Br',
+          changeType: 'UPDATE',
+          resourceType: 'AWS::AmazonMQ::Broker',
+          physicalId: 'b-1',
+          previousState: broker(false),
+        },
+      ];
+
+      const result = await replayRollback(ops, state, 'S', makeCtx({ update, readCurrentState }));
+
+      expect(result.failures).toBe(failures);
+      expect(update).toHaveBeenCalledTimes(1 - failures);
+      if (failures === 0) expect(state['Br']!.properties).toEqual(broker(false).properties);
+    }
+  );
+
   it('a provider with no readback refuses with the NoEcho remedy', async () => {
     const update = vi.fn();
     const { state, ops } = marked();
