@@ -147,10 +147,6 @@ export function acceptedWriteNoter(
     };
   }
   const custom = isCustomResourceType(update.resourceType);
-  let answer = (): void => undefined;
-  if (!custom) {
-    unansweredRequests.set(update.logicalId, new Promise((resolve) => (answer = resolve)));
-  }
   return {
     note: (commandName, error, unanswered) => {
       if (custom && !HANDLER_CALLS.has(commandName)) return;
@@ -158,7 +154,6 @@ export function acceptedWriteNoter(
         if (!replacing) sentIfCutOff.add(update.logicalId);
         return;
       }
-      answer();
       if (error !== undefined && !isAmbiguousOutcomeError(error)) {
         if (custom) sentIfCutOff.delete(update.logicalId);
         return;

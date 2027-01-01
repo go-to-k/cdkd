@@ -1,3 +1,4 @@
+import type { UpdateResourceCommandOutput } from '@aws-sdk/client-cloudcontrol';
 /**
  * A failed accepted update may be partly applied, so mark touched keys unsettled. Sync refusals,
  * NotFound, NotUpdatable and a refused read model changed nothing.
@@ -51,6 +52,16 @@ function handlerFoundNoResource(error: unknown): boolean {
     error.ccOperation === 'UPDATE' &&
     error.ccErrorCode === 'NotFound'
   );
+}
+
+export function notingRequest(
+  answer: Promise<UpdateResourceCommandOutput>,
+  context: Pick<UpdateContext, 'noteRequest'> | undefined
+): Promise<UpdateResourceCommandOutput> {
+  context?.noteRequest?.(
+    answer.then((response) => response.ProgressEvent?.RequestToken !== undefined)
+  );
+  return answer;
 }
 
 export async function markTouchedKeysOnFailure<T>(

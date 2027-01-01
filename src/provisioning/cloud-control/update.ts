@@ -81,7 +81,11 @@ import {
   writesTopLevelObject,
 } from '../cc-nested-create-only-patch.js';
 import { patchWrittenTopLevelKeys } from '../cc-readback-omitted-removals.js';
-import { markTouchedKeysOnFailure, patchTouchedTopLevelKeys } from './failed-update-marks.js';
+import {
+  markTouchedKeysOnFailure,
+  notingRequest,
+  patchTouchedTopLevelKeys,
+} from './failed-update-marks.js';
 import { retryHandlerToken } from './handler-token-retry.js';
 import { settleSecondCallRefusal } from './feature-group-second-call.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
@@ -635,18 +639,14 @@ export async function applyUpdateInIdLogScope(
 
     await requireFeatureKeysModel(target, patch, cleanProperties, context, live, idLog);
     const submitOnce = async (ops: readonly JsonPatchOp[]) => {
-      const answer = this.cloudControlClient.send(
-        new UpdateResourceCommand({
-          TypeName: resourceType,
-          Identifier: target.physicalId,
-          PatchDocument: JSON.stringify(ops),
-        })
-      );
-      context?.noteRequest?.(
-        answer.then((response) => response.ProgressEvent?.RequestToken !== undefined)
-      );
-      const updateResponse = await answer;
-      if (!updateResponse.ProgressEvent?.RequestToken) {
+      const command = new UpdateResourceCommand({
+        TypeName: resourceType,
+        Identifier: target.physicalId,
+        PatchDocument: JSON.stringify(ops),
+      });
+      const response = await notingRequest(this.cloudControlClient.send(command), context);
+      const token = response.ProgressEvent?.RequestToken;
+      if (!token) {
         throw new ProvisioningError(
           `Failed to update resource ${logicalId}: No request token received`,
           resourceType,
@@ -654,10 +654,7 @@ export async function applyUpdateInIdLogScope(
           physicalId
         );
       }
-      this.logger.debug(
-        `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
-      );
-      const token = updateResponse.ProgressEvent.RequestToken;
+      this.logger.debug(`Update request submitted for ${logicalId}, token: ${token}`);
       markAttemptedAliasEntries(resourceType, ops, cleanProperties, context);
       const wait = settleSecondCallRefusal(
         this.waitForOperation(token, logicalId, 'UPDATE', resourceType),

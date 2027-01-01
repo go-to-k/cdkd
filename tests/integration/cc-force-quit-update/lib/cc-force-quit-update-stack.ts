@@ -6,7 +6,7 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import { Construct } from 'constructs';
 
 /**
- * A Keyspaces table: each of its two changes takes AWS about 25 s, long enough to interrupt.
+ * A Keyspaces table: its update runs about 25 s in Cloud Control, long enough to interrupt.
  *
  * covers: AWS::Cassandra::Keyspace
  * covers: AWS::Cassandra::Table
@@ -24,7 +24,6 @@ export class CcForceQuitUpdateStack extends cdk.Stack {
       tableName: 'items',
       partitionKeyColumns: [{ columnName: 'id', columnType: 'text' }],
       defaultTimeToLive: v2 ? 7200 : 3600,
-      pointInTimeRecoveryEnabled: v2,
     });
     table.addDependency(keyspace);
   }

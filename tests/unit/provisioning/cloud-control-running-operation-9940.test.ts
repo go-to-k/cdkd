@@ -163,7 +163,10 @@ describe('a call Cloud Control refuses because an earlier operation still runs (
     );
   });
 
-  it('sends nothing once the resource deadline passed during the wait', async () => {
+  it.each([
+    ['an update', () => update()],
+    ['a protection patch', () => unprotect()],
+  ])('sends nothing once the resource deadline passed during the wait of %s', async (_what, send) => {
     let late: Promise<unknown> = Promise.resolve();
     const calls = wire('SUCCESS');
     vi.spyOn(provider, 'waitForOperation').mockImplementation(async () => {
@@ -171,7 +174,7 @@ describe('a call Cloud Control refuses because an earlier operation still runs (
       return undefined as never;
     });
     await expect(
-      withResourceDeadline(() => (late = update()), {
+      withResourceDeadline<unknown>(() => (late = send()), {
         warnAfterMs: 5,
         timeoutMs: 15,
         onTimeout: () => new Error('deadline'),
@@ -357,8 +360,13 @@ describe('a call Cloud Control refuses because an earlier operation still runs (
   it('turns off no protection once the identifier names another resource', async () => {
     const calls = wire('SUCCESS');
     vi.spyOn(provider, 'getResourceState').mockResolvedValue({ DeletionProtectionEnabled: true });
+    let thrown = false;
     identityCheck.mockImplementation(() => {
-      if (calls.includes('poll')) throw new Error('another resource');
+      // Once: no later check may be what stops the delete.
+      if (calls.includes('poll') && !thrown) {
+        thrown = true;
+        throw new Error('another resource');
+      }
     });
     await expect(unprotect()).rejects.toThrow('another resource');
     expect(calls.filter((c) => c === 'UpdateResourceCommand')).toHaveLength(1);

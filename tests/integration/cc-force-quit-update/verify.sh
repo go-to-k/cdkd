@@ -71,6 +71,11 @@ cleanup() {
   [ "$(aws keyspaces list-keyspaces --region "${REGION}" \
     --query "length(keyspaces[?keyspaceName=='${KEYSPACE}'])" --output text)" = "0" ] ||
     echo "WARN: the keyspace ${KEYSPACE} may still exist in ${REGION}" >&2
+  if aws lambda delete-function --function-name "${HANDLER}" --region "${REGION}" >/dev/null 2>&1; then
+    echo "WARN: ${HANDLER} outlived its stack in ${REGION}; its role may have too" >&2
+    # A handler still at work writes the parameter at its end.
+    sleep 30
+  fi
   aws ssm delete-parameter --name "${PARAMETER}" --region "${REGION}" >/dev/null 2>&1
   aws logs delete-log-group --log-group-name "/aws/lambda/${HANDLER}" --region "${REGION}" >/dev/null 2>&1
   [ -n "${LOG_DIR}" ] && rm -rf "${LOG_DIR}"
@@ -117,19 +122,29 @@ updating() {
   [ "$(aws keyspaces get-table --keyspace-name "${KEYSPACE}" --table-name "${TABLE}" \
     --region "${REGION}" --query status --output text)" = "UPDATING" ]
 }
-# Else AWS still holds the interrupted update, and a pass proves nothing.
-assert_update_running() { # usage: assert_update_running <label>
-  if ! updating; then
-    echo "FAIL: $1: premise: the interrupted update already ended" >&2
-    exit 1
-  fi
+# The interrupted update can end before cdkd's next call. Starts another one once it has, so that
+# call meets a running update every time.
+hold_table() { # usage: hold_table <label>
+  local waited=0
+  until aws cloudcontrol update-resource --region "${REGION}" --type-name AWS::Cassandra::Table \
+    --identifier "${KEYSPACE}|${TABLE}" \
+    --patch-document '[{"op":"replace","path":"/DefaultTimeToLive","value":5400}]' \
+    >/dev/null 2>"${LOG_DIR}/hold.err"; do
+    if ! grep -q "Concurrent operation found" "${LOG_DIR}/hold.err" || [ "${waited}" -ge 90 ]; then
+      echo "FAIL: $1: premise: could not start another update of the table" >&2
+      cat "${LOG_DIR}/hold.err" >&2
+      exit 1
+    fi
+    sleep 2
+    waited=$((waited + 2))
+  done
 }
 assert_waited() { # usage: assert_waited <label> <log>
   if ! grep -q "another Cloud Control operation still runs on it" "$2"; then
-    echo "FAIL: $1 did not wait for the interrupted update" >&2
+    echo "FAIL: $1 did not wait for the running update" >&2
     exit 1
   fi
-  echo "    OK: $1 waited for the interrupted update"
+  echo "    OK: $1 waited for the running update"
 }
 run_cdkd() { # usage: run_cdkd <log name> <args...>
   local log="${LOG_DIR}/$1" rc=0
@@ -181,7 +196,6 @@ force_quit_v2_deploy() { # usage: force_quit_v2_deploy <arm>
   echo "    OK: $1: the journal says AWS accepted the update"
   node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --stack-region "${REGION}" --yes >/dev/null
-  assert_update_running "$1"
 }
 
 echo "==> Phase 1: deploy v1"
@@ -200,6 +214,7 @@ assert_gone "the journal outlived the v1 deploy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
 
 force_quit_v2_deploy rollback
+hold_table rollback
 run_cdkd rollback.log rollback "${STACK}" --revert-failed --state-bucket "${STATE_BUCKET}" \
   --stack-region "${REGION}" --force
 assert_waited "the rollback" "${LOG_DIR}/rollback.log"
@@ -207,6 +222,7 @@ assert_ttl "after the rollback" 3600
 run_cdkd diff.log diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail
 
 force_quit_v2_deploy teardown
+hold_table teardown
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --force 2>&1 | tee "${LOG_DIR}/destroy.log"
@@ -261,6 +277,8 @@ assert_gone "the parameter outlived the destroy" \
   aws ssm get-parameter --name "${PARAMETER}" --region "${REGION}"
 assert_gone "the handler outlived the destroy" \
   aws lambda get-function --function-name "${HANDLER}" --region "${REGION}"
+assert_gone "the handler stack's journal outlived the destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${HANDLER_JOURNAL_KEY}"
 assert_gone "the handler stack's state outlived the destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${HANDLER_PREFIX}/state.json"
 

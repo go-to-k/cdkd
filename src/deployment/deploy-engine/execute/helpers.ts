@@ -94,7 +94,7 @@ export function forwardCopyLeft(
   return false;
 }
 
-/** AWS answers a write within a second or two; the operation itself runs on. */
+/** Cloud Control answers a request within a second or two; the operation itself runs on. */
 export const REQUEST_ANSWER_WAIT_MS = 5_000;
 
 export async function settledWithin(work: Promise<void> | undefined, ms: number): Promise<void> {

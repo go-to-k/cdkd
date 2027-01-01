@@ -134,7 +134,8 @@ const ROUTES: Record<
 /** Why no cell can hold evidence. */
 const NOT_A_CELL = {
   killed: 'no cdkd code runs; the docs name it ("A deploy that was killed")',
-  'force-quit before the answer, on another route than a custom resource':
+  'an SDK write cut off before its answer': 'nothing says it was sent; the docs say it is not noted',
+  'a Cloud Control request force-quit before its answer':
     'the exit has no time to wait for it; the docs say it is not noted',
   'a nested stack': "the child's own run journals its resources, each on one of ROUTES",
 };
@@ -248,7 +249,9 @@ describe('an update AWS accepted leaves something the next deploy acts on (#9944
     .flatMap((route) => ENDINGS.map((ending) => [route, ending] as const))
     .filter(
       ([route, ending]) =>
-        ending !== 'force-quit before the answer' || route === 'a custom resource'
+        route === 'a custom resource' ||
+        !ending.endsWith('before the answer') ||
+        (route === 'Cloud Control' && ending.startsWith('times out'))
     );
 
   it.each(cells)(

@@ -142,7 +142,7 @@ export class ReplacementRunState {
     this.cutOffAtDeadline.delete(logicalId);
   }
 
-  /** Settles, never rejects, once AWS answered a write of this update. */
+  /** Settles, never rejects, once Cloud Control answered the request this update sent. */
   readonly unansweredRequests = new Map<string, Promise<void>>();
 
   /** What an earlier deploy's failed update sent, for the resources this deploy sends again. */
