@@ -24,6 +24,7 @@ import {
   measuredUnsetRevertVerdict,
 } from '../../../provisioning/unset-revert-verdicts.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
+import { settingsOfAnotherMode } from '../../../provisioning/exclusive-modes.js';
 import { undeclaredGrantDriftKeys } from '../../../analyzer/drift-undeclared-grants.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import {
@@ -226,7 +227,13 @@ function displacedSdkKeys(
       });
     }
     default:
-      return [];
+      return settingsOfAnotherMode(
+        resourceType,
+        observed,
+        record.properties ?? {},
+        aws,
+        new Set(changes.map((change) => change.path.split('.', 1)[0]!))
+      );
   }
 }
 

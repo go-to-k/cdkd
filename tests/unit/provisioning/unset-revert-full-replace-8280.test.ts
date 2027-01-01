@@ -281,7 +281,25 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
     input: 'PutMetricAlarmInput',
     identity: ['AlarmName'],
   },
+  'AWS::CloudWatch::Alarm.EvaluateLowSampleCountPercentile': {
+    kind: 'full-replace',
+    pkg: '@aws-sdk/client-cloudwatch',
+    input: 'PutMetricAlarmInput',
+    identity: ['AlarmName'],
+  },
   'AWS::Events::Rule.Description': {
+    kind: 'full-replace',
+    pkg: '@aws-sdk/client-eventbridge',
+    input: 'PutRuleRequest',
+    identity: ['Name'],
+  },
+  'AWS::Events::Rule.EventPattern': {
+    kind: 'full-replace',
+    pkg: '@aws-sdk/client-eventbridge',
+    input: 'PutRuleRequest',
+    identity: ['Name'],
+  },
+  'AWS::Events::Rule.ScheduleExpression': {
     kind: 'full-replace',
     pkg: '@aws-sdk/client-eventbridge',
     input: 'PutRuleRequest',

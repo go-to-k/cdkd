@@ -673,6 +673,17 @@ export class DynamoDBTableProvider implements ResourceProvider {
     return canonicalizeDriftPair.call(this, resourceType, baseline, aws, properties);
   }
 
+  /** AWS names the mode of a provisioned table only once it has been switched. */
+  spellUnsetAsBaseline(
+    _resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>
+  ): Record<string, unknown> {
+    if (aws['BillingMode'] !== 'PROVISIONED' || Object.hasOwn(baseline, 'BillingMode')) return aws;
+    const { BillingMode: _named, ...rest } = aws;
+    return rest;
+  }
+
   async readUnsettled(
     physicalId: string,
     logicalId: string,
