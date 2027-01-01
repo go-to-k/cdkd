@@ -48,7 +48,12 @@ import {
   conditionVerdictRecordsEqual,
   readRecordedConditionVerdicts,
 } from '../../condition-verdicts.js';
-import { buildDisplayOutputs, type OutputsDeps, resolveOutputs } from '../outputs.js';
+import {
+  buildDisplayOutputs,
+  type OutputsDeps,
+  type OutputsPreview,
+  resolveOutputs,
+} from '../outputs.js';
 import { withLogMuted } from '../../../utils/log-mute.js';
 import { inRunStackKey } from '../../export-change-guard.js';
 import { topLevelStackName } from '../../../state/stack-registry.js';
@@ -108,11 +113,11 @@ export async function deployWithoutChanges(
   let persistedOutputs: Record<string, unknown> = currentState.outputs ?? {};
   const currentEffectiveExports = new Set(importableOutputKeys(currentState));
   const unresolvedMessage = 'No resource changes. Some outputs could not be resolved.';
-  const resolve = () =>
+  const resolve = (preview?: OutputsPreview) =>
     withSharedDrainBudget(() =>
       resolveOutputs(
         engine.outputsRun,
-        engine.options.dryRun ? previewOutputDeps(engine) : engine.outputsDeps(),
+        preview ? previewOutputDeps(engine) : engine.outputsDeps(),
         effectiveTemplate,
         currentState.resources,
         stackName,
@@ -120,9 +125,7 @@ export async function deployWithoutChanges(
         parameterValues,
         conditions,
         currentState.outputs,
-        engine.options.dryRun
-          ? bindingSkippedOutputs(outputsDigestSource, currentState.skippedOutputs)
-          : undefined
+        preview
       )
     );
   const mergeOutputs = (resolved: Record<string, unknown>) =>
@@ -146,6 +149,11 @@ export async function deployWithoutChanges(
         exportSetChanged && currentState.exportNames !== undefined ? nextExports : undefined,
     };
   };
+  // Without exportNames every old key was importable. Only genuinely new keys count.
+  const reportedExports = (names: readonly string[]) =>
+    new Set(
+      currentState.exportNames === undefined ? [...currentEffectiveExports, ...names] : names
+    );
   const settle = (resolved: Record<string, unknown>, partial: NoChangeOutputsMerge | undefined) => {
     const settled = settleOutputsMerge(
       engine.outputsRun,
@@ -157,17 +165,13 @@ export async function deployWithoutChanges(
     );
     const delta = compare(settled.outputsToPersist, settled.exportNamesToPersist);
     if (delta.outputsChanged || delta.changedExports || partial) {
-      // Without exportNames every old key was importable. Only genuinely new keys count.
-      const reportedExports =
-        currentState.exportNames === undefined
-          ? new Set([...currentEffectiveExports, ...(settled.exportNamesToPersist ?? [])])
-          : (delta.changedExports ?? currentEffectiveExports);
+      const names = settled.exportNamesToPersist;
       describeOutputChanges(
         engine,
         persistedOutputs,
         settled.outputsToPersist,
         currentEffectiveExports,
-        reportedExports
+        names === undefined ? currentEffectiveExports : reportedExports(names)
       );
       if (partial) engine.logger.info(unresolvedMessage);
     } else {
@@ -179,12 +183,31 @@ export async function deployWithoutChanges(
   if (engine.options.dryRun) {
     // The internal nested-stack planner already reported its own verdict to the parent.
     if (!engine.options.onOutputsPlanned) {
-      const resolved = await withLogMuted(resolve);
-      // A failed value or name can change which aliases survive across the entire stack.
-      if (Object.values(resolved).some((value) => value === undefined)) {
-        engine.logger.info(unresolvedMessage);
+      const preview: OutputsPreview = {
+        skipped: bindingSkippedOutputs(outputsDigestSource, currentState.skippedOutputs),
+        outputNames: new Set(),
+        uncertainNames: new Set(),
+        nameUnknown: false,
+      };
+      const resolved = await withLogMuted(() => resolve(preview));
+      const redacted = redactOutputs(engine.maskingDeps(), resolved);
+      const known = Object.entries(redacted).filter(([, value]) => value !== undefined);
+      if (
+        known.length === Object.keys(redacted).length &&
+        preview.uncertainNames.size === 0 &&
+        !preview.nameUnknown
+      ) {
+        settle(redacted, undefined);
       } else {
-        settle(redactOutputs(engine.maskingDeps(), resolved), undefined);
+        describeOutputChanges(
+          engine,
+          persistedOutputs,
+          Object.fromEntries(known),
+          currentEffectiveExports,
+          reportedExports(engine.outputsRun.resolvedExportNames),
+          preview
+        );
+        engine.logger.info(unresolvedMessage);
       }
     }
   } else {
@@ -678,23 +701,30 @@ function describeOutputChanges(
   previous: Record<string, unknown>,
   desired: Record<string, unknown>,
   before: ReadonlySet<string>,
-  after: ReadonlySet<string>
+  after: ReadonlySet<string>,
+  preview?: OutputsPreview
 ): void {
+  const mayName = (name: string): boolean =>
+    preview !== undefined && (preview.nameUnknown || preview.uncertainNames.has(name));
+  const isOutput = (key: string): boolean => preview?.outputNames.has(key) === true;
+  // A deploy refuses an alias spelled as another output, so those keys keep their own value.
+  const mayAlias = (key: string): boolean => !isOutput(key) && mayName(key);
   let added = 0;
   let changed = 0;
   let removed = 0;
   for (const [key, value] of Object.entries(desired)) {
     if (!Object.hasOwn(previous, key)) added++;
-    else if (!outputMapsEqual({ value: previous[key] }, { value })) changed++;
+    else if (!outputMapsEqual({ value: previous[key] }, { value }) && !mayAlias(key)) changed++;
   }
   for (const key of Object.keys(previous)) {
-    if (!Object.hasOwn(desired, key)) removed++;
+    if (!Object.hasOwn(desired, key) && !isOutput(key) && !mayAlias(key)) removed++;
   }
   const exportsAdded = [...after].filter((key) => !before.has(key)).length;
-  const exportsRemoved = [...before].filter((key) => !after.has(key)).length;
+  const exportsRemoved = [...before].filter((key) => !after.has(key) && !mayName(key)).length;
   if (added || changed || removed || exportsAdded || exportsRemoved) {
+    const scope = preview ? 'Partial counts, without the unresolved outputs. ' : '';
     engine.logger.info(
-      safeMsg`No resource changes. Output keys (including export aliases): ${added} added, ${changed} changed, ${removed} removed. Exports: ${exportsAdded} added, ${exportsRemoved} removed.`
+      safeMsg`No resource changes. ${asIsMessage(scope)}Output keys (including export aliases): ${added} added, ${changed} changed, ${removed} removed. Exports: ${exportsAdded} added, ${exportsRemoved} removed.`
     );
   }
 }

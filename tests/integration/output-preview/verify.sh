@@ -132,8 +132,9 @@ check_values() {
   check_parameter
 }
 UNRESOLVED='No resource changes. Some outputs could not be resolved.'
+PARTIAL='Partial counts, without the unresolved outputs. Output keys (including export aliases): '
 preview() {
-  local step="$1" expected="$2" exports="$3" previous reader file output after
+  local step="$1" expected="$2" exports="$3" consumer="${4:-}" previous reader file output after
   previous=$(read_state) || return 1
   if [[ "${step}" == reader-* ]]; then reader=$(read_state "${READER_KEY}") || return 1; fi
   file=$(cat "${OUTPUT_FILE}") || return 1
@@ -155,14 +156,19 @@ preview() {
   if [[ "${expected}" != "${UNRESOLVED}" && "${exports}" != "${UNRESOLVED}" ]] && grep -qF "${UNRESOLVED}" <<<"${output}"; then
     echo "FAIL: dry run missed a resolved output for ${step}: ${output}" >&2; exit 1
   fi
+  if [[ "${expected}" != "${PARTIAL}"* && -z "${consumer}" ]] && grep -qF 'Partial counts' <<<"${output}"; then
+    echo "FAIL: dry run labeled complete counts as partial for ${step}: ${output}" >&2; exit 1
+  fi
   if [[ "${step}" == reader-* ]]; then
+    local lines=1
+    if [[ -n "${consumer}" ]]; then lines=2; fi
     # The consumer depends on the producer, so its verdict follows the first completion.
     [[ "$(grep -cF 'Dry run completed' <<<"${output}")" == 2 &&
-       "$(grep -cF 'Output keys' <<<"${output}")" == 1 &&
-       "$(grep -cF 'Exports:' <<<"${output}")" == 1 &&
+       "$(grep -cF 'Output keys' <<<"${output}")" == "${lines}" &&
+       "$(grep -cF 'Exports:' <<<"${output}")" == "${lines}" &&
        "$(grep -cF "${UNRESOLVED}" <<<"${output}")" == 1 &&
        "${output%%Dry run completed*}" == *"${expected}"* &&
-       "${output#*Dry run completed}" == *"${UNRESOLVED}"* ]] || {
+       "${output#*Dry run completed}" == *"${consumer}"*"${UNRESOLVED}"* ]] || {
       echo "FAIL: wrong producer or consumer verdict for ${step}: ${output}" >&2; exit 1
     }
     after=$(read_state "${READER_KEY}") || return 1
@@ -206,9 +212,10 @@ preview_and_apply change "${CHANGED}" '[]' '0 added, 1 changed, 0 removed' 'Expo
 deploy reader-base
 check_values "${BASE}" '["CdkdOutputPreviewSegment"]'
 check_reader '10.122.1.0/24'
-for step in reader-get reader-rename reader-local; do
-  preview "${step}" "0 added, 1 changed, 0 removed. ${NONE}" "${UNRESOLVED}"
-done
+preview reader-get "0 added, 1 changed, 0 removed. ${NONE}" "${UNRESOLVED}"
+# The renamed output keeps its export alias, so only its old key is certain to go.
+preview reader-rename "0 added, 1 changed, 0 removed. ${NONE}" "${UNRESOLVED}" "${PARTIAL}0 added, 0 changed, 1 removed. ${NONE}"
+preview reader-local "0 added, 1 changed, 0 removed. ${NONE}" "${UNRESOLVED}" "${PARTIAL}0 added, 1 changed, 0 removed. ${NONE}"
 remove_index_entry
 read_state "${INDEX_KEY}" | jq -e --arg alias "${ALIAS}" '(.exports | keys) == [$alias]' >/dev/null
 BEFORE=$(index_version)
@@ -232,7 +239,8 @@ preview_and_apply legacy '{"CdkdOutputPreviewSegment":"10.122.3.0/24","CdkdOutpu
 deploy change
 check_values "${CHANGED}" '[]'
 
-preview literal "${UNRESOLVED}" 'Dry run completed'
+# The name may hold the secret, so the alias stays out of the counts.
+preview literal "${PARTIAL}1 added, 0 changed, 0 removed. ${NONE}" "${UNRESOLVED}"
 
 # Keep the template and skipped-output digests identical across both branches of Fn::If.
 aws ssm put-parameter --name "${TOGGLE}" --region "${REGION}" --type String --value lookup >/dev/null
@@ -241,7 +249,7 @@ check_values "${CHANGED}" '[]'
 check_skipped '["CdkdOutputPreviewSegment","FailedName","FirstPublication"]'
 preview retry "${UNRESOLVED}" 'Dry run completed'
 set_toggle name
-preview retry "${UNRESOLVED}" 'Dry run completed'
+preview retry "${PARTIAL}1 added, 1 changed, 0 removed. ${NONE}" "${UNRESOLVED}"
 set_toggle recover
 RECOVERED='{"CdkdOutputPreviewSegment":"10.122.1.0/24","FirstPublication":"10.122.1.0/24"}'
 preview_and_apply retry "${RECOVERED}" '[]' '1 added, 1 changed, 0 removed' "${NONE}"

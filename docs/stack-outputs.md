@@ -64,9 +64,28 @@ These counts include export aliases. It also reports export names added and
 removed, even when an output keeps its value and uses its own name as the export.
 
 When only outputs change, the preview omits their values and leaves the
-outputs file and export index untouched. If even one output value or export name is uncertain,
-cdkd reports that some outputs could not be resolved and omits all counts
-for that stack. Other stacks with complete results still show their changes.
+outputs file and export index untouched.
+
+If an output value or export name is uncertain, cdkd reports that some outputs
+could not be resolved. It still counts the changes that hold however those
+outputs resolve, and labels them as partial:
+
+```text
+No resource changes. Partial counts, without the unresolved outputs. Output keys (including export aliases): 0 added, 1 changed, 0 removed. Exports: 0 added, 0 removed.
+No resource changes. Some outputs could not be resolved.
+```
+
+Partial counts leave out:
+
+- the unresolved output itself
+- a new export name, because a deploy refuses one that contains a secret an
+  unresolved output reads
+- a removal, or a changed export alias, that an unresolved export name could
+  turn out to keep or replace
+
+With no certain change, only the second line appears. If a deploy also fails to
+resolve an output, it can keep all the previous outputs, so a counted change may
+wait until every output resolves.
 
 For example, an output that reads another stack in the same dry run may
 depend on a value that deploy has yet to publish. A secret lookup that

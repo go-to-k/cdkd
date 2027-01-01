@@ -22,6 +22,17 @@ export interface OutputsDeps {
   ) => Promise<unknown>;
 }
 
+/** What a dry run could not settle; `resolveOutputs` fills every field but `skipped`. */
+export interface OutputsPreview {
+  /** Outputs the last deploy skipped under this same template. */
+  readonly skipped: ReadonlySet<string>;
+  outputNames: ReadonlySet<string>;
+  /** Export names a deploy may publish, hold another value under, or refuse. */
+  uncertainNames: Set<string>;
+  /** Some export name did not resolve, so it may be any name. */
+  nameUnknown: boolean;
+}
+
 /** Replaced per deploy(), never module-global (--stack-concurrency runs several engines). */
 export class OutputsRunState {
   outputSecrets: RecordedSecretValues = new Map();
