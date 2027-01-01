@@ -27,7 +27,7 @@ export class FsxRouteTablesStack extends cdk.Stack {
       deploymentType: 'MULTI_AZ_1',
       preferredSubnetId: subnetIds[0],
       automaticBackupRetentionDays: 0,
-      weeklyMaintenanceStartTime: omit || update ? '2:06:00' : '1:05:00',
+      weeklyMaintenanceStartTime: update === 'sibling' ? '3:07:00' : omit || update ? '2:06:00' : '1:05:00',
       ...(!omit && {
         routeTableIds: update === 'clear' ? [] : [update === 'true' ? b.ref : a.ref],
       }),

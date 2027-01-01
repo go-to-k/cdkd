@@ -889,7 +889,7 @@ export async function updateInPlace(
         { ...result, ...reported },
         currentResource,
         tagSends,
-        resourceType === 'AWS::FSx::FileSystem' ? fsxRouteAttempts(resent) : undefined
+        resourceType === 'AWS::FSx::FileSystem' ? fsxRouteAttempts(updateProps, resent) : undefined
       )
     );
   }

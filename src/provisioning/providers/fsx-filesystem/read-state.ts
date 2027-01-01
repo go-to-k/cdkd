@@ -179,6 +179,12 @@ export function readWindowsConfiguration(
   return config;
 }
 
+// Only multi-AZ variants have route associations. Keep a known empty list for rollback.
+function readRoutes(config: OntapFileSystemConfiguration | OpenZFSFileSystemConfiguration) {
+  if (config.RouteTableIds) return [...config.RouteTableIds];
+  return config.DeploymentType?.startsWith('MULTI_AZ_') ? [] : undefined;
+}
+
 export function readOntapConfiguration(
   this: FSxFileSystemProvider,
   ontap: OntapFileSystemConfiguration
@@ -193,7 +199,7 @@ export function readOntapConfiguration(
   putIfDefined(config, 'ThroughputCapacity', ontap.ThroughputCapacity);
   putIfDefined(config, 'ThroughputCapacityPerHAPair', ontap.ThroughputCapacityPerHAPair);
   putIfDefined(config, 'HAPairs', ontap.HAPairs);
-  putIfDefined(config, 'RouteTableIds', ontap.RouteTableIds ? [...ontap.RouteTableIds] : undefined);
+  putIfDefined(config, 'RouteTableIds', readRoutes(ontap));
   putIfDefined(config, 'EndpointIpv6AddressRange', ontap.EndpointIpv6AddressRange);
 
   const diskIops = this.readDiskIopsConfiguration(ontap.DiskIopsConfiguration);
@@ -216,11 +222,7 @@ export function readOpenZFSConfiguration(
   putIfDefined(config, 'ThroughputCapacity', openzfs.ThroughputCapacity);
   putIfDefined(config, 'PreferredSubnetId', openzfs.PreferredSubnetId);
   putIfDefined(config, 'EndpointIpAddressRange', openzfs.EndpointIpAddressRange);
-  putIfDefined(
-    config,
-    'RouteTableIds',
-    openzfs.RouteTableIds ? [...openzfs.RouteTableIds] : undefined
-  );
+  putIfDefined(config, 'RouteTableIds', readRoutes(openzfs));
   putIfDefined(config, 'EndpointIpv6AddressRange', openzfs.EndpointIpv6AddressRange);
 
   const diskIops = this.readDiskIopsConfiguration(openzfs.DiskIopsConfiguration);

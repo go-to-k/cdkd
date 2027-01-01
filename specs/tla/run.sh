@@ -198,6 +198,7 @@ observed-restore/RX-prefix:RevertCompletes
 observed-restore/Routes-prefix:RollbackRestoresPreDeploy
 observed-restore/Audit-prefix:RemovalKeepsLive
 observed-restore/RouteOmit-prefix:DeclaredIsApplied
+observed-restore/RouteOutside-prefix:RemovalKeepsLive
 observed-restore/RoutePending-prefix:DeclaredIsApplied
 observed-restore/RouteRetry-prefix:DeclaredIsApplied
 observed-restore/AuditRetry-prefix:DeclaredIsApplied"

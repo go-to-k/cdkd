@@ -121,7 +121,7 @@ check_state() {
   FS_IDS="${ids}"
   VPC_ID="$(jq -er '.state.resources.Vpc.physicalId | select(startswith("vpc-"))' <<<"${state}")"
   live="$(aws fsx describe-file-systems --region "${REGION}" --file-system-ids ${FS_IDS} --output json)"
-  jq -e --argjson live "${live}" --arg table "${expected}" --arg time "${time}" --arg phase "${phase}" '
+  jq -e --argjson live "${live}" --arg table "${expected}" --arg time "${time}" --arg phase "${phase}" --arg outside "${4:-}" '
     .state.resources as $r |
     (if $table == "" then [] else [$r[$table].physicalId] end) as $routes |
     ($r.FailingQueue.properties.MessageRetentionPeriod | tostring) == "345600" and
@@ -134,7 +134,9 @@ check_state() {
       $declared.WeeklyMaintenanceStartTime == $time and
       (if $phase == "omit" then ($declared | has("RouteTableIds") | not)
        else $declared.RouteTableIds == $routes end) and
-      all($observed, $fs[0][$key]; .WeeklyMaintenanceStartTime == $time and (.RouteTableIds // []) == $routes)
+      $observed.WeeklyMaintenanceStartTime == $time and $observed.RouteTableIds == $routes and
+      $fs[0][$key].WeeklyMaintenanceStartTime == $time and
+      ($fs[0][$key].RouteTableIds // []) == ($routes + (if $outside == "" then [] else [$outside] end))
     )' <<<"${state}" >/dev/null || {
     echo "FAIL: ${phase}, expected ${expected:-no routes} and maintenance ${time}" >&2
     jq 'def routes: (.OntapConfiguration // .OpenZFSConfiguration).RouteTableIds;
@@ -144,6 +146,10 @@ check_state() {
       ((.OntapConfiguration // .OpenZFSConfiguration) | {RouteTableIds,WeeklyMaintenanceStartTime})' <<<"${live}" >&2
     exit 1
   }
+  if [ -n "${4:-}" ]; then
+    echo "    both outside associations remain in AWS only"
+    return 0
+  fi
   # FSx tags associated route tables after EC2 creates them.
   local report rc=0
   report="$(node "${LOCAL_DIST}" drift "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" --json)" || rc=$?
@@ -227,8 +233,9 @@ change_live_routes() {
     input="$(aws fsx describe-file-systems --region "${REGION}" --file-system-ids "${fs}" --output json |
       jq -ce --arg scope "${SCOPE}" --arg add "${add}" '.FileSystems[0] | select(any(.Tags[]; .Key == "cdkd-integ" and .Value == $scope)) |
         (if .FileSystemType == "ONTAP" then "OntapConfiguration" else "OpenZFSConfiguration" end) as $k |
-        select((.[$k].RouteTableIds | length) == 1) |
-        {FileSystemId, ($k): ({RemoveRouteTableIds: .[$k].RouteTableIds} +
+        (.[$k].RouteTableIds // []) as $old |
+        select(($old | length) == 1 or ($old == [] and $add != "")) |
+        {FileSystemId, ($k): ((if $old == [] then {} else {RemoveRouteTableIds: $old} end) +
           (if $add == "" then {} else {AddRouteTableIds: [$add]} end))}')" || return 1
     aws fsx update-file-system --region "${REGION}" --cli-input-json "${input}" >/dev/null
   done
@@ -264,6 +271,15 @@ change_live_routes "${ROUTE_A}"
 seed_route_retry RouteB RouteA
 CDKD_TEST_REMOVAL=true deploy_and_check omit RouteA 2:06:00
 CDKD_TEST_UPDATE=clear deploy_and_check clear '' 2:06:00
+CDKD_TEST_REMOVAL=true deploy_and_check omit '' 2:06:00
+CDKD_TEST_UPDATE=true rollback_and_check omit '' 2:06:00
+
+# A was cleared. An operator now associates it without changing the template.
+change_live_routes "${ROUTE_A}"
+CDKD_TEST_REMOVAL=true CDKD_TEST_UPDATE=sibling deploy_and_check omit '' 3:07:00 "${ROUTE_A}"
+CDKD_TEST_UPDATE=clear deploy_and_check clear '' 2:06:00 "${ROUTE_A}"
+change_live_routes
+check_state clear '' 2:06:00
 
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
   --resource-timeout AWS::FSx::FileSystem=2h

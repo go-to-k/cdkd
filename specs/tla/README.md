@@ -336,6 +336,7 @@ the model changed so that an invariant that held on main no longer does.
 | `observed-restore/RX-prefix` | as RX with `SkipUnsentReadd = FALSE` (main before #8765: the revert re-adds the key the forward update never removed) | RevertCompletes | **violated: #8765**, pre-fix witness |
 | `observed-restore/Routes` | FSx rollback after omitted routes were kept or detached, and an audit retry with or without a prior declaration | RollbackRestoresPreDeploy, RemovalKeepsLive, DeclaredIsApplied | holds (CI) |
 | `observed-restore/RouteOmit-prefix` | carry the pre-attempt routes through an omission and miss a subsequent clear | DeclaredIsApplied | **violated: #9925**, pre-fix witness |
+| `observed-restore/RouteOutside-prefix` | adopt an outside route on a sibling update and detach it on clear | RemovalKeepsLive | **violated: #9925**, pre-fix witness |
 | `observed-restore/RoutePending-prefix` | read routes before the previous update has settled | DeclaredIsApplied | **violated: #9925**, pre-fix witness |
 | `observed-restore/RouteRetry-prefix` | forget an observed route when retrying a failed re-declaration | DeclaredIsApplied | **violated: #9925**, pre-fix witness |
 | `observed-restore/AuditRetry-prefix` | treat a failed audit disable attempt as applied | DeclaredIsApplied | **violated: #9934**, pre-fix witness |

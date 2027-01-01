@@ -202,9 +202,16 @@ describe('FSx nested settings after omission', () => {
       }
     );
 
-    it.each([{ live: [b], saved: [b] }, { live: [b, 'rtb-cccc'], saved: [b] }, { live: [], saved: [] }, { live: [a], saved: [a] }])(
-      'settles a pending ' + key + ' write before saving an omission for the next clear ($live)', async ({live, saved}) => {
-      const prior = record(props(), props([a]));
+    it.each([
+      { before: [a], live: [b], saved: [b] },
+      { before: [a], live: [b, 'rtb-cccc'], saved: [b] },
+      { before: [a], live: [], saved: [] },
+      { before: [a], live: [a], saved: [a] },
+      { before: [a], live: undefined, saved: [] },
+      { before: undefined, live: [b], saved: [b] },
+    ])(
+      'settles a pending ' + key + ' write before saving an omission for the next clear ($before to $live)', async ({before, live, saved}) => {
+      const prior = record(props(), props(before));
       let reads = 0;
       send.mockImplementation(async (cmd) => {
         if (cmd instanceof UpdateFileSystemCommand) return {};
@@ -213,7 +220,7 @@ describe('FSx nested settings after omission', () => {
         return { FileSystems: [{
           FileSystemId: physicalId,
           Lifecycle: 'AVAILABLE',
-          ...props(pending ? [a] : updates().length ? [] : live),
+          ...props(pending ? before : updates().length ? [] : live),
           AdministrativeActions: [{
             AdministrativeActionType: 'FILE_SYSTEM_UPDATE',
             Status: pending ? 'PENDING' : 'COMPLETED',
@@ -225,14 +232,22 @@ describe('FSx nested settings after omission', () => {
         template: { Resources: { Fs: { Type: resourceType, Properties: props() } } },
         journalSegments: [{ operations: [], failedOperations: [{
           logicalId: 'Fs', resourceType, physicalId, changeType: 'UPDATE', provisionedBy: 'sdk',
-          previousState: prior, acceptedWrite: true, attemptedProperties: props([b]),
+          previousState: prior, acceptedWrite: true, attemptedProperties: props(live === undefined ? [] : [b]),
         }] }],
         provider: provider(),
       });
       expect(retry.thrown).toBeUndefined();
       expect(reads).toBeGreaterThanOrEqual(3);
       expect(updates()).toEqual([]);
-      expect(retry.after.resources.Fs?.observedProperties?.[key]).toMatchObject({ RouteTableIds: saved });
+      const observed = retry.after.resources.Fs?.observedProperties?.[key];
+      expect(observed).toMatchObject({ RouteTableIds: saved });
+      if (live === undefined) {
+        await provider().update('Fs', physicalId, resourceType, props(), props([b]), {
+          replayingState: true, restoredObservedProperties: retry.after.resources.Fs!.observedProperties,
+        });
+        expect(updates()).toEqual([{ FileSystemId: physicalId, [key]: { RemoveRouteTableIds: [b] } }]);
+        send.mockClear();
+      }
       const clear = await deployOnce({
         resources: retry.after.resources,
         template: { Resources: { Fs: { Type: resourceType, Properties: props([]) } } },
@@ -240,6 +255,54 @@ describe('FSx nested settings after omission', () => {
       });
       expect(clear.thrown).toBeUndefined();
       expect(updates()).toEqual(saved.length ? [{ FileSystemId: physicalId, [key]: { RemoveRouteTableIds: saved } }] : []);
+    });
+
+    it.each(['declared', 'omitted', 'retry'])(
+      'preserves an outside ' + key + ' route across a sibling edit ($0) and clear', async (mode) => {
+        const prior = record(props(mode === 'declared' ? [a] : undefined), props([a]));
+        const managed = mode === 'retry' ? b : a;
+        const outside = 'rtb-cccc';
+        const time = { WeeklyMaintenanceStartTime: '2:06:00' };
+        send.mockImplementation(async (cmd) => {
+          if (cmd instanceof UpdateFileSystemCommand) return {};
+          if (!(cmd instanceof DescribeFileSystemsCommand)) throw new Error(cmd.constructor.name);
+          const routes = updates().length >= 2 ? [outside] : [managed, outside];
+          return { FileSystems: [{
+            FileSystemId: physicalId, Lifecycle: 'AVAILABLE',
+            ...properties(key, { RouteTableIds: routes, ...time }),
+          }] };
+        });
+        const edit = await deployOnce({
+          resources: { Fs: prior },
+          template: { Resources: { Fs: { Type: resourceType, Properties: properties(key, time) } } },
+          journalSegments: mode === 'retry' ? [{ operations: [], failedOperations: [{
+            logicalId: 'Fs', resourceType, physicalId, changeType: 'UPDATE', provisionedBy: 'sdk',
+            previousState: prior, acceptedWrite: true, attemptedProperties: props([b]),
+          }] }] : [],
+          provider: provider(),
+        });
+        expect(edit.thrown).toBeUndefined();
+        expect(updates()).toEqual([{ FileSystemId: physicalId, [key]: time }]);
+        expect(edit.after.resources.Fs?.observedProperties?.[key]).toMatchObject({ ...time, RouteTableIds: [managed] });
+        const clear = await deployOnce({
+          resources: edit.after.resources,
+          template: { Resources: { Fs: { Type: resourceType, Properties: properties(key, { ...time, RouteTableIds: [] }) } } },
+          provider: provider(),
+        });
+        expect(clear.thrown).toBeUndefined();
+        expect(updates().slice(1)).toEqual([{ FileSystemId: physicalId, [key]: { RemoveRouteTableIds: [managed] } }]);
+        expect(clear.after.resources.Fs?.observedProperties?.[key]).toMatchObject({ ...time, RouteTableIds: [] });
+      }
+    );
+
+    it('warns and removes only the attempted ' + key + ' route without an earlier observation', async () => {
+      const ctx = recordObservedContext(new Set(), record(props()), new Set([key]));
+      const fsx = provider();
+      const warn = vi.spyOn(fsx.logger, 'warn').mockImplementation(() => {});
+      send.mockResolvedValueOnce({ FileSystems: [{ FileSystemId: physicalId, Lifecycle: 'AVAILABLE', ...props([b, 'rtb-cccc']) }] });
+      await fsx.update('Fs', physicalId, resourceType, props([]), props([b]), ctx);
+      expect(updates()).toEqual([{ FileSystemId: physicalId, [key]: { RemoveRouteTableIds: [b] } }]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('previous RouteTableIds are unknown'));
     });
 
     it('keeps unrelated ' + key + ' associations when retrying a declared list', async () => {

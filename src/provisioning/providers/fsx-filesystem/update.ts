@@ -22,7 +22,7 @@ import {
   toNumber,
 } from './shared.js';
 import { sdkWaitCapMs, sdkWaitDeadline } from '../../resource-timeout-registry.js';
-import { routeIds } from '../../fsx-route-tables.js';
+import { readRouteIds, routeIds } from '../../fsx-route-tables.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 
@@ -174,8 +174,7 @@ export async function update(
         deadline,
         context?.maskSecrets
       );
-      const config = settled[variantConfigKey];
-      live = config && (config.RouteTableIds === undefined ? [] : routeIds(config));
+      live = readRouteIds(settled[variantConfigKey]);
     } catch (error) {
       if (error instanceof ProvisioningError) throw error;
       const cause = error instanceof Error ? error : undefined;

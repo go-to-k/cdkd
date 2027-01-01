@@ -20,15 +20,16 @@ export interface OwnWriteSent {
 }
 
 export function fsxRouteAttempts(
+  desired: Record<string, unknown>,
   resent: ResentUpdate | undefined
 ): OwnWriteSent['fsxRouteAttempts'] {
-  if (!resent) return undefined;
   for (const key of ['OntapConfiguration', 'OpenZFSConfiguration']) {
-    if (!resent.keys.has(key)) continue;
+    if (!desired[key]) continue;
+    if (!resent?.keys.has(key)) return { key, lists: [] };
     const lists = resent.attempts
       .map((attempt) => routeIds(attempt[key]))
       .filter((ids) => ids !== undefined);
-    if (lists.length) return { key, lists };
+    return { key, lists };
   }
   return undefined;
 }

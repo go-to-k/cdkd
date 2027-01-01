@@ -53,14 +53,17 @@ export async function installExpectedBaseline(
   } catch {
     // No route: the seeder answers the read itself.
   }
+  // A sibling change compares the live block, an unchanged block compares the old one.
+  const routes = routeAttempts && withSettledRoutes(prior, target, read, routeAttempts);
+  if (routes) read = routes(read);
   const readContext = buildReadCurrentStateContext({ resources: stateResources }, logicalId);
   const unsentSince = (since: ResourceState): Set<string> =>
     unsentKeys(target.resourceType, since.properties, target.properties);
   // An older snapshot may hold a member with a sibling's secret.
   const recordedOf = (since: ResourceState | undefined): Record<string, unknown> | undefined => {
     const recorded =
-      routeAttempts && since === prior
-        ? withSettledRoutes(prior, target, read, routeAttempts)
+      routes && since === prior && since?.observedProperties
+        ? routes(since.observedProperties)
         : since?.observedProperties;
     return (
       recorded &&

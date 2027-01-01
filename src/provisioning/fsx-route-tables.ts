@@ -13,33 +13,46 @@ export function routeIds(config: unknown): string[] | undefined {
     : undefined;
 }
 
-/** The unchanged template would carry the old baseline across an accepted write.
- * Only that write's possible route changes can advance it. */
+/** An empty association list can be absent in a read, but an absent configuration is unknown. */
+export function readRouteIds(config: unknown): string[] | undefined {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return undefined;
+  return (config as Record<string, unknown>)['RouteTableIds'] === undefined ? [] : routeIds(config);
+}
+
+type Bag = Record<string, unknown>;
+
+/** An omitted list keeps its previous associations. Only an interrupted
+ * write's possible route changes can advance that baseline. */
 export function withSettledRoutes(
   prior: ResourceState | undefined,
   target: ResourceState,
   read: Record<string, unknown>,
   attempts: FsxRouteAttempts
-): Record<string, unknown> | undefined {
+): ((bag: Bag) => Bag) | undefined {
   const { key, lists } = attempts;
   if (
     !prior ||
     prior.provisionedBy !== 'sdk' ||
     prior.physicalId !== target.physicalId ||
     target.provisionedBy !== 'sdk' ||
-    target.resourceType !== 'AWS::FSx::FileSystem' ||
-    Object.hasOwn(target.properties?.[key] ?? {}, 'RouteTableIds')
+    target.resourceType !== 'AWS::FSx::FileSystem'
   )
-    return prior?.observedProperties;
-  const observed = prior.observedProperties;
-  const before = routeIds(observed?.[key]);
+    return undefined;
   const live = routeIds(read[key]);
-  if (!before || !live) return observed;
-  const ids = new Set(before);
-  for (const list of lists) {
-    for (const id of before) if (!list.includes(id) && !live.includes(id)) ids.delete(id);
-    for (const id of list) if (live.includes(id)) ids.add(id);
+  if (!live) return undefined;
+  const declared = routeIds(target.properties?.[key]);
+  const before = routeIds(prior.properties?.[key]) ?? readRouteIds(prior.observedProperties?.[key]);
+  const ids = new Set(declared ?? before);
+  if (!declared) {
+    if (!before || Object.hasOwn(target.properties?.[key] ?? {}, 'RouteTableIds')) return undefined;
+    for (const list of lists) {
+      for (const id of before) if (!list.includes(id) && !live.includes(id)) ids.delete(id);
+      for (const id of list) if (live.includes(id)) ids.add(id);
+    }
   }
-  const config = observed?.[key] as Record<string, unknown>;
-  return { ...observed, [key]: { ...config, RouteTableIds: [...ids] } };
+  return (bag) => {
+    const config = bag[key] as Bag | undefined;
+    if (!config || !readRouteIds(config)) return bag;
+    return { ...bag, [key]: { ...config, RouteTableIds: [...ids] } };
+  };
 }

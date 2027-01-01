@@ -620,6 +620,19 @@ FsxInit ==
       \/ /\ phase \in {"pending", "omit"} /\ live = Default
          /\ rec = Rec(None, Default, FALSE)
          /\ seg = [NoSeg EXCEPT !.failedDecl = v]
+      \/ /\ phase = "sibling" /\ live = v
+         /\ rec = Rec(None, Default, FALSE) /\ seg = NoSeg
+
+\* Track just the outside route. A change to maintenance time sends no
+\* route delta. Clearing managed routes later must leave this one alone.
+FsxOutside(adopt) ==
+  \/ /\ phase = "sibling" /\ phase' = "clearOwned"
+     /\ rec' = Rec(None, IF adopt THEN live ELSE rec.obs, FALSE)
+     /\ UNCHANGED <<live, seg, n, oob, drift, preAttempt, ev>>
+  \/ /\ phase = "clearOwned" /\ phase' = "idle"
+     /\ live' = IF rec.obs = live THEN Default ELSE live
+     /\ ev' = [Ev("deploy") EXCEPT !.before = live, !.mid = live', !.t = None]
+     /\ UNCHANGED <<rec, seg, n, oob, drift, preAttempt>>
 
 \* Omission keeps B. The next explicit clear needs that settled observation.
 FsxOmission(keepOld) ==
@@ -682,12 +695,14 @@ FsxNext(fault) ==
   \/ FsxRouteRetry(fault = "routes")
   \/ FsxPending(fault # "pending")
   \/ FsxOmission(fault = "omit")
+  \/ FsxOutside(fault = "outside")
 
 FsxSpec == FsxInit /\ [][FsxNext("fixed")]_vars
 FsxRetryPrefixSpec == FsxInit /\ [][FsxNext("audit")]_vars
 FsxRouteRetryPrefixSpec == FsxInit /\ [][FsxNext("routes")]_vars
 FsxPendingPrefixSpec == FsxInit /\ [][FsxNext("pending")]_vars
 FsxOmitPrefixSpec == FsxInit /\ [][FsxNext("omit")]_vars
+FsxOutsidePrefixSpec == FsxInit /\ [][FsxNext("outside")]_vars
 
 \* ------------------------------------------------- properties
 TypeOK ==
