@@ -62,6 +62,10 @@ function withSecondaryAuthFromTemplate(
         ? byId(aws['SecondarySources'], id)?.['Auth']
         : declaredAuth;
     if (!isPlainObject(auth)) return element;
+    // A type changed outside cdkd is a difference, not the masked value.
+    if (isCurrent && !mentionsMask(declaredAuth['Type']) && auth['Type'] !== declaredAuth['Type']) {
+      return element;
+    }
     changed = true;
     // This runs after the per-side pass, so strip an OAUTH `Resource` here too.
     return withoutOAuthResource({ ...element, Auth: structuredClone(auth) });

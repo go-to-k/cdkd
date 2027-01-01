@@ -553,7 +553,7 @@ it('completes an older baseline before the newer snapshot adds the key it is rec
     provider: { completeOlderBaseline: complete },
   };
   const { state } = await rollBack('completed', cell);
-  expect(complete).toHaveBeenCalled();
+  expect(complete.mock.calls[0]![1]).not.toHaveProperty('New');
   expect(state[ID]!.observedProperties).toMatchObject({ New: 1 });
 });
 

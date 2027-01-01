@@ -707,4 +707,14 @@ describe('a CodeBuild baseline captured before the read returned them (go-to-k/c
       });
     }
   });
+
+  it('a current baseline without the masked connection reports another auth type added out of band', async () => {
+    const template = declaringTemplate();
+    ((template['SecondarySources'] as Bag[])[0]!['Auth'] as Bag)['Resource'] = '***';
+    delete secondary()['auth'];
+    const resource = { ...(await captured(declaringTemplate())), properties: template };
+    secondary()['auth'] = { type: 'OAUTH' };
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['SecondarySources']);
+  });
 });
