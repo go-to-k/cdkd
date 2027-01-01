@@ -43,6 +43,10 @@ const NOT_READ_AGAIN: Readonly<Record<string, Exempt>> = {
     reads: ['confirm: *'],
     why: 'it reads right before the detach is sent and must refuse when it cannot',
   },
+  'providers/firehose/update.ts#applyUpdate': {
+    reads: ['sendWhenSettled: DescribeDeliveryStreamCommand'],
+    why: 'only the tags, which can be sent twice, are written before it, so the engine sends the whole update again',
+  },
   'providers/iam-role/delete.ts#settledInstanceProfiles': {
     reads: ['listed: ListInstanceProfilesForRoleCommand'],
     why: 'runs before the role is changed, or after a refused delete, where the caller catches it',

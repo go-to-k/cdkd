@@ -43,7 +43,7 @@ import { CloudControlOperationFailedError } from '../../../src/provisioning/clou
 import {
   CONFLICT_RESEND_DELAYS_MS,
   isUpdateResourceConflict,
-  resendUpdateOnConflict,
+  resendOnConflict,
 } from '../../../src/provisioning/cloud-control/update-conflict-resend.js';
 import { clearWriteOnlyPropertiesCache } from '../../../src/provisioning/write-only-properties.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
@@ -59,14 +59,14 @@ import { ProvisioningError } from '../../../src/utils/error-handler.js';
 const failed = (code: string | undefined, op = 'UPDATE') =>
   new CloudControlOperationFailedError('x', 'AWS::RDS::DBInstance', 'Db', 'db-1', code, op);
 
-describe('resendUpdateOnConflict (go-to-k/cdkd#8748)', () => {
+describe('resendOnConflict (go-to-k/cdkd#8748)', () => {
   const sleep = vi.fn((_ms: number) => Promise.resolve());
   const info = vi.fn();
   beforeEach(() => vi.clearAllMocks());
 
   it('re-sends an UPDATE its handler failed ResourceConflict, after a wait', async () => {
     const attempt = vi.fn().mockRejectedValueOnce(failed('ResourceConflict')).mockResolvedValue('ok');
-    await expect(resendUpdateOnConflict(attempt, { logicalId: 'Db', sleep, info })).resolves.toBe('ok');
+    await expect(resendOnConflict(attempt, { logicalId: 'Db', sleep, info })).resolves.toBe('ok');
     expect(attempt).toHaveBeenCalledTimes(2);
     const waited = sleep.mock.calls.reduce((sum, [ms]) => sum + ms, 0);
     expect(waited).toBe(CONFLICT_RESEND_DELAYS_MS[0]);
@@ -87,7 +87,7 @@ describe('resendUpdateOnConflict (go-to-k/cdkd#8748)', () => {
   ])('never re-sends %s on %s', async (code, op) => {
     const error = failed(code, op);
     const attempt = vi.fn().mockRejectedValue(error);
-    await expect(resendUpdateOnConflict(attempt, { logicalId: 'Db', sleep, info })).rejects.toBe(error);
+    await expect(resendOnConflict(attempt, { logicalId: 'Db', sleep, info })).rejects.toBe(error);
     expect(attempt).toHaveBeenCalledTimes(1);
     expect(sleep).not.toHaveBeenCalled();
   });
@@ -102,7 +102,7 @@ describe('resendUpdateOnConflict (go-to-k/cdkd#8748)', () => {
         let sends = 0;
         const attempt = () =>
           ++sends <= busy ? Promise.reject(failed('ResourceConflict')) : Promise.resolve('ok');
-        const outcome = await resendUpdateOnConflict(attempt, { logicalId: 'Db', sleep, info }).then(
+        const outcome = await resendOnConflict(attempt, { logicalId: 'Db', sleep, info }).then(
           () => 'ok',
           () => 'failed'
         );
@@ -116,7 +116,7 @@ describe('resendUpdateOnConflict (go-to-k/cdkd#8748)', () => {
   it('gives up with the last error after its re-sends', async () => {
     const error = failed('ResourceConflict');
     const attempt = vi.fn().mockRejectedValue(error);
-    await expect(resendUpdateOnConflict(attempt, { logicalId: 'Db', sleep, info })).rejects.toBe(error);
+    await expect(resendOnConflict(attempt, { logicalId: 'Db', sleep, info })).rejects.toBe(error);
     expect(attempt).toHaveBeenCalledTimes(CONFLICT_RESEND_DELAYS_MS.length + 1);
   });
 });

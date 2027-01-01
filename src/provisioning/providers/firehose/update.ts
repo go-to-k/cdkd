@@ -200,8 +200,6 @@ export async function applyUpdate(
   }
 
   const activeDest = destKey ?? prevDestKey;
-  const heldBefore =
-    context?.replayingState === true ? context.restoredObservedProperties : undefined;
 
   const nextTagsOk = isReadableTagList(properties['Tags']);
   const prevTagsOk = isReadableTagList(previousProperties['Tags']);
@@ -226,6 +224,79 @@ export async function applyUpdate(
     );
   }
   await this.applyTagsDiff(physicalId, properties['Tags'], previousProperties['Tags']);
+
+  await this.sendWhenSettled(
+    logicalId,
+    physicalId,
+    resourceType,
+    maskerOrIdentity(context?.maskSecrets),
+    () =>
+      this.applyDestinationUpdate(
+        logicalId,
+        physicalId,
+        properties,
+        previousProperties,
+        activeDest,
+        prevDestKey,
+        context
+      )
+  );
+
+  if (encryptionChanged && desiredEncryption.kind !== 'unusable') {
+    await this.applyEncryptionUpdate(
+      logicalId,
+      physicalId,
+      resourceType,
+      desiredEncryption,
+      maskerOrIdentity(context?.maskSecrets),
+      context?.markUnsettled
+    );
+  }
+
+  const description = await this.getClient().send(
+    new DescribeDeliveryStreamCommand({ DeliveryStreamName: physicalId })
+  );
+  this.warnUnappliedS3BackupMode(
+    logicalId,
+    properties,
+    unappliedS3BackupModeDestination(
+      properties,
+      previousProperties,
+      destKey,
+      context?.changedProperties
+    ),
+    description.DeliveryStreamDescription
+  );
+  const desc = description.DeliveryStreamDescription;
+  return {
+    physicalId,
+    wasReplaced: false,
+    // Omit `attributes` without an ARN: the map REPLACES the record, so {} would erase the
+    // recorded Arn.
+    ...(desc?.DeliveryStreamARN !== undefined && { attributes: { Arn: desc.DeliveryStreamARN } }),
+    ...(encryptionSkipped && {
+      effectiveProperties: this.withRecordedEncryption(
+        properties,
+        previousProperties[ENCRYPTION_KEY],
+        desc?.DeliveryStreamEncryptionConfiguration
+      ),
+    }),
+  };
+}
+
+/** Runs again whole after a refused send, so it must stay free of any other mutation. */
+export async function applyDestinationUpdate(
+  this: FirehoseProvider,
+  logicalId: string,
+  physicalId: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  activeDest: string | undefined,
+  prevDestKey: string | undefined,
+  context: UpdateContext | undefined
+): Promise<void> {
+  const heldBefore =
+    context?.replayingState === true ? context.restoredObservedProperties : undefined;
 
   if (activeDest === 'ExtendedS3DestinationConfiguration') {
     const nextDest = (properties[activeDest] ?? {}) as Record<string, unknown>;
@@ -330,47 +401,6 @@ export async function applyUpdate(
       await this.applySnowflakeDestinationUpdate(logicalId, physicalId, nextDest);
     }
   }
-
-  if (encryptionChanged && desiredEncryption.kind !== 'unusable') {
-    await this.applyEncryptionUpdate(
-      logicalId,
-      physicalId,
-      resourceType,
-      desiredEncryption,
-      maskerOrIdentity(context?.maskSecrets),
-      context?.markUnsettled
-    );
-  }
-
-  const description = await this.getClient().send(
-    new DescribeDeliveryStreamCommand({ DeliveryStreamName: physicalId })
-  );
-  this.warnUnappliedS3BackupMode(
-    logicalId,
-    properties,
-    unappliedS3BackupModeDestination(
-      properties,
-      previousProperties,
-      destKey,
-      context?.changedProperties
-    ),
-    description.DeliveryStreamDescription
-  );
-  const desc = description.DeliveryStreamDescription;
-  return {
-    physicalId,
-    wasReplaced: false,
-    // Omit `attributes` without an ARN: the map REPLACES the record, so {} would erase the
-    // recorded Arn.
-    ...(desc?.DeliveryStreamARN !== undefined && { attributes: { Arn: desc.DeliveryStreamARN } }),
-    ...(encryptionSkipped && {
-      effectiveProperties: this.withRecordedEncryption(
-        properties,
-        previousProperties[ENCRYPTION_KEY],
-        desc?.DeliveryStreamEncryptionConfiguration
-      ),
-    }),
-  };
 }
 
 const S3_SHAPES: ReadonlySet<string> = new Set([

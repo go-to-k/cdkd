@@ -343,6 +343,9 @@ BUG_CONFIGS="$BUG_CONFIGS list-entry-removal/E-prefix:SuccessIsDeployed list-ent
 # pending-id-add/CdkdPendingIdAdd.tla (#9372).
 CI_CONFIGS="$CI_CONFIGS pending-id-add/P"
 BUG_CONFIGS="$BUG_CONFIGS pending-id-add/P-prefix:RecordIsLive"
+# busy-call/CdkdBusyCall.tla (#9924, #9927).
+CI_CONFIGS="$CI_CONFIGS busy-call/B busy-call/B-create"
+BUG_CONFIGS="$BUG_CONFIGS busy-call/B-prefix:BusyNeverFails busy-call/B-create-prefix:BusyNeverFails busy-call/B-create-long:BusyNeverFails"
 # endpoint-change/CdkdEndpointChange.tla (#9367).
 CI_CONFIGS="$CI_CONFIGS endpoint-change/E"
 BUG_CONFIGS="$BUG_CONFIGS endpoint-change/E-prefix:OthersRestored endpoint-change/E-wait-prefix:OthersRestored"
@@ -490,6 +493,7 @@ module_for() {
     list-entry-removal) echo CdkdListEntryRemoval.tla ;;
     lattice-target-drain) echo CdkdLatticeDrain.tla ;;
     throttled-destroy) echo CdkdThrottledDestroy.tla ;;
+    busy-call) echo CdkdBusyCall.tla ;;
     endpoint-change) echo CdkdEndpointChange.tla ;;
     pending-id-add) echo CdkdPendingIdAdd.tla ;;
     reverted-version) echo CdkdRevertedVersion.tla ;;

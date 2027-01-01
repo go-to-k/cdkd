@@ -1,0 +1,156 @@
+/**
+ * go-to-k/cdkd#9924: AWS refuses an update or a delete of a stream that is being created or whose
+ * encryption switches, whoever started that.
+ */
+import { ResourceInUseException, ResourceNotFoundException } from '@aws-sdk/client-firehose';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+
+const { mockSend } = vi.hoisted(() => ({ mockSend: vi.fn() }));
+vi.mock('@aws-sdk/client-firehose', async (importOriginal) => ({
+  ...((await importOriginal()) as Record<string, unknown>),
+  FirehoseClient: vi.fn(() => ({
+    send: mockSend,
+    config: { region: () => Promise.resolve('us-east-1') },
+  })),
+}));
+
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import { DESTINATION_KEYS } from '../../../src/provisioning/providers/firehose/core.js';
+import { SETTLE_RESENDS } from '../../../src/provisioning/providers/firehose/shared.js';
+import { FirehoseProvider } from '../../../src/provisioning/providers/firehose-provider.js';
+
+const TYPE = 'AWS::KinesisFirehose::DeliveryStream';
+const meta = { $metadata: { httpStatusCode: 400 } };
+const SWITCHES = ['ENABLING', 'DISABLING', 'CREATING'] as const;
+
+/** When the switch ends; a read says so `lag` ms before AWS takes calls again. */
+let busyUntil: number;
+let lag: number;
+let busyWith: (typeof SWITCHES)[number];
+let exists: boolean;
+let sent: string[];
+let neverFree: boolean;
+
+const count = (verb: string): number => sent.filter((v) => v === verb).length;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  busyUntil = 0;
+  lag = 0;
+  busyWith = 'ENABLING';
+  exists = true;
+  sent = [];
+  neverFree = false;
+  mockSend.mockImplementation(
+    async (command: {
+      constructor: { name: string };
+      input: { CurrentDeliveryStreamVersionId?: string };
+    }) => {
+      const verb = command.constructor.name.replace('Command', '');
+      sent.push(verb);
+      if (!exists) throw new ResourceNotFoundException({ message: 'gone', ...meta });
+      const busy = Date.now() < busyUntil;
+      const reads = Date.now() < busyUntil - lag;
+      if (verb === 'DescribeDeliveryStream') {
+        return {
+          DeliveryStreamDescription: {
+            DeliveryStreamStatus: reads && busyWith === 'CREATING' ? 'CREATING' : 'ACTIVE',
+            // The switch moves the version, so a re-send needs a fresh one.
+            VersionId: busy ? '1' : '2',
+            Destinations: [{ DestinationId: 'd' }],
+            ...(busyWith !== 'CREATING' && {
+              DeliveryStreamEncryptionConfiguration: {
+                Status: reads ? busyWith : busyWith === 'ENABLING' ? 'ENABLED' : 'DISABLED',
+              },
+            }),
+          },
+        };
+      }
+      if (busy || neverFree) {
+        throw new ResourceInUseException({ message: 'any wording', ...meta });
+      }
+      if (verb === 'UpdateDestination') expect(command.input.CurrentDeliveryStreamVersionId).toBe('2');
+      if (verb === 'DeleteDeliveryStream') exists = false;
+      return {};
+    }
+  );
+});
+afterEach(() => vi.useRealTimers());
+
+async function settle(run: () => Promise<unknown>): Promise<unknown> {
+  let outcome: unknown = 'pending';
+  void run().then(
+    () => (outcome = 'ok'),
+    (error: unknown) => (outcome = error)
+  );
+  for (let i = 0; i < 400 && outcome === 'pending'; i++) await vi.advanceTimersByTimeAsync(5_000);
+  return outcome;
+}
+const update = (key: string): Promise<unknown> =>
+  new FirehoseProvider().update(
+    'Hose',
+    'my-stream',
+    TYPE,
+    { [key]: { RoleARN: 'arn:aws:iam::123456789012:role/new' } },
+    { [key]: { RoleARN: 'arn:aws:iam::123456789012:role/old' } }
+  );
+const remove = (): Promise<unknown> => new FirehoseProvider().delete('Hose', 'my-stream', TYPE);
+
+const CALLS: ReadonlyArray<readonly [string, string, () => Promise<unknown>]> = [
+  ...DESTINATION_KEYS.map((key) => [key, 'UpdateDestination', () => update(key)] as const),
+  ['delete', 'DeleteDeliveryStream', remove],
+];
+
+describe('a Firehose call AWS refuses while the stream is busy (#9924)', () => {
+  it('covers every destination type', () => expect(CALLS).toHaveLength(11));
+
+  describe.each(CALLS)('%s', (_name, verb, call) => {
+    it.each(SWITCHES)('waits out %s and sends the call again', async (state) => {
+      busyWith = state;
+      busyUntil = Date.now() + 62_000;
+      expect(await settle(call)).toBe('ok');
+      expect(count(verb)).toBe(2);
+    });
+
+    it('is sent once to a settled stream, with no extra read', async () => {
+      const reads = verb === 'UpdateDestination' ? 2 : 1;
+      expect(await settle(call)).toBe('ok');
+      expect(count(verb)).toBe(1);
+      expect(count('DescribeDeliveryStream')).toBe(reads);
+    });
+
+    it('is sent again when the read settles before AWS takes the call', async () => {
+      busyUntil = Date.now() + 32_000;
+      lag = 6_000;
+      expect(await settle(call)).toBe('ok');
+      expect(count(verb)).toBeGreaterThan(2);
+    });
+
+    it('fails with the refusal when a settled stream keeps refusing', async () => {
+      neverFree = true;
+      expect(String(await settle(call))).toContain('ResourceInUseException');
+      expect(count(verb)).toBe(SETTLE_RESENDS + 1);
+    });
+
+    it('stops at the resource timeout, sending nothing after it', async () => {
+      busyUntil = Number.MAX_SAFE_INTEGER;
+      const outcome = await settle(() =>
+        withResourceDeadline(call, {
+          warnAfterMs: 20_000,
+          timeoutMs: 30_000,
+          onWarn: () => {},
+          onTimeout: () => new Error('timed out'),
+        })
+      );
+      expect(outcome).toBeInstanceOf(Error);
+      expect(count(verb)).toBe(1);
+    });
+  });
+
+  it('takes a stream that vanished during the wait as deleted', async () => {
+    busyUntil = Date.now() + 60_000;
+    setTimeout(() => (exists = false), 20_000);
+    expect(await settle(remove)).toBe('ok');
+    expect(count('DeleteDeliveryStream')).toBe(1);
+  });
+});

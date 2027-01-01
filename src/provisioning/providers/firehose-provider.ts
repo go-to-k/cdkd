@@ -45,6 +45,7 @@ import { create, createPreflight } from './firehose/create.js';
 import {
   update,
   applyUpdate,
+  applyDestinationUpdate,
   warnUnappliedS3BackupMode,
   withRecordedEncryption,
   applyExtendedS3DestinationUpdate,
@@ -55,6 +56,7 @@ import {
   applyEncryptionUpdate,
   warnIfUnfinished,
   refuseToStartTransition,
+  sendWhenSettled,
   waitForEncryption,
 } from './firehose/encryption.js';
 import { deleteImpl, readDeliveryStreamStatusForDelete } from './firehose/delete.js';
@@ -272,6 +274,27 @@ export class FirehoseProvider implements ResourceProvider {
     return applyTagsDiff.call(this, physicalId, next, prev);
   }
 
+  applyDestinationUpdate(
+    logicalId: string,
+    physicalId: string,
+    properties: Record<string, unknown>,
+    previousProperties: Record<string, unknown>,
+    activeDest: string | undefined,
+    prevDestKey: string | undefined,
+    context: UpdateContext | undefined
+  ): Promise<void> {
+    return applyDestinationUpdate.call(
+      this,
+      logicalId,
+      physicalId,
+      properties,
+      previousProperties,
+      activeDest,
+      prevDestKey,
+      context
+    );
+  }
+
   applyEncryptionUpdate(
     logicalId: string,
     physicalId: string,
@@ -309,6 +332,16 @@ export class FirehoseProvider implements ResourceProvider {
     return refuseToStartTransition.call(this, logicalId, physicalId, resourceType, what);
   }
 
+  sendWhenSettled(
+    logicalId: string,
+    physicalId: string,
+    resourceType: string,
+    mask: MaskerFn,
+    send: () => Promise<void>
+  ): Promise<void> {
+    return sendWhenSettled.call(this, logicalId, physicalId, resourceType, mask, send);
+  }
+
   waitForEncryption(
     logicalId: string,
     physicalId: string,
@@ -316,7 +349,10 @@ export class FirehoseProvider implements ResourceProvider {
     mask: MaskerFn,
     opts: {
       what: 'settle' | 'enable' | 'disable';
-      done: (enc: DeliveryStreamEncryptionConfiguration | undefined) => boolean;
+      done: (
+        enc: DeliveryStreamEncryptionConfiguration | undefined,
+        streamStatus: string | undefined
+      ) => boolean;
       inProgress?: 'ENABLING' | 'DISABLING';
       failed?: 'ENABLING_FAILED' | 'DISABLING_FAILED';
       staleFailure?: boolean;

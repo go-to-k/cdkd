@@ -102,10 +102,17 @@ describe('a Firehose create refused over its KMS key (#9888)', () => {
 
   it('names the stream for the rollback when it cannot remove it', async () => {
     refuseDelete = true;
-    const error = (await create()) as Error;
-    expect(error.message).toContain('InvalidKMSResourceException');
-    expect(createdBeforeFailure(error, 'Stream', TYPE)).toBe('my-stream');
-    expect(isMarkedNonRetryable(error)).toBe(true);
+    vi.useFakeTimers();
+    try {
+      let error: unknown;
+      void create().then((ended) => (error = ended));
+      for (let i = 0; i < 100 && error === undefined; i++) await vi.advanceTimersByTimeAsync(1_000);
+      expect((error as Error).message).toContain('InvalidKMSResourceException');
+      expect(createdBeforeFailure(error, 'Stream', TYPE)).toBe('my-stream');
+      expect(isMarkedNonRetryable(error)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('names the stream when the delete is still running at the end of its wait', async () => {

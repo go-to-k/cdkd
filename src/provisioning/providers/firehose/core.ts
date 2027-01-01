@@ -66,20 +66,21 @@ export function getCreateClient(this: FirehoseProvider): FirehoseClient {
   return this.createClient as FirehoseClient;
 }
 
+export const DESTINATION_KEYS = [
+  'ExtendedS3DestinationConfiguration',
+  'S3DestinationConfiguration',
+  'HttpEndpointDestinationConfiguration',
+  'RedshiftDestinationConfiguration',
+  'ElasticsearchDestinationConfiguration',
+  'AmazonopensearchserviceDestinationConfiguration',
+  'SplunkDestinationConfiguration',
+  'AmazonOpenSearchServerlessDestinationConfiguration',
+  'IcebergDestinationConfiguration',
+  'SnowflakeDestinationConfiguration',
+] as const;
+
 export function destinationKeyOf(properties: Record<string, unknown>): string | undefined {
-  const destinationKeys = [
-    'ExtendedS3DestinationConfiguration',
-    'S3DestinationConfiguration',
-    'HttpEndpointDestinationConfiguration',
-    'RedshiftDestinationConfiguration',
-    'ElasticsearchDestinationConfiguration',
-    'AmazonopensearchserviceDestinationConfiguration',
-    'SplunkDestinationConfiguration',
-    'AmazonOpenSearchServerlessDestinationConfiguration',
-    'IcebergDestinationConfiguration',
-    'SnowflakeDestinationConfiguration',
-  ];
-  for (const key of destinationKeys) {
+  for (const key of DESTINATION_KEYS) {
     if (properties[key] !== undefined) return key;
   }
   return undefined;
