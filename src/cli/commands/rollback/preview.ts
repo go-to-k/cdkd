@@ -271,7 +271,10 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       logger.info(displacedOpLabel(op, segment));
     }
     let failedPlanFails = false;
+    // The failed pass may leave a delete the registry holds: every later row is the run's.
     let failedMoved = false;
+    // A move reaches only what `touches` names: every other row stays as the plan knows it (#9639).
+    const rowTail = (id: string) => tail || repoints.touches(id);
     const failedReaders: PlannedReader[] = [];
     if (failedOps.replay.length > 0) {
       if (failedToReplay.length > 0) {
@@ -308,7 +311,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
         for (const [i, item] of failedPlan.entries()) {
           const reader = repoints.reaches(item.op, startView[item.op.logicalId]);
           if (reader !== undefined) failedReaders.push(reader);
-          if (tail || failedHeld.has(item)) {
+          if (rowTail(item.op.logicalId) || failedHeld.has(item)) {
             logger.info(undecidedLabel(item.op));
             // What the plan knows of the row stays shown, bar a skip a move makes false.
             if (reader === undefined || !repointReplacesLabel(item.action)) {
@@ -319,7 +322,8 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
           }
           if (reader !== undefined) logger.info(repointLabel(reader, reader.upstreams));
           if (revertedNestedRowIds([item.op]).length === 0) continue;
-          const decided = tail || failedHeld.has(item) || reader !== undefined;
+          const decided =
+            rowTail(item.op.logicalId) || failedHeld.has(item) || reader !== undefined;
           const mainReads = !guessed && (tail || !item.action.startsWith('skip-'));
           const row = failedRows[i]!;
           const into = walk.descend(
@@ -353,9 +357,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
           failedReaders.push(reader);
           logger.info(repointLabel(reader, reader.upstreams));
         }
-        if (failedReached.size > 0 || repoints.selfMoved.size > 0 || failedHeld.size > 0) {
-          failedMoved = true;
-        }
+        if (failedHeld.size > 0) failedMoved = true;
         applyFailedPlanToPreview(failedPlan, planStateView, options.skipFinalSnapshot === true);
         if (writesUnknownIds(failedPlan)) wrote.value = true;
         failedPlanFails = failedPlan.some((item) =>
@@ -399,22 +401,20 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       undecided = true;
       mainUndecided = true;
     }
+    repoints.settleSteps();
     const reached = repoints.note(
       plan.map((item) => item.op),
       startView,
-      keptOps(plan, held, tail, startView)
+      keptOps(plan, held, (op) => rowTail(op.logicalId), startView)
     );
     const readersAfter = readersByUpstream(plan, repoints.readers(reached, startView, segmentIds));
     const linkStops = linkStopItems(plan, planStateView, replayMovesOf(moves));
     addReaderStops(linkStops, failedReaders, planStateView, replayMovesOf(moves), orphanLogicalIds);
-    // A move the plan cannot pin decides what every later op meets, here and in older segments
-    // and their nested children: from it on, each shows its worst case (fail-closed).
-    const movers = new Set([...[...reached.values()].flat(), ...repoints.selfMoved]);
     const gateHeld = gate.held(
       plan,
       (item) => keeps(held.get(item)) || held.get(item) === 'kept-listed'
     );
-    if (reached.size > 0 || failedMoved || movers.size > 0 || gateHeld.size > 0) undecided = true;
+    if (failedMoved || gateHeld.size > 0) undecided = true;
     // Within the segment too: what follows a row decided at run time meets what it leaves.
     let itemTail = tail || failedMoved;
     const rowIds = rowKeys(`${s}|c`, plan);
@@ -423,7 +423,9 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       const moved = rowRepoints(startView, item, readersAfter, repoints);
       addReaderStops(linkStops, moved, planStateView, replayMovesOf(moves), orphanLogicalIds);
       const after = moved.map((r) => repointLabel(r, r.upstreams));
-      if (itemTail || gateHeld.has(item)) {
+      const touched = repoints.touches(item.op.logicalId);
+      repoints.passed(item.op.logicalId);
+      if (itemTail || gateHeld.has(item) || touched) {
         logger.info(undecidedLabel(item.op));
         // A refusal the plan knows stays named: the worst case does not say the rollback stops.
         // What the plan knows of the row stays shown, bar a skip a move makes false.
@@ -434,15 +436,13 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       } else if (hold !== undefined && hold !== 'runtime' && hold !== 'kept-listed') {
         logger.info(heldLabel(item, hold));
         for (const line of after) logger.info(line);
-        if (movers.has(item.op.logicalId)) itemTail = true;
         continue;
       } else if (!relabels(item, moved)) {
         logger.info(holdLabel(actionLabel(item, options.skipFinalSnapshot === true), hold));
       }
       for (const line of after) logger.info(line);
       const thisTail = itemTail;
-      if (hold === 'runtime' || movers.has(item.op.logicalId) || gateHeld.has(item))
-        itemTail = true;
+      if (hold === 'runtime' || gateHeld.has(item)) itemTail = true;
       // Only a reverted row replays its child; a moved row may revert after all: the run decides.
       const movedRow = moved.some((r) => r.logicalId === item.op.logicalId);
       if (revertedNestedRowIds([item.op]).length === 0) continue;
@@ -452,7 +452,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
         (thisTail ||
           (item.action === 'revert' &&
             (hold === undefined || hold === 'runtime' || hold === 'kept-listed')));
-      const decided = thisTail || movedRow || gateHeld.has(item) || hold === 'runtime';
+      const decided = thisTail || touched || movedRow || gateHeld.has(item) || hold === 'runtime';
       const row = rowIds[i]!;
       const into = walk.descend(row, mainReads, nestedChildStackName(stackName, item.op.logicalId));
       if (into === undefined) {
@@ -470,7 +470,7 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
         options.skipFinalSnapshot === true,
         childViews,
         childMoves,
-        undecided,
+        undecided || touched,
         undecided,
         into
       )) {
@@ -484,7 +484,13 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
     );
     // Main's rows stay shown past the stop, each as the run's to decide.
     if (
-      linkStop(stackName, linkStops, undecided || itemTail, walk.recording, (l) => logger.info(l))
+      linkStop(
+        stackName,
+        linkStops,
+        undecided || itemTail || linkStops.sure.some((i) => repoints.touches(i.op.logicalId)),
+        walk.recording,
+        (l) => logger.info(l)
+      )
     )
       undecided = true;
     // A segment the run fails is never popped: what it leaves binds no older one.

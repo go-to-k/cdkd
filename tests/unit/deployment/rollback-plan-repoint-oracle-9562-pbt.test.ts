@@ -23,6 +23,8 @@ const hooks = vi.hoisted(() => ({
   /** Every S3 and AWS call the plan made, as `<method>(<first two arguments>)`. */
   planCalls: [] as string[],
   asMain: false,
+  /** Print #9598's fail-closed plan (`_fail-closed-plan/`) instead: what the narrowing may not widen. */
+  asFailClosed: false,
 }));
 
 const logger = vi.hoisted(() => {
@@ -138,6 +140,7 @@ vi.mock('../../../src/deployment/rollback-executor/failed-line.js', async (impor
 vi.mock('../../../src/cli/commands/rollback/preview.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/cli/commands/rollback/preview.js')>();
   const main = await import('./_main-plan/preview.js');
+  const failClosed = await import('./_fail-closed-plan/preview.js');
   return {
     ...actual,
     printRollbackPlanSegments: async (ctx: Parameters<typeof actual.printRollbackPlanSegments>[0]) => {
@@ -152,7 +155,11 @@ vi.mock('../../../src/cli/commands/rollback/preview.js', async (importOriginal) 
       ].filter(([, f]) => vi.isMockFunction(f)) as Array<readonly [string, { mock: { calls: unknown[][] } }]>;
       const before = mocks.map(([, f]) => f.mock.calls.length);
       try {
-        await (hooks.asMain ? main.printRollbackPlanSegments : actual.printRollbackPlanSegments)({
+        await (hooks.asMain
+          ? main.printRollbackPlanSegments
+          : hooks.asFailClosed
+            ? failClosed.printRollbackPlanSegments
+            : actual.printRollbackPlanSegments)({
           ...ctx,
           logger: planLogger,
         } as never);
@@ -260,6 +267,30 @@ async function mainPlan(s: Scenario): Promise<{ calls: string[]; lines: string[]
   }
 }
 
+/** #9598's plan, which showed every row after a move as decided at run time (#9639). */
+async function failClosedPlan(s: Scenario): Promise<string[]> {
+  hooks.asFailClosed = true;
+  try {
+    return (await runCommand(s, true)).plan;
+  } finally {
+    hooks.asFailClosed = false;
+  }
+}
+
+/** By stack and run, each row the plan shows as decided at run time, and each sure refusal. */
+function precisionOf(lines: string[]): { undecided: Map<string, number>; sure: Set<string> } {
+  const blocks = planBlocks(lines);
+  const undecided = new Map<string, number>();
+  const sure = new Set<string>();
+  for (const [i, l] of lines.entries()) {
+    const at = `${blocks[i]!.stack}|${blocks[i]!.runId}`;
+    const row = /^ *- \(decided at run time[^)]*\) (\S+) \(/.exec(l);
+    if (row) undecided.set(`${at}|${row[1]}`, (undecided.get(`${at}|${row[1]}`) ?? 0) + 1);
+    if (/^ *REFUSED: /.test(l)) sure.add(`${at}|${l.trim()}`);
+  }
+  return { undecided, sure };
+}
+
 const ROW = /^( *)- (?:\([^)]*\) +)?(?:[a-z][a-z-]* +)?(\S+) \(/;
 // The generator names every nested stack plainly, so no preview reads `a nested stack whose name`.
 const CHILD = /^( *)\(?nested stack (\S+?)(?::| replays)(?! its revert is decided at run time)/;
@@ -334,7 +365,7 @@ function callDiff(plan: readonly string[], main: readonly string[]): string[] {
 const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
 
 /** Survey-mode counts: how many scenarios reached each outcome. */
-const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0 };
+const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0 };
 
 /**
  * A newer segment's step may move what this reader's record depends on: a replaced or custom
@@ -460,6 +491,16 @@ async function findings(s: Scenario): Promise<string[]> {
     stats.precise++;
   }
   const found: string[] = [];
+  // #9639: the plan shows no row as decided at run time that #9598's fail-closed plan shows as
+  // known, and no refusal #9598's plan states as sure as only possible.
+  const closed = precisionOf(await failClosedPlan(s));
+  const mine = precisionOf(printed.plan);
+  for (const [key, n] of mine.undecided) {
+    if (n > (closed.undecided.get(key) ?? 0)) found.push(`wider-than-fail-closed ${key}`);
+  }
+  for (const key of closed.sure) if (!mine.sure.has(key)) found.push(`weaker-than-fail-closed ${key}`);
+  if ([...closed.undecided].some(([key, n]) => n > (mine.undecided.get(key) ?? 0))) stats.narrowed++;
+  if ([...mine.sure].some((key) => !closed.sure.has(key))) stats.madeSure++;
   // The plan reads exactly what main's plan reads (S3 state, journals, AWS), by key and count.
   for (const k of callDiff(printed.planCalls ?? [], mainCalls)) found.push(`plan-call-differs ${k}`);
   // The overlay adds markers, labels and rows past main's stop; it removes none of main's walk.
@@ -631,7 +672,7 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         writeFileSync(OUT, JSON.stringify({ stats, classes: Object.fromEntries(classes) }, null, 1));
         return;
       }
-      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0 });
+      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0, kept: 0, precise: 0, childReads: 0, awsAsks: 0, awsDifferent: 0, revisits: 0, walkRows: 0, walkChildren: 0, narrowed: 0, madeSure: 0 });
       await fc.assert(
         fc.asyncProperty(topSpec(DEPTH), async (spec) => {
           const s = build(spec);
@@ -660,6 +701,8 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
       // and its nested previews in half.
       expect(stats.walkRows).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.99));
       expect(stats.walkChildren).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.5));
+      // Runs where a row #9598's plan left to the run is exact now (seed 9562: 0.038; #9639).
+      expect(stats.narrowed).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.015));
     },
     600_000
   );

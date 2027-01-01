@@ -326,7 +326,7 @@ async function previewChildPass(
       for (const [i, item] of failedPlan.entries()) {
         const reader = repoints.reaches(item.op, startView[item.op.logicalId]);
         if (reader !== undefined) failedReaders.push(reader);
-        const rowTail = undecided || failedHeld.has(item);
+        const rowTail = undecided || failedHeld.has(item) || repoints.touches(item.op.logicalId);
         if (rowTail || reader === undefined || !repointReplacesLabel(item.action)) {
           if (rowTail) lines.push(`    ${undecidedLabel(item.op)}`);
           if (reader === undefined || !repointReplacesLabel(item.action)) {
@@ -402,10 +402,11 @@ async function previewChildPass(
       if ([...held.values()].includes('runtime')) {
         CHILD_UNDECIDED.add(revisionMoves);
       }
+      repoints.settleSteps();
       const reached = repoints.note(
         childPlan.map((item) => item.op),
         startView,
-        keptOps(childPlan, held, undecided, startView)
+        keptOps(childPlan, held, (op) => undecided || repoints!.touches(op.logicalId), startView)
       );
       const readersAfter = readersByUpstream(
         childPlan,
@@ -413,34 +414,24 @@ async function previewChildPass(
       );
       const linkStops = linkStopItems(childPlan, view, replayMovesOf(revisionMoves));
       addReaderStops(linkStops, failedReaders, view, replayMovesOf(revisionMoves), new Set());
-      // As the top-level plan: from a move the plan cannot pin, every later op shows its worst case.
-      const movers = new Set([...[...reached.values()].flat(), ...repoints.selfMoved]);
+      // As the top-level plan: a move reaches only what `touches` names (#9639).
       const gateHeld = childGate.held(
         childPlan,
         (item) => keeps(held.get(item)) || held.get(item) === 'kept-listed'
       );
-      if (
-        reached.size > 0 ||
-        failedReached.size > 0 ||
-        failedHeld.size > 0 ||
-        movers.size > 0 ||
-        gateHeld.size > 0
-      ) {
-        CHILD_UNDECIDED.add(revisionMoves);
-      }
-      let itemTail =
-        undecided || failedReached.size > 0 || failedHeld.size > 0 || repoints.selfMoved.size > 0;
+      if (failedHeld.size > 0 || gateHeld.size > 0) CHILD_UNDECIDED.add(revisionMoves);
+      let itemTail = undecided || failedHeld.size > 0;
       // Only a runtime row makes a hold uncertain: a move's tail keeps a held row held.
       let runtimeTail = undecided;
       const rowIds = rowKeys(`${s}|c`, childPlan);
       for (const [i, item] of childPlan.entries()) {
         const hold = held.get(item);
-        const thisTail = itemTail || gateHeld.has(item);
+        const touched = repoints.touches(item.op.logicalId);
+        repoints.passed(item.op.logicalId);
+        const thisTail = itemTail || gateHeld.has(item) || touched;
         const thisRuntimeTail = runtimeTail;
         if (hold === 'runtime') runtimeTail = true;
-        if (hold === 'runtime' || movers.has(item.op.logicalId) || gateHeld.has(item)) {
-          itemTail = true;
-        }
+        if (hold === 'runtime' || gateHeld.has(item)) itemTail = true;
         const moved = rowRepoints(startView, item, readersAfter, repoints);
         addReaderStops(linkStops, moved, view, replayMovesOf(revisionMoves), new Set());
         if (thisTail || keeps(hold) || !relabels(item, moved)) {
@@ -493,7 +484,7 @@ async function previewChildPass(
               skipFinalSnapshot,
               childViews,
               childMoves,
-              undecided || itemTail,
+              undecided || itemTail || touched,
               undecided || itemTail,
               into
             )
@@ -521,8 +512,12 @@ async function previewChildPass(
           : restoredByReplay(segments[s]!, view)
       );
       if (proof !== undefined) planned.set(plannedKey(segments[s]!), proof);
-      const stop = linkStop(childStackName, linkStops, undecided || itemTail, walk.recording, (l) =>
-        lines.push(l)
+      const stop = linkStop(
+        childStackName,
+        linkStops,
+        undecided || itemTail || linkStops.sure.some((i) => repoints!.touches(i.op.logicalId)),
+        walk.recording,
+        (l) => lines.push(l)
       );
       if (stop !== undefined) {
         undecided = true;

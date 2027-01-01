@@ -81,6 +81,13 @@ export class PlannedRepoints {
   private readonly restored = new Map<string, string[]>();
   /** The moves the plan holds (loaded from the journal, carried across segments). */
   private readonly moves: RevisionMoves;
+  /** What a move may reach, as `movedReaders` closes it: the run's replay of each may differ. */
+  private readonly reachedIds = new Set<string>();
+  /** A custom resource whose step may answer another id, once behind: an older op of it meets that. */
+  private readonly movedBefore = new Set<string>();
+  private readonly movingNow = new Set<string>();
+  /** This segment's readers, by what they read, until the step that moves it is behind. */
+  private readonly pending = new Map<string, string[]>();
 
   constructor(
     segments: readonly {
@@ -102,6 +109,36 @@ export class PlannedRepoints {
   /** A new segment's sweep re-points its readers again. */
   nextSegment(): void {
     this.listed.clear();
+    this.settleSteps();
+  }
+
+  /** The steps noted so far are behind what the plan shows next (a segment's failed pass). */
+  settleSteps(): void {
+    for (const id of this.movingNow) this.movedBefore.add(id);
+    for (const id of this.pending.keys()) this.reachedIds.add(id);
+    this.movingNow.clear();
+    this.pending.clear();
+  }
+
+  /** `id`'s row is behind: what its step may move now reaches the rows that follow. */
+  passed(id: string): void {
+    if (this.movingNow.has(id)) this.movedBefore.add(id);
+    const from = new Set([id]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const [reader, upstreams] of this.pending) {
+        if (!upstreams.some((u) => from.has(u))) continue;
+        this.reachedIds.add(reader);
+        this.pending.delete(reader);
+        from.add(reader);
+        grew = true;
+      }
+    }
+  }
+
+  /** Whether a move the plan cannot pin may change what `id`'s replay meets (#9639). */
+  touches(id: string): boolean {
+    return this.reachedIds.has(id) || this.movedBefore.has(id);
   }
 
   /**
@@ -122,6 +159,9 @@ export class PlannedRepoints {
       )
       .map((op) => op.logicalId);
     const reached = movedReaders(seeds, view, this.journalOps, this.restored);
+    for (const [id, upstreams] of reached) {
+      if (!this.reachedIds.has(id)) this.pending.set(id, upstreams);
+    }
     // A custom resource's write may answer another physical id, which an older op of the same id
     // then meets: it moves the rest of the run even with no reader.
     for (const op of ops) {
@@ -130,6 +170,7 @@ export class PlannedRepoints {
       if (types.some(isCustomResourceType) && !reached.has(op.logicalId)) {
         this.moving.set(op.logicalId, [op.logicalId]);
         this.selfMoved.add(op.logicalId);
+        this.movingNow.add(op.logicalId);
       }
     }
     for (const [id, upstreams] of reached) {
@@ -146,26 +187,16 @@ export class PlannedRepoints {
     newerIds: ReadonlySet<string>,
     segmentOps: readonly (CompletedOperation | FailedOperation)[]
   ): boolean {
-    // Fail-closed: once any step may move a value, or this segment's own steps may, the check reads
-    // records the plan only guesses (a moved reader's revert, a restored dependency), so any newer
-    // resource may trip it.
     if (newerIds.size === 0) return false;
-    // The check runs before this segment replays, over what newer segments left: a newer move, a
-    // carried one, or a newer update whose answer the plan cannot pin (another physical id, a
-    // revision) may change it.
-    if (this.moving.size > 0) return true;
+    // The check runs before this segment replays, over what newer segments left. A move changes it
+    // only through what it reaches: a newer resource (`newerIds` holds the proven ones too) or one of
+    // this segment's ops. A mover's own id is newer either way.
+    const touched = (id: string) => this.touches(id);
+    if ([...newerIds].some(touched) || segmentOps.some((op) => touched(op.logicalId))) return true;
     if (segmentOps.some((op) => plannedMoveReaches(op, this.moves))) return true;
     // A nested revert puts recorded dependencies back once its replay is clean
     // (nested-child-journal.ts), which the plan's records never take.
-    if (this.restored.size > 0) return true;
-    // A replacement's reversal the check already models (newer-readers-preflight.ts); what it
-    // cannot is a newer step whose answer may move an id or revision (`mayMoveReaders`).
-    return this.journalOps.some(
-      (op) =>
-        newerIds.has(op.logicalId) &&
-        !isReplacementOp(op as CompletedOperation) &&
-        mayMoveReaders(op, {}, 'attemptedProperties' in op)
-    );
+    return this.restored.size > 0;
   }
 
   /**

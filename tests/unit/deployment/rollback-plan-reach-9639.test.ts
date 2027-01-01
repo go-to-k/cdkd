@@ -1,0 +1,70 @@
+/**
+ * go-to-k/cdkd#9639: a move decides only the rows it reaches. A row no moved value reaches keeps
+ * what the plan knows of it; a row it reaches still shows its worst case.
+ */
+import { describe, it, expect } from 'vite-plus/test';
+import {
+  PLAIN_READER_TYPE,
+  planText,
+  reader,
+  repointLine,
+  replacedX,
+  unchangedReader,
+  upstream,
+  type Journal,
+} from './_repoint-plan-harness.js';
+import type { CompletedOperation } from '../../../src/deployment/rollback-executor/types.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+const topic = (id: string, tag: string): ResourceState => ({ ...upstream(id, tag), dependencies: [] });
+
+const arn = (n: number) => `arn:aws:batch:us-east-1:1:job-definition/jd:${n}`;
+const jobDef = (n: number): ResourceState => ({
+  physicalId: 'jd',
+  resourceType: 'AWS::Batch::JobDefinition',
+  properties: { Revision: n },
+  attributes: { JobDefinitionArn: arn(n) },
+  dependencies: [],
+  provisionedBy: 'sdk',
+});
+/** An in-place revert minting a new revision: it moves its readers, and deletes nothing. */
+const revertG = {
+  logicalId: 'G',
+  changeType: 'UPDATE',
+  resourceType: 'AWS::Batch::JobDefinition',
+  provisionedBy: 'sdk',
+  physicalId: 'jd',
+  properties: { Revision: 2 },
+  previousState: jobDef(1),
+} as unknown as CompletedOperation;
+
+const undecided = (shown: string, id: string): boolean =>
+  new RegExp(`decided at run time\\) ${id} \\(`).test(shown);
+
+describe('a move decides only the rows it reaches (#9639)', () => {
+  it("an older segment's row no moved value reaches keeps what the plan knows of it", async () => {
+    const same = topic('same-1', 'new');
+    const journal: Journal = {
+      segments: [{ ops: [unchangedReader('Same', same)] }, { ops: [revertG] }],
+      state: {
+        G: jobDef(2),
+        Param: { ...reader('param-1', arn(2), PLAIN_READER_TYPE), dependencies: ['G'] },
+        Same: same,
+      },
+    };
+    const shown = await planText(journal);
+    expect(repointLine(shown, 'Param')).toContain('restores for G');
+    expect(shown).toMatch(/- skip +Same \([^)]*\) — already reverted/);
+    expect(undecided(shown, 'Same')).toBe(false);
+  });
+
+  it("an older segment's row a replacement's move reaches still shows its worst case", async () => {
+    const param = reader('param-1', 'x-old-1', PLAIN_READER_TYPE);
+    const journal: Journal = {
+      segments: [{ ops: [unchangedReader('Param', param)] }, { ops: [replacedX('x-old-1', 'x-new-2')] }],
+      state: { X: upstream('x-new-2', 'new'), Param: param },
+    };
+    const shown = await planText(journal);
+    expect(undecided(shown.slice(shown.indexOf('Segment 1/2')), 'Param')).toBe(true);
+  });
+});
