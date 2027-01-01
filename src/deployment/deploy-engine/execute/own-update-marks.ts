@@ -80,6 +80,18 @@ export function stampOwnUpdateMarks(
   return stamped;
 }
 
+/** Right before the journal write: AWS's answer can come while the state is being saved. */
+export function refreshAcceptedWrites(
+  engine: MarkedBy,
+  failedOperations: readonly FailedOperation[]
+): void {
+  for (const op of failedOperations) {
+    if (op.changeType !== 'UPDATE') continue;
+    if (ranAcceptedWrite(engine, op.logicalId)) op.acceptedWrite = true;
+    else delete op.acceptedWrite;
+  }
+}
+
 export function syncOwnUpdateMarks(
   engine: MarkedBy,
   failedOperations: readonly FailedOperation[]

@@ -57,12 +57,14 @@ const ENDINGS = [
   'fails',
   'times out',
   'times out before the answer',
+  'times out, answered while the state is saved',
   'Ctrl-C',
   'force-quit',
   'force-quit before the answer',
 ] as const;
 type Ending = (typeof ENDINGS)[number];
 const LATE_MS = 100;
+let answerLate: (() => void) | undefined;
 
 const SDK_TYPE = 'AWS::AppSync::Resolver';
 const ID = 'R';
@@ -104,6 +106,9 @@ const ROUTES: Record<
         const name = cmd.constructor.name;
         if (name === 'UpdateResourceCommand') {
           const answer = { ProgressEvent: { RequestToken: 'tok' } };
+          if (ending === 'times out, answered while the state is saved') {
+            return new Promise((r) => (answerLate = () => r(answer)));
+          }
           return ending === 'times out before the answer'
             ? new Promise((r) => setTimeout(() => r(answer), LATE_MS))
             : Promise.resolve(answer);
@@ -176,9 +181,11 @@ async function endUpdate(
   const engine = new DeployEngine(
     {
       getState: () => Promise.resolve({ state: structuredClone(state), etag: 'e0' }),
-      saveState: (_s: string, _r: string, next: StackState) => {
+      saveState: async (_s: string, _r: string, next: StackState) => {
         state = structuredClone(next);
-        return Promise.resolve('e1');
+        answerLate?.();
+        await new Promise((r) => setTimeout(r, 5));
+        return 'e1';
       },
       listStacks: () => Promise.resolve([]),
       appendRollbackJournalSegment: (_s: string, _r: string, segment: RollbackJournalSegment) => {
@@ -242,6 +249,7 @@ async function endUpdate(
 describe('an update AWS accepted leaves something the next deploy acts on (#9944)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    answerLate = undefined;
     void startForceQuitFlushes().done;
   });
 
@@ -250,7 +258,7 @@ describe('an update AWS accepted leaves something the next deploy acts on (#9944
     .filter(
       ([route, ending]) =>
         route === 'a custom resource' ||
-        !ending.endsWith('before the answer') ||
+        !/answer/.test(ending) ||
         (route === 'Cloud Control' && ending.startsWith('times out'))
     );
 
@@ -265,7 +273,9 @@ describe('an update AWS accepted leaves something the next deploy acts on (#9944
         ...(updatesToResend(state, segments).get(ID)?.keys.has('Name') ? ['sent again'] : []),
       ];
       expect(kept).not.toEqual([]);
-    }
+    },
+    // One cell outlasts the wait for an answer after a timeout.
+    15_000
   );
 
   it('names a reason for what is not in the table', () => {
