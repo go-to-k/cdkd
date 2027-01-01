@@ -1100,7 +1100,8 @@ DEPLOY_3=$(env -u CDKD_TEST_UPDATE -u CDKD_TEST_SIBLING -u CDKD_TEST_RESOURCE_ED
 DEPLOY_3_RC=$?
 set -e
 assert_no_plaintext "the no-change deploy output" "${DEPLOY_3}"
-if [ "${DEPLOY_3_RC}" -ne 0 ] || ! grep -qF "No changes detected" <<<"${DEPLOY_3}"; then
+if [ "${DEPLOY_3_RC}" -ne 0 ] || ! grep -qF "No resource changes. Some outputs could not be resolved." <<<"${DEPLOY_3}" ||
+   grep -qF "Stack is up to date." <<<"${DEPLOY_3}"; then
   echo "FAIL: the re-deploy did not take the no-change path (rc=${DEPLOY_3_RC})" >&2
   diag_output "${DEPLOY_3}"
   exit 1
@@ -1138,7 +1139,8 @@ DEPLOY_4=$(env -u CDKD_TEST_UPDATE -u CDKD_TEST_SIBLING -u CDKD_TEST_RESOURCE_ED
 DEPLOY_4_RC=$?
 set -e
 assert_no_plaintext "the upgrade-path deploy output" "${DEPLOY_4}"
-if [ "${DEPLOY_4_RC}" -ne 0 ] || ! grep -qF "No changes detected" <<<"${DEPLOY_4}"; then
+if [ "${DEPLOY_4_RC}" -ne 0 ] || ! grep -qF "No resource changes. Some outputs could not be resolved." <<<"${DEPLOY_4}" ||
+   grep -qF "Stack is up to date." <<<"${DEPLOY_4}"; then
   echo "FAIL: the upgrade-path deploy did not take the no-change path (rc=${DEPLOY_4_RC})" >&2
   diag_output "${DEPLOY_4}"
   exit 1
@@ -1213,7 +1215,12 @@ DEPLOY_4B=$(CDKD_TEST_ADD_OUTPUT=true env -u CDKD_TEST_UPDATE -u CDKD_TEST_SIBLI
 DEPLOY_4B_RC=$?
 set -e
 assert_no_plaintext "the add-output deploy output" "${DEPLOY_4B}"
-if [ "${DEPLOY_4B_RC}" -ne 0 ] || ! grep -qF "No changes detected" <<<"${DEPLOY_4B}"; then
+reported_output_change() {
+  grep -qF "Persisted Outputs-only change (no resource diff)." <<<"$1" &&
+    grep -qF "Output keys (including export aliases): $2." <<<"$1" &&
+    ! grep -qF "Stack is up to date." <<<"$1"
+}
+if [ "${DEPLOY_4B_RC}" -ne 0 ] || ! reported_output_change "${DEPLOY_4B}" "1 added, 0 changed, 0 removed"; then
   echo "FAIL: the add-output deploy did not take the no-change path (rc=${DEPLOY_4B_RC})" >&2
   diag_output "${DEPLOY_4B}"
   exit 1
@@ -1287,7 +1294,7 @@ DEPLOY_4C=$(CDKD_TEST_ADD_OUTPUT=true CDKD_TEST_PARTIAL_REPAIR=true env -u CDKD_
 DEPLOY_4C_RC=$?
 set -e
 assert_no_plaintext "the partial-repair deploy output" "${DEPLOY_4C}"
-if [ "${DEPLOY_4C_RC}" -ne 0 ] || ! grep -qF "No changes detected" <<<"${DEPLOY_4C}"; then
+if [ "${DEPLOY_4C_RC}" -ne 0 ] || ! reported_output_change "${DEPLOY_4C}" "1 added, 0 changed, 0 removed"; then
   echo "FAIL: the partial-repair deploy did not take the no-change path (rc=${DEPLOY_4C_RC})" >&2
   diag_output "${DEPLOY_4C}"
   exit 1
@@ -1408,8 +1415,8 @@ DEPLOY_5=$(CDKD_TEST_UPDATE=true CDKD_TEST_ADD_OUTPUT=true CDKD_TEST_PARTIAL_REP
 DEPLOY_5_RC=$?
 set -e
 assert_no_plaintext "the repair deploy output" "${DEPLOY_5}"
-if [ "${DEPLOY_5_RC}" -ne 0 ]; then
-  echo "FAIL: the repair deploy exited ${DEPLOY_5_RC}" >&2
+if [ "${DEPLOY_5_RC}" -ne 0 ] || ! reported_output_change "${DEPLOY_5}" "1 added, 0 changed, 0 removed"; then
+  echo "FAIL: the repair deploy did not report the new output (rc=${DEPLOY_5_RC})" >&2
   diag_output "${DEPLOY_5}"
   exit 1
 fi
@@ -1521,7 +1528,7 @@ DEPLOY_5C1=$(CDKD_TEST_ATT_OUTPUT=true CDKD_TEST_UPDATE=true CDKD_TEST_ADD_OUTPU
 DEPLOY_5C1_RC=$?
 set -e
 assert_no_plaintext "the AttOut store deploy output" "${DEPLOY_5C1}"
-if [ "${DEPLOY_5C1_RC}" -ne 0 ] || ! grep -qF "No changes detected" <<<"${DEPLOY_5C1}"; then
+if [ "${DEPLOY_5C1_RC}" -ne 0 ] || ! reported_output_change "${DEPLOY_5C1}" "1 added, 0 changed, 0 removed"; then
   echo "FAIL: the AttOut store deploy did not take the no-change path (rc=${DEPLOY_5C1_RC})" >&2
   diag_output "${DEPLOY_5C1}"
   exit 1
@@ -1615,7 +1622,7 @@ DEPLOY_5C2=$(CDKD_TEST_ATT_BROKEN=true CDKD_TEST_SIBLING=true CDKD_TEST_ATT_OUTP
 DEPLOY_5C2_RC=$?
 set -e
 assert_no_plaintext "the broken-AttOut deploy output" "${DEPLOY_5C2}"
-if [ "${DEPLOY_5C2_RC}" -ne 0 ] || ! grep -qF "No changes detected" <<<"${DEPLOY_5C2}"; then
+if [ "${DEPLOY_5C2_RC}" -ne 0 ] || ! reported_output_change "${DEPLOY_5C2}" "0 added, 1 changed, 0 removed"; then
   echo "FAIL: the broken-AttOut deploy did not take the no-change path (rc=${DEPLOY_5C2_RC})" >&2
   diag_output "${DEPLOY_5C2}"
   exit 1

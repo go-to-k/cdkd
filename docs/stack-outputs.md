@@ -56,6 +56,24 @@ An output holding an AppSync API key (`Fn::GetAtt` of an
 `AWS::AppSync::ApiKey`'s `ApiKey`) is printed as `****<last 4>` there:
 [AppSync API keys are masked](cli-state.md#appsync-api-keys-are-masked).
 
+## Preview output changes
+
+Run `cdkd deploy MyStack --dry-run` to check what would change. When the
+resources stay the same, cdkd counts added, changed and removed output keys.
+These counts include export aliases. It also reports export names added and
+removed, even when an output keeps its value and uses its own name as the export.
+
+When only outputs change, the preview omits their values and leaves the
+outputs file and export index untouched. If even one output value or export name is uncertain,
+cdkd reports that some outputs could not be resolved and omits all counts
+for that stack. Other stacks with complete results still show their changes.
+
+For example, an output that reads another stack in the same dry run may
+depend on a value that deploy has yet to publish. A secret lookup that
+failed on the last deploy can also leave an output or an export name
+uncertain. Use
+[`cdkd diff MyStack`](cli-diff.md) for a breakdown by output.
+
 ## Write outputs to a file
 
 `--outputs-file` (`-O`) writes every deployed stack's outputs to a JSON file,

@@ -20,7 +20,7 @@
 #            `cdkd diff` goes CLEAN again -- the discriminating no-phantom arm,
 #            since the output now resolves from real state via Fn::GetAtt.
 #            Assert it is a
-#             no-op ("No changes detected"), the bucket is NOT recreated, yet
+#             no-op for resources, the bucket is NOT recreated, yet
 #             the export is now persisted to state AND the exports index.
 #   Phase 2b: deploy consumer with --exclusively (producer NOT redeployed).
 #             Assert its Fn::ImportValue resolves to the producer bucket ARN.
@@ -217,8 +217,10 @@ if [[ "${DEPLOY_RC}" -ne 0 ]]; then
   echo "FAIL: producer redeploy failed (rc=${DEPLOY_RC})"
   exit 1
 fi
-if ! grep -q "No changes detected" <<<"${DEPLOY_OUT}"; then
-  echo "FAIL: producer redeploy was not a no-op resource diff (expected 'No changes detected')"
+if ! grep -qF 'Persisted Outputs-only change (no resource diff).' <<<"${DEPLOY_OUT}" ||
+   ! grep -qF 'Exports: 1 added, 0 removed' <<<"${DEPLOY_OUT}" ||
+   grep -qF 'Stack is up to date.' <<<"${DEPLOY_OUT}"; then
+  echo "FAIL: producer redeploy did not report the added export as its only change"
   exit 1
 fi
 pass "producer redeploy was a no-op resource diff"
