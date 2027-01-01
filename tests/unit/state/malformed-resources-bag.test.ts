@@ -275,6 +275,7 @@ const ROLLBACK_ORDER = [
   'held-state-save.ts',
   'deferred-readers.ts',
   'preview.ts',
+  'preview-child.ts',
   'preview-holds.ts',
   'preview-repoints.ts',
   'preview-left-live.ts',
