@@ -14,6 +14,8 @@ export class CloudTrailTrailStack extends cdk.Stack {
     const removalPhase = process.env['CDKD_TEST_REMOVAL'] === 'true';
     const advancedPhase = process.env['CDKD_TEST_ADVANCED'] === 'true';
     const dropValuesPhase = process.env['CDKD_TEST_DROP_VALUES'] === 'true';
+    // The role loses its grant; the trail stops declaring the log group, which AWS keeps.
+    const grantOffPhase = process.env['CDKD_TEST_GRANT_OFF'] === 'true';
     const suffix = cdk.Stack.of(this).account;
 
     const trailBucket = new s3.Bucket(this, 'TrailBucket', {
@@ -69,7 +71,9 @@ export class CloudTrailTrailStack extends cdk.Stack {
         logs: new iam.PolicyDocument({
           statements: [
             new iam.PolicyStatement({
-              actions: ['logs:CreateLogStream', 'logs:PutLogEvents'],
+              actions: grantOffPhase
+                ? ['logs:DescribeLogStreams']
+                : ['logs:CreateLogStream', 'logs:PutLogEvents'],
               resources: [trailLogGroup.logGroupArn],
             }),
           ],
@@ -111,13 +115,17 @@ export class CloudTrailTrailStack extends cdk.Stack {
       ...(removalPhase
         ? {}
         : {
-            s3KeyPrefix: 'integprefix',
+            s3KeyPrefix: grantOffPhase ? 'grantoff' : 'integprefix',
             snsTopicName: trailTopic.topicName,
             // The key exists in every phase; phase 2 removes only the trail's reference to it.
             kmsKeyId: trailKey.keyArn,
             // CDK's logGroupArn already ends with ':*'; CloudTrail rejects a doubled suffix.
-            cloudWatchLogsLogGroupArn: trailLogGroup.logGroupArn,
-            cloudWatchLogsRoleArn: trailLogsRole.roleArn,
+            ...(grantOffPhase
+              ? {}
+              : {
+                  cloudWatchLogsLogGroupArn: trailLogGroup.logGroupArn,
+                  cloudWatchLogsRoleArn: trailLogsRole.roleArn,
+                }),
             isMultiRegionTrail: true,
             enableLogFileValidation: true,
             // AWS rejects a multi-region trail that excludes global service events.

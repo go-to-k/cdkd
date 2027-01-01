@@ -32,6 +32,7 @@ REGION="us-east-1"
 export AWS_REGION="${REGION}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 P2_LOG=""
+P1D_LOG=""
 REVERT_WORK=""
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
@@ -79,6 +80,7 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
   [ -n "${P2_LOG}" ] && rm -f "${P2_LOG}"
+  [ -n "${P1D_LOG}" ] && rm -f "${P1D_LOG}"
   sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
   set -eu
 }
@@ -214,6 +216,42 @@ CDKD_TEST_DROP_VALUES=true node "${LOCAL_DIST}" drift "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}"
 echo "    ok: phase 1b drift is clean"
+
+# IAM can propagate before the trail update arrives, which proves nothing: try again.
+P1D_LOG="$(mktemp)"
+GRANT_REFUSED=""
+for round in 1 2 3; do
+  echo "==> Phase 1c: take the role's CloudWatch Logs grant away (round ${round})"
+  CDKD_TEST_GRANT_OFF=true node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" \
+    --yes
+  assert_field "S3KeyPrefix without the grant" '.S3KeyPrefix' 'grantoff'
+  # The removal has to reach CloudTrail, or the next update meets no refusal.
+  sleep 30
+
+  echo "==> Phase 1d: give the grant back; the trail update follows it at once (#9941)"
+  if ! node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" \
+    --verbose --yes >"${P1D_LOG}" 2>&1; then
+    tail -40 "${P1D_LOG}" >&2
+    echo "FAIL [phase 1d / #9941]: the trail update failed while the grant was propagating" >&2
+    exit 1
+  fi
+  assert_field "S3KeyPrefix with the grant back" '.S3KeyPrefix' 'integprefix'
+  assert_field "CloudWatch Logs role with the grant back" '.CloudWatchLogsRoleArn' "${CW_ROLE_P1}"
+  if grep -q 'Verify in IAM that the role has adequate permissions' "${P1D_LOG}"; then
+    GRANT_REFUSED=yes
+    break
+  fi
+done
+if [ -z "${GRANT_REFUSED}" ]; then
+  tail -40 "${P1D_LOG}" >&2
+  echo "FAIL [phase 1d premise]: CloudTrail never refused the grant in 3 rounds, so this run proves no retry" >&2
+  exit 1
+fi
+echo "    ok: CloudTrail refused the grant while it propagated, and the update was sent again"
 
 echo "==> Phase 2: redeploy with CDKD_TEST_REMOVAL=true (drops every optional field)"
 P2_LOG="$(mktemp)"
