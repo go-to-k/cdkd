@@ -45,3 +45,12 @@ export function declaredKeysHeldByTemplate(record: ResourceState, read: Readonly
     hasOwnKey(record.properties ?? {}, key)
   );
 }
+
+export function withoutKeys(
+  bag: Record<string, unknown>,
+  keys: ReadonlySet<string>
+): Record<string, unknown> {
+  return keys.size === 0
+    ? bag
+    : Object.fromEntries(Object.entries(bag).filter(([key]) => !keys.has(key)));
+}

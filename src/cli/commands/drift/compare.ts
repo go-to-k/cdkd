@@ -68,7 +68,7 @@ import {
   withFailedTagCaptureUnread,
   withUnreadFromBaseline,
 } from '../../../provisioning/unread-keys.js';
-import { withUncapturedKeysUnread } from '../../../provisioning/uncaptured-keys.js';
+import { withUncapturedKeysUnread, withoutKeys } from '../../../provisioning/uncaptured-keys.js';
 import { writeOnlyDriftPaths } from './baseline-keys.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
@@ -252,8 +252,11 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     await computeDriftChanges({
       ...shared,
       logger,
-      comparisonBaseline: useObserved ? comparisonBaseline : asRead(comparisonBaseline),
-      recordedBaseline: baseline,
+      // Without them: a provider tells an older release's baseline by the keys it lacks.
+      comparisonBaseline: useObserved
+        ? withoutKeys(comparisonBaseline, sentKeys)
+        : asRead(comparisonBaseline),
+      recordedBaseline: withoutKeys(baseline, sentKeys),
     })
   ).filter(
     (change) =>

@@ -80,6 +80,7 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 }));
 vi.mock('../../../src/provisioning/read-only-properties.js', () => ({
   getReadOnlyPropertyPaths: vi.fn(async () => ['Id', 'DomainId', 'CreatedAt']),
+  getReadOnlyPropertyPathsWithoutLookup: () => [],
 }));
 vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
   tryGetTopLevelWriteOnlyProperties: vi.fn(async () => new Set(['DomainIdentifier'])),

@@ -1,3 +1,4 @@
+import { marksNoEchoLeaf, pick, stringLeavesOf, withChangedKeys } from './replay-observed-bags.js';
 import { withoutRecreateMarkerTag } from './recreate-marker-tag.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 import { withTakenWriteNotes } from '../../provisioning/taken-write-notes.js';
@@ -922,29 +923,6 @@ const forwardRecordOf = ({
 }: Pick<ObservedBaselineRefresh, 'stateResources' | 'op'>): ResourceState | undefined =>
   Object.hasOwn(stateResources, op.logicalId) ? stateResources[op.logicalId] : undefined;
 
-/** `bag` with each key that differs between `before` and `after` as `after` has it. */
-function withChangedKeys(
-  bag: Record<string, unknown>,
-  before: Record<string, unknown>,
-  after: Record<string, unknown>
-): Record<string, unknown> {
-  const changed = Object.keys(before).filter((key) => before[key] !== after[key]);
-  if (changed.length === 0) return bag;
-  const kept = Object.entries(bag).filter(([key]) => !changed.includes(key));
-  const taken = Object.entries(after).filter(([key]) => changed.includes(key));
-  return Object.fromEntries([...kept, ...taken]);
-}
-
-const stringLeavesOf = (value: unknown): string[] =>
-  typeof value === 'string'
-    ? [value]
-    : typeof value === 'object' && value !== null
-      ? Object.values(value).flatMap(stringLeavesOf)
-      : [];
-
-const pick = (bag: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> =>
-  Object.fromEntries(keys.flatMap((key) => (Object.hasOwn(bag, key) ? [[key, bag[key]]] : [])));
-
 function unread(
   record: ResourceState,
   refresh: ObservedBaselineRefresh,
@@ -999,9 +977,4 @@ function forwardGenerationsOf(
     out.push({ properties: refresh.op.attemptedProperties });
   }
   return out;
-}
-
-/** An empty `noEchoLeaves` array marks nothing; a malformed value still counts as marked. */
-function marksNoEchoLeaf(field: unknown): boolean {
-  return field !== undefined && !(Array.isArray(field) && field.length === 0);
 }

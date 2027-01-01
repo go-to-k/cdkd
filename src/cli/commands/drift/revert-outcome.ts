@@ -2,6 +2,7 @@ import { withClusterDecidedValues } from '../../../provisioning/db-cluster-membe
 import { withFailedTagCaptureUnread } from '../../../provisioning/unread-keys.js';
 import {
   declaredKeysHeldByTemplate,
+  withoutKeys,
   withUncapturedKeysUnread,
 } from '../../../provisioning/uncaptured-keys.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -415,15 +416,26 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     );
     if (provider.canonicalizeDriftPair) {
       const uncanonicalized = desiredProperties;
-      desiredProperties = (
-        await provider.canonicalizeDriftPair(
-          outcome.resourceType,
-          desiredProperties,
-          outcome.awsProperties,
-          stateResource.properties ?? {},
-          stateResource
-        )
-      ).baseline;
+      const pairedOf = async (bag: Record<string, unknown>): Promise<Record<string, unknown>> =>
+        (
+          await provider.canonicalizeDriftPair!(
+            outcome.resourceType,
+            bag,
+            outcome.awsProperties,
+            stateResource.properties ?? {},
+            stateResource
+          )
+        ).baseline;
+      desiredProperties = await pairedOf(uncanonicalized);
+      if (templateKeys.size > 0) {
+        // A provider tells an older release's baseline by the keys it lacks.
+        const recorded = await pairedOf(withoutKeys(uncanonicalized, templateKeys));
+        const isTemplateKey = ([key]: [string, unknown]): boolean => templateKeys.has(key);
+        desiredProperties = {
+          ...withoutKeys(recorded, templateKeys),
+          ...Object.fromEntries(Object.entries(desiredProperties).filter(isTemplateKey)),
+        };
+      }
       pairRewritten = pairRewrittenKeys(
         uncanonicalized,
         desiredProperties,

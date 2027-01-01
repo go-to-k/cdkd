@@ -298,7 +298,7 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
   );
   const record = { ...args.record, observedProperties: unsent };
   const notRecorded = new Set(
-    declaredKeysHeldByTemplate({ ...args.record, observedProperties: args.unsent }, read).filter(
+    declaredKeysHeldByTemplate(record, read).filter(
       (key) => hasOwnKey(read, key) && read[key] !== undefined
     )
   );
