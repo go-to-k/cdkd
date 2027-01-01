@@ -62,8 +62,8 @@ export async function installExpectedBaseline(
       target,
       read,
       routeAttempts,
-      older?.later,
-      older?.unaccepted
+      older?.fsxHistory ?? older?.later,
+      older?.fsxAttempts
     );
   if (routes) read = routes(read);
   const readContext = buildReadCurrentStateContext({ resources: stateResources }, logicalId);

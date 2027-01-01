@@ -196,7 +196,7 @@ it.each(['OntapConfiguration', 'OpenZFSConfiguration'])(
     const now = missed({ resourceType, properties: properties() });
     const { record, reads } = await nextDeploy({
       now, versions: [at(missed({ resourceType, properties: properties(['rtb-b']) })), at(prior)],
-      live: properties(['rtb-b', 'rtb-c']),
+      live: properties(['rtb-b', 'rtb-c', 'rtb-a']),
       segments: [{
         ...operation('UPDATE', prior), operations: [],
         failedOperations: [{ logicalId: ID, changeType: 'UPDATE', resourceType, physicalId: 'r-1',
@@ -205,6 +205,17 @@ it.each(['OntapConfiguration', 'OpenZFSConfiguration'])(
     });
     expect(reads).toBe(2);
     expect(record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-b'] });
+    const newer = await nextDeploy({
+      now, savedAt: 60_000, live: properties(['rtb-a', 'rtb-b', 'rtb-c']),
+      versions: [at(missed({ resourceType, properties: properties(['rtb-b']) })), at(prior)],
+      segments: [{
+        ...operation('UPDATE', prior),
+        operations: [{ logicalId: ID, resourceType, physicalId: 'r-1', changeType: 'UPDATE',
+          previousState: prior, properties: properties(['rtb-c']), provisionedBy: 'sdk' }],
+      }],
+    });
+    expect(newer.reads).toBe(2);
+    expect(newer.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-b'] });
   }
 );
 

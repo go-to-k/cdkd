@@ -261,6 +261,9 @@ change_live_routes
 CDKD_TEST_REMOVAL=true rollback_and_check baseline RouteA 1:05:00
 CDKD_TEST_REMOVAL=true deploy_and_check omit RouteA 2:06:00
 CDKD_TEST_UPDATE=true rollback_and_check omit RouteA 2:06:00
+# A clean rollback can journal the failed queue. Settle it before seeding a new interruption.
+CDKD_TEST_REMOVAL=true CDKD_TEST_UPDATE=sibling deploy_and_check omit RouteA 3:07:00
+CDKD_TEST_REMOVAL=true deploy_and_check omit RouteA 2:06:00
 seed_route_retry RouteA RouteB
 CDKD_TEST_UPDATE=true deploy_and_check redeclare RouteB 2:06:00
 assert_gone "the retry left a journal" aws s3api head-object --bucket "${STATE_BUCKET}" \

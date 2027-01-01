@@ -12,8 +12,9 @@ import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equalit
 const SAME_DEPLOY_SAVES_WITHIN_MS = 10_000;
 
 export interface JournaledBaseline {
-  /** A refused attempt matters for masking but cannot establish ownership. */
-  unaccepted?: WeakSet<object> | undefined;
+  /** A failed attempt may have reached AWS but is never a completed declaration. */
+  fsxAttempts?: WeakMap<object, boolean> | undefined;
+  fsxHistory?: readonly Record<string, unknown>[];
   record: ResourceState;
   /** What the resource was sent or held after it: a key one of them changed is no longer its own. */
   later: readonly Record<string, unknown>[];
@@ -24,7 +25,7 @@ export interface JournaledBaseline {
 }
 
 export interface JournalVerdicts {
-  unaccepted?: WeakSet<object> | undefined;
+  fsxAttempts?: WeakMap<object, boolean> | undefined;
   found: Map<string, JournaledBaseline>;
   /** Ids the journal decided, `found` or not: no other source may answer for them. */
   settled: ReadonlySet<string>;
@@ -88,11 +89,13 @@ export function journaledBaselines(
       } else if (!besideOld && !settled.has(op.logicalId)) {
         if (
           op.resourceType === 'AWS::FSx::FileSystem' &&
-          op.acceptedWrite !== true &&
           op.attemptedProperties &&
           typeof op.attemptedProperties === 'object'
         ) {
-          (verdicts.unaccepted ??= new WeakSet()).add(op.attemptedProperties);
+          (verdicts.fsxAttempts ??= new WeakMap()).set(
+            op.attemptedProperties,
+            op.acceptedWrite === true
+          );
         }
         noteLater(op.logicalId, op.attemptedProperties);
       }
@@ -132,7 +135,7 @@ export function journaledBaselines(
         const later = [record.properties ?? {}, ...(laterOf.get(logicalId) ?? [])];
         found.set(logicalId, {
           record: before,
-          ...(verdicts.unaccepted && { unaccepted: verdicts.unaccepted }),
+          ...(verdicts.fsxAttempts && { fsxAttempts: verdicts.fsxAttempts }),
           later,
           mayRepeat: mayRepeatFromJournal(before, record, later),
         });

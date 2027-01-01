@@ -29,7 +29,7 @@ export function withSettledRoutes(
   read: Record<string, unknown>,
   attempts?: FsxRouteAttempts,
   later?: readonly Bag[],
-  unaccepted?: WeakSet<object>
+  failed?: WeakMap<object, boolean>
 ): ((bag: Bag) => Bag) | undefined {
   if (
     (prior && (prior.provisionedBy !== 'sdk' || prior.physicalId !== target.physicalId)) ||
@@ -44,20 +44,28 @@ export function withSettledRoutes(
   const live = routeIds(read[key]);
   if (!live) return undefined;
   const declared = routeIds(target.properties?.[key]);
-  const before =
-    routeIds(prior?.properties?.[key]) ?? readRouteIds(prior?.observedProperties?.[key]) ?? [];
-  const ids = new Set(declared ?? before);
+  const ids = new Set(declared);
   if (!declared) {
     if (Object.hasOwn(target.properties?.[key] ?? {}, 'RouteTableIds')) return undefined;
-    const reconcile = (list: string[]) => {
-      for (const id of before) if (!list.includes(id) && !live.includes(id)) ids.delete(id);
-      for (const id of list) if (live.includes(id)) ids.add(id);
-    };
-    for (const list of attempts?.lists ?? []) reconcile(list);
+    let before =
+      routeIds(prior?.properties?.[key]) ?? readRouteIds(prior?.observedProperties?.[key]);
+    const pending = [...(attempts?.lists ?? [])];
+    // Newest first. A completed declaration supersedes all older associations.
     for (const bag of later ?? []) {
-      if (unaccepted?.has(bag)) continue;
       const list = routeIds(bag[key]);
-      if (list) reconcile(list);
+      if (!list) continue;
+      const accepted = failed?.get(bag);
+      if (accepted === undefined) {
+        before = list;
+        break;
+      }
+      if (accepted) pending.push(list);
+    }
+    if (!before && !pending.length) return undefined;
+    for (const id of before ?? []) ids.add(id);
+    for (const list of pending) {
+      for (const id of before ?? []) if (!list.includes(id) && !live.includes(id)) ids.delete(id);
+      for (const id of list) if (live.includes(id)) ids.add(id);
     }
   }
   return (bag) => {

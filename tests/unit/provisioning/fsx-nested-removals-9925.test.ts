@@ -257,28 +257,29 @@ describe('FSx nested settings after omission', () => {
       expect(updates()).toEqual(saved.length ? [{ FileSystemId: physicalId, [key]: { RemoveRouteTableIds: saved } }] : []);
     });
 
-    it.each(['declared', 'omitted', 'retry', 'no baseline', 'journal', 'refresh', 'journal change'])(
+    it.each(['declared', 'omitted', 'retry', 'no baseline', 'journal', 'refresh', 'journal change', 'readded', 'first read'])(
       'preserves an outside ' + key + ' route across a sibling edit ($0) and clear', async (mode) => {
         const retry = mode === 'retry' || mode === 'no baseline';
-        const journal = mode === 'journal' || mode === 'refresh' || mode === 'journal change';
-        const managed = retry || mode === 'journal change' ? b : a;
-        const outside = 'rtb-cccc';
+        const moved = mode === 'journal change' || mode === 'readded';
+        const journal = mode === 'journal' || mode === 'refresh' || moved;
+        const managed = retry || moved ? b : a;
+        const outside = mode === 'readded' ? a : 'rtb-cccc';
         const time = { WeeklyMaintenanceStartTime: '2:06:00' };
         const prior = journal
           ? record(properties(key, mode === 'refresh' ? time : { WeeklyMaintenanceStartTime: '1:05:00' }))
-          : record(props(mode === 'declared' ? [a] : undefined), mode === 'no baseline' ? undefined : props([a]));
+          : record(props(mode === 'declared' ? [a] : undefined), mode === 'no baseline' || mode === 'first read' ? undefined : props([a]));
         const op = {
           logicalId: 'Fs', resourceType, physicalId, changeType: 'UPDATE', provisionedBy: 'sdk',
         };
         const initial = record(props(), props([a]));
         const segments = journal ? [
-          ...(mode === 'journal change' ? [{ timestamp: 1, operations: [{
+          ...(moved ? [{ timestamp: 1, operations: [{
             ...op, previousState: initial, properties: props([b]),
           }] }] : []),
           { timestamp: 2, failedOperations: [{
             ...op, previousState: prior, attemptedProperties: props([outside]), acceptedWrite: false,
           }], operations: [{
-            ...op, previousState: mode === 'journal change' ? record(props([b])) : initial,
+            ...op, previousState: moved ? record(props([b])) : initial,
             properties: prior.properties,
           }] },
         ] : [];
@@ -286,7 +287,8 @@ describe('FSx nested settings after omission', () => {
         send.mockImplementation(async (cmd) => {
           if (cmd instanceof UpdateFileSystemCommand) return {};
           if (!(cmd instanceof DescribeFileSystemsCommand)) throw new Error(cmd.constructor.name);
-          const routes = updates().length > sends ? [outside] : [managed, outside];
+          const extras = mode === 'first read' ? [] : [outside];
+          const routes = updates().length > sends ? extras : [managed, ...extras];
           return { FileSystems: [{
             FileSystemId: physicalId, Lifecycle: 'AVAILABLE',
             ...properties(key, { RouteTableIds: routes, ...time }),

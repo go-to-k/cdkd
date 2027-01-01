@@ -177,7 +177,7 @@ export async function versionedBaselines(
             before.observedBaselineRefused !== true
           ) {
             const baseline = takenFrom(before, now, logicalId, body, later, secretSeen);
-            if (journal.unaccepted) baseline.unaccepted = journal.unaccepted;
+            if (journal.fsxAttempts) baseline.fsxAttempts = journal.fsxAttempts;
             found.set(logicalId, baseline);
           }
         }
@@ -192,7 +192,14 @@ export async function versionedBaselines(
     const { record, later: journaled } = journal.found.get(logicalId)!;
     const all = [...journaled, ...later];
     const mayRepeat = mayRepeatFromJournal(record, now, all);
-    found.set(logicalId, { record, later: all, mayRepeat, unaccepted: journal.unaccepted });
+    const baseline: JournaledBaseline = { record, later: all, mayRepeat };
+    if (now.resourceType === 'AWS::FSx::FileSystem') {
+      // The versions after the journal are newer than the declarations it holds.
+      const versions = later.slice(1 + (journal.later.get(logicalId)?.length ?? 0));
+      baseline.fsxHistory = [later[0]!, ...versions, ...journaled];
+      baseline.fsxAttempts = journal.fsxAttempts;
+    }
+    found.set(logicalId, baseline);
   }
   return found;
 }
