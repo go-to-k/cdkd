@@ -1621,6 +1621,11 @@
       "scenarios": []
     },
     {
+      "name": "dms-replication-instance-resize",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "docdb-fix-forward-orphan",
       "annotated": false,
       "scenarios": []
@@ -5964,6 +5969,7 @@
     "diff-prefix-migration",
     "diff-superseded-old-copy",
     "diff-unreadable-condition-parameter",
+    "dms-replication-instance-resize",
     "docdb-fix-forward-orphan",
     "docdb-global-cluster",
     "docdb-restore",

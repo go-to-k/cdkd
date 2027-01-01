@@ -83,6 +83,7 @@ import {
 import { patchWrittenTopLevelKeys } from '../cc-readback-omitted-removals.js';
 import { markTouched, markTouchedKeysOnFailure, notingRequest } from './failed-update-marks.js';
 import { sendWithoutRefusedUnchanged, unchangedResentKeys, type UpdateMarks } from './unchanged-write-only-resend.js'; // prettier-ignore
+import { resendWhileInstanceChanges } from './replication-instance-resend.js';
 import { retryHandlerToken } from './handler-token-retry.js';
 import { settleSecondCallRefusal } from './feature-group-second-call.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
@@ -671,8 +672,9 @@ export async function applyUpdateInIdLogScope(
     };
     const debug = (message: string) => idLog.debug(message);
     const unchanged = unchangedResentKeys(resourceType, patch, cleanProperties, cleanPreviousProperties, context); // prettier-ignore
+    const instance = { logicalId, desired: cleanProperties, info: (m: string) => idLog.info(m), read: () => readCcResourceModelOutcome.call(this, resourceType, target.physicalId, idLog, { retryThrottles: true }) }; // prettier-ignore
     const sendOnce = (ops: readonly JsonPatchOp[], marks: UpdateMarks) =>
-      retryHandlerToken(resourceType, () => submitOnce(ops, marks), { sleep: (ms) => this.sleep(ms), debug }); // prettier-ignore
+      resendWhileInstanceChanges(resourceType, ops, () => retryHandlerToken(resourceType, () => submitOnce(ops, marks), { sleep: (ms) => this.sleep(ms), debug }), instance); // prettier-ignore
     const submit = (ops: readonly JsonPatchOp[], written?: string[]) =>
       sendWithoutRefusedUnchanged(ops, { unchanged, written, debug, marks: context }, sendOnce);
     const sent: string[] = [];

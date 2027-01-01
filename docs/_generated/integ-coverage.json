@@ -2741,6 +2741,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -2952,6 +2953,9 @@
           "l2"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -3347,6 +3351,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -3548,6 +3553,9 @@
           "l2"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -4004,6 +4012,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -4202,6 +4211,9 @@
           "l2"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -4577,6 +4589,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -4783,6 +4796,9 @@
           "l2"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -5703,6 +5719,7 @@
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -5965,6 +5982,9 @@
           "l1"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -6464,6 +6484,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -6660,6 +6681,9 @@
           "l2"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -7056,6 +7080,7 @@
         "destroy-network-gaps",
         "diagnose-failed-deploy",
         "diff-cross-stack-ssm",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -7360,6 +7385,9 @@
         "diff-cross-stack-ssm": [
           "l1",
           "literal"
+        ],
+        "dms-replication-instance-resize": [
+          "l2"
         ],
         "docdb-fix-forward-orphan": [
           "l2"
@@ -7944,6 +7972,7 @@
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -8153,6 +8182,9 @@
           "literal"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -10622,6 +10654,7 @@
         "diff-superseded-old-copy",
         "diff-unreadable-condition-parameter",
         "dlm-lifecycle-policy",
+        "dms-replication-instance-resize",
         "docdb-neptune",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
@@ -10997,6 +11030,9 @@
         "dlm-lifecycle-policy": [
           "l2",
           "literal"
+        ],
+        "dms-replication-instance-resize": [
+          "l2"
         ],
         "docdb-neptune": [
           "l2"
@@ -16780,6 +16816,7 @@
         "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
         "diff-unreadable-condition-parameter",
+        "dms-replication-instance-resize",
         "docdb-neptune",
         "drift-cc-read-only-props",
         "drift-dependent-readers",
@@ -17101,6 +17138,9 @@
         "diff-unreadable-condition-parameter": [
           "l1",
           "literal"
+        ],
+        "dms-replication-instance-resize": [
+          "l1"
         ],
         "docdb-neptune": [
           "l2"
