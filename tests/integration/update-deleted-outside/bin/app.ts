@@ -90,6 +90,19 @@ exports.handler = (event, context) => {
     },
   });
   new cdk.CfnCustomResource(observer, 'Lookup', { serviceToken: handler.attrArn });
+  const peer = new cdk.aws_lambda.CfnFunction(observer, 'Peer', {
+    handler: 'index.handler',
+    runtime: 'nodejs22.x',
+    role: role.roleArn,
+    code: { zipFile: 'exports.handler = async () => true;' },
+  });
+  const release = new cdk.aws_lambda.CfnVersion(observer, 'Release', { functionName: handler.ref });
+  new cdk.aws_lambda.CfnVersion(observer, 'PeerRelease', { functionName: peer.ref });
+  new cdk.aws_ssm.CfnParameter(observer, 'ReleaseReader', {
+    name: `/cdkd-integ/${observer.stackName}/release`,
+    type: 'String',
+    value: release.attrVersion,
+  });
   const child = new cdk.NestedStack(observer, 'Source');
   child.nestedStackResource!.overrideLogicalId('Source');
   const group = new cdk.aws_logs.CfnLogGroup(child, 'ChildGroup', {

@@ -93,6 +93,11 @@ it.each([
   const row = { ...deleted, resourceType: target.resourceType };
   const source = report('S', { Target: target, Parent: parent }, [row]);
   expect(deletedResourceIds([source])[0]!.ids).toEqual(own);
+  if (child.endsWith('Version')) {
+    const peer = { ...target, physicalId: 'another:1', properties: { [input]: 'another' },
+      attributes: { [type + 'Id']: 'another', Version: '1' } };
+    expect(deletedResourceIds([report('S', { Target: target, Parent: parent, Peer: peer }, [row])])[0]!.ids).toEqual(own);
+  }
   const captured = { ...parent, observedProperties: { ...parent.attributes } };
   expect(deletedResourceIds([report('S', { Target: target, Parent: captured }, [row])])[0]!.ids).toEqual(own);
   const both = report('S', source.state.resources, [row, { ...deleted, logicalId: 'Parent', resourceType: parent.resourceType }]);
@@ -113,6 +118,20 @@ it.each(['CloudWatchAlarmTemplate', 'EventBridgeRuleTemplate'])('recognizes the 
     [{ ...deleted, resourceType }])])[0]!.ids;
   expect(ids(group)).toEqual(['template']);
   expect(ids({ ...group, resourceType: 'AWS::MediaLive::Channel' })).toContain('group-id');
+});
+
+it('a second function with the same version number cannot authorize an alias revert', () => {
+  const version = (name: string) => ({
+    resourceType: 'AWS::Lambda::Version', physicalId: `arn:aws:lambda:us-east-1:example:function:${name}:1`,
+    properties: { FunctionName: name }, attributes: { Version: '1' },
+  });
+  const alias = { resourceType: 'AWS::Lambda::Alias', physicalId: 'alias', properties: { FunctionVersion: '1' }, dependencies: ['Target'] };
+  const change = { logicalId: 'Alias', resourceType: alias.resourceType, kind: 'drifted', changes: [{ path: 'FunctionVersion' }],
+    awsProperties: { FunctionVersion: '2' } } as unknown as DriftedOutcome;
+  const target = version('orders');
+  const source = report('S', { Target: target, Peer: version('billing'), Alias: alias },
+    [{ ...deleted, resourceType: target.resourceType }, change]);
+  expect(deletedReferenceRefusals([source], () => [], () => false).has(change)).toBe(true);
 });
 
 it('a URL cannot shield a deleted function by forwarding its qualified ARN under the same key', () => {

@@ -39,7 +39,7 @@ export class UpdateDeletedOutsideStack extends cdk.Stack {
       new cdk.CfnResource(this, 'Bucket', {
         type: 'AWS::S3Tables::TableBucket',
         properties: {
-          TableBucketName: `${this.stackName.toLowerCase()}-${this.account}`,
+          TableBucketName: `${this.stackName.toLowerCase()}-${this.account}${process.env['CDKD_TEST_TABLE_SUFFIX'] ?? ''}`,
           UnreferencedFileRemoval: {
             Status: 'Enabled',
             UnreferencedDays: 5,

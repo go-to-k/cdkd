@@ -89,6 +89,8 @@ function deletedIds(record: WriterRecord, live: ReadonlySet<string>): string[] {
       (live.has(injectiveKey('identity', name.toLowerCase(), value)) ||
         live.has(injectiveKey('identity', (type + name).toLowerCase(), value)) ||
         (!parts.includes(value) &&
+          // Version numbers are local to their parent, even when the physical ID is an ARN.
+          !(type.endsWith('Version') && /Version(Number|Id|Name)?$/i.test(name)) &&
           !(value.startsWith('arn:') && isOwnArnAttribute(type, name)) &&
           live.has(injectiveKey('attribute', name, value))))
     )

@@ -28,6 +28,8 @@ cd "$(dirname "$0")"
 . ../cr-log-groups.sh
 
 unset CDKD_TEST_OBSERVER CDKD_TEST_REFRESH
+# S3 Tables can reserve a deleted name beyond the end of the preceding run.
+export CDKD_TEST_TABLE_SUFFIX="-$(openssl rand -hex 4)"
 
 STACK="CdkdUpdateDeletedOutsideExample"
 OBSERVER_STACK="CdkdDeletedObserverExample"
@@ -42,6 +44,7 @@ FROM_CHILD="/cdkd-integ/${OBSERVER_STACK}/from-child"
 SHARED_ZONE="/cdkd-integ/${OBSERVER_STACK}/shared-zone"
 ADDRESS_READER="/cdkd-integ/${OBSERVER_STACK}/address"
 GUARDRAIL_READER="/cdkd-integ/${OBSERVER_STACK}/guardrail"
+RELEASE_READER="/cdkd-integ/${OBSERVER_STACK}/release"
 OBSERVER_STARTED=false
 GROUP_NAME="/apps/${STACK}"
 ARN_REFERENCE_NAME="/cdkd-integ/${STACK}/arn"
@@ -74,7 +77,7 @@ cleanup() {
   fi
   aws kinesis delete-stream --stream-name "${STACK}-stream" --region "${REGION}" >/dev/null 2>&1 || true
   aws s3tables delete-table-bucket --region "${REGION}" --table-bucket-arn \
-    "arn:aws:s3tables:${REGION}:$(aws sts get-caller-identity --query Account --output text):bucket/cdkdupdatedeletedoutsideexample-$(aws sts get-caller-identity --query Account --output text)" \
+    "arn:aws:s3tables:${REGION}:$(aws sts get-caller-identity --query Account --output text):bucket/cdkdupdatedeletedoutsideexample-$(aws sts get-caller-identity --query Account --output text)${CDKD_TEST_TABLE_SUFFIX}" \
     >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "/cdkd-integ/${STACK}/pointer" --region "${REGION}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${ARN_REFERENCE_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
@@ -373,6 +376,20 @@ fi
 aws ec2 terminate-instances --instance-ids "${INSTANCE_ID}" --region "${REGION}" >/dev/null
 aws ec2 delete-subnet --subnet-id "${FIRST_SUBNET}" --region "${REGION}"
 aws ec2 wait instance-terminated --instance-ids "${INSTANCE_ID}" --region "${REGION}"
+release_value() {
+  aws ssm get-parameter --name "${RELEASE_READER}" --region "${REGION}" --query Parameter.Value --output text
+}
+RELEASE="$(jq -er '.resources.Release.attributes.Version | select(test("^[1-9][0-9]*$"))' <<<"${OBSERVER_STATE}")"
+HANDLER="$(jq -er '.resources.LookupHandler.physicalId | select(length > 0)' <<<"${OBSERVER_STATE}")"
+if [ "$(release_value)" != "${RELEASE}" ] ||
+  ! jq -e --arg v "${RELEASE}" '.resources | .PeerRelease.attributes.Version == $v and
+    .PeerRelease.physicalId != .Release.physicalId and .Release.physicalId == (.LookupHandler.attributes.Arn + ":" + $v)' \
+    <<<"${OBSERVER_STATE}" >/dev/null; then
+  echo "FAIL: expected matching version numbers on two distinct functions" >&2
+  exit 1
+fi
+aws lambda delete-function --function-name "${HANDLER}" --qualifier "${RELEASE}" --region "${REGION}"
+aws ssm put-parameter --name "${RELEASE_READER}" --value manual --overwrite --region "${REGION}" >/dev/null
 guardrail_value() {
   aws ssm get-parameter --name "${GUARDRAIL_READER}" --region "${REGION}" --query Parameter.Value --output text
 }
@@ -391,12 +408,17 @@ test "$(zone_value)" = manual
 aws logs delete-log-group --log-group-name "${CHILD_GROUP}" --region "${REGION}"
 aws ssm put-parameter --name "${FROM_CHILD}" --value manual --overwrite --region "${REGION}" >/dev/null
 CHILD_LOG="${LOG_DIR}/phase2d.log"
-revert_identity_snapshot "${CHILD_LOG}.before" "${OBSERVER_STACK}" FromChild SharedZone GuardrailReader AddressReader
+revert_identity_snapshot "${CHILD_LOG}.before" "${OBSERVER_STACK}" FromChild SharedZone GuardrailReader AddressReader ReleaseReader
 RC=0
 CDKD_TEST_OBSERVER=true node "${LOCAL_DIST}" drift "${OBSERVER_STACK}" --revert --yes \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${CHILD_LOG}" 2>&1 || RC=$?
 cat "${CHILD_LOG}"
-revert_identity_verify "${CHILD_LOG}.before" "${CHILD_LOG}.after" 4 "${CHILD_LOG}" expect-refusal
+revert_identity_verify "${CHILD_LOG}.before" "${CHILD_LOG}.after" 5 "${CHILD_LOG}" expect-refusal
+if ! grep -qF 'ReleaseReader (AWS::SSM::Parameter): refused to revert — its revert would send the id of Release (AWS::Lambda::Version)' "${CHILD_LOG}" ||
+  [ "$(release_value)" != manual ]; then
+  echo "FAIL: another function's version allowed a revert to the deleted version" >&2
+  exit 1
+fi
 if ! grep -qF 'GuardrailVersion (AWS::Bedrock::GuardrailVersion): NOT reverted' "${CHILD_LOG}" ||
   [ "$(guardrail_value)" != "${GUARDRAIL_ID}" ]; then
   echo "FAIL: deleting a version prevented restoration of the surviving guardrail ID" >&2
@@ -420,6 +442,7 @@ assert_gone "observer VPC survived destroy" aws ec2 describe-vpcs --vpc-ids "${V
 assert_gone "zone parameter survived destroy" aws ssm get-parameter --name "${SHARED_ZONE}" --region "${REGION}"
 assert_gone "address parameter survived destroy" aws ssm get-parameter --name "${ADDRESS_READER}" --region "${REGION}"
 assert_gone "guardrail parameter survived destroy" aws ssm get-parameter --name "${GUARDRAIL_READER}" --region "${REGION}"
+assert_gone "release parameter survived destroy" aws ssm get-parameter --name "${RELEASE_READER}" --region "${REGION}"
 assert_gone "guardrail survived destroy" aws bedrock get-guardrail --guardrail-identifier "${GUARDRAIL_ID}" --region "${REGION}"
 assert_gone "observer state survived destroy" aws s3api head-object \
   --bucket "${STATE_BUCKET}" --key "${OBSERVER_PREFIX}/state.json"
