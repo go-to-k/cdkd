@@ -39,7 +39,7 @@ function stack(stackName: string): unknown {
     displayName: stackName,
     artifactId: stackName,
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     messages: [],
   };
 }

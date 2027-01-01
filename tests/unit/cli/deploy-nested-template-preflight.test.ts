@@ -519,7 +519,7 @@ function makeStack(stackName: string, overrides: Record<string, unknown> = {}) {
     displayName: stackName,
     artifactId: stackName,
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: 'us-east-1',
     ...overrides,
   };
@@ -610,7 +610,7 @@ describe('cdkd deploy refuses a malformed nested-template tree pre-flight (issue
   it('refuses a stack pulled in only as a dependency of the selection', async () => {
     const bad = writeTemplate('bad.json', { Self: 'bad.json' });
     synthStacks.value = [
-      makeStack('Consumer', { dependencyNames: ['Producer'] }),
+      makeStack('Consumer', { dependencyNames: ['Producer'], dependencyIds: ['Producer'] }),
       makeStack('Producer', { nestedTemplates: { Bad: bad } }),
     ];
 

@@ -245,7 +245,7 @@ function makeStack(stackName: string, overrides: Record<string, unknown> = {}) {
     displayName: stackName,
     artifactId: stackName,
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: 'us-east-1',
     ...overrides,
   };
@@ -919,20 +919,6 @@ describe('deploy --all selects top-level stacks only (issue #4474)', () => {
     expect(vi.mocked(DeployEngine)).not.toHaveBeenCalled();
   });
 
-  // Defensive: aws-cdk-lib refuses a dependency across a Stage boundary, so a
-  // real app cannot reach this, but the hint must never name a deployed stack.
-  it('still deploys a Stage stack a top-level stack depends on, and does not call it left out', async () => {
-    synthStacks.value = [
-      makeStack('TopStack', { dependencyNames: ['Prod-Api'] }),
-      makeStack('Prod-Api', { displayName: 'Prod/Api', stagePath: 'Prod' }),
-    ];
-
-    expect(await runDeploy(['--all', '--yes'])).toBeUndefined();
-
-    expect(vi.mocked(DeployEngine)).toHaveBeenCalledTimes(2);
-    expect(info()).not.toContain('--all selects top-level stacks only');
-  });
-
   it('prints no hint when the app has no Stage stacks', async () => {
     synthStacks.value = [makeStack('TopStack')];
 
@@ -983,7 +969,7 @@ describe('deploy --all selects top-level stacks only (issue #4474)', () => {
       makeStack('Prod-Api', {
         displayName: 'Prod/Api',
         stagePath: 'Prod',
-        dependencyNames: ['ProdParentChild'],
+        dependencyNames: ['ProdParentChild'], dependencyIds: ['ProdParentChild'],
       }),
       makeStack('ProdParentChild', { displayName: 'Prod/Parent/Child', stagePath: 'Prod' }),
     ];

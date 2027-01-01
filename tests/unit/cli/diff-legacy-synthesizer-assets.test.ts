@@ -134,7 +134,7 @@ function synthResult(): unknown {
               },
             },
           },
-          dependencyNames: [],
+          dependencyNames: [], dependencyIds: [],
           legacyAssets: {
             assemblyDir: '/tmp/cdk.out',
             entries: [

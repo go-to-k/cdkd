@@ -4,14 +4,15 @@ import {
 } from '../../../analyzer/cross-stack-deps.js';
 import { inRunConsumersOf, type InRunConsumers } from '../../../deployment/in-run-consumers.js';
 import type { CrossStackScanStack } from '../../../analyzer/cross-stack-deps.js';
-import { stacksForDependency } from '../../stack-matcher.js';
+import { declaredDependencies } from '../../stack-matcher.js';
 import type { StackLike } from '../../stack-matcher.js';
 
 export type ClosureStack = CrossStackScanStack &
   StackLike & {
     region?: string | undefined;
     stagePath?: string | undefined;
-    dependencyNames: readonly string[];
+    artifactId: string;
+    dependencyIds: readonly string[];
   };
 
 /** Called once per dependency. Answering `false` leaves it out, with whatever only it needs. */
@@ -28,9 +29,7 @@ export function dependencyWalker<T extends ClosureStack>(
     const visited = new Set(selected);
     const add = (stack: T): void => {
       const deps = new Set<T>();
-      for (const depName of stack.dependencyNames) {
-        for (const dep of stacksForDependency(depName, stack, allStacks)) deps.add(dep);
-      }
+      for (const dep of declaredDependencies(stack, allStacks)) deps.add(dep);
       for (const producer of inferred.get(stack) ?? []) {
         if (producer !== stack && inApp.has(producer)) deps.add(producer);
       }
@@ -45,6 +44,15 @@ export function dependencyWalker<T extends ClosureStack>(
     for (const stack of selected) add(stack);
     return out;
   };
+}
+
+/** The edges `dependenciesInPool` walks. */
+export function followedByRun<T>(
+  pool: readonly T[],
+  leftOut: ReadonlySet<T>
+): (from: T, to: T) => boolean {
+  const inPool = new Set(pool);
+  return (from, to) => !inPool.has(from) || inPool.has(to) || leftOut.has(to);
 }
 
 /**
@@ -62,11 +70,8 @@ export function dependenciesInPool<T extends ClosureStack>(
   const visited = new Set([stack]);
   const found = new Set<T>();
   const visit = (from: T): void => {
-    const named = from.dependencyNames.flatMap((name) => [
-      ...stacksForDependency(name, from, pool),
-      ...(leftOut.size > 0 ? stacksForDependency(name, from, allStacks) : []),
-    ]);
-    for (const dep of [...named, ...(inferred.get(from) ?? [])]) {
+    const declared = declaredDependencies(from, leftOut.size > 0 ? [...pool, ...allStacks] : pool);
+    for (const dep of [...declared, ...(inferred.get(from) ?? [])]) {
       if (visited.has(dep)) continue;
       if (!inPool.has(dep) && from === stack && !leftOut.has(dep)) continue;
       visited.add(dep);

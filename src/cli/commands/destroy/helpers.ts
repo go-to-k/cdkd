@@ -16,13 +16,13 @@ import type {
   DeploymentEventsPruneResult,
 } from '../../../state/deployment-events-store.js';
 
-export function orderConsumersBeforeProducers(
-  stackNames: string[],
-  consumerToProducers: Map<string, Set<string>>
-): string[] {
-  const pendingConsumers = new Map<string, Set<string>>();
-  for (const name of stackNames) {
-    pendingConsumers.set(name, new Set());
+export function orderConsumersBeforeProducers<T>(
+  stacks: readonly T[],
+  consumerToProducers: ReadonlyMap<T, ReadonlySet<T>>
+): T[] {
+  const pendingConsumers = new Map<T, Set<T>>();
+  for (const stack of stacks) {
+    pendingConsumers.set(stack, new Set());
   }
   for (const [consumer, producers] of consumerToProducers) {
     for (const producer of producers) {
@@ -30,18 +30,18 @@ export function orderConsumersBeforeProducers(
     }
   }
 
-  const emitted = new Set<string>();
-  const ordered: string[] = [];
-  while (ordered.length < stackNames.length) {
-    const next = stackNames.find(
-      (name) =>
-        !emitted.has(name) && [...(pendingConsumers.get(name) ?? [])].every((c) => emitted.has(c))
+  const emitted = new Set<T>();
+  const ordered: T[] = [];
+  while (ordered.length < stacks.length) {
+    const next = stacks.find(
+      (stack) =>
+        !emitted.has(stack) && [...(pendingConsumers.get(stack) ?? [])].every((c) => emitted.has(c))
     );
-    if (!next) {
-      for (const name of stackNames) {
-        if (!emitted.has(name)) {
-          emitted.add(name);
-          ordered.push(name);
+    if (next === undefined) {
+      for (const stack of stacks) {
+        if (!emitted.has(stack)) {
+          emitted.add(stack);
+          ordered.push(stack);
         }
       }
       break;

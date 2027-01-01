@@ -148,7 +148,7 @@ function stageStack(
     stagePath: stage,
     artifactId: `${stage}${id}`,
     template,
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     ...(region !== undefined && { region }),
   };
 }
@@ -332,8 +332,8 @@ describe('cdkd destroy over a stackName two regions share (#5176)', () => {
     await destroySwallowingExit(['**', '--force']);
     expect(destroyed()).toEqual([
       'Shared@us-east-1',
-      'Shared@us-west-2',
       'SharedDb@us-east-1',
+      'Shared@us-west-2',
       'SharedDb@us-west-2',
     ]);
   });

@@ -1,3 +1,4 @@
+import { canonicalizeRegion } from '../utils/aws-partition.js';
 import { declaresNoEcho } from '../deployment/noecho-declared.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { pseudoParameterValue } from '../deployment/intrinsic-resolver/pseudo-parameter-values.js';
@@ -14,25 +15,13 @@ export interface CrossStackScanStack {
  */
 export type CrossStackRefKind = 'ImportValue' | 'GetStackOutput';
 
-export interface InferCrossStackStackDepsOptions {
+export interface InferCrossStackStackDepsOptions<T> {
   kinds?: readonly CrossStackRefKind[];
-  onRoleArnReference?: (consumerStackName: string, args: Record<string, unknown>) => void;
-}
-
-export function inferCrossStackStackDeps(
-  stacks: readonly CrossStackScanStack[],
-  opts?: InferCrossStackStackDepsOptions
-): Map<string, Set<string>> {
-  // Stacks can share a name (one Stage per region): union their producers.
-  const result = new Map<string, Set<string>>();
-  for (const [consumer, producers] of inferCrossStackDepsByStack(stacks, opts)) {
-    const names = result.get(consumer.stackName) ?? new Set<string>();
-    for (const producer of producers) {
-      if (producer.stackName !== consumer.stackName) names.add(producer.stackName);
-    }
-    result.set(consumer.stackName, names);
-  }
-  return result;
+  onRoleArnReference?: (consumer: T, args: Record<string, unknown>) => void;
+  /** What the order already holds. With it, a read that would close a cycle is left out. */
+  declared?: (stack: T) => Iterable<T>;
+  /** Whether the run's order follows this edge (default: every edge). */
+  follows?: (from: T, to: T) => boolean;
 }
 
 /**
@@ -41,7 +30,7 @@ export function inferCrossStackStackDeps(
  */
 export function inferCrossStackDepsByStack<
   T extends CrossStackScanStack & { region?: string | undefined; stagePath?: string | undefined },
->(stacks: readonly T[], opts?: InferCrossStackStackDepsOptions): Map<T, Set<T>> {
+>(stacks: readonly T[], opts?: InferCrossStackStackDepsOptions<T>): Map<T, Set<T>> {
   const kinds = opts?.kinds ?? (['ImportValue', 'GetStackOutput'] as const);
   const wantImportValue = kinds.includes('ImportValue');
   const wantGetStackOutput = kinds.includes('GetStackOutput');
@@ -74,12 +63,20 @@ export function inferCrossStackDepsByStack<
     const same = candidates.filter((c) => c.region === region);
     return same.length > 0 ? same : candidates;
   };
+  const preferStage = (candidates: T[], stack: T): T[] => {
+    const same = candidates.filter((c) => c.stagePath === stack.stagePath);
+    return same.length > 0 ? same : candidates;
+  };
 
-  const result = new Map<T, Set<T>>();
+  // By how sure the producer is. An earlier edge wins where two exclude each other, so one that is
+  // only possible never displaces a better one.
+  const certain: [T, T][] = [];
+  const inBranch: [T, T][] = []; // certain, in an Fn::If branch the deploy may not take
+  const beside: [T, T][] = []; // a region-agnostic stack the read fits
+  const likely: [T, T][] = []; // a computed Region: its parameters' Defaults, else the reader's own
+  const possible: [T, T][] = []; // every other candidate
   for (const stack of stacks) {
-    const producers = new Set<T>();
-
-    collectTemplateCrossStackRefs(stack.template, (kind, value, unconditional) => {
+    collectTemplateCrossStackRefs(stack.template, (kind, value, unconditional, taken) => {
       let found: T[] = [];
       if (kind === 'ImportValue') {
         if (!wantImportValue) return;
@@ -101,6 +98,10 @@ export function inferCrossStackDepsByStack<
           if (found.length > 1) {
             found = literal ? found.filter((s) => literalOwners?.has(s) === true) : [];
           }
+          if (found.some((s) => s.region !== stack.region)) {
+            for (const s of found) (s.region === undefined ? beside : likely).push([stack, s]);
+            found = [];
+          }
         }
       } else {
         if (
@@ -111,32 +112,89 @@ export function inferCrossStackDepsByStack<
           !Array.isArray(value) &&
           Object.hasOwn(value, 'RoleArn')
         ) {
-          opts.onRoleArnReference(stack.stackName, value as Record<string, unknown>);
+          opts.onRoleArnReference(stack, value as Record<string, unknown>);
         }
         if (!wantGetStackOutput) return;
         if (value && typeof value === 'object' && !Array.isArray(value)) {
           const args = value as Record<string, unknown>;
           const sn = args['StackName'];
           if (typeof sn === 'string') {
-            let named = stacks.filter((s) => s.stackName === sn && s !== stack);
-            const region = args['Region'];
-            if (typeof region === 'string') {
-              named = named.filter((s) => s.region === region || s.region === undefined);
+            const named = stacks.filter((s) => s.stackName === sn && s !== stack);
+            const ownRegion = args['Region'] === undefined || isRegionRef(args['Region']);
+            // Without the parameters: a deploy can give one another value than its Default.
+            const region = ownRegion
+              ? stack.region
+              : staticRegion(args['Region'], { ...stack, template: { Resources: {} } });
+            const there = named.filter((s) => s.region === region);
+            const agnostic = named.filter((s) => s.region === undefined);
+            if (typeof region === 'string' && there.length > 0) {
+              found = preferStage(there, stack);
+            } else if (typeof region === 'string' && agnostic.length < named.length) {
+              // A literal Region rules out the namesakes pinned elsewhere before the Stage counts.
+              const first = preferStage(
+                typeof args['Region'] === 'string' ? agnostic : named,
+                stack
+              );
+              for (const s of agnostic) (first.includes(s) ? beside : possible).push([stack, s]);
+            } else if (named.every((s) => s.region === named[0]!.region)) {
+              found = preferStage(named, stack);
             } else {
-              named = preferRegion(named, stack.region);
+              const assumed = staticRegion(args['Region'], stack);
+              const fit = named.filter((s) => s.region === assumed);
+              const first = preferStage(
+                assumed === undefined || fit.length === 0 ? preferRegion(named, stack.region) : fit,
+                stack
+              );
+              const list = ownRegion && first[0]!.region === undefined ? beside : likely;
+              list.push(...first.map((s): [T, T] => [stack, s]));
+              possible.push(
+                ...named.filter((s) => !first.includes(s)).map((s): [T, T] => [stack, s])
+              );
             }
-            const sameStage = named.filter((s) => s.stagePath === stack.stagePath);
-            found = sameStage.length > 0 ? sameStage : named;
           }
         }
       }
-      for (const producer of found) producers.add(producer);
+      for (const producer of found) (taken ? certain : inBranch).push([stack, producer]);
     });
-
-    result.set(stack, producers);
   }
 
+  const follows = opts?.follows ?? (() => true);
+  const result = new Map(stacks.map((s) => [s, new Set<T>()] as const));
+  const edges = new Map(
+    stacks.map(
+      (s) => [s, new Set([...(opts?.declared?.(s) ?? [])].filter((to) => follows(s, to)))] as const
+    )
+  );
+  for (const [reader, producer] of [...certain, ...inBranch, ...beside, ...likely, ...possible]) {
+    if (result.get(reader)!.has(producer)) continue;
+    if (opts?.declared && reaches(edges, producer, reader)) continue;
+    result.get(reader)!.add(producer);
+    if (follows(reader, producer)) edges.get(reader)!.add(producer);
+  }
   return result;
+}
+
+function staticRegion(value: unknown, scope: CrossStackNameScope): string | undefined {
+  const region = staticCrossStackName(value, scope);
+  return region === undefined ? undefined : canonicalizeRegion(region);
+}
+
+function isRegionRef(value: unknown): boolean {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (value as Record<string, unknown>)['Ref'] === 'AWS::Region'
+  );
+}
+
+/** Whether `to` is `from` or one of the stacks `from` runs after. */
+function reaches<T>(edges: ReadonlyMap<T, ReadonlySet<T>>, from: T, to: T): boolean {
+  const seen = new Set<T>([from]);
+  for (const at of seen) {
+    if (at === to) return true;
+    for (const next of edges.get(at) ?? []) seen.add(next);
+  }
+  return false;
 }
 
 export interface CrossStackNameScope extends CrossStackScanStack {
@@ -243,7 +301,9 @@ function staticRef(name: string, scope: CrossStackNameScope): string | undefined
 type OnCrossStackRef = (
   kind: 'ImportValue' | 'GetStackOutput',
   value: unknown,
-  unconditional: boolean
+  unconditional: boolean,
+  /** As `unconditional`, in every field of a resource and in an output too. */
+  taken: boolean
 ) => void;
 
 function collectTemplateCrossStackRefs(template: unknown, onRef: OnCrossStackRef): void {
@@ -252,8 +312,15 @@ function collectTemplateCrossStackRefs(template: unknown, onRef: OnCrossStackRef
     return;
   }
   for (const [section, body] of Object.entries(template as Record<string, unknown>)) {
-    if (section !== 'Resources' || !body || typeof body !== 'object' || Array.isArray(body)) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
       collectCrossStackRefs(body, onRef, false);
+      continue;
+    }
+    if (section !== 'Resources') {
+      for (const part of Object.values(body as Record<string, unknown>)) {
+        const condition = (part as Record<string, unknown> | null | undefined)?.['Condition'];
+        collectCrossStackRefs(part, onRef, false, section === 'Outputs' && condition === undefined);
+      }
       continue;
     }
     for (const resource of Object.values(body as Record<string, unknown>)) {
@@ -264,7 +331,7 @@ function collectTemplateCrossStackRefs(template: unknown, onRef: OnCrossStackRef
       const record = resource as Record<string, unknown>;
       const always = !Object.hasOwn(record, 'Condition');
       for (const [key, value] of Object.entries(record)) {
-        collectCrossStackRefs(value, onRef, always && key === 'Properties');
+        collectCrossStackRefs(value, onRef, always && key === 'Properties', always);
       }
     }
   }
@@ -273,13 +340,14 @@ function collectTemplateCrossStackRefs(template: unknown, onRef: OnCrossStackRef
 function collectCrossStackRefs(
   node: unknown,
   onRef: OnCrossStackRef,
-  unconditional: boolean
+  unconditional: boolean,
+  taken = unconditional
 ): void {
   if (!node || typeof node !== 'object') return;
 
   if (Array.isArray(node)) {
     for (const item of node) {
-      collectCrossStackRefs(item, onRef, unconditional);
+      collectCrossStackRefs(item, onRef, unconditional, taken);
     }
     return;
   }
@@ -287,20 +355,23 @@ function collectCrossStackRefs(
   const obj = node as Record<string, unknown>;
 
   if ('Fn::ImportValue' in obj) {
-    onRef('ImportValue', obj['Fn::ImportValue'], unconditional);
+    onRef('ImportValue', obj['Fn::ImportValue'], unconditional, taken);
   }
   if ('Fn::GetStackOutput' in obj) {
-    onRef('GetStackOutput', obj['Fn::GetStackOutput'], unconditional);
+    onRef('GetStackOutput', obj['Fn::GetStackOutput'], unconditional, taken);
   }
 
-  const below = unconditional && !('Fn::If' in obj);
+  const inIf = 'Fn::If' in obj;
   const lookup = obj['Fn::FindInMap'];
   for (const [key, value] of Object.entries(obj)) {
     if (key === 'Fn::FindInMap' && Array.isArray(lookup) && lookup.length > 3) {
       // A found key leaves DefaultValue unevaluated.
-      lookup.forEach((arg, at) => collectCrossStackRefs(arg, onRef, below && at < 3));
+      lookup.forEach((arg, at) => {
+        const used = !inIf && at < 3;
+        collectCrossStackRefs(arg, onRef, unconditional && used, taken && used);
+      });
       continue;
     }
-    collectCrossStackRefs(value, onRef, below);
+    collectCrossStackRefs(value, onRef, unconditional && !inIf, taken && !inIf);
   }
 }

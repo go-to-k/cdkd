@@ -142,7 +142,7 @@ function makeStackInfo(
 ): unknown {
   return {
     stackName: STACK,
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     template: {
       Resources: {
         Db: {

@@ -224,7 +224,7 @@ function seedApp(value: string, embed: unknown, handOn: unknown): void {
     stackName: PARENT,
     displayName: PARENT,
     artifactId: PARENT,
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: REGION,
     template: {
       Parameters: { S: { Type: 'String', NoEcho: true, Default: value } },

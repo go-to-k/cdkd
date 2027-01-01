@@ -224,9 +224,17 @@ function commandOptions(overrides: Partial<ScrubOptions> = {}): ScrubOptions {
 function makeStackInfo(
   stackName: string,
   region?: string
-): { stackName: string; region?: string; template: CloudFormationTemplate } {
+): {
+  stackName: string;
+  artifactId: string;
+  dependencyIds: string[];
+  region?: string;
+  template: CloudFormationTemplate;
+} {
   return {
     stackName,
+    artifactId: stackName,
+    dependencyIds: [],
     ...(region && { region }),
     template: {
       Resources: {

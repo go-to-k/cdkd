@@ -669,6 +669,8 @@ gates:
       - "src/cli/commands/drift/plan.ts"
       # recorded-cycle/CdkdRecordedCycle.tla (#9519); its other cited files are listed elsewhere here.
       - "src/analyzer/recorded-dependency-cycles.ts"
+      # declared-destroy-order/CdkdDeclaredDestroyOrder.tla (#9975); helpers.ts is listed above.
+      - "src/cli/commands/destroy/select-targets.ts"
       # migrate-nested-outputs/CdkdMigrateNestedOutputs.tla (#9198).
       - "src/cli/commands/import/locked-import.ts"
       - "src/cli/commands/import/nested.ts"

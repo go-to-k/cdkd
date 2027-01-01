@@ -21,7 +21,7 @@ import {
 import { resolveApp, resolveStateBucketWithDefault } from '../../config-loader.js';
 import { matchStacks, describeStack, renderNoStackMatch } from '../../stack-matcher.js';
 import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
-import type { StackInfo } from '../../../synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../../synthesis/assembly-reader.js';
 import { ScrubRefusalError } from './errors.js';
 import { nestedStackPatternHint } from './nested.js';
 import { runScrubTargets } from './command-loop.js';
@@ -105,7 +105,7 @@ export async function scrubCommand(stacks: string[], options: ScrubOptions): Pro
   if (allStacks.length === 0) {
     throw new Error(renderNoStackMatch(stackPatterns, allStacks));
   }
-  let targetStacks: StackInfo[];
+  let targetStacks: AssemblyStack[];
   if (options.all) {
     targetStacks = allStacks;
   } else if (stackPatterns.length > 0) {

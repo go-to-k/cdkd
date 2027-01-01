@@ -14,7 +14,7 @@ import {
 import { AssetPublisher } from '../../../src/assets/asset-publisher.js';
 import { WorkGraph } from '../../../src/deployment/work-graph.js';
 import type { AssetModeResolver } from '../../../src/assets/asset-storage.js';
-import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../../src/synthesis/assembly-reader.js';
 import type { DeployCommandOptions } from '../../../src/cli/commands/deploy/types.js';
 import type { ConsoleLogger } from '../../../src/utils/logger.js';
 
@@ -27,13 +27,13 @@ const BUCKET_PARAM = `AssetParameters${HASH}S3BucketE1DD80B4`;
 const KEY_PARAM = `AssetParameters${HASH}S3VersionKey51687BDC`;
 const HASH_PARAM = `AssetParameters${HASH}ArtifactHashA9EAD8FD`;
 
-function legacyStack(): StackInfo {
+function legacyStack(): AssemblyStack {
   return {
     stackName: 'Legacy',
     displayName: 'Legacy',
     artifactId: 'Legacy',
     region: 'us-east-1',
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     assetOutdir: '/cdk.out',
     template: {
       Parameters: {
@@ -65,7 +65,7 @@ function legacyStack(): StackInfo {
         },
       ],
     },
-  } as StackInfo;
+  } as AssemblyStack;
 }
 
 const CDKD_MODE = {
@@ -79,7 +79,7 @@ beforeEach(() => {
 });
 
 async function run(
-  stack: StackInfo,
+  stack: AssemblyStack,
   options: Partial<DeployCommandOptions>,
   extra: { dryRunPredictsAutoCreatedStorage?: boolean } = {}
 ) {

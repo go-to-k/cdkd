@@ -37,35 +37,44 @@ export class CrossStackPreview {
     everyExportTainted: boolean;
     nestedOutputsTaintedOutside: ReadonlySet<string> | undefined;
   } = { everyExportTainted: false, nestedOutputsTaintedOutside: undefined };
-  private deployedBefore: ReadonlySet<string> | undefined;
+  private deployedBefore: Set<string> | undefined;
 
   /** The same preview for a stack the deploy starts only after `stacks` and those nested in them. */
-  seenAfter(stacks: Iterable<string>): CrossStackPreview {
+  seenAfter(stacks: Iterable<{ region: string; stackName: string }>): CrossStackPreview {
     const view = Object.create(this) as CrossStackPreview;
-    view.deployedBefore = new Set([...(this.deployedBefore ?? []), ...stacks]);
+    view.deployedBefore = new Set(this.deployedBefore);
+    for (const { region, stackName } of stacks) view.deployedBefore.add(key(region, stackName));
     return view;
   }
 
   /** A removal or a nested stack's export counts only where the deploy orders it first. */
-  private visible(value: PreviewedValue | undefined): PreviewedValue | undefined {
+  private visible(region: string, value: PreviewedValue | undefined): PreviewedValue | undefined {
     if (value === undefined || this.deployedBefore === undefined) return value;
     const path = value.producerStack.split('~');
-    if (path.some((_, i) => this.deployedBefore!.has(path.slice(0, i + 1).join('~')))) return value;
+    const before = this.deployedBefore;
+    if (path.some((_, i) => before.has(key(region, path.slice(0, i + 1).join('~'))))) return value;
     return path.length === 1 && value.kind !== 'removed' ? value : undefined;
   }
 
   /** Drop this stack's removals of what a nested stack the diff does not walk may publish. */
-  dropRemovedExports(stackName: string, mayPublish: (exportName: string) => boolean): void {
+  dropRemovedExports(
+    region: string,
+    stackName: string,
+    mayPublish: (exportName: string) => boolean
+  ): void {
     for (const [at, value] of this.exports) {
       if (value.kind !== 'removed' || value.producerStack !== stackName) continue;
-      if (mayPublish((JSON.parse(at) as string[])[1]!)) this.exports.delete(at);
+      const name = (JSON.parse(at) as string[])[1]!;
+      if (key(region, name) === at && mayPublish(name)) this.exports.delete(at);
     }
   }
 
   holdsAnyUnknown(): boolean {
     for (const map of [this.exports, this.outputs]) {
-      for (const value of map.values())
-        if (this.visible(value) && value.kind !== 'known') return true;
+      for (const [at, value] of map) {
+        const [region] = JSON.parse(at) as [string];
+        if (this.visible(region, value) && value.kind !== 'known') return true;
+      }
     }
     return false;
   }
@@ -123,11 +132,11 @@ export class CrossStackPreview {
   }
 
   exportValue(region: string, name: string): PreviewedValue | undefined {
-    return this.visible(this.exports.get(key(region, name)));
+    return this.visible(region, this.exports.get(key(region, name)));
   }
 
   stackOutput(region: string, stackName: string, outputName: string): PreviewedValue | undefined {
-    return this.visible(this.outputs.get(key(region, stackName, outputName)));
+    return this.visible(region, this.outputs.get(key(region, stackName, outputName)));
   }
 
   record(region: string, stackName: string, values: ProducerPreview): void {

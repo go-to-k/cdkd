@@ -99,10 +99,11 @@ function states(held: boolean): Record<string, StackState> {
   };
 }
 
-const appStack = (stackName: string, dependencyNames: string[] = []) => ({
+const appStack = (stackName: string, dependencyIds: string[] = []) => ({
   stackName,
+  artifactId: stackName,
   template: { Resources: {} },
-  dependencyNames,
+  dependencyIds,
 });
 /** `Dep` depends on `Cons`: `cdkd deploy Prod Dep` runs `Cons` too. */
 const app: Record<string, ReturnType<typeof appStack>> = {

@@ -29,6 +29,7 @@ not a property-based test.)
 | `destroy-consumer-recheck/` | `tests/unit/cli/destroy-consumer-recheck-9169.test.ts` (exhaustive) | (in the test) | — | — |
 | `drift-revert-order/` | `tests/unit/cli/drift-revert-order-9847.test.ts` (generated) | (in the test) | — | — |
 | `recorded-cycle/` | `tests/unit/analyzer/recorded-dependency-cycles-9519.test.ts` (generated) | (in the test) | — | — |
+| `declared-destroy-order/` | `tests/unit/cli/dependency-by-artifact-9975.test.ts` (generated) | (in the test) | — | — |
 | `create-slot/` | `tests/unit/provisioning/create-slot-9005-pbt.test.ts` | (in the test) | — | — |
 | `export-index-removal/` | `tests/unit/state/export-index-removal-9202-pbt.test.ts` | (in the test) | — | — |
 | `events-index/` | `tests/unit/state/events-index-9293-pbt.test.ts` | (in the test) | — | — |

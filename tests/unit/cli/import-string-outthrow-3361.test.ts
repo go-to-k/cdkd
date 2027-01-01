@@ -208,7 +208,7 @@ function stackInfo(name: string, tmpl: CloudFormationTemplate) {
     displayName: name,
     artifactId: name,
     template: tmpl,
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: 'us-east-1',
   };
 }

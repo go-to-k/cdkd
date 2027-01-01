@@ -1319,6 +1319,11 @@
       "scenarios": []
     },
     {
+      "name": "cross-region-same-name-dependency",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cross-region-state-bucket",
       "annotated": true,
       "scenarios": [
@@ -5965,6 +5970,7 @@
     "cross-backend-same-stack",
     "cross-backend-same-stack-migration",
     "cross-region-concurrent-stacks",
+    "cross-region-same-name-dependency",
     "cross-stack-early-delete-consumer",
     "cross-stack-export-in-use",
     "cross-stack-move-holder",

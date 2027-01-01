@@ -590,8 +590,10 @@ export async function localInvokeAgentCoreCommand(
 
 export function agentCoreTargetWorkload(
   target: string,
-  stacks: readonly Parameters<typeof listTargets>[0][number][]
+  allStacks: readonly Parameters<typeof listTargets>[0][number][]
 ): { logicalId: string; cdkPath: string | undefined } | undefined {
+  const candidate = pickAgentCoreCandidateStack(target, [...allStacks]);
+  const stacks = candidate ? [candidate] : allStacks;
   const hits = listTargets([...stacks]).agentCoreRuntimes.filter(
     (e) => e.qualifiedId === target || e.displayPath === target || e.logicalId === target
   );

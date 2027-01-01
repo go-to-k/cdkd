@@ -19,7 +19,7 @@ import { WorkGraph } from '../../../deployment/work-graph.js';
 import { noteManifestAssets, usedAssetLedgerFor } from '../../../assets/used-assets.js';
 import { deployStackRegion } from '../cross-prefix-gate.js';
 import type { DeployCommandOptions } from './types.js';
-import type { StackInfo } from '../../../synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../../synthesis/assembly-reader.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 
 export function dryRunPredictsAutoCreatedStorage(flags: {
@@ -37,24 +37,24 @@ export function dryRunPredictsAutoCreatedStorage(flags: {
 }
 
 export async function addStacksToWorkGraph(args: {
-  targetStacks: StackInfo[];
-  graphKey: (s: StackInfo) => string;
-  stackRegions: Map<StackInfo, string>;
+  targetStacks: AssemblyStack[];
+  graphKey: (s: AssemblyStack) => string;
+  stackRegions: Map<AssemblyStack, string>;
   baseRegion: string;
   assetModeResolver: AssetModeResolver;
   rawNamedRegion: string | undefined;
   logger: ConsoleLogger;
   accountId: string;
-  stackRedirects: Map<StackInfo, AssetRedirectMap>;
+  stackRedirects: Map<AssemblyStack, AssetRedirectMap>;
   options: DeployCommandOptions;
   assetPublisher: AssetPublisher;
   workGraph: WorkGraph;
   dependencyStacks: (
-    stack: StackInfo,
-    inferred: Map<StackInfo, Set<StackInfo>>,
-    pool: readonly StackInfo[]
-  ) => Set<StackInfo>;
-  inferredCrossStackDeps: Map<StackInfo, Set<StackInfo>>;
+    stack: AssemblyStack,
+    inferred: Map<AssemblyStack, Set<AssemblyStack>>,
+    pool: readonly AssemblyStack[]
+  ) => Set<AssemblyStack>;
+  inferredCrossStackDeps: Map<AssemblyStack, Set<AssemblyStack>>;
   dryRunPredictsAutoCreatedStorage?: boolean;
 }): Promise<void> {
   const {
@@ -74,7 +74,7 @@ export async function addStacksToWorkGraph(args: {
     inferredCrossStackDeps,
     dryRunPredictsAutoCreatedStorage = false,
   } = args;
-  const assetRegionOf = (stack: StackInfo): string =>
+  const assetRegionOf = (stack: AssemblyStack): string =>
     stackRegions.get(stack) ?? deployStackRegion(stack, baseRegion);
 
   /** For every stack of the region at once: later stacks find the storage already verified. */
@@ -105,14 +105,14 @@ export async function addStacksToWorkGraph(args: {
   let lookupsStarted = false;
   // Pass the raw region spelling: the marker read's second probe finds keys written by an
   // unfolded `cdkd bootstrap`.
-  const resolveAssetMode = (stack: StackInfo, assetRegion: string): Promise<AssetMode> =>
+  const resolveAssetMode = (stack: AssemblyStack, assetRegion: string): Promise<AssetMode> =>
     assetModeResolver.resolve(stack.region || rawNamedRegion || assetRegion, (marker) => {
       if (options.skipAssets) return;
       lookupsStarted = true;
       lookUpFileAssets(marker, assetRegion);
     });
 
-  const addStack = async (stack: StackInfo): Promise<void> => {
+  const addStack = async (stack: AssemblyStack): Promise<void> => {
     const stackNodeId = `stack:${graphKey(stack)}`;
     const stackDeps = new Set<string>();
 
