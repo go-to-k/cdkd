@@ -1,6 +1,5 @@
-- **`cdkd rollback` finishes a segment that a newer deploy's resources read,
-  holding only what they read** (issue
-  [#9469](https://github.com/go-to-k/cdkd/issues/9469)). When two failed deploys
+- **`cdkd rollback` finishes a segment a newer deploy's resources read**
+  (issue [#9469](https://github.com/go-to-k/cdkd/issues/9469)). When two failed deploys
   left two journal segments, and a resource the newer deploy left in place still
   read something the older segment would change, the rollback refused the whole
   older segment: nothing of it was reverted. It now holds only the operations
