@@ -179,28 +179,26 @@ const collide = (a: readonly string[][], b: readonly string[][]): boolean =>
     )
   );
 
-/** Every readable string a record holds in its properties, however deep. */
+/**
+ * Every readable string a record holds in its properties, however deep, case-folded: IAM names
+ * ignore case. A value matches an id only whole, never as a substring of a longer string.
+ */
 function literals(value: unknown, out: Set<string>, depth = 0): void {
   if (typeof value === 'string') {
-    if (readable(value) !== ANY) out.add(value);
+    if (readable(value) !== ANY) out.add(value.toLowerCase());
   } else if (depth < 32 && value !== null && typeof value === 'object') {
     for (const v of Object.values(value)) literals(v, out, depth + 1);
   }
 }
 
-/** Whether a record of either op lists the other: the dependency rule decides that pair. */
+/** Whether the naming op's current record lists the named one: the dependency rule holds that. */
 function recordedEdge(
   a: string,
   b: string,
-  stateResources: Readonly<Record<string, ResourceState>>,
-  ops: readonly Op[]
+  stateResources: Readonly<Record<string, ResourceState>>
 ): boolean {
-  const lists = (x: string, y: string): boolean =>
-    [
-      Object.hasOwn(stateResources, x) ? stateResources[x] : undefined,
-      ...ops.filter((op) => op.logicalId === x).map((op) => op.previousState),
-    ].some((r) => Array.isArray(r?.dependencies) && r.dependencies.includes(y));
-  return lists(a, b) || lists(b, a);
+  const record = Object.hasOwn(stateResources, a) ? stateResources[a] : undefined;
+  return Array.isArray(record?.dependencies) && record.dependencies.includes(b);
 }
 
 /** The ids an op's resource answers to: its physical ids and recorded ARNs. */
@@ -208,7 +206,9 @@ function idsOf(op: Op, current: ResourceState | undefined): string[] {
   return [op.physicalId, current, op.previousState].flatMap((v) => {
     const r = typeof v === 'object' && v !== null ? v : undefined;
     const ids = r === undefined ? [v] : [r.physicalId, r.attributes?.['Arn']];
-    return ids.filter((id): id is string => typeof id === 'string' && readable(id) !== ANY);
+    return ids
+      .filter((id): id is string => typeof id === 'string' && readable(id) !== ANY)
+      .map((id) => id.toLowerCase());
   });
 }
 
@@ -225,6 +225,8 @@ export function sharedNameNeighbours(
   const keysOf = new Map<string, string[][]>();
   const byId = new Map<string, Set<string>>();
   const named = new Map<string, Set<string>>();
+  const ownIds = new Map<string, Set<string>>();
+  const typeOf = new Map<string, string | undefined>();
   for (const op of ops) {
     const current = Object.hasOwn(stateResources, op.logicalId)
       ? stateResources[op.logicalId]
@@ -239,9 +241,9 @@ export function sharedNameNeighbours(
     const found = named.get(op.logicalId) ?? new Set<string>();
     for (const r of [current?.properties, op.previousState?.properties, op.attemptedProperties])
       literals(r, found);
-    // A record's own name is no reference to another resource.
-    for (const id of own) found.delete(id);
     named.set(op.logicalId, found);
+    ownIds.set(op.logicalId, new Set([...(ownIds.get(op.logicalId) ?? []), ...own]));
+    typeOf.set(op.logicalId, op.resourceType ?? current?.resourceType);
   }
   const out = new Map<string, Set<string>>();
   const link = (a: string, b: string): void => {
@@ -252,7 +254,10 @@ export function sharedNameNeighbours(
   for (const [a, ka] of keysOf) for (const [b, kb] of keysOf) if (collide(ka, kb)) link(a, b);
   for (const [a, found] of named)
     for (const value of found)
-      for (const b of byId.get(value) ?? [])
-        if (!recordedEdge(a, b, stateResources, ops)) link(a, b);
+      for (const b of byId.get(value) ?? []) {
+        // A record's own name names another record of its type only as a copy of the same name.
+        if (ownIds.get(a)?.has(value) === true && typeOf.get(a) === typeOf.get(b)) continue;
+        if (!recordedEdge(a, b, stateResources)) link(a, b);
+      }
   return new Map([...out].map(([id, set]) => [id, [...set]]));
 }

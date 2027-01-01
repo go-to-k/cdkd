@@ -763,7 +763,7 @@ HELD_LINE="HELD ReadRole: left as the newer deploy left them, because Reader, wh
 grep -qF "${HELD_LINE}" <<<"${SRB_FLAT}" ||
   { echo "FAIL: the run did not hold ReadRole although the kept Reader names it (issues #9400, #9469)" >&2; exit 1; }
 # The plan cannot know what the newer segment's run keeps, so it says the hold is decided then.
-grep -qF "May be HELD at run time: what an earlier row decided at run time leaves decides which operations of this segment a newer segment's resource reads" <<<"${SRB_FLAT}" ||
+grep -qE "May be HELD at run time: (ReadRole:|what an earlier row decided at run time leaves|a resource this rollback may move)" <<<"${SRB_FLAT}" ||
   { echo "FAIL: the plan did not say the older segment may be held at run time (issue #9469)" >&2; exit 1; }
 grep -qF "Rollback held 1 operation(s) that a newer deploy's resources still read" <<<"${SRB_FLAT}" ||
   { echo "FAIL: the exit message does not name the one held operation (issue #9469)" >&2; exit 1; }

@@ -392,24 +392,19 @@ describe('segmentHolds shared names (#9469)', () => {
   });
 
   it('holds a role replaced under its own name, which deletes the policies on it', () => {
+    // A masked role list keys any principal for the inline policy, and names nothing literally.
+    const w = record(POLICY, { PolicyName: 'P', Roles: ['***'], PolicyDocument: doc }, 'P');
     const roleRec = record('AWS::IAM::Role', { RoleName: 'a', Path: '/x/' }, 'a');
     const replaced = (deleteFirst: boolean): CompletedOperation => ({
-      logicalId: 'B',
+      logicalId: 'X',
       changeType: 'UPDATE',
       resourceType: 'AWS::IAM::Role',
       physicalId: 'a',
       previousState: record('AWS::IAM::Role', { RoleName: 'a', Path: '/' }, 'a'),
       ...(deleteFirst && { oldDeletedBeforeCreate: true }),
     });
-    const run = (deleteFirst: boolean) =>
-      heldOf(
-        holds([created('W', POLICY, 'P'), replaced(deleteFirst)], { W: policy('P', ['a']), B: roleRec, T: rec('t', ['W']) }, [
-          'T',
-        ])
-      );
-    expect(run(true)).toEqual(['B', 'W']);
-    // In place, it is held too: the policy names it by a literal, as a dependency would.
-    expect(run(false)).toEqual(['B', 'W']);
+    expect(heldWith(w, roleRec, replaced(true))).toEqual(['W', 'X']);
+    expect(heldWith(w, roleRec, replaced(false))).toEqual(['W']);
   });
 
   it('holds the CREATE of the queue, topic or bucket a held policy names, whose delete takes it', () => {
@@ -459,6 +454,34 @@ describe('segmentHolds shared names (#9469)', () => {
     // A masked value names nothing.
     const masked = record('AWS::SNS::Subscription', { TopicArn: '***', Protocol: 'sqs' }, 'sub-1');
     expect(heldWith(masked, record('AWS::SNS::Topic', {}, '***'), created('X', 'AWS::SNS::Topic', '***'))).toEqual(['W']);
+  });
+
+  it('links a literal naming a resource of another type under its own id, in any case', () => {
+    const member = record('AWS::IAM::UserToGroupAddition', { GroupName: 'g', Users: ['ALICE'] }, 'Alice');
+    const user = record('AWS::IAM::User', {}, 'Alice');
+    expect(heldWith(member, user, created('X', 'AWS::IAM::User', 'Alice'))).toEqual(['W', 'X']);
+  });
+
+  it('links a literal whose only recorded dependency is in the old record', () => {
+    const roleArn = 'arn:aws:iam::123456789012:role/r';
+    const fnNow = record('AWS::Lambda::Function', { Role: roleArn }, 'f');
+    const fnOp: CompletedOperation = {
+      logicalId: 'W',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::Lambda::Function',
+      physicalId: 'f',
+      previousState: { ...record('AWS::Lambda::Function', { Role: roleArn, Timeout: 3 }, 'f'), dependencies: ['X'] },
+    };
+    const role = { ...record('AWS::IAM::Role', {}, 'r'), attributes: { Arn: roleArn } };
+    const roleOp: CompletedOperation = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::IAM::Role',
+      physicalId: 'r',
+      previousState: { ...record('AWS::IAM::Role', { Path: '/' }, 'r'), attributes: { Arn: roleArn } },
+    };
+    const h = holds([fnOp, roleOp], { W: fnNow, X: role, T: rec('t', ['W']) }, ['T']);
+    expect(heldOf(h)).toEqual(['W', 'X']);
   });
 });
 
