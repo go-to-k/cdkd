@@ -213,7 +213,7 @@ describe('the warnings of the deploy checks', () => {
       'compute-stack-diff.ts': 3,
       'load-state.ts': 1,
       'output-changes.ts': 1,
-      'parameters-conditions.ts': 3,
+      'parameters-conditions.ts': 4,
       'preview-record-heals.ts': 1,
       // A nested stack a failed deploy left with no row: the deploy names it too, and goes on.
       'preview-resent-updates.ts': 1,

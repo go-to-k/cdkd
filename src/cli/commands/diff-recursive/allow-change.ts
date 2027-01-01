@@ -2,13 +2,23 @@ import {
   exportNamesChanged,
   outputsDependOnPendingChanges,
 } from '../../../deployment/export-change-guard.js';
-import { type ChangeAllowance, formatAllowedChanges } from '../../../analyzer/allow-change.js';
+import {
+  type AllowedChange,
+  type ChangeAllowance,
+  formatAllowedChanges,
+} from '../../../analyzer/allow-change.js';
 import {
   constructPathOf,
   findDestructiveChanges,
   shortConstructPath,
 } from '../../../analyzer/destructive-changes.js';
 import { type MovedGrantsInput, settleMovedGrants } from '../../../analyzer/moved-grants.js';
+import {
+  broadeningByAbsence,
+  NO_UNDECIDED_GATES,
+  type UndecidedGates,
+  withUndecidedDeletes,
+} from '../../../analyzer/undecided-gates.js';
 import { diffSecurity } from '../../../analyzer/security-diff.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceChange, StackState } from '../../../types/state.js';
@@ -31,7 +41,8 @@ export function changeChecks(
   replaceResources?: ReadonlySet<string>,
   undecidedValue?: (value: unknown) => boolean,
   readsSecret?: (value: unknown) => boolean,
-  movedGrants?: MovedGrantsInput
+  movedGrants?: MovedGrantsInput,
+  gates: UndecidedGates = NO_UNDECIDED_GATES
 ): Pick<StackDiffResult, 'securityDiff' | 'constructPath' | 'checkChanges'> {
   const { resources: records } = state;
   const securityInputs = {
@@ -87,21 +98,35 @@ export function changeChecks(
           .filter((grant) => grant.mayWiden && isAsked(id, grant.path))
           .map((grant) => safeMsg`${id} (${changes.get(id)?.resourceType ?? ''}): ${grant.path}`)
       );
-      return notJudged.length > 0 ? { ...security, notJudged } : security;
+      const judged = notJudged.length > 0 ? { ...security, notJudged } : security;
+      const broadening = broadeningByAbsence(
+        asked,
+        allowance ? project(allowance, 'broadening', gates.deletes).changes : gates.deletes,
+        gates.gated,
+        records,
+        undecidedValue
+      );
+      if (broadening.length === 0) return judged;
+      const note =
+        'These resources depend on a condition only the deploy decides, and permissions may broaden without them:\n' +
+        broadening.map((c) => safeMsg`  ${c.logicalId} (${c.resourceType})\n`).join('');
+      return { ...judged, broadening: true, rendered: judged.rendered + note };
     },
     checkChanges: async (allowance, check, checkedChildren) => {
       allowance.recordResources(records, template);
       const { changes: remaining, allowed } = project(
         allowance,
         check,
-        check === 'broadening' ? (await permissionPlan()).changes : changes.values()
+        check === 'broadening'
+          ? [...(await permissionPlan()).changes, ...gates.deletes]
+          : [...changes.values(), ...gates.deletes]
       );
       const counted =
         check === 'any-change' && checkedChildren?.size
           ? remaining.filter((change) => !standsForCheckedChild(change, checkedChildren, records))
           : remaining;
       return {
-        allowed: allowed.map((row) => ({
+        allowed: onePerRow(allowed).map((row) => ({
           logicalId: shownName(row.logicalId),
           stackName: shownName(row.stackName),
           resourceType: shownName(row.resourceType),
@@ -118,11 +143,29 @@ export function changeChecks(
             outputsDependOnPendingChanges(template, changes, state, conditions, replaceResources)),
         destructiveChanges:
           check === 'destructive'
-            ? findDestructiveChanges(stackName, remaining, records, template)
+            ? withUndecidedDeletes(
+                stackName,
+                findDestructiveChanges(
+                  stackName,
+                  remaining.filter((change) => !gates.deletes.includes(change)),
+                  records,
+                  template
+                ),
+                remaining.filter((change) => gates.deletes.includes(change)),
+                records,
+                template
+              )
             : [],
       };
     },
   };
+}
+
+/** An undecided resource is asked about twice: for the planned change, and for its deletion. */
+function onePerRow(allowed: readonly AllowedChange[]): AllowedChange[] {
+  const keyOf = ({ logicalId, rule, property }: AllowedChange): string =>
+    JSON.stringify([logicalId, rule, property]);
+  return [...new Map(allowed.map((row) => [keyOf(row), row])).values()];
 }
 
 function standsForCheckedChild(

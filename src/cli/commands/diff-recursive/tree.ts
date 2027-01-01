@@ -1,10 +1,12 @@
 import type { DestructiveChange } from '../../../analyzer/destructive-changes.js';
+import { dependsOnUndecidedCondition } from '../../../analyzer/undecided-gates.js';
 import type { DiffTreeNode } from './types.js';
 
 export function nodeHasChanges(node: DiffTreeNode): boolean {
   for (const change of node.changes.values()) {
     if (change.changeType !== 'NO_CHANGE') return true;
   }
+  if (node.destructiveChanges.some(dependsOnUndecidedCondition)) return true;
   return nodeHasOtherChanges(node);
 }
 
@@ -13,6 +15,7 @@ export function nodeHasOtherChanges(node: DiffTreeNode): boolean {
   // for `--fail`.
   return (
     node.outputChanges.length > 0 ||
+    (node.undecidedOutputs?.length ?? 0) > 0 ||
     node.adoptedOrphans.length > 0 ||
     unreadableCount(node) > 0 ||
     node.destructiveChanges.some((change) => change.oldCopy === true)

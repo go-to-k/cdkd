@@ -188,6 +188,18 @@ function classify(
   };
 }
 
+/** Fails closed: what cannot be classified may broaden. */
+export function mayBroaden(
+  templates: SecurityDiffTemplates,
+  undecidedValue?: UndecidedValue
+): boolean {
+  try {
+    return classify(templates, undecidedValue).broadening;
+  } catch {
+    return true;
+  }
+}
+
 /** Never render pre-approved values here. */
 export function permissionsCancelInPlan(
   planned: readonly ResourceChange[],
@@ -240,7 +252,7 @@ export async function diffSecurity(args: {
       ) +
       noteOf(
         undecided,
-        "These values depend on a condition the parent stack's deploy decides, so whether they broaden permissions could not be evaluated:"
+        'These values depend on a condition only the deploy decides, so whether they broaden permissions could not be evaluated:'
       );
     if (!diff.permissionsBroadened && !diff.permissionsAnyChanges) {
       return { broadening, rendered: terminalSafe(unjudgedNote) };

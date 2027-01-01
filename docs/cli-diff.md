@@ -588,9 +588,10 @@ ID, and the impact. The impact is one of:
 | `may be replaced` | Whether the resource is replaced depends on a value only the deploy can resolve. |
 | `will be destroyed` | The resource leaves the template. |
 | `will be orphaned` | The resource leaves the template with `DeletionPolicy: Retain` or `RetainExceptOnCreate`. |
+| `may be destroyed` / `may be orphaned` | The resource's `Condition` reads a value only the deploy knows, and the deploy removes the resource when the condition is false. `cdkd diff` only. |
 
-An orphaned resource stays in AWS, and cdkd stops managing it. `may be
-replaced` fails the check too. `AWS::CDK::Metadata` is never reported.
+An orphaned resource stays in AWS, and cdkd stops managing it. The `may be`
+impacts fail the check too. `AWS::CDK::Metadata` is never reported.
 
 A replacement that deletes the old resource before the deploy succeeds adds
 when it does so, and that a failed deploy's rollback does not restore what AWS
@@ -614,6 +615,29 @@ The construct path of a removed resource comes from state, where the last
 deploy recorded it. Older cdkd releases did not record paths. A stack one of
 them last saved lists a removed resource by logical ID only, until the next
 deploy that writes state.
+
+### Conditions the diff cannot decide
+
+A condition can read a value the diff does not know, most often an SSM-typed
+parameter (`AWS::SSM::Parameter::Value<...>`) that the identity running the
+diff has no `ssm:GetParameter` permission for. The diff does not guess such a
+condition:
+
+- A property with an `Fn::If` on it is listed as `(known after deploy)`. If the
+  property can replace the resource, the resource `may be replaced`.
+- A deployed resource gated on it is listed after the changes as one that
+  `may be destroyed` or `may be orphaned`.
+- A gated resource that is not deployed is listed as one to create.
+- An output whose condition, value or export name depends on it is listed as
+  one the deploy may add, change or remove. It counts for `any-change` only.
+
+Every resource inside a nested stack whose row is gated on such a condition is
+treated the same way, unless the deployed row is retained. `any-change` counts all of these. `destructive` counts
+the possible replacements, deletions and orphans. `broadening` fails when
+permissions could widen either with the gated resources or without them. A
+check can therefore fail on an app that did not change. Grant the identity `ssm:GetParameter` on the
+parameter, or let the change through with
+[`--allow-change`](#allow-change).
 
 ### `broadening`
 

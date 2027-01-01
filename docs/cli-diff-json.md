@@ -56,8 +56,8 @@ cdkd diff --all --json | jq '.[] | select(.changes != []) | .stack'
 
 Every field at the top level of a record is always present, so a script can
 rely on the same set of keys in every run. The exceptions are
-`keptOldCopies` and `ownNameHolders`, present only on a record that has
-one.
+`keptOldCopies`, `ownNameHolders` and `undecidedOutputs`, present only on a
+record that has one.
 
 | Field | Holds |
 | --- | --- |
@@ -68,6 +68,7 @@ one.
 | `destructiveChanges` | All destructive changes, including those allowed by `--allow-change`. |
 | `keptOldCopies` | Present when the deploy keeps an old copy an earlier deploy replaced, because a stack outside the selection still uses it: `logicalId`, `resourceType`, `constructPath` when recorded, and `heldBy`, the stacks that still use it. |
 | `ownNameHolders` | Present when a replacement re-creates an old copy an earlier deploy replaced and still keeps, under its name: one warning per replacement, as the text output prints it, for [the types that get one](cli-diff.md#an-old-resource-an-earlier-deploy-replaced). |
+| `undecidedOutputs` | Names of outputs the deploy may add, change or remove, because [they depend on a value the diff does not know](cli-diff.md#conditions-the-diff-cannot-decide). |
 | `children` | One record per nested stack. |
 | `unreadable` | Resources in state the diff could not read. |
 | `unreadableContainers` | Whole parts of state the diff could not read. |
@@ -193,6 +194,11 @@ set keeps the old record instead; `earlyDelete` is set all the same. See
 | `MAY_REPLACE` | `may be replaced` |
 | `WILL_DESTROY` | `will be destroyed` |
 | `WILL_ORPHAN` | `will be orphaned` |
+| `MAY_DESTROY` | `may be destroyed` |
+| `MAY_ORPHAN` | `may be orphaned` |
+
+A `MAY_DESTROY` or `MAY_ORPHAN` row can have no entry in `changes`: the resource
+changes only if its condition turns out false.
 
 What each impact means is under
 [`--fail-on`](cli-diff.md#destructive).

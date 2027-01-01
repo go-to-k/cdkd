@@ -852,7 +852,7 @@ describe('a nested stack reads what its parent moves (go-to-k/cdkd#9031)', () =>
       const allowance = new ChangeAllowance(['AWS::EC2::SecurityGroup#SecurityGroupIngress']);
       expect((await node.securityDiff!(allowance)).broadening).toBe(false);
       expect((await node.securityDiff!()).rendered).toContain(
-        "depend on a condition the parent stack's deploy decides"
+        'depend on a condition only the deploy decides'
       );
       expect((await node.checkChanges!(allowance, 'broadening')).allowed).toMatchObject([
         { logicalId: 'Target', property: 'SecurityGroupIngress' },
