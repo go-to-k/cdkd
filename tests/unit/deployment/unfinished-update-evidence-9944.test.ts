@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vite-plus/test';
 
 const ccSend = vi.fn();
 vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) => {
@@ -40,18 +40,20 @@ vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
 }));
 
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { replayFailedOperations, replayRollback } from '../../../src/deployment/rollback-executor.js';
 import { startForceQuitFlushes } from '../../../src/deployment/force-quit-journal.js';
 import { updatesToResend } from '../../../src/deployment/resent-updates.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { InterruptedWaitError } from '../../../src/provisioning/interrupt-watch.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { noteAcceptedCall, noteUnansweredCall } from '../../../src/utils/accepted-writes.js';
 
 /**
- * The class of go-to-k/cdkd#9326 and #9940: AWS accepted an update that then did not finish, and
- * cdkd kept nothing that says so, so the next deploy of the original template called it unchanged.
- * Every update route must be in ROUTES, every way a run can end an update in ENDINGS.
+ * An update AWS accepted that then does not finish must leave a record, or the next deploy of the
+ * original template calls it unchanged. Every update route must be in ROWS, every way a run can end
+ * an update in ENDINGS.
  */
 const ENDINGS = [
   'fails',
@@ -66,6 +68,23 @@ const ENDINGS = [
 type Ending = (typeof ENDINGS)[number];
 const LATE_MS = 100;
 let answerLate: (() => void) | undefined;
+/** What AWS holds. */
+let live: Record<string, unknown>;
+/** The SIGINT listeners there before the deploy. */
+let ownListeners: Set<unknown>;
+let interrupted: boolean;
+/** Numbers the Cloud Control requests, so a deploy left running cannot poll a later case's. */
+let requests = 0;
+
+const deployListeners = (): ((signal: 'SIGINT') => void)[] =>
+  process.listeners('SIGINT').filter((listener) => !ownListeners.has(listener));
+
+/** One Ctrl-C, as the deploy sees it. */
+function interrupt(): void {
+  const listeners = deployListeners();
+  interrupted = listeners.length > 0;
+  for (const listener of listeners) listener('SIGINT');
+}
 
 const SDK_TYPE = 'AWS::AppSync::Resolver';
 const ID = 'R';
@@ -76,91 +95,199 @@ function sdkProvider(command: string, answersWhenDone = false, marks = false) {
     ...(marks && { marksEveryWrite: true }),
     update: vi.fn(async (...args: unknown[]) => {
       if (marks) (args[5] as { markUnsettled: (name: string) => void }).markUnsettled('Name');
+      live = { ...(args[3] as Record<string, unknown>) };
       if (answersWhenDone) noteUnansweredCall(command);
       if (ending === 'force-quit before the answer') return new Promise(() => undefined);
       if (ending === 'times out before the answer') await new Promise((r) => setTimeout(r, LATE_MS));
+      if (ending === 'times out, answered while the state is saved') {
+        await new Promise<void>((r) => (answerLate = r));
+      }
       noteAcceptedCall({ clientName: 'ThingClient', commandName: command });
       if (ending === 'times out, succeeds while the state is saved') {
         return new Promise((r) => (answerLate = () => r({ physicalId: 'phys', wasReplaced: false })));
       }
       if (ending === 'fails') return Promise.reject(new Error('the wait failed'));
-      if (ending === 'Ctrl-C') return Promise.reject(new InterruptedWaitError('the wait'));
+      if (ending === 'Ctrl-C') {
+        interrupt();
+        return Promise.reject(new InterruptedWaitError('the wait'));
+      }
       return new Promise(() => undefined);
     }),
   });
 }
 
-const ROUTES: Record<
-  string,
-  { type: string; provisionedBy: 'sdk' | 'cc-api'; provider: (ending: Ending) => object }
-> = {
-  'an SDK provider': {
-    type: SDK_TYPE,
-    provisionedBy: 'sdk',
-    provider: sdkProvider('UpdateThingCommand'),
+interface SentCommand {
+  constructor: { name: string };
+  input: { PatchDocument?: string; RequestToken?: string };
+}
+
+type ProvisionedBy = NonNullable<ResourceState['provisionedBy']>;
+interface Route {
+  type: string;
+  provisionedBy: ProvisionedBy;
+  provider: (ending: Ending) => object;
+}
+
+// Keyed by the recorded route, so the type check fails on a new one without a row.
+const ROWS: { [P in ProvisionedBy]: Record<string, Route & { provisionedBy: P }> } = {
+  sdk: {
+    'an SDK provider': {
+      type: SDK_TYPE,
+      provisionedBy: 'sdk',
+      provider: sdkProvider('UpdateThingCommand'),
+    },
+    'an SDK provider that marks every write itself': {
+      type: SDK_TYPE,
+      provisionedBy: 'sdk',
+      provider: sdkProvider('UpdateThingCommand', false, true),
+    },
+    'a custom resource': {
+      type: 'Custom::Thing',
+      provisionedBy: 'sdk',
+      provider: sdkProvider('InvokeCommand', true),
+    },
   },
-  'an SDK provider that marks every write itself': {
-    type: SDK_TYPE,
-    provisionedBy: 'sdk',
-    provider: sdkProvider('UpdateThingCommand', false, true),
-  },
-  'a custom resource': {
-    type: 'Custom::Thing',
-    provisionedBy: 'sdk',
-    provider: sdkProvider('InvokeCommand', true),
-  },
-  'Cloud Control': {
-    type: SDK_TYPE,
-    provisionedBy: 'cc-api',
-    provider: (ending) => {
-      ccSend.mockImplementation((cmd: { constructor: { name: string } }) => {
-        const name = cmd.constructor.name;
-        if (name === 'UpdateResourceCommand') {
-          const answer = { ProgressEvent: { RequestToken: 'tok' } };
-          if (ending === 'times out, answered while the state is saved') {
-            return new Promise((r) => (answerLate = () => r(answer)));
+  'cc-api': {
+    'Cloud Control': {
+      type: SDK_TYPE,
+      provisionedBy: 'cc-api',
+      provider: (ending) => {
+        let polls = 0;
+        const token = `update-${++requests}`;
+        ccSend.mockImplementation((cmd: SentCommand) => {
+          const name = cmd.constructor.name;
+          if (name === 'UpdateResourceCommand') {
+            live = { Name: 'sent' };
+            if (ending === 'force-quit before the answer') return new Promise(() => undefined);
+            const answer = { ProgressEvent: { RequestToken: token } };
+            if (ending === 'times out, answered while the state is saved') {
+              return new Promise((r) => (answerLate = () => r(answer)));
+            }
+            return ending === 'times out before the answer'
+              ? new Promise((r) => setTimeout(() => r(answer), LATE_MS))
+              : Promise.resolve(answer);
           }
-          return ending === 'times out before the answer'
-            ? new Promise((r) => setTimeout(() => r(answer), LATE_MS))
-            : Promise.resolve(answer);
-        }
-        if (name !== 'GetResourceRequestStatusCommand') return Promise.resolve({});
-        if (ending === 'fails') {
-          return Promise.resolve({
-            ProgressEvent: {
-              OperationStatus: 'FAILED',
-              ErrorCode: 'NotStabilized',
-              StatusMessage: 'x',
-            },
-          });
-        }
-        if (ending === 'times out, succeeds while the state is saved') {
-          return new Promise(
-            (r) =>
-              (answerLate = () =>
-                r({ ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: 'phys' } }))
-          );
-        }
-        // Cloud Control's own wait for an update runs on after one Ctrl-C.
-        if (ending === 'Ctrl-C') {
-          return Promise.resolve({
-            ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: 'phys' },
-          });
-        }
-        return Promise.resolve({ ProgressEvent: { OperationStatus: 'IN_PROGRESS' } });
-      });
-      return new CloudControlProvider();
+          if (name !== 'GetResourceRequestStatusCommand') return Promise.resolve({});
+          if (cmd.input.RequestToken !== token) return new Promise(() => undefined);
+          if (ending === 'fails') {
+            return Promise.resolve({
+              ProgressEvent: {
+                OperationStatus: 'FAILED',
+                ErrorCode: 'NotStabilized',
+                StatusMessage: 'x',
+              },
+            });
+          }
+          if (ending === 'times out, succeeds while the state is saved') {
+            return new Promise(
+              (r) =>
+                (answerLate = () =>
+                  r({ ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: 'phys' } }))
+            );
+          }
+          // Cloud Control's own wait for an update runs on after one Ctrl-C.
+          if (ending === 'Ctrl-C') {
+            if (polls++ === 0) {
+              interrupt();
+              return Promise.resolve({ ProgressEvent: { OperationStatus: 'IN_PROGRESS' } });
+            }
+            return Promise.resolve({
+              ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: 'phys' },
+            });
+          }
+          return Promise.resolve({ ProgressEvent: { OperationStatus: 'IN_PROGRESS' } });
+        });
+        return new CloudControlProvider();
+      },
     },
   },
 };
+const ROUTES: Record<string, Route> = Object.assign({}, ...Object.values(ROWS));
 
-/** Why no cell can hold evidence. */
+/** An SDK provider of the next process: it sends what differs, or is unsettled. */
+const settledSdkProvider = {
+  update: (...args: unknown[]) => {
+    const [desired, previous] = [args[3], args[4]] as Record<string, unknown>[];
+    const { unsettledProperties } = (args[5] ?? {}) as { unsettledProperties?: ReadonlySet<string> };
+    for (const key of new Set([...Object.keys(desired!), ...Object.keys(previous!)])) {
+      if (desired![key] !== previous![key] || unsettledProperties?.has(key)) live[key] = desired![key];
+    }
+    return Promise.resolve({ physicalId: 'phys', wasReplaced: false });
+  },
+};
+
+function settledCloudControl(): CloudControlProvider {
+  ccSend.mockImplementation((cmd: SentCommand) => {
+    switch (cmd.constructor.name) {
+      case 'UpdateResourceCommand':
+        for (const { path, value } of JSON.parse(cmd.input.PatchDocument!)) {
+          live[path.slice(1)] = value;
+        }
+        return Promise.resolve({ ProgressEvent: { RequestToken: 'undo' } });
+      case 'GetResourceRequestStatusCommand':
+        // The interrupted deploy still polls its own.
+        if (cmd.input.RequestToken !== 'undo') return new Promise(() => undefined);
+        return Promise.resolve({
+          ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: 'phys' },
+        });
+      case 'GetResourceCommand':
+        return Promise.resolve({
+          ResourceDescription: { Identifier: 'phys', Properties: JSON.stringify(live) },
+        });
+      default:
+        return Promise.resolve({});
+    }
+  });
+  // The revert watches for a late apply for a minute: skip that wait, and move the clock with it.
+  const provider = new CloudControlProvider();
+  const realNow = Date.now.bind(Date);
+  let slept = 0;
+  vi.spyOn(Date, 'now').mockImplementation(() => realNow() + slept);
+  vi.spyOn(provider as unknown as { sleep: (ms: number) => Promise<void> }, 'sleep').mockImplementation(
+    (ms) => {
+      slept += ms;
+      return Promise.resolve();
+    }
+  );
+  return provider;
+}
+
+/** In the command's order: the failed operations of each segment, then the completed. */
+async function revertFailed(
+  route: Route,
+  state: StackState,
+  segments: RollbackJournalSegment[]
+): Promise<{ failures: number; warnings: number; remaining: number }> {
+  const provider = route.provisionedBy === 'cc-api' ? settledCloudControl() : settledSdkProvider;
+  const ctx = {
+    region: 'us-east-1',
+    logger: getLogger(),
+    captureObservedState: false,
+    providerRegistry: {
+      getProviderFor: (asked: { provisionedBy?: ProvisionedBy }) => {
+        expect(asked.provisionedBy).toBe(route.provisionedBy);
+        return { provider, provisionedBy: route.provisionedBy };
+      },
+    },
+  } as never;
+  const sum = { failures: 0, warnings: 0, remaining: 0 };
+  for (const { failedOperations = [], operations } of [...segments].reverse()) {
+    const failed = await replayFailedOperations(failedOperations, state.resources, 'S', ctx);
+    const completed = await replayRollback(operations, state.resources, 'S', ctx);
+    sum.failures += failed.failures + completed.failures;
+    sum.warnings += failed.warnings + completed.warnings;
+    sum.remaining += failed.remainingFailedOps.length;
+  }
+  return sum;
+}
+
+/** Why the next deploy has no evidence to act on, or no cell is needed. */
 const NOT_A_CELL = {
   killed: 'no cdkd code runs; the docs name it ("A deploy that was killed")',
   'an SDK write cut off before its answer': 'nothing says it was sent; the docs say it is not noted',
   'a Cloud Control request force-quit before its answer':
     'the exit has no time to wait for it; the docs say it is not noted',
-  'a nested stack': "the child's own run journals its resources, each on one of ROUTES",
+  'a nested stack': "the child's own run journals its resources, each on one of ROWS",
 };
 
 async function endUpdate(
@@ -190,6 +317,9 @@ async function endUpdate(
     lastModified: 1,
   };
   const segments: RollbackJournalSegment[] = [];
+  let ended = false;
+  ownListeners = new Set(process.listeners('SIGINT'));
+  interrupted = false;
   const provider = route.provider(ending) as { update: (...args: unknown[]) => Promise<unknown> };
   const update = vi.spyOn(provider, 'update');
   const change = {
@@ -207,7 +337,8 @@ async function endUpdate(
       getState: () => Promise.resolve({ state: structuredClone(state), etag: 'e0' }),
       saveState: async (_s: string, _r: string, next: StackState) => {
         state = structuredClone(next);
-        answerLate?.();
+        // A force-quit deploy goes on here, and may save during a later case.
+        if (!ended) answerLate?.();
         await new Promise((r) => setTimeout(r, 20));
         return 'e1';
       },
@@ -267,6 +398,9 @@ async function endUpdate(
   } else {
     await deploying;
   }
+  ended = true;
+  expect(interrupted).toBe(ending === 'Ctrl-C');
+  for (const listener of deployListeners()) process.removeListener('SIGINT', listener);
   return { state, segments, update };
 }
 
@@ -274,17 +408,27 @@ describe('an update AWS accepted leaves something the next deploy acts on (#9944
   beforeEach(() => {
     vi.clearAllMocks();
     answerLate = undefined;
+    live = { Name: 'recorded' };
     void startForceQuitFlushes().done;
   });
+  afterEach(() => void vi.restoreAllMocks());
 
-  const cells = Object.keys(ROUTES)
-    .flatMap((route) => ENDINGS.map((ending) => [route, ending] as const))
-    .filter(
-      ([route, ending]) =>
-        route === 'a custom resource' ||
-        !/answer/.test(ending) ||
-        (route === 'Cloud Control' && ending.startsWith('times out'))
-    );
+  const allCells = Object.keys(ROUTES).flatMap((route) =>
+    ENDINGS.map((ending) => [route, ending] as const)
+  );
+  // The others are in NOT_A_CELL.
+  const cells = allCells.filter(
+    ([route, ending]) =>
+      route === 'a custom resource' ||
+      !/answer/.test(ending) ||
+      (route === 'Cloud Control' && ending.startsWith('times out'))
+  );
+
+  it('has a row for each recorded route, each under its own name', () => {
+    const names = Object.values(ROWS).map((rows) => Object.keys(rows));
+    expect(names.every((of) => of.length > 0)).toBe(true);
+    expect(Object.keys(ROUTES)).toHaveLength(names.flat().length);
+  });
 
   it.each(cells)(
     '%s, %s',
@@ -304,6 +448,32 @@ describe('an update AWS accepted leaves something the next deploy acts on (#9944
       }
     },
     // One cell outlasts the wait for an answer after a timeout.
+    15_000
+  );
+
+  // Cloud Control's wait runs on after one Ctrl-C, and here no work is left to cut off.
+  const finishes = ([route, ending]: readonly [string, Ending]): boolean =>
+    route === 'Cloud Control' && ending === 'Ctrl-C';
+
+  it.each(allCells.filter(finishes))('%s, %s, leaves nothing to undo', async (name, ending) => {
+    const { state, segments } = await endUpdate(ROUTES[name]!, ending);
+    expect(segments).toEqual([]);
+    expect(state.resources[ID]!.properties).toEqual({ Name: 'sent' });
+    expect(state.resources[ID]!.unsettledProperties).toBeUndefined();
+  });
+
+  it.each(allCells.filter((cell) => !finishes(cell)))(
+    '%s, %s, is undone by a rollback --revert-failed',
+    async (name, ending) => {
+      const route = ROUTES[name]!;
+      const { state, segments } = await endUpdate(route, ending);
+      expect(live).toEqual({ Name: 'sent' });
+      const reverted = await revertFailed(route, state, segments);
+      expect(live).toEqual({ Name: 'recorded' });
+      expect(reverted).toEqual({ failures: 0, warnings: 0, remaining: 0 });
+      expect(state.resources[ID]!.properties).toEqual({ Name: 'recorded' });
+      expect(state.resources[ID]!.unsettledProperties).toBeUndefined();
+    },
     15_000
   );
 
