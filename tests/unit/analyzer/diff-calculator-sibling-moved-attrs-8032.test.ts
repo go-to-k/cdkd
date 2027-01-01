@@ -890,6 +890,9 @@ describe('every always-live attribute decides its movers (#8032)', () => {
     expect(problems).toEqual([]);
   });
 
+  // The registry schema describes it as the older name of DBPort; the spec lists only an attribute.
+  const OLDER_PROPERTIES = new Set(['AWS::Neptune::DBCluster.Port']);
+
   it('names real types, attributes and full property paths', () => {
     const problems: string[] = [];
     const tables = [
@@ -909,7 +912,8 @@ describe('every always-live attribute decides its movers (#8032)', () => {
           if (!paths.has(specPath(path))) problems.push(`${mover.moverType}.${path}`);
         }
         for (const p of mover.movingProperties) {
-          if (!paths.has(p)) problems.push(`${mover.moverType}.${p}`);
+          const name = `${mover.moverType}.${p}`;
+          if (!paths.has(p) && !OLDER_PROPERTIES.has(name)) problems.push(name);
         }
         // Each path names the owner through a moving property.
         for (const path of mover.paths) {

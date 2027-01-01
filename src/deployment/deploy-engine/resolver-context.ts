@@ -101,6 +101,8 @@ export function buildResolverContext(
       {
         readProperties: (logicalId: string, resource: ResourceState) =>
           deps.attributeHealer().readProperties(logicalId, resource, stackName),
+        wroteRecord: (logicalId: string, resource: ResourceState) =>
+          !deps.attributeHealer().isLoaded(logicalId, resource),
       }
     ),
     ...(deps.deferredReadiness && {
