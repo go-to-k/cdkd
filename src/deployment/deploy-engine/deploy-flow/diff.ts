@@ -503,7 +503,8 @@ export async function calculateDeployDiff(
       Object.keys(effectiveTemplate.Parameters ?? {})
     ),
     effectiveTemplate,
-    engine.secretsRun.fingerprintChildTemplates
+    engine.secretsRun.fingerprintChildTemplates,
+    currentState.resources
   );
   const respelled = numberSpellingReplacementRefusal(
     stackName,

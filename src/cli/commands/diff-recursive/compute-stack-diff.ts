@@ -58,11 +58,6 @@ import { withLogMuted } from '../../../utils/log-mute.js';
 import { changesSinceEarlier, comparingQuietly } from '../../../deployment/earlier-comparison.js';
 import { mayBindPadded } from '../../../deployment/untrimmed-bindings.js';
 import { paddingBetween } from '../../../deployment/padded-comparison.js';
-import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
-import {
-  numberSpellingsOf,
-  withChildSpellings,
-} from '../../../deployment/number-spelling-refusal.js';
 import {
   asLoadedOf,
   comparedAroundPadding,
@@ -73,7 +68,12 @@ import {
 import { settleEarlierInputs } from '../../../deployment/earlier-masked-inputs.js';
 import type { BoundForChildren, StackDiffResult, ComputeStackDiffOptions } from './types.js';
 import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
-import { conditionSettledIn, deployRefusalWarnings, respellings } from './refusals.js';
+import {
+  conditionSettledIn,
+  deployRefusalWarnings,
+  respellings,
+  stackSpellings,
+} from './refusals.js';
 import { deployRunsPreflight, previewNodeRefusals, underNodeCondition } from './node-refusals.js';
 import {
   standInTokensOf,
@@ -711,15 +711,7 @@ async function stackDiffOf(
     { conditions: knownConditions, options, stateBackend, region, logger }
   );
   blocking = [...blocking, ...planned.blocking];
-  const spellings = withChildSpellings(
-    numberSpellingsOf(
-      givenTexts ?? new Map(),
-      options.inheritedInputs?.numberRespellings,
-      Object.keys(effectiveTemplate.Parameters ?? {})
-    ),
-    effectiveTemplate,
-    childTemplateLoader(options.nestedTemplates)
-  );
+  const spellings = stackSpellings(effectiveTemplate, givenTexts, options, stateForDiff.resources);
   const respelling = respellings(stackName, planned, effectiveTemplate, spellings, conditionScope);
   for (const line of respelling.warnings) warnOfRefusal(logger, stackName, printing.mask(line));
   blocking = [...blocking, ...respelling.blocking];

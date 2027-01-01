@@ -1,3 +1,4 @@
+import { declaresNoEcho } from '../deployment/noecho-declared.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { pseudoParameterValue } from '../deployment/intrinsic-resolver/pseudo-parameter-values.js';
 import { boundParameterText } from '../utils/parameter-types.js';
@@ -227,6 +228,8 @@ function staticRef(name: string, scope: CrossStackNameScope): string | undefined
   const parameters = scope.template.Parameters as Record<string, unknown> | undefined;
   const definition = parameters && Object.hasOwn(parameters, name) ? parameters[name] : undefined;
   if (!definition || typeof definition !== 'object') return undefined;
+  // cdkd publishes and reads no export under a NoEcho parameter's value.
+  if (declaresNoEcho(definition)) return undefined;
   const { Type: type, Default: fallback } = definition as Record<string, unknown>;
   // An SSM-typed parameter's Default is a parameter name, not the value the deploy reads.
   if (type !== 'String' && type !== 'Number') return undefined;

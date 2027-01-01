@@ -2,7 +2,7 @@
  * Every cdkd before #9493 wrote a Number parameter into `Fn::Join` / `Fn::Sub` as its number
  * (`1.5` for `1.50`). A replacement that only that spelling causes is refused, never made.
  */
-import type { ResourceChange } from '../types/state.js';
+import type { ResourceChange, ResourceState } from '../types/state.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { CdkdError } from '../utils/error-handler.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
@@ -119,22 +119,30 @@ export function numberSpellingsOf(
 export function withChildSpellings(
   spellings: NumberSpellings,
   template: CloudFormationTemplate,
-  loader: ChildTemplateLoader | undefined
+  loader: ChildTemplateLoader | undefined,
+  /** The rows recorded for this stack's nested stacks: they hold the texts it passed. */
+  records: Readonly<Record<string, ResourceState>>
 ): NumberSpellings {
   const texts = new Map<string, string>();
   const walk = (
     parent: CloudFormationTemplate,
     load: ChildTemplateLoader,
-    chain: ReadonlySet<string>
+    chain: ReadonlySet<string>,
+    rows?: Readonly<Record<string, ResourceState>>
   ): void => {
     for (const [logicalId, resource] of Object.entries(parent.Resources ?? {})) {
       if (resource?.Type !== 'AWS::CloudFormation::Stack') continue;
       const child = load(logicalId);
       if (child === undefined || chain.has(child.identity)) continue;
-      const passed = (resource.Properties?.['Parameters'] ?? {}) as Record<string, unknown>;
+      const row = rows && Object.hasOwn(rows, logicalId) ? rows[logicalId] : undefined;
+      const passed = {
+        ...(resource.Properties?.['Parameters'] as Record<string, unknown> | undefined),
+        ...(row?.properties?.['Parameters'] as Record<string, unknown> | undefined),
+      };
       for (const [name, definition] of Object.entries(child.template.Parameters ?? {})) {
         const { Type, Default } = (definition ?? {}) as { Type?: unknown; Default?: unknown };
         if ((Type !== 'Number' && Type !== 'List<Number>') || declaresNoEcho(definition)) continue;
+        if (!readsInputs(child.template.Outputs, new Set([name]))) continue;
         const given = Object.hasOwn(passed, name) ? passed[name] : Default;
         if (typeof given !== 'string') continue;
         for (const item of given.split(',')) {
@@ -145,7 +153,7 @@ export function withChildSpellings(
       walk(child.template, child.childTemplate, new Set(chain).add(child.identity));
     }
   };
-  if (loader !== undefined) walk(template, loader, new Set());
+  if (loader !== undefined) walk(template, loader, new Set(), records);
   const below = numberRespellingsOf(texts);
   return below.size === 0
     ? spellings
@@ -171,12 +179,16 @@ export function numberSpellingPaths(
 export function numberSpellingRefusal(
   stackName: string,
   logicalId: string,
-  paths: readonly string[]
+  paths: readonly string[],
+  /** Decided while the deploy runs, so other resources may be updated already. */
+  { midDeploy = false }: { midDeploy?: boolean } = {}
 ): CdkdError {
   return new CdkdError(
     safeMsg`${stackName}: cdkd refuses to replace ${logicalId}: ${paths.join(', ')} differs from ` +
       'what an earlier cdkd sent only by how a Number parameter is spelled (it wrote 1.50 as 1.5 ' +
-      'and 007 as 7, where CloudFormation writes the text given). Nothing was changed. Give the ' +
+      'and 007 as 7, where CloudFormation writes the text given). ' +
+      (midDeploy ? 'This resource was not changed. ' : 'Nothing was changed. ') +
+      'Give the ' +
       'parameter in the form the resource holds (1.5, 7), or declare it String.',
     'NUMBER_SPELLING_REPLACEMENT'
   );

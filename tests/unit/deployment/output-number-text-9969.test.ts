@@ -25,6 +25,7 @@ import { logged, resetDoubles } from './_held-reference-doubles.js';
 import type { Bag } from './_held-reference-harness.js';
 import { REGION, World } from './_held-reference-world.js';
 import { resolvedExportNames } from '../../../src/analyzer/cross-stack-preview.js';
+import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
 import {
   numberSpellingExportHint,
@@ -50,6 +51,9 @@ const WRAPS: Record<string, (node: unknown) => unknown> = {
   }),
   'Fn::Select past a dropped AWS::NoValue': (node) => ({
     'Fn::Select': [1, [{ 'Fn::If': ['Yes', { Ref: 'AWS::NoValue' }, 'n'] }, 'x', node]],
+  }),
+  'Fn::FindInMap default': (node) => ({
+    'Fn::FindInMap': ['M', 'a', 'none', { DefaultValue: node }],
   }),
   'Fn::Select at a mapped index': (node) => ({
     'Fn::Select': [{ 'Fn::FindInMap': ['M', 'a', 'one'] }, ['x', node]],
@@ -209,33 +213,64 @@ describe('over a nested record an earlier cdkd wrote with the number', () => {
     Resources: { Q: QUEUE },
     Outputs: { O: { Value: { Ref: 'P' } } },
   };
-  const upgraded = async (reader: Bag): Promise<{ w: World; template: Bag }> => {
+  const upgraded = async (passed: unknown, reader: Bag): Promise<{ w: World; template: Bag }> => {
     const w = new World();
     const template = {
-      Resources: { C: w.nested(child), ...reader },
+      Parameters: { S: { Type: 'String', Default: '15.10' } },
+      Resources: {
+        C:
+          passed === undefined
+            ? w.nested(child)
+            : w.nested(
+                { ...child, Parameters: { P: { Type: 'Number' } } },
+                { P: passed }
+              ),
+        ...reader,
+      },
       Outputs: { O: { Value: { 'Fn::GetAtt': ['C', 'Outputs.O'] } } },
     };
     expect(await w.deploy(template)).toBeUndefined();
     const earlier = (node: unknown): unknown =>
-      JSON.parse(JSON.stringify(node).replaceAll('"15.10"', '15.1').replaceAll('v15.10', 'v15.1'));
+      JSON.parse(
+        JSON.stringify(node)
+          .replaceAll(/"(O|Outputs\.O)":"15\.10"/g, '"$1":15.1')
+          .replaceAll('v15.10', 'v15.1')
+      );
     for (const [name, state] of w.states) w.states.set(name, earlier(state) as never);
     for (const [id, live] of w.live) w.live.set(id, earlier(live) as Bag);
     return { w, template };
   };
 
+  let ordinaryReads = 0;
+  it('reads the child record of a canonical number', async () => {
+    const w = new World();
+    const canonical = { ...child, Parameters: { P: { Type: 'Number', Default: '15' } } };
+    const template = { Resources: { C: w.nested(canonical) } };
+    expect(await w.deploy(template)).toBeUndefined();
+    const getState = vi.spyOn(w.backend, 'getState');
+    expect(await w.deploy(template)).toBeUndefined();
+    ordinaryReads = getState.mock.calls.filter(([name]) => name === 'R~C').length;
+  });
+
   it('the deploy runs the child once, and then diff and deploy change nothing', async () => {
-    const { w, template } = await upgraded({});
+    const { w, template } = await upgraded(undefined, {});
     expect((await w.diff(template)).changed).toEqual(['R/C']);
     expect(await w.deploy(template)).toBeUndefined();
     expect(outputsOf(w)).toEqual({ O: '15.10' });
     expect(w.states.get('R~C')!.outputs).toEqual({ O: '15.10' });
+    const getState = vi.spyOn(w.backend, 'getState');
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(getState.mock.calls.filter(([name]) => name === 'R~C')).toHaveLength(ordinaryReads);
     const after = await w.diff(template);
     expect(after.changed).toEqual([]);
     expect(outputRows(after.json)).toEqual([]);
   });
 
-  it('refuses to replace a parent resource over the spelling', async () => {
-    const { w, template } = await upgraded({
+  it.each([
+    ['its own default', undefined],
+    ['a String the parent passes', { Ref: 'S' }],
+  ])('refuses to replace a parent resource over the spelling of %s', async (_what, passed) => {
+    const { w, template } = await upgraded(passed, {
       L: {
         Type: 'AWS::AutoScaling::LaunchConfiguration',
         Properties: {
@@ -247,9 +282,69 @@ describe('over a nested record an earlier cdkd wrote with the number', () => {
     const outcome = await w.deploy(template);
     const messages: string[] = [];
     for (let e = outcome as Error | undefined; e; e = e.cause as Error | undefined) messages.push(e.message);
-    expect(messages.join('\n')).toMatch(/cdkd refuses to replace L: UserData differs/);
+    expect(messages.join('\n')).toMatch(
+      /cdkd refuses to replace L: UserData differs.*This resource was not changed/
+    );
     expect(w.sent.filter((s) => s.id === 'L')).toEqual([]);
   });
+});
+
+it('replaces for an edit that matches the spelling of a Number no output of the child reads', async () => {
+  const w = new World();
+  const template = (tail: string) => ({
+    Resources: {
+      C: w.nested({
+        Parameters: { P: { Type: 'Number', Default: '007' } },
+        Resources: { Q: QUEUE },
+        Outputs: { O: { Value: 'v' } },
+      }),
+      L: {
+        Type: 'AWS::AutoScaling::LaunchConfiguration',
+        Properties: {
+          ImageId: 'ami-1',
+          UserData: { 'Fn::Join': ['', [{ 'Fn::GetAtt': ['C', 'Outputs.O'] }, tail]] },
+        },
+      },
+    },
+  });
+  expect(await w.deploy(template('7'))).toBeUndefined();
+  expect(await w.deploy(template('007'))).toBeUndefined();
+  expect(w.sent.filter((s) => s.id === 'L').map((s) => s.op)).toContain('create');
+});
+
+it('leaves a nested stack alone whose export name may read a NoEcho Number parameter', async () => {
+  const w = new World();
+  const template = {
+    Resources: {
+      C: w.nested({
+        Parameters: { P: { Type: 'Number', NoEcho: true, Default: '007' } },
+        Conditions: {
+          Prod: { 'Fn::Equals': ['{{resolve:ssm:/app/env}}', '{{resolve:ssm:/app/env}}'] },
+        },
+        Resources: { Q: QUEUE },
+        Outputs: {
+          O: { Value: 'v', Export: { Name: { 'Fn::If': ['Prod', { Ref: 'P' }, 'other'] } } },
+        },
+      }),
+    },
+  };
+  expect(await w.deploy(template)).toBeUndefined();
+  expect((await w.diff(template)).changed).toEqual([]);
+});
+
+it('a mapping that has the key after one that did not is read from the mapping', async () => {
+  const resolver = new IntrinsicFunctionResolver('us-east-1');
+  const lookup = { 'Fn::FindInMap': ['M', 'a', { Ref: 'K' }, { DefaultValue: { Ref: 'P' } }] };
+  const resolve = (key: string) =>
+    resolver.resolve(lookup, {
+      template: { Mappings: { M: { a: { one: 7 } } }, Resources: {} },
+      resources: {},
+      parameters: { K: key, P: 7 },
+      givenNumberTexts: new Map([['P', '007']]),
+      publishes: true,
+    } as never);
+  expect(await resolve('none')).toBe('007');
+  expect(await resolve('one')).toBe(7);
 });
 
 describe('an importer that names the export by a Number parameter', () => {

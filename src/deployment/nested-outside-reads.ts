@@ -19,9 +19,12 @@ import { mayForceNestedRow, type NestedRecordReader } from './nested-ssm-name-ch
 import { exportNameText } from './intrinsic-resolver/number-text.js';
 import {
   differsOnlyInNumberText,
+  numberRespellingsOf,
   numberSpellingsOf,
   readsInputs,
 } from './number-spelling-refusal.js';
+import { noEchoParameterNames } from './noecho-declared.js';
+import { exportNameNoEchoParameters } from './outputs-export-alias.js';
 import { numberParameterText } from './scalar-coerce.js';
 import { givenNumberTexts } from './scalar-spelling.js';
 import {
@@ -183,7 +186,7 @@ async function rowVerdict(
       ? (): boolean => false
       : undefined
     : (outsideReadsOf(child.template, passed) ??
-      (publishesGivenNumber(child.template, passed) ? (): boolean => false : undefined));
+      (publishesGivenNumber(child.template, record) ? (): boolean => false : undefined));
   let own: Verdict = 'same';
   if (reads !== undefined) {
     const recorded = state;
@@ -214,7 +217,7 @@ function subjectBelow(
     check.subject === 'unsent'
       ? declaresUnsentProperty(child.template, check.allowedUnsupportedProperties)
       : outsideReadsOf(child.template, record && passedParameters(record)) !== undefined ||
-        publishesGivenNumber(child.template, record && passedParameters(record));
+        publishesGivenNumber(child.template, record);
   if (own) return true;
   return Object.entries(child.template.Resources ?? {}).some(([id, resource]) => {
     if (resource?.Type !== NESTED_STACK_TYPE) return false;
@@ -328,21 +331,31 @@ export function outsideReadsOf(
   return read ? reads : undefined;
 }
 
-/** Whether an output reads a Number parameter whose text may not be its number's. */
-function publishesGivenNumber(
-  template: CloudFormationTemplate,
-  passed?: Readonly<Record<string, unknown>>
-): boolean {
-  const names = new Set(
-    Object.entries(template.Parameters ?? {}).flatMap(([name, definition]) => {
-      const { Type, Default } = (definition ?? {}) as { Type?: unknown; Default?: unknown };
-      if (Type !== 'Number' && Type !== 'List<Number>') return [];
-      if (passed === undefined) return [name];
-      const text = String((Object.hasOwn(passed, name) ? passed[name] : Default) ?? '');
-      return text.split(',').some((item) => String(Number(item)) !== item) ? [name] : [];
-    })
-  );
-  return names.size > 0 && readsInputs(template.Outputs, names);
+/**
+ * Whether an output may be recorded as the number of a Number parameter it reads. `record`, the
+ * nested stack's row, repeats the outputs, so one already published as the text costs no read.
+ */
+function publishesGivenNumber(template: CloudFormationTemplate, record?: ResourceState): boolean {
+  const passed = record && passedParameters(record);
+  const spelled = new Map<string, ReadonlyMap<string, string>>();
+  for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
+    const { Type, Default } = (definition ?? {}) as { Type?: unknown; Default?: unknown };
+    if (Type !== 'Number' && Type !== 'List<Number>') continue;
+    const given = passed && Object.hasOwn(passed, name) ? passed[name] : Default;
+    const texts = String(given ?? '').split(',');
+    const respellings = numberRespellingsOf(new Map([[name, texts.map((item) => item.trim())]]));
+    if (record === undefined || respellings.size > 0) spelled.set(name, respellings);
+  }
+  if (spelled.size === 0) return false;
+  const names = new Set(spelled.keys());
+  const respellings = [...spelled.values()].flatMap((texts) => [...texts]);
+  return Object.entries(template.Outputs ?? {}).some(([output, definition]) => {
+    if (!readsInputs(definition?.Value, names)) return false;
+    const published = record?.attributes?.[`Outputs.${output}`];
+    if (published === undefined) return true;
+    const text = outputText(published);
+    return respellings.some(([given, number]) => text.split(given).join('').includes(number));
+  });
 }
 
 /**
@@ -668,6 +681,7 @@ async function outputsVerdict(
   const exportNames = Array.isArray(state.exportNames)
     ? new Set(state.exportNames)
     : new Set(Object.keys(recorded));
+  const noEcho = { parameters: noEchoParameterNames(template) };
   let verdict: Verdict = 'same';
   for (const [name, output] of Object.entries(template.Outputs ?? {})) {
     const { Value, Condition, Export } = (output ?? {}) as {
@@ -675,7 +689,9 @@ async function outputsVerdict(
       Condition?: unknown;
       Export?: { Name?: unknown };
     };
-    const exported = Export?.Name;
+    // The deploy never publishes under a name that reads a NoEcho parameter.
+    const exported =
+      exportNameNoEchoParameters(Export?.Name, noEcho).length > 0 ? undefined : Export?.Name;
     if (!reads({ Condition, Value, exported })) continue;
     const present = holds(Condition);
     if (present === undefined) {
@@ -729,7 +745,7 @@ export function markOutsideReadChildRuns(
 }
 
 export function nestedOutsideReadDeferredNote(logicalId: string): string {
-  return safeMsg`Nested stack ${logicalId}: a value its template, or one below it, reads from outside the stack (Parameter Store, or another stack's export or output) may have changed, but its record holds a value cdkd stores masked, so this deploy does not run it to send that value; the next deploy that changes the nested stack does`;
+  return safeMsg`Nested stack ${logicalId}: a value its template, or one below it, reads from outside the stack (Parameter Store, or another stack's export or output), or the spelling of a Number parameter it publishes, may have changed, but its record holds a value cdkd stores masked, so this deploy does not run it to send that value; the next deploy that changes the nested stack does`;
 }
 
 export function nestedOutsideReadUnprovenNote(logicalId: string): string {

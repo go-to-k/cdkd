@@ -129,7 +129,7 @@ for pair in "TextSub=v1.50" "TextJoin=n007" "TextList=1.50,007"; do
 done
 echo "    OK: Fn::Join / Fn::Sub write a Number parameter's given text"
 
-echo "==> Step 3c3 (LOAD-BEARING, #9969): an output and an export name that read a Number parameter hold its given text"
+echo "==> Step 3c3 (LOAD-BEARING): an output and an export name that read a Number parameter hold its given text"
 OUTPUTS=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -c '.outputs')
 for pair in "NumberText=1.50" "${STACK}-ratio=1.50" "SelectedNumberText=007" "0099690=named"; do
   name="${pair%%=*}"

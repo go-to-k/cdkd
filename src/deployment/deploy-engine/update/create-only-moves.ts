@@ -247,7 +247,8 @@ export async function raiseResolvedCreateOnlyReplacements(
     throw numberSpellingRefusal(
       inputs.stackName,
       logicalId,
-      respelledRows.map((pc) => pc.path)
+      respelledRows.map((pc) => pc.path),
+      { midDeploy: true }
     );
   }
   if (planned.length > 0) return;
@@ -269,7 +270,8 @@ export async function raiseResolvedCreateOnlyReplacements(
     throw numberSpellingRefusal(
       inputs.stackName,
       logicalId,
-      respelled.flatMap(({ paths }) => paths)
+      respelled.flatMap(({ paths }) => paths),
+      { midDeploy: true }
     );
   }
   const rows: PropertyChange[] = raised.map(({ key }) => {

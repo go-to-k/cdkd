@@ -11,9 +11,21 @@ export function noteSelectedPosition(node: object, position: number): void {
   selectedAt.set(node, position);
 }
 
-/** What `node` gives once every `Fn::If` around it is taken; an undecided one stays. */
+/** The `DefaultValue` node each `Fn::FindInMap` node last answered with. */
+const defaulted = new WeakMap<object, unknown>();
+
+export function noteMappingDefault(node: object, defaultNode: unknown): void {
+  defaulted.set(node, defaultNode);
+}
+
+export function forgetMappingDefault(node: object): void {
+  defaulted.delete(node);
+}
+
+/** What `node` gives once every `Fn::If` and mapping default around it is taken. */
 function takenArm(context: ResolverContext, node: unknown, depth = 0): unknown {
   if (node === null || typeof node !== 'object' || Object.keys(node).length !== 1) return node;
+  if (depth <= 8 && defaulted.has(node)) return takenArm(context, defaulted.get(node), depth + 1);
   const args = (node as Record<string, unknown>)['Fn::If'];
   if (!Array.isArray(args) || args.length !== 3 || typeof args[0] !== 'string') return node;
   const { conditions } = context;
@@ -31,6 +43,7 @@ function textOfNode(context: ResolverContext, node: unknown, depth = 0): unknown
   switch (fn) {
     case 'Ref':
       return typeof args === 'string' && texts.has(args) ? texts.get(args) : undefined;
+    case 'Fn::FindInMap':
     case 'Fn::If': {
       const taken = takenArm(context, node);
       return taken === node ? undefined : textOfNode(context, taken, depth + 1);

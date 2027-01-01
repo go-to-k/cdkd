@@ -130,7 +130,7 @@ export class ConditionsStack extends cdk.Stack {
       });
     }
 
-    // An output and an export name that read a Number parameter publish its given text (#9969).
+    // An output and an export name that read a Number parameter publish its given text.
     new cdk.CfnOutput(this, 'NumberText', {
       value: ratioParam.valueAsString,
       exportName: `${this.stackName}-ratio`,

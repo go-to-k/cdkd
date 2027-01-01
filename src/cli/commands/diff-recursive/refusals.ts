@@ -16,8 +16,11 @@ import {
   findHandledUnwrittenCreateOnly,
   unwrittenCreateOnlyReplacement,
 } from '../../../provisioning/property-coverage.js';
+import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
 import {
   numberSpellingRefusals,
+  numberSpellingsOf,
+  withChildSpellings,
   type NumberSpellings,
 } from '../../../deployment/number-spelling-refusal.js';
 import { convertScalars, type DiffScalarConversion } from '../../../deployment/scalar-coerce.js';
@@ -50,7 +53,7 @@ import {
   findCcUpdateRefusedMembers,
 } from '../../../provisioning/cc-update-refused-members.js';
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
-import type { CcRouteUnavailableReason } from './types.js';
+import type { CcRouteUnavailableReason, ComputeStackDiffOptions } from './types.js';
 import {
   findStatefulTemplateReplacementRefusals,
   planCannotSettle,
@@ -663,6 +666,23 @@ export async function deployRefusalWarnings(
   }
   return reasons;
 }
+
+export const stackSpellings = (
+  template: CloudFormationTemplate,
+  givenTexts: ReadonlyMap<string, string | readonly string[]> | undefined,
+  options: Pick<ComputeStackDiffOptions, 'inheritedInputs' | 'nestedTemplates'>,
+  resources: Readonly<Record<string, ResourceState>>
+): NumberSpellings =>
+  withChildSpellings(
+    numberSpellingsOf(
+      givenTexts ?? new Map(),
+      options.inheritedInputs?.numberRespellings,
+      Object.keys(template.Parameters ?? {})
+    ),
+    template,
+    childTemplateLoader(options.nestedTemplates),
+    resources
+  );
 
 export const respellings = (
   stackName: string,

@@ -283,10 +283,13 @@ sent as `"2"`.
 
 An output, and an export name, that reads a `Number` parameter publishes the
 given text too. cdkd up to 0.389.2 published the number (`15.1` for `15.10`), so
-the next deploy changes such an output. Where another stack imports it, that
+the next deploy changes such an output. It also dropped an export whose name was
+only a `Ref` to a `Number` parameter; a nested stack publishes that one when it
+next runs for another change. Where another stack imports a changed output, that
 deploy is refused with `EXPORT_IN_USE`: give the parameter as the published
 number to keep the value, or deploy the importing stacks together with this one
-to take the text.
+to take the text. As with any changed import, a resource of an importing stack
+is then replaced if it holds the value in a property AWS cannot update.
 
 ## "The following custom resources pass a secure dynamic reference"
 
