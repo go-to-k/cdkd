@@ -140,7 +140,11 @@ if [ -n "${CODE_FNS}" ] && [ "${CODE_FNS}" != "None" ]; then
   echo "FAIL: #9928 a function is left: ${CODE_FNS}" >&2
   exit 1
 fi
-CODE_ROLES=$(aws iam list-roles --query "Roles[?contains(RoleName, '${CODE_STACK}')].RoleName" --output text)
+for _ in 1 2 3 4 5 6; do
+  CODE_ROLES=$(aws iam list-roles --query "Roles[?contains(RoleName, '${CODE_STACK}')].RoleName" --output text)
+  if [ -z "${CODE_ROLES}" ] || [ "${CODE_ROLES}" = "None" ]; then break; fi
+  sleep 5
+done
 if [ -n "${CODE_ROLES}" ] && [ "${CODE_ROLES}" != "None" ]; then
   echo "FAIL: #9928 a role is left: ${CODE_ROLES}" >&2
   exit 1

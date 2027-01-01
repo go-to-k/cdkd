@@ -134,15 +134,28 @@ describe('a refusal over an S3 object that is not there (#9928)', () => {
       own,
       ...Object.values(SHAPES).map((shape) => shape(relayed(...OBJECT_ANSWERS[0], 'GetObject', ''))),
     ];
-    const write = (type: string, props: Record<string, unknown>, ageMs: number): void => {
+    const write = (
+      type: string,
+      props: Record<string, unknown>,
+      ageMs: number,
+      current?: Record<string, unknown>
+    ): void => {
       const changes = new Map([
-        ['B', { changeType: 'CREATE', resourceType: type, desiredProperties: props }],
+        [
+          'B',
+          {
+            changeType: current === undefined ? 'CREATE' : 'UPDATE',
+            resourceType: type,
+            desiredProperties: props,
+            currentProperties: current,
+          },
+        ],
       ]);
       noteVersionedBucketWrite(undefined);
       new FreshPrincipalWrites(
         () => new Set(),
         () => NOW - ageMs
-      ).noteWrite(changes, 'B', 'create');
+      ).noteWrite(changes, 'B', current === undefined ? 'create' : 'update');
     };
     const versioned = { VersioningConfiguration: { Status: 'Enabled' } };
     for (const error of errors) {
@@ -151,6 +164,10 @@ describe('a refusal over an S3 object that is not there (#9928)', () => {
       write('AWS::S3::Bucket', versioned, 15 * 60_000);
       expect(await attempts(error, undefined)).toBe(1);
       write('AWS::S3::Bucket', {}, 0);
+      expect(await attempts(error, undefined)).toBe(1);
+      write('AWS::S3::Bucket', versioned, 0, {});
+      expect(await attempts(error, undefined)).toBe(9);
+      write('AWS::S3::Bucket', { ...versioned, Tags: [] }, 0, versioned);
       expect(await attempts(error, undefined)).toBe(1);
       write('AWS::SQS::Queue', versioned, 0);
       expect(await attempts(error, undefined)).toBe(1);

@@ -6,7 +6,7 @@
   request again for 47 seconds before it failed. The deploy now fails on AWS's
   first answer. The same holds for a wrong object version, a code bucket in
   another region, and a missing file that a state machine, AppSync API or REST
-  API is defined from. cdkd still retries a missing bucket, a denied read, and
-  a missing object within 15 minutes of writing a versioned bucket in the same
-  run, when S3 can briefly not find a new object.
+  API is defined from. A missing bucket and a denied read are handled as before.
+  So is a missing object for 15 minutes after the same run turned on a bucket's
+  versioning, when S3 can briefly not find a new object.
   Changed: `src/deployment/retryable-errors/fresh-principal-provenance.ts`.

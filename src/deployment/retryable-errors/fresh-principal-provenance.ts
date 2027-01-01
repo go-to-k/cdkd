@@ -64,6 +64,17 @@ export interface ProvenanceChange {
   readonly changeType: string;
   readonly resourceType: string;
   readonly desiredProperties?: Record<string, unknown> | undefined;
+  readonly currentProperties?: Record<string, unknown> | undefined;
+}
+
+function mayEnableVersioning(change: ProvenanceChange, kind: 'create' | 'update'): boolean {
+  if (change.resourceType !== 'AWS::S3::Bucket') return false;
+  const wanted = change.desiredProperties?.['VersioningConfiguration'];
+  if (wanted === undefined) return false;
+  return (
+    kind === 'create' ||
+    JSON.stringify(wanted) !== JSON.stringify(change.currentProperties?.['VersioningConfiguration'])
+  );
 }
 
 export interface RoleRecord {
@@ -101,12 +112,8 @@ export class FreshPrincipalWrites {
   ): void {
     this.bind(changes);
     const change = changes.get(logicalId);
-    if (
-      change?.resourceType === 'AWS::S3::Bucket' &&
-      change.desiredProperties?.['VersioningConfiguration'] !== undefined
-    ) {
+    if (change !== undefined && mayEnableVersioning(change, kind))
       noteVersionedBucketWrite(this.now());
-    }
     if (change === undefined || !FRESH_PRINCIPAL_TYPES.has(change.resourceType)) return;
     const at = this.now();
     this.writes.set(logicalId, at);
@@ -339,8 +346,8 @@ const MALFORMED_INPUT_CODES: ReadonlySet<string> = new Set([
   'InvalidDocumentContent',
 ]);
 
-// AWS: after versioning is first enabled, an object written within 15 minutes can answer
-// `NoSuchKey` although it is there. Held for the whole process, as another stack may read it.
+// AWS: for 15 minutes after versioning is first enabled, a new object can answer `NoSuchKey`
+// although it is there. Held for the whole process, as another stack may read it.
 const VERSIONING_SETTLE_MS = 15 * 60_000;
 let versionedBucketWrittenAtMs: number | undefined;
 
