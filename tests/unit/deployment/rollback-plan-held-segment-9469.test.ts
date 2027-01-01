@@ -99,4 +99,47 @@ describe('the plan past a sure hold (#9469)', () => {
     expect(lines.some((line) => /^ {2}- revert +B \(/.test(line))).toBe(true);
     expect(lines.some((line) => /^ {2}- \S+ +A \(/.test(line))).toBe(false);
   });
+
+  it('shows an op naming the held op’s inline policy on the sure HELD line', async () => {
+    const policy = (id: string, tag: string, roles: string[]): ResourceState => ({
+      physicalId: id,
+      resourceType: 'AWS::IAM::Policy',
+      properties: { PolicyName: 'P', Roles: roles, PolicyDocument: { Tag: tag } },
+      attributes: {},
+      dependencies: [],
+      provisionedBy: 'sdk',
+    });
+    const update = (logicalId: string, roles: string[]): CompletedOperation =>
+      ({
+        logicalId,
+        changeType: 'UPDATE',
+        resourceType: 'AWS::IAM::Policy',
+        provisionedBy: 'sdk',
+        physicalId: 'P',
+        properties: policy('P', 'new', roles).properties,
+        previousState: policy('P', 'old', roles),
+      }) as unknown as CompletedOperation;
+    const journal: Journal = {
+      segments: [{ ops: [update('W', ['r']), update('X', ['r'])], extra: { supersededLogicalIds: ['T'] } }],
+      state: { W: policy('P', 'new', ['r']), X: policy('P', 'new', ['r']), T: topic('t-1', 'new', ['W']) },
+    };
+    expect(await planText(journal)).toMatch(/^ {4}HELD W, X: /m);
+  });
+
+  it('says the run may hold more where the segment’s failed pass may move what its ops read', async () => {
+    // F's old copy was deleted first: the failed pass re-creates it, which the run's order follows.
+    const f = {
+      logicalId: 'F',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SNS::Topic',
+      physicalId: 'f-2',
+      oldDeletedBeforeCreate: true,
+      previousState: topic('f-1', 'old'),
+      attemptedProperties: { Tag: 'new' },
+    } as unknown as FailedOperation;
+    const shown = await planText(heldSegment([f], { F: topic('f-2', 'new') }));
+    expect(shown).toMatch(/^ {4}HELD A: /m);
+    expect(shown).toMatch(/May be HELD at run time: .*a resource this rollback may move/);
+  });
 });
+

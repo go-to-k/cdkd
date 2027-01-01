@@ -136,8 +136,8 @@ function closeHeld(
           hold(dep);
       }
       for (const then of c.after.get(id) ?? []) hold(then);
-      // What it names stays as its record holds it: no other op may put or delete it.
-      for (const other of c.sharesName?.get(id) ?? []) hold(other);
+      // What it names stays as its record holds it: no other op that sends a call may write it.
+      for (const other of c.sharesName?.get(id) ?? []) if (!c.inert.has(other)) hold(other);
     }
     if (![...held].some((id) => c.completedIds.has(id))) break;
     const before = held.size;

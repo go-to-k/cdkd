@@ -206,14 +206,18 @@ In order, the command does the following:
 > reads one, the rollback holds what those resources read:
 >
 > - It holds each operation they read, what a held operation's own record
->   reads, every operation the replay order puts after a held one, and, once a
+>   reads, every operation the replay order puts after a held one, every
+>   operation whose record names an object a held record names (an inline
+>   policy on a role, group or user, a Route 53 record set, a queue's, topic's
+>   or bucket's policy, or a subnet's network ACL or route table), and, once a
 >   completed operation is held, the failed operations replayed after the
 >   completed ones.
 > - It rolls back the rest of the segment and names the held operations on a
 >   `HELD` line. It keeps the segment in the journal, undoes no older segment,
 >   and exits 2.
 > - The plan prints the same `HELD` line (`May be HELD at run time` when an
->   earlier row decides it) and names the older segments as `not run`.
+>   earlier row decides it, or a resource the rollback may move can add to it)
+>   and names the older segments as `not run`.
 >
 > `cdkd deploy` re-converges the stack and its success clears the journal; a
 > re-run of `cdkd rollback` finishes the segment once nothing the newer deploy

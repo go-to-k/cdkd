@@ -41,6 +41,8 @@ if [ ! -f "${LOCAL_DIST}" ]; then
 fi
 ACCT="$(aws sts get-caller-identity --query Account --output text)"
 PAIRS="top child"
+ROLE="${PREFIX}-role"
+SHARED_POLICY="${PREFIX}-shared"
 
 topic_arn() { echo "arn:aws:sns:${REGION}:${ACCT}:${PREFIX}-$1"; }
 queue_url() { echo "https://sqs.${REGION}.amazonaws.com/${ACCT}/${PREFIX}-$1"; }
@@ -71,6 +73,8 @@ cleanup() {
     aws sns delete-topic --region "${REGION}" --topic-arn "$(topic_arn "${pair}")" >/dev/null 2>&1 || true
     aws sqs delete-queue --region "${REGION}" --queue-url "$(queue_url "${pair}")" >/dev/null 2>&1 || true
   done
+  aws iam delete-role-policy --role-name "${ROLE}" --policy-name "${SHARED_POLICY}" >/dev/null 2>&1 || true
+  aws iam delete-role --role-name "${ROLE}" >/dev/null 2>&1 || true
   for key in $(state_keys 2>/dev/null); do
     aws s3 rm "s3://${STATE_BUCKET:-}/${key}" >/dev/null 2>&1 || true
   done
@@ -156,6 +160,10 @@ topic_named() { # usage: topic_named <pair> <display name> <what>
   name="$(display_name "$1")"
   [ "${name}" = "$2" ] || fail_log "$3: topic $1 is named '${name}', not '$2'"
 }
+shared_policy_action() {
+  aws iam get-role-policy --role-name "${ROLE}" --policy-name "${SHARED_POLICY}" \
+    --query 'PolicyDocument.Statement[0].Action' --output text
+}
 held_rollback() { # usage: held_rollback <label> [rollback flag...]
   local label="$1"
   shift
@@ -173,14 +181,21 @@ held_rollback() { # usage: held_rollback <label> [rollback flag...]
   topic_named top second "${label}: the held topic"
   [ "$(raw_delivery top)" = "true" ] || fail_log "${label}: the newer subscription was changed"
   [ "$(journal_segments)" = "1" ] || fail_log "${label}: the held segment did not stay in the journal"
+  # The second policy writes the held first policy's name on the same role: it is held with it.
+  grep -qE '^ *HELD .*SharedPolicySecond' "${LOG}" ||
+    fail_log "${label}: no HELD line names the policy sharing the held policy's name"
+  [ "$(shared_policy_action)" = "sqs:GetQueueUrl" ] ||
+    fail_log "${label}: the inline policy the held records name was removed or rewritten"
 }
 
 # A newer deploy's subscription the rollback leaves as it is (--orphan) still reads the topic the
 # older segment would revert: the run holds the topic, rolls back the rest, and keeps the segment.
 echo "==> Phase 4: a newer record that stays holds what it reads in the older segment (#9469)"
-CDKD_TEST_DISPLAY=second CDKD_TEST_FAIL=1 run_cdkd deploy "${STACK}" --no-rollback --yes
+CDKD_TEST_POLICY=1 CDKD_TEST_DISPLAY=second CDKD_TEST_FAIL=1 run_cdkd deploy "${STACK}" --no-rollback --yes
 [ "${RC}" != "0" ] || fail_log "Phase 4: the first deploy with the refused queue succeeded"
-CDKD_TEST_DISPLAY=second CDKD_TEST_RAW=1 CDKD_TEST_FAIL=1 run_cdkd deploy "${STACK}" --no-rollback --yes
+[ "$(shared_policy_action)" = "sqs:GetQueueUrl" ] ||
+  fail_log "Phase 4: premise: the second policy did not write the shared inline policy last"
+CDKD_TEST_POLICY=1 CDKD_TEST_DISPLAY=second CDKD_TEST_RAW=1 CDKD_TEST_FAIL=1 run_cdkd deploy "${STACK}" --no-rollback --yes
 [ "${RC}" != "0" ] || fail_log "Phase 4: the second deploy with the refused queue succeeded"
 expect_pairs second true "Phase 4: premise, after the second deploy"
 [ "$(journal_segments)" = "2" ] || fail_log "Phase 4: premise: the journal does not hold two segments"
@@ -209,6 +224,7 @@ for pair in ${PAIRS}; do
   assert_gone "topic ${pair} is still in AWS" \
     aws sns get-topic-attributes --region "${REGION}" --topic-arn "$(topic_arn "${pair}")"
 done
+assert_gone "role ${ROLE} is still in AWS" aws iam get-role --role-name "${ROLE}"
 LEFT="$(state_keys)"
 [ -z "${LEFT}" ] || { echo "FAIL: state is left after the destroy: ${LEFT}" >&2; exit 1; }
 

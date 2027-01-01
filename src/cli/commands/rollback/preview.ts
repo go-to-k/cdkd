@@ -61,6 +61,7 @@ export {
   applyPlanToPreview,
   planItemWillBeRefused,
 } from './preview-apply.js';
+import { mayMoveReaders } from '../../../deployment/rollback-executor/plan/reader-repoints.js';
 import {
   heldLabel,
   holdLabel,
@@ -69,6 +70,7 @@ import {
   markPlannedLeft,
   MOVED_REFUSAL,
   MOVED_HOLD,
+  MOVED_MORE,
   readersByUpstream,
   relabels,
   rowRepoints,
@@ -241,6 +243,8 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
       ]),
       [...segment.operations, ...(segment.failedOperations ?? [])]
     );
+    // The run's closure also follows what this segment's failed pass moves, which no check here sees.
+    const failedMoves = failedToReplay.some((op) => mayMoveReaders(op, planStateView, true));
     const mainStops =
       sureHit !== undefined &&
       !mainUndecided &&
@@ -291,9 +295,10 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
         // What a newer row decided at run time keeps may read more than the plan's view shows.
         if (may.held.size > 0)
           logger.info(
-            safeMsg`    May be HELD at run time: ${asIsMessage(heldLine(may).slice(5) + (undecided ? UNDECIDED_MORE : ''))}`
+            safeMsg`    May be HELD at run time: ${asIsMessage(heldLine(may).slice(5) + (undecided ? UNDECIDED_MORE : '') + (moveDecides || failedMoves ? MOVED_MORE : ''))}`
           );
         else if (undecided) logger.info(UNDECIDED_HOLD);
+        else if (failedMoves) logger.info(MOVED_HOLD);
       }
     } else if (moveDecides) logger.info(movedLine);
     else if (undecided && newerIds.size > 0) logger.info(undecidedLine);

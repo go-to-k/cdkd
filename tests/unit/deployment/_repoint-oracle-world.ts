@@ -214,7 +214,7 @@ export const refusalsIn = (lines: string[]): string[] =>
 
 /** A hold line: `HELD <ids>: left as ...` (sure) or `May be HELD at run time: <ids>: left as ...`. */
 const HOLD_LINE = /^ *(HELD|May be HELD at run time:) (.+?): left as the newer deploy left them, because (.*)$/;
-const UNDECIDED_MORE_TAIL = /; and what an earlier row decided at run time leaves may hold other operations of this segment$/;
+const UNDECIDED_MORE_TAIL = /; and (what an earlier row decided at run time leaves|a resource this rollback may move) may hold other operations of this segment(;|$)/;
 /** A possible hold that names no ids: what a move or an earlier undecided row leaves decides them. */
 const HOLD_UNNAMED = /^ *May be HELD at run time: (a resource this rollback may move|what an earlier row decided at run time leaves)/;
 
@@ -223,7 +223,7 @@ export function holdOf(line: string): { sure: boolean; ids: string[] | 'all'; re
   const m = HOLD_LINE.exec(line);
   if (m) {
     const readers = [...m[3]!.matchAll(/(?:^|; )(?:the copy of )?(\S+?)(?:,| at )/g)].map((r) => r[1]!);
-    // A line an undecided row may widen names no closed set of ids.
+    // A line an undecided row or a move may widen names no closed set of ids.
     const ids = UNDECIDED_MORE_TAIL.test(line) ? ('all' as const) : m[2]!.split(', ');
     return { sure: m[1] === 'HELD', ids, readers };
   }

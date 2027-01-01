@@ -6,11 +6,13 @@ import {
   isStandaloneInlinePolicyType,
   nameKey,
   policiesNames,
+  policyPrincipalsOf,
   principalKindOf,
   standaloneInlinePolicyOf,
 } from './names.js';
 
-function recordInlinePolicyKeys(record: ResourceState | undefined): string[] {
+/** `[kind, principal, policy name]` keys a record may write; an unreadable part keys as `ANY`. */
+export function recordInlinePolicyKeys(record: ResourceState | undefined): string[] {
   if (record === undefined || record === null || typeof record !== 'object') return [];
   const props = record.properties ?? {};
   const keys: string[] = [];
@@ -29,8 +31,12 @@ function recordInlinePolicyKeys(record: ResourceState | undefined): string[] {
     ];
     for (const kind of ['role', 'group', 'user'] as const) {
       const listed = props[POLICY_LIST_FIELDS[kind]];
-      if (listed === undefined || listed === null) continue;
-      const principals = Array.isArray(listed) ? (listed as unknown[]) : [undefined];
+      const principals =
+        listed === undefined || listed === null
+          ? policyPrincipalsOf(record, kind)
+          : Array.isArray(listed)
+            ? (listed as unknown[])
+            : [undefined];
       for (const p of principals) for (const n of names) add(kind, p, n);
     }
     return keys;
@@ -52,33 +58,6 @@ function collide(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
     }
   }
   return false;
-}
-
-/**
- * For each op, the other ops whose current or old record may name the same inline policy on the
- * same principal: replaying one while the other stays overwrites or deletes the policy it holds.
- */
-export function inlinePolicyNeighbours(
-  ops: readonly { logicalId: string; previousState?: ResourceState | undefined }[],
-  stateResources: Readonly<Record<string, ResourceState>>
-): Map<string, string[]> {
-  const keysOf = new Map<string, Set<string>>();
-  for (const op of ops) {
-    const current = Object.hasOwn(stateResources, op.logicalId)
-      ? stateResources[op.logicalId]
-      : undefined;
-    const keys = [...recordInlinePolicyKeys(current), ...recordInlinePolicyKeys(op.previousState)];
-    if (keys.length === 0) continue;
-    const set = keysOf.get(op.logicalId) ?? new Set<string>();
-    for (const k of keys) set.add(k);
-    keysOf.set(op.logicalId, set);
-  }
-  const neighbours = new Map<string, string[]>();
-  const entries = [...keysOf];
-  for (const [a, ka] of entries)
-    for (const [b, kb] of entries)
-      if (a !== b && collide(ka, kb)) neighbours.set(a, [...(neighbours.get(a) ?? []), b]);
-  return neighbours;
 }
 
 /**

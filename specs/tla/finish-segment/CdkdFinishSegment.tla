@@ -55,10 +55,11 @@
    (the failed pass moves an id the replay order then follows) that the
    preflight and the plan do not see.  The run closes its held set over it
    as well (replay-completed.ts#replayRollbackUnbound, `heldOrder`;
-   segment-finish.ts#widenedHolds, the `Also HELD` line).  A plan a move
-   may decide names no sure set for S1, only "May be HELD at run time"
-   (preview.ts#printPass, `moveDecides`, MOVED_HOLD), so what the run
-   holds is in the plan's sure set or, with a move, in its possible line.
+   segment-finish.ts#widenedHolds, the `Also HELD` line).  Where a move may
+   decide or widen it, the plan's "May be HELD at run time" line says a move
+   may hold other ops of S1 (preview.ts#printPass, `moveDecides`,
+   `failedMoves`, MOVED_MORE, MOVED_HOLD), so what the run holds is in the
+   plan's sure set or, with a move, covered by its possible line.
 
    Shared names (`shares`, with SharedNames): two ops whose records name one
    AWS-side object written in place (an inline policy on a principal, a

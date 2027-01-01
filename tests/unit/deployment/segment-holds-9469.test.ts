@@ -205,72 +205,131 @@ describe('segmentHolds closure edges (#9469)', () => {
   });
 });
 
-describe('segmentHolds inline policies (#9469)', () => {
+describe('segmentHolds shared names (#9469)', () => {
   const POLICY = 'AWS::IAM::Policy';
-  const policy = (name: string, roles: string[], physicalId = `${name}-id`): ResourceState => ({
+  const doc = { Version: '2012-10-17', Statement: [] };
+  const policy = (name: string, roles: unknown, physicalId = name): ResourceState => ({
     physicalId,
     resourceType: POLICY,
-    properties: { PolicyName: name, Roles: roles, PolicyDocument: { Version: '2012-10-17', Statement: [] } },
+    properties: { PolicyName: name, ...(roles === undefined ? {} : { Roles: roles }), PolicyDocument: doc },
     attributes: {},
     dependencies: [],
     provisionedBy: 'sdk',
   });
-  const policyOp = (
-    logicalId: string,
-    changeType: 'CREATE' | 'DELETE',
-    previousState?: ResourceState
-  ): CompletedOperation => ({
+  const created = (logicalId: string, resourceType: string, physicalId: string): CompletedOperation => ({
     logicalId,
-    changeType,
-    resourceType: POLICY,
+    changeType: 'CREATE',
+    resourceType,
     provisionedBy: 'sdk',
-    physicalId: previousState?.physicalId ?? `${logicalId}-id`,
-    ...(previousState ? { previousState } : {}),
+    physicalId,
   });
-
-  it('holds the delete of an old policy naming the held policy’s name on its role: its revert would overwrite it', () => {
-    const state = { W: policy('P', ['r'], 'W-id'), T: rec('t', ['W']) };
-    const ops = [policyOp('W', 'CREATE'), policyOp('X', 'DELETE', policy('P', ['r'], 'X-id'))];
-    expect(heldOf(holds(ops, state, ['T']))).toEqual(['W', 'X']);
+  const record = (resourceType: string, properties: Record<string, unknown>, physicalId: string): ResourceState => ({
+    physicalId,
+    resourceType,
+    properties,
+    attributes: {},
+    dependencies: [],
+    provisionedBy: 'sdk',
   });
+  /** W, held through T, and X, whose record and op the case builds. */
+  const heldWith = (
+    w: ResourceState,
+    x: ResourceState | undefined,
+    xOp: CompletedOperation,
+    extra: Partial<Parameters<typeof segmentHolds>[0]> = {}
+  ) =>
+    heldOf(
+      holds(
+        [created('W', w.resourceType, w.physicalId), xOp],
+        { W: w, ...(x ? { X: x } : {}), T: rec('t', ['W']) },
+        ['T'],
+        extra
+      )
+    );
 
-  it('holds a created policy naming the held policy’s name on its role: its delete would remove it', () => {
-    const state = { W: policy('P', ['r'], 'W-id'), X: policy('P', ['r'], 'X-id'), T: rec('t', ['W']) };
-    const ops = [policyOp('W', 'CREATE'), policyOp('X', 'CREATE')];
-    expect(heldOf(holds(ops, state, ['T']))).toEqual(['W', 'X']);
+  it('holds a created policy naming the held policy’s name on its role: its delete removes it', () => {
+    expect(heldWith(policy('P', ['r']), policy('P', ['r']), created('X', POLICY, 'P'))).toEqual(['W', 'X']);
   });
 
   it('runs a policy naming another name, or the same name on another role', () => {
-    const state = {
-      W: policy('P', ['r'], 'W-id'),
-      X: policy('Q', ['r'], 'X-id'),
-      Y: policy('P', ['s'], 'Y-id'),
-      T: rec('t', ['W']),
-    };
-    const ops = [policyOp('W', 'CREATE'), policyOp('X', 'CREATE'), policyOp('Y', 'CREATE')];
-    expect(heldOf(holds(ops, state, ['T']))).toEqual(['W']);
+    expect(heldWith(policy('P', ['r']), policy('Q', ['r']), created('X', POLICY, 'Q'))).toEqual(['W']);
+    expect(heldWith(policy('P', ['r']), policy('P', ['s']), created('X', POLICY, 'P'))).toEqual(['W']);
   });
 
-  it('holds an op naming the held record set: its revert would write over it', () => {
-    const rs = (name: string, id: string): ResourceState => ({
-      physicalId: id,
-      resourceType: 'AWS::Route53::RecordSet',
-      properties: { HostedZoneId: 'Z1', Name: name, Type: 'A', TTL: '60', ResourceRecords: ['1.1.1.1'] },
-      attributes: {},
-      dependencies: [],
-      provisionedBy: 'sdk',
-    });
-    const op = (logicalId: string, changeType: 'CREATE' | 'DELETE', previousState?: ResourceState) =>
-      ({
-        logicalId,
-        changeType,
-        resourceType: 'AWS::Route53::RecordSet',
-        provisionedBy: 'sdk',
-        physicalId: previousState?.physicalId ?? `${logicalId}-id`,
-        ...(previousState ? { previousState } : {}),
-      }) as CompletedOperation;
-    const state = { W: rs('a.example.com', 'W-id'), T: rec('t', ['W']) };
-    const ops = [op('W', 'CREATE'), op('X', 'DELETE', rs('A.example.com.', 'X-id')), op('Y', 'DELETE', rs('b.example.com', 'Y-id'))];
-    expect(heldOf(holds(ops, state, ['T']))).toEqual(['W', 'X']);
+  it('holds a failed update whose attempt named the held policy’s name on its role', () => {
+    // X's record lists s only; its attempt also wrote r/P, which --revert-failed would remove.
+    const failed = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: POLICY,
+      physicalId: 'P',
+      previousState: policy('P', ['s']),
+      attemptedProperties: { PolicyName: 'P', Roles: ['s', 'r'], PolicyDocument: doc },
+    } as FailedOperation;
+    const state = { W: policy('P', ['r']), X: policy('P', ['s']), T: rec('t', ['W']) };
+    const h = holds([created('W', POLICY, 'P')], state, ['T'], { failedOperations: [failed] });
+    expect(heldOf(h)).toEqual(['W', 'X']);
+  });
+
+  it('holds a failed create with no record whose attempt named the held policy’s name', () => {
+    const failed = {
+      logicalId: 'X',
+      changeType: 'CREATE',
+      resourceType: POLICY,
+      physicalId: 'P',
+      attemptedProperties: { PolicyName: 'P', Roles: ['r'], PolicyDocument: doc },
+    } as FailedOperation;
+    const state = { W: policy('P', ['r']), T: rec('t', ['W']) };
+    const h = holds([created('W', POLICY, 'P')], state, ['T'], { failedOperations: [failed] });
+    expect(heldOf(h)).toEqual(['W', 'X']);
+  });
+
+  it('keys a listless policy by the role its older id names', () => {
+    expect(heldWith(policy('P', ['r']), policy('P', undefined, 'P:r'), created('X', POLICY, 'P:r'))).toEqual([
+      'W',
+      'X',
+    ]);
+  });
+
+  it('holds a role whose delete would take the held policy on it, and counts an unreadable principal as any', () => {
+    const role = record('AWS::IAM::Role', { RoleName: 'r' }, 'r');
+    expect(heldWith(policy('P', ['r']), role, created('X', 'AWS::IAM::Role', 'r'))).toEqual(['W', 'X']);
+    const arn = policy('P', ['arn:aws:iam::000000000000:role/q']);
+    expect(heldWith(arn, policy('P', ['s']), created('X', POLICY, 'P'))).toEqual(['W', 'X']);
+  });
+
+  it('does not hold an op the held op shares a name with when that op takes --orphan', () => {
+    expect(
+      heldWith(policy('P', ['r']), policy('P', ['r']), created('X', POLICY, 'P'), {
+        orphanLogicalIds: new Set(['X']),
+      })
+    ).toEqual(['W']);
+  });
+
+  it('holds an op naming the held record set in its zone, not another type, set or zone', () => {
+    const rs = (name: string, more: Record<string, unknown> = {}, zone = 'Z1'): ResourceState =>
+      record('AWS::Route53::RecordSet', { HostedZoneId: zone, Name: name, Type: 'A', TTL: '60', ...more }, name);
+    const w = rs('a.example.com');
+    const x = (r: ResourceState) => heldWith(w, r, created('X', r.resourceType, r.physicalId));
+    expect(x(rs('A.example.com.'))).toEqual(['W', 'X']);
+    expect(x(rs('b.example.com'))).toEqual(['W']);
+    expect(x(rs('a.example.com', { Type: 'AAAA' }))).toEqual(['W']);
+    expect(heldWith(rs('a.example.com', { SetIdentifier: 'one' }), rs('a.example.com', { SetIdentifier: 'two' }), created('X', 'AWS::Route53::RecordSet', 'a2'))).toEqual(['W']);
+    expect(x(rs('a.example.com', {}, 'Z2'))).toEqual(['W']);
+    expect(x(rs('a.example.com', {}, '/hostedzone/Z1'))).toEqual(['W', 'X']);
+    const group = record('AWS::Route53::RecordSetGroup', { HostedZoneId: 'Z1', RecordSets: [{ Name: 'a.example.com', Type: 'A' }] }, 'g');
+    expect(x(group)).toEqual(['W', 'X']);
+    const unreadable = record('AWS::Route53::RecordSetGroup', { HostedZoneId: 'Z1', RecordSets: '***' }, 'g');
+    expect(x(unreadable)).toEqual(['W', 'X']);
+  });
+
+  it('holds an op writing the held policy’s queue, or the held association’s subnet', () => {
+    const qp = (queues: string[], id: string) => record('AWS::SQS::QueuePolicy', { Queues: queues, PolicyDocument: doc }, id);
+    expect(heldWith(qp(['u1', 'u2'], 'w'), qp(['u2'], 'x'), created('X', 'AWS::SQS::QueuePolicy', 'x'))).toEqual(['W', 'X']);
+    expect(heldWith(qp(['u1'], 'w'), qp(['u2'], 'x'), created('X', 'AWS::SQS::QueuePolicy', 'x'))).toEqual(['W']);
+    const assoc = (subnet: string, id: string) =>
+      record('AWS::EC2::SubnetNetworkAclAssociation', { SubnetId: subnet, NetworkAclId: 'acl' }, id);
+    expect(heldWith(assoc('s1', 'a1'), assoc('s1', 'a2'), created('X', 'AWS::EC2::SubnetNetworkAclAssociation', 'a2'))).toEqual(['W', 'X']);
+    expect(heldWith(assoc('s1', 'a1'), assoc('s2', 'a2'), created('X', 'AWS::EC2::SubnetNetworkAclAssociation', 'a2'))).toEqual(['W']);
   });
 });
