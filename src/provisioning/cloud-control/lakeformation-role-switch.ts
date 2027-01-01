@@ -142,20 +142,19 @@ export async function switchLakeFormationOffServiceLinkedRole(
     log.warn(
       `${logicalId}: the Lake Formation location is not registered with Lake Formation; registering it with the template's model instead of updating it`
     );
-    try {
-      return await createRegistration(
-        provider,
-        logicalId,
-        resourceType,
-        properties,
-        log,
-        input.noteAccepted
-      );
-    } finally {
-      // Also after a failed wait, which does not say that the register failed.
-      const now = await readLiveRegistration(provider, resourceType, physicalId, log);
-      if (now !== undefined && now !== 'gone') input.markTouched?.();
-    }
+    const made = createRegistration(
+      provider,
+      logicalId,
+      resourceType,
+      properties,
+      log,
+      input.noteAccepted
+    );
+    // A failed wait does not say that the register failed.
+    await made.catch(() => undefined);
+    const now = await readLiveRegistration(provider, resourceType, physicalId, log);
+    if (now !== undefined && now !== 'gone') input.markTouched?.();
+    return made;
   }
   if (!movesToOwnRole(resourceType, previousProperties, properties)) return undefined;
   if (live === undefined || !isServiceLinkedRoleArn(live['RoleArn'])) return undefined;

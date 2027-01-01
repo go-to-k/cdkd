@@ -299,10 +299,11 @@ function resourceKeyOf(op: FailedOperation): string[] {
     keys.push(`${op.logicalId}\u0000token\u0000${token}`);
   }
   if (op.acceptedWrite === true) keys.push(`${op.logicalId}\u0000accepted`);
-  for (const name of unsettledPropertiesOf(op.cutOffMarks))
-    keys.push(`${op.logicalId}\u0000mark\u0000${name}`);
-  for (const [path, names] of unsettledItemsOf(op.cutOffMarks))
-    for (const name of names) keys.push(`${op.logicalId}\u0000item\u0000${path}\u0000${name}`);
+  const marked = [...unsettledPropertiesOf(op.cutOffMarks)].map((name) => [name]);
+  const items = [...unsettledItemsOf(op.cutOffMarks)].flatMap(([path, names]) =>
+    [...names].map((name) => [path, name])
+  );
+  for (const mark of [...marked, ...items]) keys.push(JSON.stringify([op.logicalId, ...mark]));
   return keys;
 }
 
