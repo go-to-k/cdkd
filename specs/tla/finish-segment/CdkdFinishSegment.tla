@@ -56,10 +56,11 @@
    preflight and the plan do not see.  The run closes its held set over it
    as well (replay-completed.ts#replayRollbackUnbound, `heldOrder`;
    segment-finish.ts#widenedHolds, the `Also HELD` line).  Where a move may
-   decide or widen it, the plan's "May be HELD at run time" line says a move
-   may hold other ops of S1 (preview.ts#printPass, `moveDecides`,
-   `failedMoves`, MOVED_MORE, MOVED_HOLD), so what the run holds is in the
-   plan's sure set or, with a move, covered by its possible line.
+   widen it, the plan keeps its sure set and names the rest as possibly held
+   on its "May be HELD at run time" line (preview.ts#printPass, `failedMoves`,
+   MOVED_MORE, MOVED_HOLD; a move that may decide the check, `moveDecides`,
+   prints no sure set, which this model's sure set covers), so what the run
+   holds is in the plan's sure set or, with a move, its possible line.
 
    Shared names (`shares`, with SharedNames): two ops whose records name one
    AWS-side object written in place (an inline policy on a principal, a
@@ -68,7 +69,8 @@
    principal or parent an unreadable value may name;
    shared-name-neighbours.ts#sharedNameNeighbours).  An
    op that acts writes over what the other's record holds, so the closure
-   holds both (segment-holds.ts#closeHeld, `sharesName`).
+   holds both (segment-holds.ts#closeHeld, `sharesName`); a fixed op sends
+   no call and is not held (`inert`).
 
      Start  the held set: the fixpoint of what T or M reads among the acting
             ops, what a held op reads but a fixed op, and every op an edge
@@ -146,14 +148,14 @@ Close(h, todo, run) ==
       after == {y \in todo : \E x \in h :
                   IF ByOrder THEN (edge(x, y) /\ ~Await(x, y)) \/ (FailedAwaits /\ Await(x, y))
                   ELSE old[y] = x \/ cur[x] = y}
-      named == {y \in todo : ShareHold /\ \E x \in h : Shares(x, y)}
+      named == {y \in todo : ShareHold /\ verdict[y] # "fixed" /\ \E x \in h : Shares(x, y)}
       next == h \cup seeded \cup after \cup named
   IN IF next = h THEN h ELSE Close(next, todo, run)
 
 HeldFrom(done, run) == IF Seed THEN Close({}, Ops \ (done \cup unsel), run) ELSE {}
 
 PlanHeldFrom(h) == IF PlanSame THEN h ELSE (IF h # {} THEN Ops ELSE {})
-\* A move the plan sees may decide the check: no sure set, every op only possibly held.
+\* A move the plan sees: it keeps its sure set and names every op as possibly held.
 MoveDecides == PlanMoved /\ moved # NoEdge
 
 Init ==
@@ -170,6 +172,8 @@ Init ==
   \* What reverts onto an op that never runs is main's case.
   /\ \A x \in Ops : old[x] \notin unsel /\ hidden[x] \notin unsel
   /\ failedOp \in (IF FailedOps THEN Ops \cup {NoId} ELSE {NoId}) /\ {failedOp} \cap unsel = {}
+  \* A failed op of an id sends its own call: it is never inert.
+  /\ failedOp # NoId => verdict[failedOp] = "act"
   \* <<late failed op, the completed op it awaits>>.
   /\ awaits \in {<<NoId, NoId>>} \cup (IF failedOp = NoId THEN {} ELSE {<<failedOp, c>> : c \in Ops \ ({failedOp} \cup unsel)})
   /\ rank \in [Ops -> 1..3] /\ \A x, y \in Ops : x # y => rank[x] # rank[y]
@@ -185,7 +189,7 @@ Init ==
   \* A failed op's own pass and an edge into it cannot both hold: main's pass order wins.
   /\ \A x \in Ops : Pass(failedOp, x) => ~Kept(x, failedOp)
   /\ ran = {} /\ acted = {} /\ journal = TRUE /\ held = {} /\ phase = "idle" /\ interrupts = 0
-  /\ planHeld = IF MoveDecides THEN {} ELSE PlanHeldFrom(HeldFrom({}, FALSE))
+  /\ planHeld = PlanHeldFrom(HeldFrom({}, FALSE))
   /\ planMay = IF MoveDecides THEN Ops ELSE {}
 
 Start ==

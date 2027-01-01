@@ -55,10 +55,11 @@
    Held, refusals and the run (#9598 review): a delete-first reversal the
    plan holds still moves its readers onto the live copy (`held`,
    replay-completed.ts `repointReaders(op, undefined)`), so a held seed counts
-   (PlanHeldMoves).  An older segment the newer-reader check refuses at run
-   time (`refusalReal`, its reader moved) must show that refusal: once a move
-   may reach a reader the plan shows it as possible and its rows' worst case
-   (PlanRefusalWorstCase).  The plan's walk must never change what the run
+   (PlanHeldMoves).  An older segment the newer-reader check stops at run
+   time (`refusalReal`, its reader moved; at top level it now holds the ops
+   the reader reads and finishes the rest, #9469) must show that stop: once a
+   move may reach a reader the plan shows it as possible and its rows' worst
+   case (PlanRefusalWorstCase).  The plan's walk must never change what the run
    does or decide a refusal from its own guesses (PlanIsolated): a preview
    that marks an op the run reads (a proven-distinct verdict), or restores a
    nested child's dependencies for a row the run skips, made the run refuse
