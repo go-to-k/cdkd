@@ -82,7 +82,7 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   if ! delete_marker_versions; then
-    echo "FAIL: could not purge ${MARKER_KEY}, preserving state for cleanup" >&2
+    echo "FAIL: could not purge s3://${SRC_BUCKET}/${MARKER_KEY}, preserving ${STACK} state for cleanup" >&2
     exit 1
   fi
   if [ -x "${LOCAL_DIST}" ]; then

@@ -53,7 +53,7 @@ it.each([{ Filter: null }, { Prefix: null }])('does not widen an explicit null s
   expect(put!.input.ReplicationConfiguration!.Rules![0]!.Prefix).not.toBe('');
 });
 
-for (const op of ['create', 'update']) {
+for (const op of ['create', 'update', 'replay-create', 'replay-update']) {
   for (const Status of ['Enabled', 'Disabled']) {
     for (const Id of [undefined, 'test-rule']) {
       it.each(scopes)(`${op} ${Status} Id=${Id} with $sent`, async ({ sent, wire }) => {
@@ -61,12 +61,13 @@ for (const op of ['create', 'update']) {
         const common = { Status, Destination };
         const rule = { ...common, ...(Id && { Id }), ...('Filter' in sent && modern), ...sent };
         const props = { BucketName, ReplicationConfiguration: { Role, Rules: [rule] } };
-        const result = op === 'create'
-          ? await provider.create('Source', type, props)
+        const context = op.startsWith('replay') ? { replayingState: true } : undefined;
+        const result = op.endsWith('create')
+          ? await provider.create('Source', type, props, context)
           : await provider.update('Source', BucketName, type, props, {
               BucketName,
               ReplicationConfiguration: { Role, Rules: [{ ...common, ...(Id && { Id }), Prefix: 'archive/' }] },
-            });
+            }, context);
         const calls = send.mock.calls.map(([cmd]) => cmd);
         expect(calls.some((cmd) => cmd instanceof GetBucketReplicationCommand)).toBe(false);
         const puts = calls.filter((cmd) => cmd instanceof PutBucketReplicationCommand);
