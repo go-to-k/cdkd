@@ -338,23 +338,47 @@ describe('a declared property the baseline does not hold (#9920)', () => {
     });
   });
 
-  it('an update of another property keeps a tag added by hand reported', async () => {
+  it.each([
+    ['whose value', { Key: 'team', Value: { Ref: 'P' } }, [{ Key: 'team', Value: 'a' }]],
+    ['whose key', { Key: { Ref: 'P' }, Value: 'a' }, undefined],
+  ])('a new baseline beside a declared tag %s is unresolved', async (_, declared, expected) => {
+    const Tags = [{ Key: 'team', Value: 'a' }, { Key: 'extra', Value: '1' }];
+    const { baseline } = await baselineHoldingExpected({
+      logicalId: 'R',
+      record: {
+        physicalId: 'id',
+        resourceType: 'AWS::EC2::VPC',
+        properties: { CidrBlock: 'c', Tags: [declared] },
+        observedProperties: { CidrBlock: 'c' },
+      } as ResourceState,
+      read: { CidrBlock: 'c', Tags },
+      provider: provider as unknown as ResourceProvider,
+      against: 'drift-baseline',
+    });
+    expect(baseline['Tags']).toEqual(expected ?? Tags);
+  });
+
+  it.each([
+    ['the baseline lacks', {}],
+    ['a capture could not read', { unreadKeysAtCapture: ['Tags', 'On'] }],
+  ])('an update of another property keeps edits at keys %s reported', async (_, extra) => {
     const Tags = [{ Key: 'team', Value: 'a' }];
-    const read = { CidrBlock: 'c', New: 2, Tags: [...Tags, { Key: 'extra', Value: '1' }] };
     const { baseline } = await keepUnsent({
       logicalId: 'R',
       record: {
         physicalId: 'id',
         resourceType: 'AWS::EC2::VPC',
-        properties: { CidrBlock: 'c', New: 2, Tags },
+        properties: { CidrBlock: 'c', New: 2, On: true, Tags },
+        ...extra,
       } as ResourceState,
-      read,
+      read: { CidrBlock: 'c', New: 2, On: false, Tags: [...Tags, { Key: 'extra', Value: '1' }] },
       provider: provider as unknown as ResourceProvider,
-      keys: new Set(['CidrBlock', 'Tags']),
+      keys: new Set(['CidrBlock', 'On', 'Tags']),
       unsent: { CidrBlock: 'c' },
-      sentFrom: [{ CidrBlock: 'c', New: 1, Tags }],
+      sentFrom: [{ CidrBlock: 'c', New: 1, On: true, Tags }],
     });
-    expect(baseline['Tags']).toEqual(Tags);
+    expect(baseline).toMatchObject({ On: true, Tags });
+    expect(baseline['Tags']).toHaveLength(1);
   });
 
   it('a revert sends a list inside a map as declared, and names the members it leaves', async () => {

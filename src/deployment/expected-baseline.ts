@@ -690,8 +690,13 @@ function withOwnTagsOnly(
   read: Record<string, unknown>,
   declared: Record<string, unknown>
 ): Record<string, unknown> {
-  const [live, own] = [read[TAGS], tagMap(declared[TAGS])];
-  if (!Array.isArray(live) || own === undefined || holdsIntrinsic(declared[TAGS])) return read;
+  const [live, sent] = [read[TAGS], declared[TAGS]];
+  const keys = Array.isArray(sent)
+    ? (sent as unknown[]).map((tag) => (isPlainRecord(tag) ? tag['Key'] : undefined))
+    : undefined;
+  // A key only a deploy knows can be any of AWS's.
+  if (!Array.isArray(live) || keys?.every((key) => typeof key === 'string') !== true) return read;
+  const own = new Set<unknown>(keys);
   const isOwn = (tag: unknown): boolean => {
     const key = isPlainRecord(tag) ? tag['Key'] : undefined;
     return typeof key !== 'string' || own.has(key) || isServiceManagedTagKey(key);
