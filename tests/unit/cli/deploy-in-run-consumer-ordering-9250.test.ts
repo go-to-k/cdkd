@@ -58,12 +58,13 @@ const IMPORT_SPELLINGS = {
 const RESOLVABLE_EXPORTS = new Set(['literal', 'subStackName', 'subParameter', 'joinPseudo']);
 const RESOLVABLE_IMPORTS = new Set(['literal', 'subParameter', 'joinParameter']);
 
-function stack(stackName: string, template: object, dependencyNames: string[] = []): Stack {
+function stack(stackName: string, template: object, dependencyIds: string[] = []): Stack {
   return {
     stackName,
+    artifactId: stackName,
     region: REGION,
     account: '111122223333',
-    dependencyNames,
+    dependencyIds,
     template: { Resources: {}, ...template } as unknown as CloudFormationTemplate,
   };
 }
@@ -92,7 +93,7 @@ function producer(spelling: keyof typeof EXPORT_SPELLINGS): Stack {
   });
 }
 
-function consumer(spelling: keyof typeof IMPORT_SPELLINGS, dependencyNames: string[]): Stack {
+function consumer(spelling: keyof typeof IMPORT_SPELLINGS, dependencyIds: string[]): Stack {
   const imported = IMPORT_SPELLINGS[spelling];
   const value = imported === undefined ? { 'Fn::ImportValue': 'Other-Export' } : { 'Fn::ImportValue': imported.name };
   return stack(
@@ -101,7 +102,7 @@ function consumer(spelling: keyof typeof IMPORT_SPELLINGS, dependencyNames: stri
       Parameters: imported?.parameters ?? {},
       Resources: { S: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: value } } },
     },
-    dependencyNames
+    dependencyIds
   );
 }
 

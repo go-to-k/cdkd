@@ -194,7 +194,7 @@ async function runImport(roleName: string, readFails: boolean, args: string[] = 
         displayName: 'S',
         artifactId: 'S',
         template: roleTemplate(roleName),
-        dependencyNames: [],
+        dependencyNames: [], dependencyIds: [],
         region: 'us-east-1',
       },
     ],

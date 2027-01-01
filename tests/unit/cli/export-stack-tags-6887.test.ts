@@ -425,7 +425,7 @@ describe('cdkd export gives the CloudFormation stack its stack tags (go-to-k/cdk
             Parameters: { Stage: { Type: 'String' } },
             Resources: { MyBucket: { Type: 'AWS::S3::Bucket', Properties: {} } },
           },
-          dependencyNames: [],
+          dependencyNames: [], dependencyIds: [],
           region: 'us-east-1',
           ...(tags !== undefined && { tags }),
         },

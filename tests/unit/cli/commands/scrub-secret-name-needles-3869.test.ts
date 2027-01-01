@@ -39,7 +39,7 @@ function stackInfo() {
     stackName: 'Scrub3869',
     displayName: 'Scrub3869',
     artifactId: 'Scrub3869',
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     template: {
       Resources: {
         User: { Type: 'AWS::IAM::User', Properties: { UserName: 'from-a-secret' } },

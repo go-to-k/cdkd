@@ -229,7 +229,7 @@ function makeStack(stackName: string, region: string, account?: string) {
     displayName: stackName,
     artifactId: stackName,
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region,
   };
 }

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
-import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../../src/synthesis/assembly-reader.js';
 
 vi.mock('../../../src/utils/logger.js', () => ({
   getLogger: () => ({
@@ -138,13 +138,13 @@ function makeStackState(stackName: string, region = 'us-east-1'): StackState {
   };
 }
 
-function makeStackInfo(stackName: string, region = 'us-east-1'): StackInfo {
+function makeStackInfo(stackName: string, region = 'us-east-1'): AssemblyStack {
   return {
     stackName,
     displayName: stackName,
     artifactId: stackName,
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region,
   };
 }

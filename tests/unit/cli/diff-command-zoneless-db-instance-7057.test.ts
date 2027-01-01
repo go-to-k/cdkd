@@ -243,7 +243,7 @@ describe('the cdkd diff command runs the zone heal (go-to-k/cdkd#7057)', () => {
               },
             },
           },
-          dependencyNames: [],
+          dependencyNames: [], dependencyIds: [],
           assets: [],
         },
       ],

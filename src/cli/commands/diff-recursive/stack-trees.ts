@@ -20,7 +20,7 @@ import {
 import { AwsClients, runWithStackAwsClients } from '../../../utils/aws-clients.js';
 import { stackRegionResolver } from '../../region-options.js';
 import { resolveUpdatePolicy, resolveUseCdkBootstrapAssets } from '../../config-loader.js';
-import { describeStack, stacksForDependency } from '../../stack-matcher.js';
+import { describeStack, declaredDependencies } from '../../stack-matcher.js';
 import {
   mergeSsmWrites,
   NO_SSM_WRITES,
@@ -45,7 +45,7 @@ import { buildDiffTree, type DiffTreeNode } from '../diff-recursive.js';
 import { replaceResourcesForStack } from '../deploy/replace-resource-checks.js';
 import { otherStacksMayWriteSsm } from './run-written-ssm.js';
 import { producerLookupOver } from '../../../deployment/intrinsic-resolver/cdk-cross-account-ref.js';
-import type { StackInfo } from '../../../synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../../synthesis/assembly-reader.js';
 import type { EffectiveRegion } from '../../region-options.js';
 import type { ProviderClasses } from '../../../provisioning/register-providers.js';
 import { unsettledSuspectReader } from './unsettled-suspects.js';
@@ -63,16 +63,16 @@ export interface StackTreeOptions {
 
 export interface StackTreeReader {
   /** Read the trees in this order: a consumer previews what its producers' deploys change. */
-  ordered: StackInfo[];
-  shownName: (stack: StackInfo) => string;
-  regionOf: (stack: StackInfo) => Promise<string>;
-  read: (stack: StackInfo) => Promise<{ tree: DiffTreeNode; env: string }>;
+  ordered: AssemblyStack[];
+  shownName: (stack: AssemblyStack) => string;
+  regionOf: (stack: AssemblyStack) => Promise<string>;
+  read: (stack: AssemblyStack) => Promise<{ tree: DiffTreeNode; env: string }>;
   destroy: () => void;
 }
 
 export function createStackTreeReader(args: {
-  targetStacks: StackInfo[];
-  allStacks: StackInfo[];
+  targetStacks: AssemblyStack[];
+  allStacks: AssemblyStack[];
   options: StackTreeOptions;
   effectiveRegion: EffectiveRegion;
   stateBucket: string;
@@ -225,17 +225,19 @@ export function createStackTreeReader(args: {
   const producerLookup = producerLookupOver(allStacks);
   const crossStackPreview = new CrossStackPreview();
   markAppProducerTaint(crossStackPreview, allStacks);
-  const inferredProducers = inferCrossStackDepsByStack(targetStacks);
-  const producersOf = (stack: StackInfo): StackInfo[] => [
-    ...stack.dependencyNames.flatMap((name) => stacksForDependency(name, stack, targetStacks)),
+  const inferredProducers = inferCrossStackDepsByStack(targetStacks, {
+    declared: (stack) => declaredDependencies(stack, targetStacks),
+  });
+  const producersOf = (stack: AssemblyStack): AssemblyStack[] => [
+    ...declaredDependencies(stack, targetStacks),
     ...(inferredProducers.get(stack) ?? []),
   ];
   const ordered = orderProducersFirst(targetStacks, producersOf);
-  const ssmWritesOf = new Map<StackInfo, SsmWrites>();
+  const ssmWritesOf = new Map<AssemblyStack, SsmWrites>();
   const producersOfAny = new Set(ordered.flatMap(producersOf));
   // Only a producer: the deploy runs any other stack at the same time as the reader.
-  const deployedBefore = (stack: StackInfo): StackInfo[] => {
-    const producers = new Set<StackInfo>();
+  const deployedBefore = (stack: AssemblyStack): AssemblyStack[] => {
+    const producers = new Set<AssemblyStack>();
     const pending = [...producersOf(stack)];
     for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
       if (next === stack || producers.has(next)) continue;
@@ -244,7 +246,7 @@ export function createStackTreeReader(args: {
     }
     return ordered.filter((one) => producers.has(one));
   };
-  const ssmWritesBefore = (stack: StackInfo): SsmWrites =>
+  const ssmWritesBefore = (stack: AssemblyStack): SsmWrites =>
     mergeSsmWrites(
       deployedBefore(stack).map((one) =>
         ssmWritesAcross(ssmWritesOf.get(one) ?? NO_SSM_WRITES, one.account, stack.account)
@@ -257,7 +259,7 @@ export function createStackTreeReader(args: {
   const keptFor = keptOldCopiesReaders(diffTreeBackend, ordered, ordered, regionForStack);
   const mayWriteSsmBefore = otherStacksMayWriteSsm(ordered, ordered);
 
-  const shownNameOf = (stack: StackInfo): string =>
+  const shownNameOf = (stack: AssemblyStack): string =>
     sharedNames.has(stack.stackName) ? describeStack(stack) : stack.stackName;
   const read: StackTreeReader['read'] = async (stackInfo) => {
     const shownName = shownNameOf(stackInfo);
@@ -325,7 +327,12 @@ export function createStackTreeReader(args: {
       ...(replaceResources && { replaceResources: replaceResources.logicalIds }),
       producerLookup,
       crossStackPreview: crossStackPreview.seenAfter(
-        deployedBefore(stackInfo).map((one) => one.stackName)
+        await Promise.all(
+          deployedBefore(stackInfo).map(async (one) => ({
+            region: await regionForStack(one.stackName, one.region),
+            stackName: one.stackName,
+          }))
+        )
       ),
       ...(stackInfo.account && { consumerAccount: stackInfo.account }),
       previewOrphanAdoption,

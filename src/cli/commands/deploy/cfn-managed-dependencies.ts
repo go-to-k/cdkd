@@ -12,6 +12,7 @@ import { AwsClients } from '../../../utils/aws-clients.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { isStackNotFoundError } from '../retire-cfn-stack/resource-tree.js';
+import { describeStack } from '../../stack-matcher.js';
 import { dependencyWalker, type ClosureStack } from './dependency-closure.js';
 
 /** Whether a stack in this status has resources CloudFormation goes on managing. */
@@ -157,7 +158,7 @@ export async function selectDeployStacks<T extends ClosureStack>(input: {
       );
     }
     logger.debug(
-      safeMsg`Auto-including dependency stack: ${dependency.stackName} (required by ${requiredBy.stackName})`
+      safeMsg`Auto-including dependency stack: ${describeStack(dependency)} (required by ${describeStack(requiredBy)})`
     );
     input.onIncluded?.(dependency, requiredBy);
     return true;

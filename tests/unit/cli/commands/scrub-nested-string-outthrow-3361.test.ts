@@ -154,7 +154,7 @@ function seedApp(): void {
     stackName: PARENT,
     displayName: PARENT,
     artifactId: PARENT,
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: REGION,
     template: {
       Resources: {

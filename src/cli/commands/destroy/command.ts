@@ -188,7 +188,7 @@ export async function destroyCommand(
 
     const selection = await selectDestroyTargets(stackArgs, options, stateBackend, logger);
     if (selection === undefined) return;
-    const { appStacks, synthScanStacks, stackPatterns, allStateRefs, namesAppStack } = selection;
+    const { appStacks, stackPatterns, allStateRefs, namesAppStack } = selection;
     let targets = selection.targets;
 
     let totalErrors = 0;
@@ -239,13 +239,7 @@ export async function destroyCommand(
       return;
     }
 
-    const ordering = await orderDestroyTargets(
-      targets,
-      appStacks,
-      synthScanStacks,
-      regionForStack,
-      logger
-    );
+    const ordering = await orderDestroyTargets(targets, appStacks, regionForStack, logger);
     targets = ordering.targets;
     const { uniqueNames, strictRegion, describeTarget, dependentsOf } = ordering;
     const notDestroyed = new Set<DestroyTarget>();

@@ -557,7 +557,7 @@ export async function buildDiffTree(args: {
           templatesMayWriteSsm(() => templates)
         )
       );
-      crossStackPreview?.dropRemovedExports(stackName, templatesMayExport(templates));
+      crossStackPreview?.dropRemovedExports(region, stackName, templatesMayExport(templates));
     }
     return node;
   }
@@ -770,8 +770,8 @@ export async function buildDiffTree(args: {
       childRuns && preceding.size > 0
         ? await stackDiff.ssmWrites(movedNestedOutputs)
         : new Map<string, SsmWrites>();
-    const precedingStacks = [...preceding].map((id) => `${stackName}~${id}`);
-    const childPreview = crossStackPreview?.seenAfter(precedingStacks);
+    const childStack = (id: string) => ({ region, stackName: `${stackName}~${id}` });
+    const childPreview = crossStackPreview?.seenAfter([...preceding].map(childStack));
     const movedByParent = childMovedParameters.size > 0 && {
       parentMovedParameters: childMovedParameters,
       settledParentParameter: inOuterCutScope((name: string) =>

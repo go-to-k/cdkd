@@ -194,7 +194,7 @@ describe('cdkd diff --tags replaces the stack tags it previews (go-to-k/cdkd#688
           displayName: 'S',
           artifactId: 'S',
           template: { Resources: { Q: { Type: 'AWS::SQS::Queue' } } },
-          dependencyNames: [],
+          dependencyNames: [], dependencyIds: [],
           assets: [],
           tags: { team: 'manifest', owner: 'm' },
         },

@@ -30,6 +30,7 @@ import {
   storedValueCarriesNoPlaintext,
   producerPublishesSecretExpression,
   buildExportOwnerIndex,
+  type ProducerTemplates,
 } from './producer-expression.js';
 import type { CrossStackPrePassFindings } from './cross-stack-findings.js';
 import { maskedIdent, type CrossStackReadOrigin } from './abandoned-scan.js';
@@ -41,7 +42,7 @@ import { maskedIdent, type CrossStackReadOrigin } from './abandoned-scan.js';
 export function makeCrossStackPrePass(deps: {
   stackName: string;
   resolver: IntrinsicFunctionResolver;
-  producerTemplates: ReadonlyMap<string, CloudFormationTemplate>;
+  producerTemplates: ProducerTemplates;
   findings: CrossStackPrePassFindings;
   logger: ReturnType<typeof getLogger>;
 }): (
@@ -55,11 +56,21 @@ export function makeCrossStackPrePass(deps: {
   const exportOwners = buildExportOwnerIndex(producerTemplates);
   const verdicts = new Map<string, SecretExpressionVerdict>();
   const warnedDamagedProducers = new Set<string>();
-  const secretExpressionVerdict = (stack: string, key: string): SecretExpressionVerdict => {
-    const id = producerCoordinateKey(stack, key);
+  const secretExpressionVerdict = (
+    stack: string,
+    key: string,
+    region: string
+  ): SecretExpressionVerdict => {
+    const id = JSON.stringify([region, producerCoordinateKey(stack, key)]);
     let verdict = verdicts.get(id);
     if (!verdict) {
-      verdict = producerPublishesSecretExpression(producerTemplates, exportOwners, stack, key);
+      verdict = producerPublishesSecretExpression(
+        producerTemplates,
+        exportOwners,
+        stack,
+        key,
+        region
+      );
       verdicts.set(id, verdict);
     }
     return verdict;
@@ -242,7 +253,7 @@ export function makeCrossStackPrePass(deps: {
         );
         return;
       }
-      const verdict = secretExpressionVerdict(producer.stack, producer.key);
+      const verdict = secretExpressionVerdict(producer.stack, producer.key, producer.region);
       if (verdict.kind === 'no') {
         logger.debug(
           `Scrub of ${shownStackName}: ${where} resolved through producer ${loggedStack}, whose ` +

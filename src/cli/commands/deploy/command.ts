@@ -71,6 +71,7 @@ import {
   renderAllNoTopLevelStacks,
   renderNoStackMatch,
   refuseStackNameRegionCollisions,
+  declaredDependencies,
 } from '../../stack-matcher.js';
 import { deployStackRegion } from '../cross-prefix-gate.js';
 import { printNoEchoMacKeyNotices } from './noecho-mac-key-notice.js';
@@ -90,7 +91,12 @@ import { checkReplaceResourceOptions } from './replace-resource-checks.js';
 import { planRecreateTargets } from './recreate-plan.js';
 import { checkRecreateTargetOptions } from './recreate-target-checks.js';
 import { selectDeployStacks } from './cfn-managed-dependencies.js';
-import { dependenciesInPool, deployRunConsumers, importedFromInRun } from './dependency-closure.js';
+import {
+  dependenciesInPool,
+  deployRunConsumers,
+  followedByRun,
+  importedFromInRun,
+} from './dependency-closure.js';
 import { startReadAhead } from './read-ahead.js';
 import { warnDeprecatedReplacementFlags } from '../../deprecated-replacement-flags.js';
 import { confirmAutoAssetStorageCreate, createDeploySigintHandler } from './helpers.js';
@@ -272,11 +278,6 @@ export async function deployCommand(
       );
     }
 
-    const roleArnReferences: RoleArnReference[] = [];
-    // Keyed by stack object: two Stages can share stack names.
-    const inferredCrossStackDeps = inferCrossStackDepsByStack(allStacks, {
-      onRoleArnReference: (consumer, args) => roleArnReferences.push({ consumer, args }),
-    });
     const producerLookup = producerLookupOver(allStacks);
     const regionForStack = stackRegionResolver({
       effective: effectiveRegion,
@@ -311,6 +312,13 @@ export async function deployCommand(
       targetStacks.splice(0, targetStacks.length, ...deployStacks);
       for (const stack of leftToCloudFormation) leftOutStacks.add(stack);
     }
+    const roleArnReferences: RoleArnReference[] = [];
+    // Keyed by stack object: two Stages can share stack names.
+    const inferredCrossStackDeps = inferCrossStackDepsByStack(allStacks, {
+      onRoleArnReference: (consumer, args) => roleArnReferences.push({ consumer, args }),
+      declared: (stack) => declaredDependencies(stack, allStacks),
+      follows: followedByRun(targetStacks, leftOutStacks),
+    });
     const selectedNames = new Set(targetStacks.map((s) => s.stackName));
     const selectedSet = new Set(targetStacks);
     const sameNamedAppStacks = allStacks.filter(
@@ -338,19 +346,11 @@ export async function deployCommand(
     refuseInvalidStackTags(targetStacks, stackTagsOverride);
 
     if (roleArnReferences.length > 0) {
-      const stackByName = new Map(allStacks.map((s) => [s.stackName, s]));
       refuseUnreadableCdkCrossAccountRefs(
         roleArnReferences,
-        new Set(targetStacks.map((s) => s.stackName)),
-        (name) => ({
-          // Named region only: an inferred one may not be where the producer is held (us-east-1).
-          region:
-            stackByName.get(name)?.region ??
-            (regionNeedsReconciliation(effectiveRegion)
-              ? undefined
-              : namedCliRegion(options.region)),
-          account: stackByName.get(name)?.account,
-        }),
+        new Set(targetStacks),
+        // Named region only: an inferred one may not be where the producer is held (us-east-1).
+        regionNeedsReconciliation(effectiveRegion) ? undefined : namedCliRegion(options.region),
         producerLookup
       );
     }

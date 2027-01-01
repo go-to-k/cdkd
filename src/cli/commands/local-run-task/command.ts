@@ -335,7 +335,9 @@ async function runTask(
       options,
       cwd: process.cwd(),
     });
-    const taskStack = stacks.find((s) => s.stackName === task.stack.stackName) ?? task.stack;
+    const taskStack =
+      stacks.find((s) => s.stackName === task.stack.stackName && s.region === task.stack.region) ??
+      task.stack;
     const taskNeeds = detectEcsImageResolutionNeeds(taskStack, task.taskDefinitionLogicalId);
     const crossStack =
       stateProvider && taskNeeds.needsCrossStackResolver

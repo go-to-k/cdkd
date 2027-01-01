@@ -120,13 +120,14 @@ const template = (value: string) => ({
     P: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: value } },
   },
 });
-const stack = (stackName: string, value: string, dependencyNames: string[] = []) => ({
+const stack = (stackName: string, value: string, dependencyIds: string[] = []) => ({
   stackName,
   displayName: stackName,
   artifactId: stackName,
   region: 'us-east-1',
   template: template(value),
-  dependencyNames,
+  dependencyNames: [],
+  dependencyIds,
   assets: [],
 });
 

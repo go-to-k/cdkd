@@ -17,7 +17,7 @@ vi.mock('../../../src/cli/commands/recreate-confirm-prompt.js', () => ({
 import { planRecreateTargets } from '../../../src/cli/commands/deploy/recreate-plan.js';
 import type { DeployCommandOptions } from '../../../src/cli/commands/deploy/types.js';
 import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
-import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../../src/synthesis/assembly-reader.js';
 
 const API = 'AWS::ApiGatewayV2::Api';
 const TABLE = 'AWS::DynamoDB::Table';
@@ -58,7 +58,7 @@ function planRaw(stacks: Stacks, options: Partial<DeployCommandOptions>) {
             Object.entries(rows).map(([id, row]) => [id, { Type: row.type, Properties: {} }])
           ),
         },
-      }) as unknown as StackInfo
+      }) as unknown as AssemblyStack
   );
   return planRecreateTargets({
     targetStacks,

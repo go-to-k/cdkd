@@ -94,8 +94,9 @@ const stack = (
   return {
     stackName,
     displayName: stackName,
+    artifactId: stackName,
     region: 'us-east-1',
-    dependencyNames: [],
+    dependencyIds: [],
     template: {
       Resources: { P: { Type: 'AWS::SSM::Parameter', Properties: { Value: value } } },
       ...(exports !== undefined && {
@@ -173,7 +174,7 @@ const SHARED = 'us-east-1/Shared';
 describe('selectDeployStacks: who manages a dependency', () => {
   const routes = {
     'Fn::ImportValue': [stack('App', { imports: 'x' }), stack('Shared', { exports: 'x' })],
-    'declared dependency': [stack('App', { dependencyNames: ['Shared'] }), stack('Shared')],
+    'declared dependency': [stack('App', { dependencyIds: ['Shared'] }), stack('Shared')],
   };
   const records: [string, unknown, boolean][] = [
     ['no record', undefined, false],
@@ -237,8 +238,8 @@ describe('selectDeployStacks: selection', () => {
 
   it('leaves out what only a CloudFormation stack needs, and keeps what a cdkd stack needs', async () => {
     const app = [
-      stack('App', { dependencyNames: ['Shared', 'Both'] }),
-      stack('Shared', { dependencyNames: ['OnlyShared', 'Both'] }),
+      stack('App', { dependencyIds: ['Shared', 'Both'] }),
+      stack('Shared', { dependencyIds: ['OnlyShared', 'Both'] }),
       stack('OnlyShared'),
       stack('Both'),
     ];
@@ -249,8 +250,8 @@ describe('selectDeployStacks: selection', () => {
 
   it('leaves out a CloudFormation stack that a dependency held by cdkd needs', async () => {
     const app = [
-      stack('App', { dependencyNames: ['Mid'] }),
-      stack('Mid', { dependencyNames: ['Shared'] }),
+      stack('App', { dependencyIds: ['Mid'] }),
+      stack('Mid', { dependencyIds: ['Shared'] }),
       stack('Shared'),
     ];
     cfn.stacks.set(SHARED, 'CREATE_COMPLETE');
@@ -268,8 +269,8 @@ describe('selectDeployStacks: selection', () => {
       region: 'us-west-2',
     });
     const app = [
-      stack('App', { stagePath: 'East', dependencyNames: ['Shared'] }),
-      stack('App', { stagePath: 'West', region: 'us-west-2', dependencyNames: ['Shared'] }),
+      stack('App', { stagePath: 'East', dependencyIds: ['Shared'] }),
+      stack('App', { stagePath: 'West', region: 'us-west-2', dependencyIds: ['Shared'] }),
       east,
       west,
     ];
@@ -279,7 +280,7 @@ describe('selectDeployStacks: selection', () => {
 
   it('asks in the region and with the profile the stack deploys with', async () => {
     const app = [
-      stack('App', { dependencyNames: ['Shared'] }),
+      stack('App', { dependencyIds: ['Shared'] }),
       { ...stack('Shared'), region: undefined } as unknown as Stack,
     ];
     await select([app[0]!], app, {}, { profile: 'dev' });
@@ -307,8 +308,8 @@ describe('selectDeployStacks: selection', () => {
 
   it('starts every state read before any answers', async () => {
     const app = [
-      stack('App', { dependencyNames: ['A'] }),
-      stack('A', { dependencyNames: ['B'] }),
+      stack('App', { dependencyIds: ['A'] }),
+      stack('A', { dependencyIds: ['B'] }),
       stack('B'),
     ];
     const started: string[] = [];
@@ -339,7 +340,7 @@ describe('selectDeployStacks: selection', () => {
 });
 
 describe('selectDeployStacks: the line about a stack left to CloudFormation', () => {
-  const app = [stack('App', { dependencyNames: ['Shared'] }), stack('Shared')];
+  const app = [stack('App', { dependencyIds: ['Shared'] }), stack('Shared')];
   const segment = (operations: unknown[], failedOperations: unknown[] = []) => ({
     segments: [
       { initialDeploy: true, reason: 'no-rollback-failure', operations, failedOperations },
@@ -379,8 +380,8 @@ describe('selectDeployStacks: the line about a stack left to CloudFormation', ()
 
   it('prints one line for a stack two stacks depend on', async () => {
     const diamond = [
-      stack('App', { dependencyNames: ['Shared', 'Mid'] }),
-      stack('Mid', { dependencyNames: ['Shared'] }),
+      stack('App', { dependencyIds: ['Shared', 'Mid'] }),
+      stack('Mid', { dependencyIds: ['Shared'] }),
       stack('Shared'),
     ];
     cfn.stacks.set(SHARED, 'CREATE_COMPLETE');
@@ -390,7 +391,7 @@ describe('selectDeployStacks: the line about a stack left to CloudFormation', ()
 });
 
 it('deploys a dependency whose region cannot be resolved, whose deploy reports why', async () => {
-  const app = [stack('App', { dependencyNames: ['Shared'] }), stack('Shared')];
+  const app = [stack('App', { dependencyIds: ['Shared'] }), stack('Shared')];
   const got = await select([app[0]!], app, {}, {
     regionFor: async () => Promise.reject(new Error('two regions hold it')),
   });
@@ -399,8 +400,8 @@ it('deploys a dependency whose region cannot be resolved, whose deploy reports w
 });
 
 describe('dependenciesInPool', () => {
-  const a = stack('A', { dependencyNames: ['B'] });
-  const b = stack('B', { dependencyNames: ['X'] });
+  const a = stack('A', { dependencyIds: ['B'] });
+  const b = stack('B', { dependencyIds: ['X'] });
   const x = stack('X', { imports: 'c' });
   const c = stack('C', { exports: 'c' });
   const all = [a, b, x, c];
@@ -417,8 +418,8 @@ describe('dependenciesInPool', () => {
     expect(deps(pool, leftOut)).toEqual(expected);
   });
   it('ends on a cycle through a left-out stack', () => {
-    const p = stack('P', { dependencyNames: ['Q'] });
-    const q = stack('Q', { dependencyNames: ['P'] });
+    const p = stack('P', { dependencyIds: ['Q'] });
+    const q = stack('Q', { dependencyIds: ['P'] });
     expect([...dependenciesInPool(p, new Map(), [p], [p, q], new Set([q]))]).toEqual([]);
   });
 });

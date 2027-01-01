@@ -38,7 +38,7 @@ import {
 } from './nested-template-preflight.js';
 import { loadProviderClasses } from '../../provisioning/register-providers.js';
 import { withSkipPrefix } from '../../provisioning/resource-name.js';
-import type { StackInfo } from '../../synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../synthesis/assembly-reader.js';
 import { refuseFailedLookups } from '../../synthesis/failed-lookups.js';
 import { containsMacro } from '../../synthesis/macro-detector.js';
 import { macroCarryingNestedTemplates } from '../../synthesis/nested-macro-expansion.js';
@@ -168,12 +168,12 @@ function once<T>(run: () => Promise<T>): () => Promise<T> {
 }
 
 async function stacksToValidate(
-  named: StackInfo[],
-  allStacks: StackInfo[],
+  named: AssemblyStack[],
+  allStacks: AssemblyStack[],
   options: ValidateCommandOptions,
   effectiveRegion: EffectiveRegion,
   stateBucket: () => Promise<string>
-): Promise<StackInfo[]> {
+): Promise<AssemblyStack[]> {
   const awsClients = new AwsClients({
     region: effectiveRegion.region,
     ...(options.profile && { profile: options.profile }),
@@ -204,8 +204,8 @@ function errorText(error: unknown): string {
 
 function pluginFindings(
   assemblyDir: string,
-  stacks: readonly StackInfo[],
-  allStacks: readonly StackInfo[],
+  stacks: readonly AssemblyStack[],
+  allStacks: readonly AssemblyStack[],
   staleReport: string | undefined
 ): Finding[] {
   try {
@@ -228,7 +228,7 @@ function pluginFindings(
   }
 }
 
-function annotationFindings(stacks: readonly StackInfo[]): Finding[] {
+function annotationFindings(stacks: readonly AssemblyStack[]): Finding[] {
   return stacks.flatMap((stack) =>
     (stack.messages ?? []).map(({ level, path, message }) => ({
       level,
@@ -249,22 +249,22 @@ function refusalFindings(check: () => void, subject?: string): Finding[] {
 
 /** The two passes of `cdkd deploy`: on the declared regions, then on the resolved ones. */
 function nameCollisionFindings(
-  stacks: readonly StackInfo[],
-  allStacks: readonly StackInfo[]
+  stacks: readonly AssemblyStack[],
+  allStacks: readonly AssemblyStack[]
 ): {
   findings: Finding[];
   /** Unset when the declared regions already decide every shared name. */
-  resolved?: (regionOf: (stack: StackInfo) => Promise<string>) => Promise<Finding[]>;
+  resolved?: (regionOf: (stack: AssemblyStack) => Promise<string>) => Promise<Finding[]>;
 } {
   const deployed = new Set(stacks);
   const check = (
-    sharing: readonly StackInfo[],
-    regionOf: (stack: StackInfo) => string | undefined
+    sharing: readonly AssemblyStack[],
+    regionOf: (stack: AssemblyStack) => string | undefined
   ): Finding[] =>
     refusalFindings(() => refuseStackNameRegionCollisions(sharing, regionOf, deployed));
 
   const findings: Finding[] = [];
-  const undecided: StackInfo[][] = [];
+  const undecided: AssemblyStack[][] = [];
   for (const name of new Set([...deployed].map(({ stackName }) => stackName))) {
     const sharing = allStacks.filter(
       (stack) => stack.stackName === name && (deployed.has(stack) || stack.region !== undefined)
@@ -279,8 +279,8 @@ function nameCollisionFindings(
   if (undecided.length === 0) return { findings };
 
   const resolveOne = async (
-    sharing: StackInfo[],
-    regionOf: (stack: StackInfo) => Promise<string>
+    sharing: AssemblyStack[],
+    regionOf: (stack: AssemblyStack) => Promise<string>
   ): Promise<Finding[]> => {
     try {
       const regions = new Map(
@@ -300,8 +300,8 @@ function nameCollisionFindings(
 }
 
 async function deployCheckFindings(
-  stacks: StackInfo[],
-  allStacks: StackInfo[],
+  stacks: AssemblyStack[],
+  allStacks: AssemblyStack[],
   options: ValidateCommandOptions,
   effectiveRegion: EffectiveRegion,
   stateBucket: () => Promise<string>
@@ -318,7 +318,7 @@ async function deployCheckFindings(
       message,
     });
   };
-  const checkable = new Set<StackInfo>();
+  const checkable = new Set<AssemblyStack>();
   for (const stack of stacks) {
     findings.push(
       ...refusalFindings(
@@ -368,13 +368,13 @@ async function deployCheckFindings(
 }
 
 async function checkStacks(
-  stacks: StackInfo[],
-  allStacks: StackInfo[],
+  stacks: AssemblyStack[],
+  allStacks: AssemblyStack[],
   options: ValidateCommandOptions,
   effectiveRegion: EffectiveRegion,
   stateBucketOf: () => Promise<string>,
   findings: Finding[],
-  checksStack: (subject: string, stack: StackInfo) => boolean,
+  checksStack: (subject: string, stack: AssemblyStack) => boolean,
   collisions: ReturnType<typeof nameCollisionFindings>['resolved']
 ): Promise<void> {
   const logger = getLogger();

@@ -47,4 +47,20 @@ describe('agentCoreTargetWorkload', () => {
   it('a target naming no single runtime gives no workload (the run-wide routing applies)', () => {
     expect(agentCoreTargetWorkload('Nope', stacks)).toBeUndefined();
   });
+
+  it('takes the stack the target names when two Regions share its stackName (go-to-k/cdkd#9975)', () => {
+    const shared = (stage: string, region: string) => ({
+      stackName: 'AgentStack',
+      displayName: `${stage}/AgentStack`,
+      region,
+      template: { Resources: { Agent1: runtime(`${stage}/AgentStack/Agent/Resource`) } },
+    });
+    const app = [shared('East', 'us-east-1'), shared('West', 'us-west-2')] as never;
+    expect(agentCoreTargetWorkload('West/AgentStack/Agent', app)?.cdkPath).toBe(
+      'West/AgentStack/Agent/Resource'
+    );
+    expect(agentCoreTargetWorkload('East/AgentStack/Agent', app)?.cdkPath).toBe(
+      'East/AgentStack/Agent/Resource'
+    );
+  });
 });

@@ -246,7 +246,7 @@ function makeStack(stackName: string, region?: string, opts: { assets?: boolean 
     displayName: stackName,
     artifactId: stackName,
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     ...(region !== undefined && { region }),
     ...(opts.assets && { assetManifestPath: `/fake/${stackName}.assets.json` }),
   };
