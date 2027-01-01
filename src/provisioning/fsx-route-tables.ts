@@ -66,7 +66,7 @@ export class FsxRouteHistory {
         this.earliest,
       pending: [],
     };
-    let declared = declaration(baseline?.properties) ?? this.earliest;
+    let declared = baseline ? declaration(baseline.properties) : this.earliest;
     // At the same timestamp, the journal was visited newest first, failures before successes.
     const events = this.events
       .slice()

@@ -75,7 +75,7 @@ const at = (record: unknown, more: Partial<Version> = {}, others: Records = {}):
 });
 
 /** The deploy after it, with nothing to update; `reads` counts the versions it asked for. */
-async function nextDeploy(setup: Setup): Promise<{ record: ResourceState; reads: number; asked: number }> {
+async function nextDeploy(setup: Setup, checkBefore?: (capture: ObservedCapture, current: ResourceState) => Promise<void>): Promise<{ record: ResourceState; reads: number; asked: number }> {
   const live = setup.live ?? { Description: 'two', [KEY]: blocked(false) };
   let failing = setup.failing ?? 0;
   const provider = {
@@ -121,6 +121,7 @@ async function nextDeploy(setup: Setup): Promise<{ record: ResourceState; reads:
     (setup.template ?? { Resources: {} }) as never
   );
   const loaded = structuredClone(resources);
+  await checkBefore?.(capture, loaded[ID]!);
   if (setup.updated !== undefined) {
     const { unsettledProperties: _settled, ...record } = resources[ID]!;
     resources[ID] = { ...record, properties: setup.updated };
@@ -242,6 +243,20 @@ it.each(['OntapConfiguration', 'OpenZFSConfiguration'])(
       segments: [sent(b, 'rtb-c', 3000)],
     });
     expect(newestJournal.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-c'] });
+    const laterOmission = sent(b, 'rtb-c', 3000);
+    laterOmission.operations[0]!.properties = properties();
+    for (const versions of [[version('rtb-b', 2000), at(prior)], []]) {
+      const next = await nextDeploy({
+        now, savedAt: 60_000, live: properties(['rtb-b', 'rtb-a']),
+        versions, segments: [laterOmission],
+      }, async (capture, current) => {
+        for (const ids of [[], ['rtb-c']]) {
+          const retained = await capture.history.retainedFsxRoutes(ID, current, properties(ids), capture.refreshTasks);
+          expect.soft(retained?.[key]).toMatchObject({ RouteTableIds: ['rtb-b'] });
+        }
+      });
+      expect(next.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-b'] });
+    }
     const partial = await nextDeploy({
       now, savedAt: 60_000, live: properties(['rtb-c', 'rtb-a']),
       versions: [version('rtb-b', 4000), new Error('denied')],
