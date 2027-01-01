@@ -2,9 +2,12 @@
  * A baseline taken from a fresh read must keep every difference drift would report, else drift
  * compares AWS with itself.
  */
+import { withOwnTagsOnly } from './own-tags.js';
 import { isPlainRecord, inAwsType, valueAt, setLeaf, deleteLeaf, setOwn } from './bag-leaves.js';
-import { isServiceManagedTagKey } from '../cli/commands/drift/revert-merge.js';
-import { declaredKeysHeldByTemplate } from '../provisioning/uncaptured-keys.js';
+import {
+  declaredKeysHeldByTemplate,
+  olderBaselineCompleted,
+} from '../provisioning/uncaptured-keys.js';
 import { subVariableNode } from '../utils/json-text-mark.js';
 import { withoutEfsAddedResource } from '../provisioning/settle-after-own-write.js';
 import { computeDriftChanges } from '../cli/commands/drift/compare-changes.js';
@@ -112,7 +115,7 @@ function withOlderBaselineCompleted(args: ExpectedBaselineArgs): ExpectedBaselin
   const { provider, record, unsent } = args;
   if (!provider?.completeOlderBaseline) return args;
   const complete = (bag: Bag): Bag =>
-    provider.completeOlderBaseline!(record.resourceType, bag, record.properties ?? {});
+    olderBaselineCompleted(provider, record.resourceType, bag, record.properties);
   return {
     ...args,
     ...(record.observedProperties && {
@@ -254,6 +257,14 @@ export async function seedExpected(
       if (!differs) continue;
     }
     seeded.add(key);
+  }
+  // The template comparison does not walk a tag map's undeclared keys.
+  if (args.ownTagsOnly === true && isPlainRecord(read[TAGS]) && args.keys?.has(TAGS) === true) {
+    const own = withOwnTagsOnly(baseline, declared);
+    if (own !== baseline) {
+      setOwn(baseline, TAGS, own[TAGS]);
+      seeded.add(TAGS);
+    }
   }
   return {
     baseline: seeded.size > 0 ? baseline : read,
@@ -702,26 +713,6 @@ export function groupByKey(
     out.set(key, [...(out.get(key) ?? []), change]);
   }
   return out;
-}
-
-function withOwnTagsOnly(
-  read: Record<string, unknown>,
-  declared: Record<string, unknown>
-): Record<string, unknown> {
-  const [live, sent] = [read[TAGS], declared[TAGS]];
-  const keys = Array.isArray(sent)
-    ? (sent as unknown[]).map((tag) => (isPlainRecord(tag) ? tag['Key'] : undefined))
-    : isPlainRecord(sent) && !isIntrinsic(sent)
-      ? Object.keys(sent)
-      : undefined;
-  // A key only a deploy knows can be any of AWS's.
-  if (!Array.isArray(live) || keys?.every((key) => typeof key === 'string') !== true) return read;
-  const own = new Set<unknown>(keys);
-  const isOwn = (tag: unknown): boolean => {
-    const key = isPlainRecord(tag) ? tag['Key'] : undefined;
-    return typeof key !== 'string' || own.has(key) || isServiceManagedTagKey(key);
-  };
-  return { ...read, [TAGS]: live.filter(isOwn) };
 }
 
 export function seedKey(

@@ -35,11 +35,11 @@ export function canonicalizeDriftPair(
 function withSecondaryAuthFromTemplate(
   bag: Record<string, unknown>,
   template: Record<string, unknown>,
-  aws: Record<string, unknown>
+  aws: Record<string, unknown> | undefined
 ): Record<string, unknown> {
   // The current read always emits `Triggers`, so in a baseline that has it, a missing `Auth` was
-  // really removed.
-  if ('Triggers' in bag) return bag;
+  // really removed, unless `completeOlderBaseline` left it out because the record masks it.
+  const isCurrent = 'Triggers' in bag;
   const recorded = bag['SecondarySources'];
   const declared = template['SecondarySources'];
   if (!Array.isArray(recorded) || !Array.isArray(declared)) return bag;
@@ -55,8 +55,10 @@ function withSecondaryAuthFromTemplate(
     const id = element['SourceIdentifier'];
     const declaredAuth = byId(declared, id)?.['Auth'];
     if (!isPlainObject(declaredAuth)) return element;
+    const isMasked = mentionsMask(declaredAuth);
+    if (isMasked ? aws === undefined : isCurrent) return element;
     const auth =
-      holdsDynamicReference(declaredAuth) || mentionsMask(declaredAuth)
+      aws !== undefined && (isMasked || holdsDynamicReference(declaredAuth))
         ? byId(aws['SecondarySources'], id)?.['Auth']
         : declaredAuth;
     if (!isPlainObject(auth)) return element;
@@ -67,14 +69,14 @@ function withSecondaryAuthFromTemplate(
   return changed ? { ...bag, SecondarySources: completed } : bag;
 }
 
-/** State keeps a reference or a mask as the template's record spells it, so nothing is resolved. */
+/** State keeps a reference as the template's record spells it; a mask is never copied. */
 export function completeOlderBaseline(
   resourceType: string,
   baseline: Record<string, unknown>,
   properties: Record<string, unknown>
 ): Record<string, unknown> {
   if (resourceType !== TYPE) return baseline;
-  return withSecondaryAuthFromTemplate(baseline, properties, properties);
+  return withSecondaryAuthFromTemplate(baseline, properties, undefined);
 }
 
 function withTriggersFromTemplate(

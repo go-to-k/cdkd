@@ -51,6 +51,7 @@ import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import { listedAsKept, withKeptSiblings } from '../outside-members.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import { baselineHoldingExpected } from '../expected-baseline.js';
+import { olderBaselineCompleted } from '../../provisioning/uncaptured-keys.js';
 import { withoutDroppedTags } from '../dropped-tags.js';
 import { keepRecordedIdentity } from '../recorded-identity-attributes.js';
 import { keptUndeclaredKeys, unsentKeys } from '../unsent-baseline.js';
@@ -871,12 +872,7 @@ async function withNewestSnapshot(
   }
   const observed = {
     ...(before &&
-      (refresh.provider?.completeOlderBaseline?.(
-        record.resourceType,
-        before,
-        record.properties ?? {}
-      ) ??
-        before)),
+      olderBaselineCompleted(refresh.provider, record.resourceType, before, record.properties)),
   };
   for (const key of leftAlone) {
     // A block the revert keeps for Cloud Control was not declared before: no read model is copied.

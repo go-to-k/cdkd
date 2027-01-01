@@ -1,5 +1,7 @@
 import type { ResourceProvider } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
+import { mentionsMask } from '../deployment/secret-redaction/recorded-secrecy.js';
+import { subtreeHasDynamicReference } from '../deployment/secret-redaction/redact-path/subtree.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { acceptedRemovalsOf } from './cc-unset-at-capture.js';
 import { unreadAtCaptureOf, unreadKeyOf } from './unread-keys.js';
@@ -56,7 +58,10 @@ export function withoutKeys(
     : Object.fromEntries(Object.entries(bag).filter(([key]) => !keys.has(key)));
 }
 
-/** Those of `keys` the provider's pair step adds to a baseline without them. */
+/**
+ * Those of `keys` the provider's pair step adds to a baseline without them. Beside a reference or a
+ * mask it can only copy what AWS holds, which would hide every difference there.
+ */
 export async function keysProviderCompletes(
   provider: ResourceProvider,
   record: ResourceState,
@@ -76,5 +81,19 @@ export async function keysProviderCompletes(
     properties ?? {},
     record
   );
-  return keys.filter((key) => hasOwnKey(pair.baseline, key) && !hasOwnKey(without, key));
+  return keys.filter(
+    (key) =>
+      hasOwnKey(pair.baseline, key) &&
+      !hasOwnKey(without, key) &&
+      !subtreeHasDynamicReference(properties?.[key]) &&
+      !mentionsMask(properties?.[key])
+  );
 }
+
+export const olderBaselineCompleted = (
+  provider: ResourceProvider | undefined,
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  properties: Record<string, unknown> | undefined
+): Record<string, unknown> =>
+  provider?.completeOlderBaseline?.(resourceType, baseline, properties ?? {}) ?? baseline;

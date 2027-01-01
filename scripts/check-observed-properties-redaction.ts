@@ -266,8 +266,9 @@ export const EXEMPTIONS: readonly Exemption[] = [
     fn: 'withOlderBaselineCompleted',
     count: 1,
     reason:
-      'the stored baseline with members of the same record\'s stored properties added ' +
-      '(`completeOlderBaseline` gets no AWS read), on an in-memory copy for the comparator',
+      'the stored baseline with members of the same record\'s declared properties added ' +
+      '(`completeOlderBaseline` gets no AWS read), on a copy for the comparator; a deploy passes resolved ' +
+      'properties, and what it keeps of them leaves through the persist choke point like the read',
   },
   {
     file: 'src/deployment/unsent-baseline.ts',

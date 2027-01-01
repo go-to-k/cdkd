@@ -63,7 +63,10 @@ import { readersThatKeep, withAcceptedAttributes } from './accept-attributes.js'
 import { ReplacementRulesRegistry } from '../../../analyzer/replacement-rules.js';
 import { withheldAcceptRefusal } from './withheld-members.js';
 import { stampAcceptedLateReadPaths } from '../../../provisioning/late-read-paths.js';
-import { declaredKeysHeldByTemplate } from '../../../provisioning/uncaptured-keys.js';
+import {
+  declaredKeysHeldByTemplate,
+  olderBaselineCompleted,
+} from '../../../provisioning/uncaptured-keys.js';
 import { settleUnreadKeysAtCapture } from '../../../provisioning/unread-keys.js';
 import { displayDriftPath } from './report.js';
 
@@ -301,12 +304,12 @@ export async function runAccept(
             resourceType: outcome.resourceType,
             provisionedBy: existing.provisionedBy,
           });
-          newBaseline =
-            provider.completeOlderBaseline?.(
-              outcome.resourceType,
-              newBaseline,
-              existing.properties ?? {}
-            ) ?? newBaseline;
+          newBaseline = olderBaselineCompleted(
+            provider,
+            outcome.resourceType,
+            newBaseline,
+            existing.properties
+          );
         }
         // A path below a key the baseline lacks would record that member alone.
         for (const key of declaredKeysHeldByTemplate(existing, outcome.awsProperties)) {

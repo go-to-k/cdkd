@@ -89,6 +89,7 @@ import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { STICKY_CC_MIGRATION_EXEMPT } from '../../../src/provisioning/provider-registry/sticky-exempt.js';
 import { getReadOnlyPropertyPathsWithoutLookup } from '../../../src/provisioning/read-only-properties.js';
 import { baselineHoldingExpected } from '../../../src/deployment/expected-baseline.js';
+import { keysProviderCompletes } from '../../../src/provisioning/uncaptured-keys.js';
 import { keepUnsent } from '../../../src/deployment/unsent-baseline.js';
 import { ApiGatewayV2Provider } from '../../../src/provisioning/providers/apigatewayv2-provider.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
@@ -531,5 +532,71 @@ describe('a key the provider completes in an older baseline', () => {
     await runDrift(['--revert', '--yes']);
     expect(updates.at(-1)?.desired['Tags']).toEqual({ team: 'a' });
   });
-});
 
+  it('beside a reference the provider copies the live value, so the template decides', async () => {
+    const declared = { A: '{{resolve:ssm:/p}}', Namespace: 'n' };
+    const base = { Name: 'x' };
+    const pair = {
+      ...provider,
+      canonicalizeDriftPair: async (_type: string, baseline: Bag, aws: Bag) => ({
+        baseline: { ...baseline, Conf: aws['Conf'] },
+        aws,
+      }),
+    } as unknown as ResourceProvider;
+    const keysFor = (Conf: unknown) =>
+      keysProviderCompletes(
+        pair,
+        { physicalId: 'id', resourceType: 'T', properties: { ...base, Conf } } as ResourceState,
+        base,
+        { ...base, Conf: { A: 'v', Namespace: 'edited' } },
+        ['Conf']
+      );
+    expect(await keysFor(declared)).toEqual([]);
+    expect(await keysFor({ ...declared, A: '***' })).toEqual([]);
+    expect(await keysFor({ ...declared, A: 'v' })).toEqual(['Conf']);
+  });
+
+  it.each([
+    ['a refresh', {}],
+    ['a deploy that does not send it', { unsent: { StageName: 's' } }],
+  ])('keeps a hand-added tag of a stage reported after %s', async (_, extra) => {
+    registry.provider = withPair();
+    const properties = { StageName: 's', Tags: { team: 'a' } };
+    const Tags = { team: 'a', extra: '1' };
+    const { baseline } = await baselineHoldingExpected({
+      logicalId: 'R',
+      record: {
+        physicalId: 'id',
+        resourceType: STAGE,
+        properties,
+        observedProperties: { StageName: 's' },
+      } as ResourceState,
+      read: { StageName: 's', Tags },
+      provider: registry.provider as ResourceProvider,
+      keys: new Set(['StageName', 'Tags']),
+      sentFrom: [properties],
+      ...extra,
+    });
+    expect(baseline['Tags']).toEqual({ team: 'a' });
+    live = { StageName: 's', Tags };
+    record(STAGE, properties, { observedProperties: baseline });
+    const [report] = JSON.parse(await runDrift(['--json']));
+    expect(report.drifted[0].changes.map((c: { path: string }) => c.path)).toEqual(['Tags.extra']);
+  });
+
+  it('a key the provider completes from a default is still compared with the template', async () => {
+    registry.provider = {
+      ...provider,
+      canonicalizeDriftPair: async (_type: string, baseline: Bag, aws: Bag) => ({
+        baseline: 'Enforce' in baseline ? baseline : { ...baseline, Enforce: 'on' },
+        aws,
+      }),
+    };
+    live = { Name: 'n', Enforce: 'on' };
+    record(TYPE, { Name: 'n', Enforce: 'off' }, { observedProperties: { Name: 'n' } });
+    const [report] = JSON.parse(await runDrift(['--json']));
+    expect(report.drifted[0].changes.map((c: { path: string }) => c.path)).toEqual(['Enforce']);
+    await runDrift(['--revert', '--yes']);
+    expect(updates.at(-1)?.desired['Enforce']).toBe('off');
+  });
+});

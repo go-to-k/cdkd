@@ -72,6 +72,7 @@ interface Cell {
   update?: Bag;
   ctx?: Partial<RollbackExecutorContext>;
   readFails?: true;
+  provider?: Bag;
   compareFails?: true;
 }
 
@@ -429,6 +430,7 @@ async function rollBack(arm: 'completed' | 'failed', cell: Cell, options?: Param
     delete: vi.fn(),
     update: vi.fn(async () => ({ physicalId: previous.physicalId, ...cell.update })),
     readCurrentState,
+    ...cell.provider,
     ...(cell.compareFails && {
       getDriftUnknownPaths: () => {
         throw new Error('compare');
@@ -536,3 +538,22 @@ it('takes the snapshot accepted after the last of two kept failures', async () =
   expect(state[ID]!.observedProperties).toEqual(group(30));
   expect(await driftKeys(state, live)).toEqual([]);
 });
+
+it('completes an older baseline before the newer snapshot adds the key it is recognized by', async () => {
+  const complete = vi.fn((_type: string, bag: Bag) => ('New' in bag ? bag : { ...bag, Conf: 'completed' }));
+  const cell: Cell = {
+    declared: { Code: 'a', Conf: 'c', New: 1 },
+    snapshot: { Code: 'a', Conf: 'c' },
+    forward: { Code: 'b', Conf: 'c', New: 1 },
+    forwardExtra: { observedProperties: { Code: 'b', Conf: 'c', New: 1 } },
+    live: { Code: 'a', Conf: 'c', New: 1 },
+    readFails: true,
+    stored: undefined,
+    drift: [],
+    provider: { completeOlderBaseline: complete },
+  };
+  const { state } = await rollBack('completed', cell);
+  expect(complete).toHaveBeenCalled();
+  expect(state[ID]!.observedProperties).toMatchObject({ New: 1 });
+});
+

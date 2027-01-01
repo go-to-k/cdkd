@@ -686,4 +686,25 @@ describe('a CodeBuild baseline captured before the read returned them (go-to-k/c
     mockGetState.mockResolvedValue({ state, etag: '"etag-2"' });
     expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
   });
+
+  it('a masked connection stays out of the new baseline, and the source reverts with what AWS holds', async () => {
+    for (const write of [afterRefresh, afterUnsentDeploy]) {
+      live.project = liveFor(declaringTemplate());
+      const template = declaringTemplate();
+      ((template['SecondarySources'] as Bag[])[0]!['Auth'] as Bag)['Resource'] = '***';
+      const resource = { ...(await legacy(declaringTemplate())), properties: template };
+      secondary()['location'] = 'https://github.com/o/other.git';
+      const written = await write(resource);
+      expect(JSON.stringify(written.observedProperties)).not.toContain('***');
+      // A refresh keeps the read at a list holding a mask.
+      if (write === afterRefresh) continue;
+      mockGetState.mockResolvedValue(stack(written));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual(['SecondarySources']);
+      await runDrift(['--revert', '--yes']);
+      expect(secondary()).toMatchObject({
+        location: LIB,
+        auth: { type: 'CODECONNECTIONS', resource: CONN },
+      });
+    }
+  });
 });
