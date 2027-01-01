@@ -57,6 +57,7 @@ export interface FinishUpdateInput
       | 'pendingParameterLeaves'
       | 'unsettledNames'
       | 'movedAsWritten'
+      | 'changedAsWritten'
     > {
   logicalId: string;
   change: ResourceChange;
@@ -109,6 +110,7 @@ export async function finishUpdate(
     pendingParameterLeaves,
     unsettledNames,
     movedAsWritten,
+    changedAsWritten,
     confirmedPaths,
     macChangedPaths,
     propertyDrivenReplacement,
@@ -315,6 +317,9 @@ export async function finishUpdate(
       currentPropsAsWritten: previousForProvider,
       changedProperties,
       noEchoOnlyChangedProperties,
+      changedAsWritten: new Set(
+        [...changedProperties].filter((key) => changedAsWritten(key) || macChangedPaths.has(key))
+      ),
       currentResource,
       dependencies,
       desiredForSkipCheckAsWritten,

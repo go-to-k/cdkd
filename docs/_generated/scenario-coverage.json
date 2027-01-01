@@ -455,6 +455,11 @@
       "scenarios": []
     },
     {
+      "name": "amazonmq-rabbitmq-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "api-cognito",
       "annotated": true,
       "scenarios": []
@@ -1613,6 +1618,11 @@
     {
       "name": "dlm-lifecycle-policy",
       "annotated": true,
+      "scenarios": []
+    },
+    {
+      "name": "dms-replication-instance-resize",
+      "annotated": false,
       "scenarios": []
     },
     {
@@ -5798,6 +5808,7 @@
     "acm-certificate",
     "agentcore-gateway-role-propagation",
     "alb-listener-rule-update",
+    "amazonmq-rabbitmq-update",
     "api-gateway-retained-references",
     "apigatewayv2-update-removal",
     "apigw-deployment-stage-update",
@@ -5958,6 +5969,7 @@
     "diff-prefix-migration",
     "diff-superseded-old-copy",
     "diff-unreadable-condition-parameter",
+    "dms-replication-instance-resize",
     "docdb-fix-forward-orphan",
     "docdb-global-cluster",
     "docdb-restore",

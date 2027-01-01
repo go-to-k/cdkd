@@ -149,6 +149,12 @@ export interface UpdateContext extends SecretMaskingContext {
   noEchoOnlyChangedProperties?: ReadonlySet<string> | undefined;
 
   /**
+   * Keys the template changed: another literal, another reference, or a NoEcho value whose digest
+   * differs. A new value behind the same reference is no change, as under CloudFormation.
+   */
+  changedAsWritten?: ReadonlySet<string> | undefined;
+
+  /**
    * Properties the record holds as a mask or a reference: either side of the update can show their
    * value of today instead.
    */

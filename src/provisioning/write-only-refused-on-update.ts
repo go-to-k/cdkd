@@ -8,6 +8,21 @@ export const WRITE_ONLY_KEYS_REFUSED_ON_UPDATE: ReadonlyMap<string, ReadonlySet<
   ['AWS::Connect::User', new Set(['Password'])],
 ]);
 
+/**
+ * Write-only keys this resource takes only at create. AWS refuses an update that holds one, changed
+ * or not.
+ */
+export function createOnlyByValueKeys(
+  resourceType: string,
+  properties: Readonly<Record<string, unknown>>
+): readonly string[] {
+  // Only an ActiveMQ broker has users that AWS can change after the create.
+  return resourceType === 'AWS::AmazonMQ::Broker' &&
+    String(properties['EngineType']).toUpperCase() === 'RABBITMQ'
+    ? ['Users']
+    : [];
+}
+
 export function isWriteOnlyKeyRefusedOnUpdate(resourceType: string, key: string): boolean {
   return WRITE_ONLY_KEYS_REFUSED_ON_UPDATE.get(resourceType)?.has(key) === true;
 }

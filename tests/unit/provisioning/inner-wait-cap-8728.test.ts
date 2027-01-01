@@ -116,6 +116,7 @@ const CLASSIFIED: Readonly<Record<string, readonly [number, string]>> = {
   'src/provisioning/cloud-control/canary-remnant.ts': [6, "one answer's own timeout, and the bounded cleanup of a failed create, which runs on past the deadline"],
   'src/provisioning/cloud-control/create.ts': [1, "the timeout of one delete request of that cleanup"],
   'src/provisioning/cloud-control/delete-companions.ts': [3, 'one companion read, bounded by its own timeout (not a wait on the operation)'],
+  'src/provisioning/cloud-control/replication-instance-resend.ts': [1, "tells the end of the handler's own wait from an answer; the loop itself ends at ccPollCapMs"],
   'src/provisioning/esm-role-interface-wait.ts': [1, 'passes the remaining budget its caller sized with halfTimeoutWaitCapMs'],
   'src/provisioning/final-snapshot/ebs.ts': [1, "the final snapshot taken before a delete, bounded on its own; not the resource's own operation"],
   'src/provisioning/final-snapshot/in-flight-delete.ts': [1, "the final snapshot taken before a delete, bounded on its own; not the resource's own operation"],

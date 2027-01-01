@@ -553,7 +553,11 @@ a Synthetics canary's `Code`, and re-sends the handler refuses (a CloudFront
 KeyValueStore's `ImportSource`). Issue #8749 added the keys a handler reads as
 an immutable change when the read model lacks them: an RDS DB instance's
 replica source and restore inputs, and an SSM document's `Attachments`
-(`write-only-kept-immutable.ts`).
+(`write-only-kept-immutable.ts`), and issue #9953 the `Users` of a RabbitMQ
+broker, which AWS refuses on any update (`write-only-refused-on-update.ts`).
+When AWS refuses a patch as invalid because it may not hold an unchanged key of
+these rows, and the changed key was not shown to need it, the patch is sent once
+more without it (`unchanged-write-only-resend.ts`).
 A third exception is an unchanged property that is write-only only through
 a nested member (`AWS::S3::Bucket.LifecycleConfiguration`, through a rule's
 `ExpiredObjectDeleteMarker`) whose value sets none of those members: it
@@ -570,7 +574,9 @@ when the secret version this deploy resolved is the one the state record
 attests was last sent (issue #6824). Before any update sends another version,
 cdkd saves the record without that version, so a failed or interrupted update
 leaves nothing to trust and the next deploy sends the password again; so does
-any deploy after a failed one, until a deploy succeeds.
+any deploy after a failed one, until a deploy succeeds. The `Users` of a
+RabbitMQ broker is the exception: AWS takes it only at create, so it stays out
+unless the template changed it, whatever version the reference resolves to.
 These are listed per type in `getWriteOnlyKeysKeptWhenOmitted`, each from a
 measurement of that handler. If `DescribeType` is
 unavailable (missing permission, throttling past its retries), cdkd warns and
