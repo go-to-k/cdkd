@@ -27,7 +27,10 @@
    caller's create and a resource kept busy end it with the refusal (unit-pinned:
    cloud-control-running-operation-9940.test.ts).  Noted stands for an answer
    AWS gave before the journal was written; one that arrives during the write is
-   added to it (deploy-engine-force-quit-late-outcome-7528.test.ts). *)
+   added to it (deploy-engine-force-quit-late-outcome-7528.test.ts).  An update
+   --resource-timeout ends in a --no-rollback deploy meets the same next command;
+   when its answer or its success may arrive is unit-pinned on every route
+   (unfinished-update-evidence-9944.test.ts). *)
 
 CONSTANTS Noted, Waits
 
