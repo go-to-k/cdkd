@@ -235,15 +235,13 @@ export async function journaledFailedOperations(
   stampOwnUpdateMarks(run.engine, journaled);
   // Read here, not when the operation was caught: AWS can accept it during the journal write.
   for (const op of journaled) {
-    if (
-      op.changeType === 'UPDATE' &&
-      (run.engine.replacementRun.recordedAfterDeadline.has(op.logicalId) ||
-        (caughtIds.has(op.logicalId) &&
-          (run.engine.replacementRun.sentIfCutOff.has(op.logicalId) ||
-            run.engine.replacementRun.markedWrites.has(op.logicalId))))
-    ) {
+    if (op.changeType !== 'UPDATE') continue;
+    const { recordedAfterDeadline, markedWrites, sentIfCutOff } = run.engine.replacementRun;
+    const id = op.logicalId;
+    // No state save may have carried its marks yet.
+    const unsaved = caughtIds.has(id) || op.ownUpdateMarked === true;
+    if (recordedAfterDeadline.has(id) || markedWrites.has(id) || (unsaved && sentIfCutOff.has(id)))
       op.acceptedWrite = true;
-    }
   }
   return journaled;
 }

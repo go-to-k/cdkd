@@ -341,14 +341,25 @@ describe('journaledFailedOperations (go-to-k/cdkd#7528)', () => {
     expect(op!.acceptedWrite).toBeUndefined();
   });
 
-  it('says so for a timed-out update that succeeded before the force-quit (#9944)', async () => {
+  it.each([
+    ['timed out, then succeeded', 'recordedAfterDeadline', false],
+    ['failed after writes its SDK provider marked', 'markedWrites', true],
+    ['failed on Cloud Control, which then marked it', 'sentIfCutOff', true],
+  ] as const)('says so for an update that %s before the force-quit (#9944)', async (_what, set, marked) => {
     const { journaledFailedOperations } = await import(
       '../../../src/deployment/deploy-engine/execute/force-quit-flush.js'
     );
     const run = fakeRun([{ logicalId: SLOW, changeType: 'UPDATE', resourceType: TYPE }], []);
-    (
-      run as { engine: { replacementRun: { recordedAfterDeadline: Set<string> } } }
-    ).engine.replacementRun.recordedAfterDeadline.add(SLOW);
+    const engine = (
+      run as {
+        engine: {
+          replacementRun: Record<string, Set<string>>;
+          unsettledMarks: Map<string, Set<string>>;
+        };
+      }
+    ).engine;
+    engine.replacementRun[set]!.add(SLOW);
+    if (marked) engine.unsettledMarks.set(SLOW, new Set(['Name']));
     const [op] = await journaledFailedOperations(run, [], new Set());
     expect(op!.acceptedWrite).toBe(true);
   });
