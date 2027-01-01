@@ -157,6 +157,8 @@ export async function replayRollbackUnbound(
     heldReaders?: ReadonlySet<string>;
     /** Ops a newer record still reads (`segmentHolds`): never stepped, so still pending. */
     heldForNewer?: ReadonlySet<string>;
+    /** The preflight's acting ops: what a run-held op reads among them is held too. */
+    heldActing?: ReadonlySet<string> | undefined;
     /** Every entry the run's saves list, loaded ones included, read live. */
     listedCopies?: () => readonly SupersededResourceRecord[];
     recordReversal?: RecordReversal | undefined;
@@ -238,13 +240,6 @@ export async function replayRollbackUnbound(
     return result;
   }
 
-  if (!sweepOnly) {
-    ctx.logger.info(
-      `Rolling back ${operations.filter((op) => options.heldForNewer?.has(op.logicalId) !== true).length} completed operation(s)...`
-    );
-    ctx.recordEvent?.({ eventType: 'ROLLBACK_STARTED', stackName });
-  }
-
   // ONE resolver per replay: its secret cache is per instance, so one per op would refetch every
   // secret.
   const resolver = new ReplayResolvers(ctx.region);
@@ -255,10 +250,16 @@ export async function replayRollbackUnbound(
   const { createOps } = partitionOps(operations);
   const createdInSegment = new Set(createOps.map((o) => o.logicalId));
 
-  const order = heldOrder(options.heldForNewer);
+  const order = heldOrder(options.heldForNewer, options.heldActing, operations, stateResources);
   const stepArgs = [operations, stateResources, orphanLogicalIds, ctx.logger, movedView] as const;
   const steps = replaySteps(...stepArgs, order.onEdge);
   const heldForNewer = order.held();
+  if (heldForNewer !== undefined) result.heldForNewer = heldForNewer;
+  if (!sweepOnly) {
+    const running = operations.filter((op) => heldForNewer?.has(op.logicalId) !== true);
+    ctx.logger.info(`Rolling back ${running.length} completed operation(s)...`);
+    ctx.recordEvent?.({ eventType: 'ROLLBACK_STARTED', stackName });
+  }
   // Read before any op rewrites a record.
   const discardedProducers = discardedNoEchoProducers(operations, stateResources);
   const masked = maskedUpdatesOf(operations, ctx.forwardRecords ?? stateResources);

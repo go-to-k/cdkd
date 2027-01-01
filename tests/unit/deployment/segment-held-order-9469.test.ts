@@ -29,7 +29,8 @@ describe('heldOrder (#9469)', () => {
   });
 
   it('closes the held set over every recorded edge, transitively, and no edge into it', () => {
-    const order = heldOrder(new Set(['A']));
+    const ops = ['A', 'B', 'C', 'X', 'Y', 'Z'].map((logicalId) => ({ logicalId }));
+    const order = heldOrder(new Set(['A']), new Set(), ops);
     order.onEdge('B', 'C');
     order.onEdge('A', 'B');
     order.onEdge('X', 'A');

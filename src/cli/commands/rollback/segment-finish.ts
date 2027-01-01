@@ -1,6 +1,6 @@
 import { PartialFailureError } from '../../../utils/error-handler.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
-import { safeMsg } from '../../../utils/display-safe.js';
+import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { shownLogicalId } from '../../../deployment/rollback-executor/messages.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import {
@@ -132,4 +132,23 @@ export function ranPart<T extends { operations: readonly { logicalId: string }[]
     ...segment,
     operations: segment.operations.filter((op) => !holds.held.has(op.logicalId)),
   };
+}
+
+/**
+ * The holds as the run closed them over its own replay order: the ids it added are warned of, and
+ * every later gate (retained copies, the stop's count) reads the closed set.
+ */
+export function widenedHolds(
+  holds: SegmentHolds | undefined,
+  closed: ReadonlySet<string> | undefined,
+  logger: { warn(message: string): void }
+): SegmentHolds | undefined {
+  if (holds === undefined || closed === undefined) return holds;
+  const added = [...closed].filter((id) => !holds.held.has(id)).sort();
+  if (added.length === 0) return holds;
+  const ids = added.map(shownLogicalId).join(', ');
+  logger.warn(
+    safeMsg`  Also HELD ${asIsMessage(ids)}: the rollback's order puts them after an operation it holds`
+  );
+  return { ...holds, held: new Set([...holds.held, ...added]) };
 }

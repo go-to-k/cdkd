@@ -13,6 +13,8 @@ export interface SegmentHolds {
   readonly hits: readonly NewerReaderHit[];
   /** The logical ids of this segment's ops its run leaves as they are. */
   readonly held: ReadonlySet<string>;
+  /** The ops that send AWS a call: what a held op reads among them is held too. */
+  readonly acting?: ReadonlySet<string>;
 }
 
 /**
@@ -55,60 +57,99 @@ export function segmentHolds(
       after.set(first, next);
     }
   );
+  const seeds: string[] = [];
+  for (const hit of hits) {
+    // A record outside the segment is sent a call only through the ops it reads.
+    if (opIds.has(hit.target)) seeds.push(hit.target);
+    else seeds.push(...depsOfIn(stateResources)(hit.target));
+  }
+  const closed = closeHeld(seeds, {
+    opIds,
+    completedIds,
+    laterFailed: args.laterFailed,
+    depsOf: depsOfIn(stateResources),
+    acting,
+    after,
+  });
+  for (const id of closed) held.add(id);
+  return { hits, held, acting };
+}
+
+const depsOfIn =
+  (stateResources: NewerReaderArgs['stateResources']) =>
+  (id: string): string[] =>
+    Object.hasOwn(stateResources, id) ? stringDependencies(stateResources[id]?.dependencies) : [];
+
+/**
+ * The one fixpoint the preflight and the run share: a held op's acting reads, every op an order
+ * edge puts after a held one, and, once a completed op is held, every later failed op.
+ */
+function closeHeld(
+  seeds: Iterable<string>,
+  c: {
+    opIds: ReadonlySet<string>;
+    completedIds: ReadonlySet<string>;
+    laterFailed: readonly string[];
+    depsOf: (id: string) => string[];
+    acting: ReadonlySet<string>;
+    after: ReadonlyMap<string, ReadonlySet<string>>;
+  }
+): Set<string> {
+  const held = new Set<string>();
   const todo: string[] = [];
   const hold = (id: string): void => {
-    if (!opIds.has(id) || held.has(id)) return;
+    if (!c.opIds.has(id) || held.has(id)) return;
     held.add(id);
     todo.push(id);
   };
-  const depsOf = (id: string): string[] =>
-    Object.hasOwn(stateResources, id) ? stringDependencies(stateResources[id]?.dependencies) : [];
-  for (const hit of hits) {
-    // A record outside the segment is sent a call only through the ops it reads.
-    if (opIds.has(hit.target)) hold(hit.target);
-    else for (const dep of depsOf(hit.target)) hold(dep);
-  }
+  for (const id of seeds) hold(id);
   for (;;) {
     while (todo.length > 0) {
       const id = todo.pop()!;
       // A held op stays on its new copy: what it reads stays too.
-      for (const dep of depsOf(id)) if (dep !== id && acting.has(dep)) hold(dep);
-      for (const then of after.get(id) ?? []) hold(then);
+      for (const dep of c.depsOf(id)) if (dep !== id && c.acting.has(dep)) hold(dep);
+      for (const then of c.after.get(id) ?? []) hold(then);
     }
-    if (![...held].some((id) => completedIds.has(id))) break;
+    if (![...held].some((id) => c.completedIds.has(id))) break;
     const before = held.size;
-    for (const id of args.laterFailed) hold(id);
+    for (const id of c.laterFailed) hold(id);
     if (held.size === before) break;
   }
-  return { hits, held };
+  return held;
 }
 
 /**
- * Records the replay order's edges the run itself takes; `held()` is the held set closed over them:
- * every op an edge puts after a held one waits too. The same set when nothing is held.
+ * Records the replay order's edges the run itself takes; `held()` closes the preflight's held set
+ * over them and over the current records, as the preflight closes it. The same set when none.
  */
-export function heldOrder(held: ReadonlySet<string> | undefined): {
+export function heldOrder(
+  held: ReadonlySet<string> | undefined,
+  acting: ReadonlySet<string> = new Set(),
+  operations: readonly { logicalId: string }[] = [],
+  stateResources: NewerReaderArgs['stateResources'] = {}
+): {
   onEdge: (first: string, then: string) => void;
   held: () => ReadonlySet<string> | undefined;
 } {
-  const edges: [string, string][] = [];
+  const after = new Map<string, Set<string>>();
   return {
     onEdge: (first, then) => {
-      edges.push([first, then]);
+      const next = after.get(first) ?? new Set<string>();
+      next.add(then);
+      after.set(first, next);
     },
     held: () => {
       if (held === undefined || held.size === 0) return held;
-      const out = new Set(held);
-      for (let grew = true; grew;) {
-        grew = false;
-        for (const [first, then] of edges) {
-          if (out.has(first) && !out.has(then)) {
-            out.add(then);
-            grew = true;
-          }
-        }
-      }
-      return out;
+      const completedIds = new Set(operations.map((op) => op.logicalId));
+      const closed = closeHeld(held, {
+        opIds: new Set([...completedIds, ...held]),
+        completedIds,
+        laterFailed: [],
+        depsOf: depsOfIn(stateResources),
+        acting,
+        after,
+      });
+      return new Set([...held, ...closed]);
     },
   };
 }

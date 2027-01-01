@@ -155,7 +155,7 @@ import {
   carryCopiesDown,
   copiesBeside,
 } from '../../../deployment/rollback-executor/newer-readers-preflight.js';
-import { heldLine, heldStopError, ranPart, startSegment } from './segment-finish.js';
+import { heldLine, heldStopError, ranPart, startSegment, widenedHolds } from './segment-finish.js';
 import type { SegmentHolds } from '../../../deployment/rollback-executor/segment-holds.js';
 import {
   retryStateSaveOverOwnWrite,
@@ -717,9 +717,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     late: lateRecreates,
                     awaits,
                   } = start.passes;
-                  const heldForNewer = start.holds.held;
-                  const leftAlone = new Set([...orphanLogicalIds, ...heldForNewer]);
-                  if (heldForNewer.size > 0) {
+                  const leftAlone = new Set([...orphanLogicalIds, ...start.holds.held]);
+                  if (start.holds.held.size > 0) {
                     segmentHeld = start.holds;
                     logger.warn(safeMsg`  ${asIsMessage(heldLine(start.holds))}`);
                   }
@@ -815,7 +814,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                         orphanLogicalIds,
                         orphanedReaders: orphaned,
                         failedOperations: failedForGuard,
-                        heldForNewer,
+                        heldForNewer: start.holds.held,
+                        heldActing: start.holds.acting,
                         reversalUpstreams: movedByFailedOps,
                         heldReaders: heldFromSweep(
                           [...deferredReaders, ...lateRecreates],
@@ -827,6 +827,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                         }),
                       })
                   );
+                  segmentHeld = widenedHolds(segmentHeld, replayResult.heldForNewer, logger);
                   warnOfFailedReadersBehind(
                     failedForGuard.filter(
                       (op) => !deferredReaders.includes(op) && !lateRecreates.includes(op)
