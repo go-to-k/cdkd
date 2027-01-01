@@ -15765,6 +15765,7 @@
         "export",
         "export-common-shapes",
         "fifo-sqs-event-source",
+        "fsx-windows",
         "full-stack-demo",
         "generated-name-lifecycle",
         "getstackoutput-crossregion",
@@ -16160,6 +16161,9 @@
         "fifo-sqs-event-source": [
           "l2",
           "literal"
+        ],
+        "fsx-windows": [
+          "l1"
         ],
         "full-stack-demo": [
           "l2"

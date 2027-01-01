@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { FSx } from '@aws-sdk/client-fsx';
+import { S3 } from '@aws-sdk/client-s3';
 import { SecretsManager } from '@aws-sdk/client-secrets-manager';
 import { KMS } from '@aws-sdk/client-kms';
 import {
@@ -30,6 +31,42 @@ if (action === 'directory') {
     VpcSettings: { VpcId, SubnetIds },
   };
   writeFileSync(file, JSON.stringify(request));
+} else if (action === 'retry' || action === 'retried') {
+  const [Bucket, stack, id] = args;
+  assert.equal(stack, `CdkdFsxWindowsExample${process.env.CDKD_TEST_RUN_ID}`);
+  const s3 = new S3({ region });
+  const Key = `cdkd/${stack}/${region}/rollback-journal.json`;
+  if (action === 'retried') {
+    await assert.rejects(s3.headObject({ Bucket, Key }), { name: 'NotFound' });
+  } else {
+    const raw = readFileSync(0, 'utf8');
+    assert(!raw.includes(await password()), 'Directory password in persisted state');
+    const previousState = JSON.parse(raw).resources.SecretFs;
+    assert.equal(previousState.physicalId, id);
+    assert.equal(previousState.provisionedBy, 'sdk');
+    assert.equal(previousState.resourceType, 'AWS::FSx::FileSystem');
+    const attemptedProperties = structuredClone(previousState.properties);
+    const config = attemptedProperties.WindowsConfiguration;
+    assert.equal(config.AuditLogConfiguration.FileAccessAuditLogLevel, 'FAILURE_ONLY');
+    config.AuditLogConfiguration = {
+      FileAccessAuditLogLevel: 'DISABLED',
+      FileShareAccessAuditLogLevel: 'DISABLED',
+    };
+    const attempt = {
+      logicalId: 'SecretFs', physicalId: id, changeType: 'UPDATE', acceptedWrite: true,
+      resourceType: previousState.resourceType, provisionedBy: 'sdk', previousState, attemptedProperties,
+    };
+    await s3.putObject({
+      Bucket, Key, IfNoneMatch: '*',
+      Body: JSON.stringify({
+        journalVersion: 1, stackName: stack, region,
+        segments: [{
+          timestamp: Date.now(), reason: 'no-rollback-failure', initialDeploy: false,
+          operations: [], failedOperations: [attempt],
+        }],
+      }),
+    });
+  }
 } else if (action === 'destroyed' || action === 'cleanup') {
   const [key, group] = args;
   const logGroupNamePrefix = action === 'cleanup' ? `/aws/fsx/${SecretId}` : group;

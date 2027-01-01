@@ -77,7 +77,12 @@ before the directory is deleted.
    untouched, and the aliases read back as declared (lowercased, any order).
    Then remove only `AuditLogConfiguration`, check that both levels are
    `DISABLED` and the destination is absent. Declare both disabled levels
-   explicitly to exercise a repeated reset, then restore logging. Drop
+   explicitly to exercise a repeated reset, then restore logging.
+   A dependent SQS queue rejects a one-second retention period after
+   logging is re-enabled. Check that rollback restores disabled levels
+   when the previous template omitted the audit block. Also seed an
+   interrupted disable attempt while logging is enabled. Retrying the
+   removal must turn logging off and clear the journal. Drop
    `DnsIps` from the password join, then `DomainJoinServiceAccountSecret`
    from the secret join. Each removal also changes that file system's
    maintenance window from `1:05:00` to `2:06:00` to prove the update
@@ -100,18 +105,9 @@ systems and final backups before deleting the directory and stack.
 
 ### Asserting "backups are disabled"
 
-AWS **omits** `AutomaticBackupRetentionDays` from `DescribeFileSystems`
-when automatic backups are disabled rather than echoing `0`, and the AWS
-CLI renders the absent field as `None`. This was observed live on the
-**ONTAP** variant (2026-07-20); the Windows variant has not been observed
-live, so `verify.sh` does not assume symmetry — it accepts absent-or-`0`,
-which is correct whichever way the Windows API serializes it. What *was*
-verified for Windows specifically: the field is optional in
-`WindowsFileSystemConfiguration` (so omission is representable) and the
-create-time default is **30**, so a template that failed to carry the
-property would report `30`, which is still rejected. The retention field
-is only a proxy anyway — the assertion that actually protects the bill is
-the `describe-backups` check keyed on `FileSystem.FileSystemId`.
+The fixture accepts either an absent `AutomaticBackupRetentionDays`
+or `0` in `DescribeFileSystems`. It rejects the Windows default of 30 days
+and checks `describe-backups` by file system ID for actual backups.
 
 ### Final backups
 

@@ -17,7 +17,7 @@ KEY_ID=""
 VPC_ID=""
 DIRECTORY_ID=""
 AD_INPUT_FILE=""
-unset CDKD_TEST_REMOVAL
+unset CDKD_TEST_REMOVAL CDKD_TEST_FAIL
 CLEANUP_TAG_KEY="cdkd-integ"
 CLEANUP_TAG_VALUE="${STACK}"
 # Keep the first label short enough for the directory's NetBIOS name.
@@ -259,6 +259,9 @@ cleanup() {
   delete_fixture_directories
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
     --stack-region "${REGION}" --yes
+  if url="$(aws sqs get-queue-url --queue-name "${STACK}-fail" --region "${REGION}" --query QueueUrl --output text 2>/dev/null)"; then
+    aws sqs delete-queue --queue-url "${url}" --region "${REGION}"
+  fi
   node verify.mjs cleanup "${REGION}" "${STACK}" "${KEY_ID}" || \
     echo "WARNING: check the join key, secret and audit log group for ${STACK}" >&2
   for vpcid in $(aws ec2 describe-vpcs --region "${REGION}" \
@@ -562,12 +565,41 @@ fi
 echo "    DNS aliases updated in place (${ALIASES_P4})"
 check_windows
 
-for removal in audit disabled '' dns dns,secret; do
+for removal in audit disabled '' retry '' dns dns,secret; do
   echo "==> Phase 4a: self-managed AD and audit removals (${removal:-restore audit})"
+  if [ "${removal}" = retry ]; then
+    aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | node verify.mjs retry "${REGION}" \
+      "${JOIN_ARN}" "${STATE_BUCKET}" "${STACK}" "${SECRET_FS_ID}"
+    removal=audit
+    retry=true
+  else
+    retry=false
+  fi
   export CDKD_TEST_REMOVAL="${removal}"
   env -u CDKD_TEST_DEPLOYTYPE_CHANGE CDKD_TEST_UPDATE=true FSX_AD_ID="${DIRECTORY_ID}" node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
   check_windows
+  if [ "${retry}" = true ]; then
+    node verify.mjs retried "${REGION}" "${JOIN_ARN}" "${STATE_BUCKET}" "${STACK}" "${SECRET_FS_ID}"
+    echo "    retried the interrupted audit reset and cleared the journal"
+  elif [ "${removal}" = audit ]; then
+    echo "    check rollback to the omitted audit block after a dependent failure"
+    if out="$(env -u CDKD_TEST_DEPLOYTYPE_CHANGE CDKD_TEST_FAIL=true CDKD_TEST_REMOVAL='' \
+      CDKD_TEST_UPDATE=true FSX_AD_ID="${DIRECTORY_ID}" node "${LOCAL_DIST}" deploy "${STACK}" \
+      --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)"; then
+      echo "FAIL: expected the dependent SQS retention update to fail" >&2
+      exit 1
+    fi
+    plain="$(sed $'s/\033\\[[0-9;]*m//g' <<<"${out}")"
+    if ! grep -qE 'Failed to update SQS queue FailingQueue: .*(InvalidAttributeValue|MessageRetentionPeriod)' <<<"${plain}" ||
+       ! grep -qF 'SecretFs (AWS::FSx::FileSystem) updated' <<<"${plain}" ||
+       ! grep -qE 'Rollback: SecretFs restored successfully$' <<<"${plain}"; then
+      echo "FAIL: expected an audit update, queue refusal and successful rollback" >&2
+      exit 1
+    fi
+    check_windows
+    echo "    rolled back the audit update to both levels disabled"
+  fi
 done
 
 echo "==> Phase 4b: DeploymentType SINGLE_AZ_1 -> SINGLE_AZ_2 is a replacement, refused without --force-stateful-recreation (#7083)"
@@ -617,7 +649,13 @@ echo "    diff shows the replacement; the deploy refused it; ${FS_ID_P4B} stays 
 
 echo "==> Phase 5: re-deploy with FSX_AD_ID unset — cdkd deletes the file systems (~10 min)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_DEPLOYTYPE_CHANGE -u FSX_AD_ID node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --resource-timeout AWS::FSx::FileSystem=1h
+
+if response="$(aws sqs get-queue-url --queue-name "${STACK}-fail" --region "${REGION}" 2>&1)" ||
+   ! grep -qE 'QueueDoesNotExist|NonExistentQueue' <<<"${response}"; then
+  echo "FAIL: could not confirm removal of the dependent queue: ${response}" >&2
+  exit 1
+fi
 
 for fsid in ${FS_IDS}; do
   if ! fs_state "${fsid}"; then

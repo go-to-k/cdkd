@@ -4,6 +4,7 @@ import * as fsx from 'aws-cdk-lib/aws-fsx';
 import * as kms from 'aws-cdk-lib/aws-kms';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
@@ -199,6 +200,14 @@ export class FsxWindowsStack extends cdk.Stack {
       });
       fs.node.addDependency(policy);
       fs.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+      if (viaSecret) {
+        const queue = new sqs.CfnQueue(this, 'FailingQueue', {
+          queueName: `${this.stackName}-fail`,
+          messageRetentionPeriod: process.env.CDKD_TEST_FAIL === 'true' ? 1 : 345600,
+        });
+        queue.addResourceDependency(fs);
+        queue.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+      }
       new cdk.CfnOutput(this, `${id}Id`, { value: fs.ref });
     }
   }
