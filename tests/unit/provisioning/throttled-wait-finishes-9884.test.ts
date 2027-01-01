@@ -2,6 +2,7 @@
  * go-to-k/cdkd#9884: a wait that an undo, a restore or an accepted delete needs goes on after a
  * Ctrl-C when AWS does not answer one of its reads. An ordinary wait ends there.
  */
+import { FileSystemNotFound } from '@aws-sdk/client-fsx';
 import { ACMClient } from '@aws-sdk/client-acm';
 import { ResourceNotFoundException as WebGone } from '@aws-sdk/client-lambda-web';
 import { ResourceNotFoundException as CoreGone } from '@aws-sdk/client-lambda-core';
@@ -313,7 +314,7 @@ describe('a delete AWS accepted', () => {
       id: 'fs-1',
       accepted: 'DeleteFileSystem',
       read: 'DescribeFileSystems',
-      gone: () => ({ FileSystems: [] }),
+      gone: refuses(() => new FileSystemNotFound({ message: 'gone', $metadata: {} })),
     },
     {
       type: 'AWS::Lambda::WebFunctionEndpoint',
