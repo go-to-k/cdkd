@@ -163,7 +163,7 @@ cc_model() { # logical id
   local type id
   type="$(state "$1" | jq -er '.resourceType')" || return 1
   id="$(state "$1" | jq -er '.physicalId')" || return 1
-  aws cloudcontrol get-resource --type-name "${type}" --identifier "${id}" --region "${REGION}" \
+  AWS_MAX_ATTEMPTS=10 aws cloudcontrol get-resource --type-name "${type}" --identifier "${id}" --region "${REGION}" \
     --query ResourceDescription.Properties --output text
 }
 assert_model() { # logical id, jq condition, [jq args...]

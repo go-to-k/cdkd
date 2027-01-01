@@ -405,6 +405,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`fallback-recreate-children`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/fallback-recreate-children/)
 - [`fifo-sqs-event-source`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/fifo-sqs-event-source/)
 - [`final-snapshot-delete-parameters`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/final-snapshot-delete-parameters/)
+- [`firehose-encryption-switch`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/firehose-encryption-switch/)
 - [`firehose-iceberg-destination`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/firehose-iceberg-destination/)
 - [`firehose-kinesis-source-replace`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/firehose-kinesis-source-replace/)
 - [`firehose-kms-refused-create`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/firehose-kms-refused-create/)

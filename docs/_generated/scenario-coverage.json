@@ -2265,6 +2265,11 @@
       "scenarios": []
     },
     {
+      "name": "firehose-encryption-switch",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "firehose-iceberg-destination",
       "annotated": false,
       "scenarios": []
@@ -6036,6 +6041,7 @@
     "fallback-recreate-children",
     "fifo-sqs-event-source",
     "final-snapshot-delete-parameters",
+    "firehose-encryption-switch",
     "firehose-iceberg-destination",
     "firehose-kinesis-source-replace",
     "firehose-kms-refused-create",

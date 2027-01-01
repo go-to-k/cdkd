@@ -349,6 +349,9 @@ BUG_CONFIGS="$BUG_CONFIGS pending-id-add/P-prefix:RecordIsLive"
 # force-quit-update/CdkdForceQuitUpdate.tla (#9940).
 CI_CONFIGS="$CI_CONFIGS force-quit-update/Q"
 BUG_CONFIGS="$BUG_CONFIGS force-quit-update/Q-note-prefix:SuccessIsDeployed force-quit-update/Q-wait-prefix:NeverRefused"
+# busy-call/CdkdBusyCall.tla (#9924, #9927).
+CI_CONFIGS="$CI_CONFIGS busy-call/B busy-call/B-create"
+BUG_CONFIGS="$BUG_CONFIGS busy-call/B-prefix:BusyNeverFails busy-call/B-create-prefix:BusyNeverFails busy-call/B-create-long:BusyNeverFails"
 # endpoint-change/CdkdEndpointChange.tla (#9367).
 CI_CONFIGS="$CI_CONFIGS endpoint-change/E"
 BUG_CONFIGS="$BUG_CONFIGS endpoint-change/E-prefix:OthersRestored endpoint-change/E-wait-prefix:OthersRestored"
@@ -498,6 +501,7 @@ module_for() {
     lattice-target-drain) echo CdkdLatticeDrain.tla ;;
     throttled-destroy) echo CdkdThrottledDestroy.tla ;;
     force-quit-update) echo CdkdForceQuitUpdate.tla ;;
+    busy-call) echo CdkdBusyCall.tla ;;
     endpoint-change) echo CdkdEndpointChange.tla ;;
     pending-id-add) echo CdkdPendingIdAdd.tla ;;
     reverted-version) echo CdkdRevertedVersion.tla ;;

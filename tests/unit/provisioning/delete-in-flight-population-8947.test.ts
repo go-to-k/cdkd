@@ -109,6 +109,8 @@ const WAITS: Record<string, WaitClass> = {
       `${P}ec2/vpc.ts#deleteVpc`,
       `${P}efs/file-system.ts#deleteFileSystem`,
       `${P}eventbridge-bus-delete.ts#deleteBusOnceManagedRulesClear`,
+      `${P}firehose/encryption.ts#sendWhenSettled`,
+      `${P}firehose/encryption.ts#waitForEncryption`,
       `${P}fsx-filesystem/delete.ts#deleteImpl`,
       `${P}glue/crawler.ts#stopCrawlerAndWait`,
       `${P}glue/trigger.ts#waitForTriggerDeactivated`,

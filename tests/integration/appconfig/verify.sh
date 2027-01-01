@@ -98,8 +98,15 @@ echo "==> Pre-run cleanup"
 cleanup
 
 echo "==> Phase 1: deploy AppConfig chain (the compound-id Ref regression proof)"
+P1_LOG="$(mktemp)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_PROFILE_TYPE_CHANGE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${P1_LOG}"
+# Else the two deployments never overlapped, and this run proves nothing about #9927.
+if ! grep -qE '(Limits)?Deployment was not created: another operation is in progress' "${P1_LOG}"; then
+  echo "FAIL: #9927 premise: AppConfig refused neither deployment" >&2
+  exit 1
+fi
+rm -f "${P1_LOG}"
 
 APP_ID="$(app_id)"
 if [ -z "${APP_ID}" ] || [ "${APP_ID}" = "None" ]; then
@@ -114,11 +121,11 @@ if [ "${VER1}" != "1" ]; then
 fi
 echo "    application + profile + hosted config version 1 created (Ref chain resolved correctly)"
 DEPLOY_COUNT_P1="$(aws appconfig list-deployments --application-id "${APP_ID}" --environment-id "$(aws appconfig list-environments --application-id "${APP_ID}" --region "${REGION}" --query 'Items[0].Id' --output text)" --region "${REGION}" --query 'length(Items)' --output text)"
-if [ "${DEPLOY_COUNT_P1}" -lt 1 ] 2>/dev/null; then
-  echo "FAIL: expected >=1 AppConfig deployment after Phase 1, got ${DEPLOY_COUNT_P1}" >&2
+if [ "${DEPLOY_COUNT_P1}" != "2" ]; then
+  echo "FAIL: #9927: expected 2 AppConfig deployments after Phase 1, got ${DEPLOY_COUNT_P1}" >&2
   exit 1
 fi
-echo "    deployment created (3-segment Ref chain resolved)"
+echo "    both deployments created, one after the other (#9927; 3-segment Ref chain resolved)"
 ENV_ID="$(aws appconfig list-environments --application-id "${APP_ID}" --region "${REGION}" --query "Items[?Name=='${STACK}-env'].Id | [0]" --output text)"
 env_description() {
   aws appconfig get-environment --application-id "${APP_ID}" --environment-id "${ENV_ID}" --region "${REGION}" \

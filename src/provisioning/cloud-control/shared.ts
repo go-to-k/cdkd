@@ -98,6 +98,18 @@ export class CloudControlOperationFailedError extends ProvisioningError {
   }
 }
 
+const namedEarlier = new WeakSet<object>();
+
+/** A failure that names no resource, after an earlier event of the same request named one. */
+export function noteNamedEarlier<E extends Error>(error: E): E {
+  namedEarlier.add(error);
+  return error;
+}
+
+export function mayHaveMadeResource(error: CloudControlOperationFailedError): boolean {
+  return Boolean(error.physicalId) || namedEarlier.has(error);
+}
+
 const handlerTexts = new WeakMap<Error, string>();
 
 /**

@@ -1,10 +1,10 @@
-import { GetResourceRequestStatusCommand } from '@aws-sdk/client-cloudcontrol';
 import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { runningOperationToken } from '../running-operation-token.js';
 import { CloudControlOperationFailedError } from './shared.js';
+import { operationOnSameObject } from './wait.js';
 
 /** Each wait ends one operation; another caller can start the next. */
 export const MAX_RUNNING_OPERATION_WAITS = 3;
@@ -13,22 +13,6 @@ export interface RunningOperationTarget {
   readonly logicalId: string;
   readonly resourceType: string;
   readonly operation: 'UPDATE' | 'DELETE';
-}
-
-/** After a create, the identifier names an object cdkd never recorded, so that is not waited out. */
-async function operationOnSameObject(
-  provider: CloudControlProvider,
-  token: string
-): Promise<'UPDATE' | 'DELETE' | undefined> {
-  try {
-    const { ProgressEvent } = await provider.cloudControlClient.send(
-      new GetResourceRequestStatusCommand({ RequestToken: token })
-    );
-    const running = ProgressEvent?.Operation;
-    return running === 'UPDATE' || running === 'DELETE' ? running : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /**

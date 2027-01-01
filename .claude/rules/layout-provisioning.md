@@ -34,7 +34,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 - **cloud-control/managed-stack-settle.ts** - the service's stack after CREATE (EB, #8173): failed = FAILED create; unreadable = kept, warned.
 - **cloud-control/failed-create-recovery.ts** - CC CREATE FAILED, no id, AWS acted (#8179): adopts its own.
 - **cloud-control/canary-remnant.ts** - deletes a failed multi-location canary, on proof (#9837).
-- **cloud-control/create-slot.ts** - before a CC CREATE AWS makes one at a time (PCS cluster, #9005): `keyed-line.ts`, then list; no re-send. Spaces rate-limited creates (HealthLake).
+- **cloud-control/create-slot.ts** - before a CC CREATE AWS makes one at a time (PCS, #9005): `keyed-line.ts`, list; no re-send. Spaces rate-limited creates (HealthLake).
 
 - **lambda-policy-turn.ts** - one policy change per Lambda at a time.
 - **licensed-name-holder.ts** / **surviving-holders.ts** / **inline-parent-{holders,child-delete}.ts** - Holder a create takes back (#6655) / a delete leaves (#7371) / in a parent's property (#8920).
@@ -105,7 +105,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 - **cloud-control/write-only-delete-parameters.ts** - A write-only DELETE parameter never reaches the CC handler (#7514): one verdict per snapshot candidate; a `forwarded` row runs only if declared, waits until gone, answers `use-cloud-control` when a live read shows it moot (RDS replica: never skip a handler snapshot, #7515). **model-dependent-deletes.ts** (#8172): a handler reading the previous model gets CFn's measured calls too; **global-table-mrsc-delete.ts** (#8541): a STRONG GlobalTable -> its SDK provider.
 - **cloud-control/list-entry-removals.ts** - an entry taken out of a write-only list: removed by the service's call; every such list has a verdict in **list-shrink-verdicts.ts** (#9761). **stack-set-instances.ts**: only instances the template declared. **tag-entry-removals.ts**: tags.
 - **cloud-control/parent-slot.ts** - a parent's ONE slot keyed by a value-naming id (#8076); each `overwrites-slot` held-key row needs an entry.
-- **cloud-control/update-conflict-resend.ts** - re-runs a CC update failed `ResourceConflict` (#8748); a rollback re-sends its own (`replay-retry.ts`).
+- **cloud-control/update-conflict-resend.ts** - re-runs a CC update (#8748) or create (#9927) failed `ResourceConflict`; a rollback re-sends its own (`replay-retry.ts`).
 - **cloud-control/late-apply-settle.ts** - an update re-sending or removing (#8464) an unsettled name, a CC revert (`deployment/rollback-executor/forward-removals.ts`, #8493) or deploy (`deployment/deploy-engine/update-in-place/pending-removal-readds.ts`, #8509) re-adding what a removal may still undo, is confirmed by reads over a window past the measured lag (#8098); only it waits; then a revert fails non-retryably, a deploy warns, keeping the names. **settled-lists.ts** classifies lists AWS pads; **kms-key-spelling.ts** compares a key ARN and its bare id (#9104). **late-service-defaults.ts**: an undeclared member AWS moves from an interim value after the create; `canonicalizeDriftPair` raises such a baseline to the default (#9273).
 - **cloud-control/cleared-sibling-resend.ts** (#8175) - re-sends once an unchanged key the snapshot held, the read-back lacks.
 - **ipam-pool-cidr-release.ts** - CC `IPAMPoolCidr` delete refused (allocations): waits out own-account same-region DELETED VPCs/subnets (#5975).
