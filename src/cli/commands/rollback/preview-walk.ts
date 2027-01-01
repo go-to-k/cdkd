@@ -128,6 +128,8 @@ export class PlanWalk {
       readers: () => [],
       reaches: () => undefined,
       mayDecideNewerCheck: () => false,
+      touches: () => false,
+      passed: () => undefined,
     });
     Object.assign(gate, { held: () => new Set() });
   }

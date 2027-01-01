@@ -110,12 +110,13 @@ export const MOVED_REFUSAL =
 export function keptOps(
   plan: readonly RollbackPlanItem[],
   held: ReadonlyMap<RollbackPlanItem, PlannedHold>,
-  tail: boolean,
+  /** Whether the row shows its worst case: its hold may then not keep it. */
+  tail: (op: CompletedOperation) => boolean,
   view: Record<string, ResourceState>
 ): Set<CompletedOperation> {
   const out = new Set<CompletedOperation>();
-  if (tail) return out;
   for (const item of plan) {
+    if (tail(item.op)) continue;
     const hold = held.get(item);
     // Its move is old id to the live copy's, none when the two ids are one (#5096).
     const moves =
