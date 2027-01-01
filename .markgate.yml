@@ -622,6 +622,7 @@ gates:
       - "src/deployment/same-id-holder.ts"
       - "src/deployment/inline-policy-claims/other-stacks.ts"
       - "src/deployment/stack-tree-records.ts"
+      - "src/deployment/app-stack-records.ts"
       # reverted-version/CdkdRevertedVersion.tla (#9140).
       - "src/deployment/same-content-versions.ts"
       # ledger-entry/CdkdLedgerEntry.tla (#9145).

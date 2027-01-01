@@ -45,6 +45,7 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
   }),
 }));
 
+import { NestedCleanupQueue, withNestedCleanupQueue } from '../../../src/deployment/nested-cleanup-scope.js';
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 
@@ -130,6 +131,16 @@ describe("runDestroyForStack names deletion protection on a superseded entry's r
   beforeEach(() => {
     warnSpy.mockReset();
     providerDelete.mockReset();
+  });
+
+  it('shows the other stacks of a deploy what it has not deleted or keeps in AWS (#9983)', async () => {
+    providerDelete.mockResolvedValue(undefined);
+    const c = ctx();
+    c.state.resources = { Kept: { ...entry.state, deletionPolicy: 'Retain' }, Table: { ...entry.state, physicalId: 'new' } };
+    c.state.supersededResources = [];
+    const queue = new NestedCleanupQueue();
+    await withNestedCleanupQueue(queue, () => runDestroyForStack('TestStack', c.state, c));
+    expect(queue.tree.rewound.get('TestStack')?.().map(([id]) => id)).toEqual(['Kept']);
   });
 
   it('names the cause and --remove-protection, never a plain re-run', async () => {

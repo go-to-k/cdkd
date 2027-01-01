@@ -10,6 +10,7 @@ import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { DeploymentRunResult } from '../../../types/deployment-events.js';
 import { startRunRecorder, recordRunOutcome, recordRunFailed } from '../deployment-events-run.js';
 import { LockManager } from '../../../state/lock-manager.js';
+import type { AppStackRecords } from '../../../deployment/app-stack-records.js';
 import { withNestedStackContext } from '../../../provisioning/nested-stack-context.js';
 import { DeployEngine, type DeployEngineOptions } from '../../../deployment/deploy-engine.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -71,6 +72,7 @@ export interface DeployStackContext {
   /** Validated and confirmed before the run started. */
   recreateTargets: ReadonlyMap<StackInfo, PlannedRecreate>;
   consumerHold?: ConsumerCleanupHold<StackInfo>;
+  appStackRecords: AppStackRecords;
 }
 
 export async function deployStackInScope(
@@ -386,6 +388,7 @@ export async function deployStackInScope(
     throw deployError;
   } finally {
     consumerCleanupQueue?.abandon('failed');
+    ctx.appStackRecords.finished({ stackName: stackInfo.stackName, region: stackRegion });
     await Promise.all([
       eventRecorder?.finalize(runResult),
       stackLockManager.settleDeferredPurges(),

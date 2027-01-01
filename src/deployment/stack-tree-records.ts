@@ -1,6 +1,12 @@
 import { getCurrentNestedStackContext } from '../provisioning/nested-stack-context.js';
 import { markNotGone } from '../provisioning/not-gone.js';
 import type { ResourceState } from '../types/state.js';
+import {
+  type AppStackRef,
+  getAppStackRecords,
+  rootStackOf,
+  sharedAcrossStacks,
+} from './app-stack-records.js';
 import { getNestedCleanupQueue, type Records } from './nested-cleanup-scope.js';
 import { TREE_SHARED_TYPES } from './shared-id-types.js';
 import { getStackRecords, type StackRecordsView, type StackWrite } from './stack-records-scope.js';
@@ -89,6 +95,24 @@ async function otherStacksRecords(): Promise<(() => Records) | undefined> {
       });
 }
 
+/** The top-level stack of the one these records are of. */
+export function ownRootStack(): AppStackRef | undefined {
+  const context = getCurrentNestedStackContext();
+  if (context === undefined) return undefined;
+  const self = getStackRecords()?.stackName ?? context.parentStackName;
+  return { stackName: rootStackOf(self), region: context.parentRegion };
+}
+
+async function otherAppStacksRecords(
+  resourceType: string,
+  provisionedBy: 'sdk' | 'cc-api' | undefined
+): Promise<(() => Records) | undefined> {
+  const app = getAppStackRecords();
+  if (app === undefined || !sharedAcrossStacks(resourceType, provisionedBy)) return undefined;
+  const root = ownRootStack();
+  return root && app.othersOf(root, resourceType);
+}
+
 function writesOf(stack: string, view: StackRecordsView): Array<readonly [string, StackWrite]> {
   const recorded = new Map(view.recorded?.() ?? []);
   return [...(view.inFlight?.() ?? [])].map(({ logicalId, resourceType, properties }) => {
@@ -113,8 +137,9 @@ function undoneBy(stack: string, view: StackRecordsView): Array<readonly [string
 }
 
 /**
- * This stack's records, whose survivors also count the other stacks of its nested tree. Any Cloud
- * Control create may overwrite an existing object and return its id, so every such copy asks.
+ * This stack's records, whose survivors also count the other stacks of its nested tree and, for a
+ * type another stack's create takes over, those of the app. Any Cloud Control create may overwrite
+ * an existing object and return its id, so every such copy asks.
  */
 export async function treeRecordsFor(
   resourceType: string,
@@ -124,8 +149,12 @@ export async function treeRecordsFor(
   if (own === undefined || (provisionedBy !== 'cc-api' && !TREE_SHARED_TYPES.has(resourceType))) {
     return own;
   }
-  const others = await otherStacksRecords();
-  if (others === undefined) return own;
+  const [nested, app] = await Promise.all([
+    otherStacksRecords(),
+    otherAppStacksRecords(resourceType, provisionedBy),
+  ]);
+  if (nested === undefined && app === undefined) return own;
+  const others = (): Records => [...(nested?.() ?? []), ...(app?.() ?? [])];
   const tree = getNestedCleanupQueue()?.tree;
   const views = tree?.views;
   const self = own.stackName ?? getCurrentNestedStackContext()?.parentStackName;
@@ -158,8 +187,10 @@ export async function treeRecordsFor(
       const at = holder.indexOf('/');
       if (at < 0) return own.writtenFreshThisRun?.(holder) === true;
       // A rollback counts the record another stack goes back to, not the one this deploy wrote.
-      const view = own.replaying === true ? undefined : views?.get(holder.slice(0, at));
-      return view?.writtenFreshThisRun?.(holder.slice(at + 1)) === true;
+      if (own.replaying === true) return false;
+      const view = views?.get(holder.slice(0, at));
+      if (view !== undefined) return view.writtenFreshThisRun?.(holder.slice(at + 1)) === true;
+      return getAppStackRecords()?.writtenFresh(holder) === true;
     },
   };
 }

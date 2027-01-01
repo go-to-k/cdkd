@@ -44,6 +44,11 @@ import {
   registerAllProviders,
 } from '../../../provisioning/register-providers.js';
 import { setResolvedResourceTimeouts } from '../../../provisioning/resource-timeout-registry.js';
+import {
+  AppStackRecords,
+  savedStackRefs,
+  withAppStackRecords,
+} from '../../../deployment/app-stack-records.js';
 import { withNestedStackContext } from '../../../provisioning/nested-stack-context.js';
 import { runDestroyForStack, type DestroyRunnerResult } from '../destroy-runner.js';
 import { failedDestroyMessage, skippedDestroyMessage } from '../destroy-skip-message.js';
@@ -218,6 +223,12 @@ async function stateDestroyCommand(
       setup.stateBackend,
       setup.awsClients
     );
+    const appStackRecords = new AppStackRecords(
+      () => savedStackRefs(stateRefs),
+      setup.stateBackend
+    );
+    const runStack = <T>(run: () => Promise<T>): Promise<T> =>
+      withAppStackRecords(appStackRecords, () => interruptWatch.runStack(run));
     for (const [stackIndex, stackName] of stackNames.entries()) {
       const refs = stateRefs.filter((r) => r.stackName === stackName);
       let targets: typeof refs;
@@ -315,7 +326,7 @@ async function stateDestroyCommand(
         try {
           // runStack makes a second Ctrl-C escalate through the runner's handler, the only one
           // that can release the lock.
-          result = await interruptWatch.runStack(() =>
+          result = await runStack(() =>
             withNestedStackContext(
               {
                 stateBackend: setup.stateBackend,
@@ -407,6 +418,7 @@ async function stateDestroyCommand(
           recordRunFailed(eventRecorder, stackName, destroyError);
           throw destroyError;
         } finally {
+          appStackRecords.changed({ stackName, region: refRegion });
           await eventRecorder.finalize(destroyRunResult);
         }
         totalErrors += result.errorCount;

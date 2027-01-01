@@ -138,6 +138,7 @@ import {
   revertGate,
   settlingAfterOp,
 } from './rollback-executor/replay-delete-marks.js';
+import { getNestedCleanupQueue } from './nested-cleanup-scope.js';
 import { RevertWriteMarks } from './rollback-executor/revert-write-marks.js';
 
 export const NESTED_PENDING_PARENT_REASON = 'nested-pending-parent' as const;
@@ -528,6 +529,7 @@ async function revertNestedChildScoped(args: {
     const completedOps = segments.flatMap((segment) => segment.operations ?? []);
     const keyHolds = new RollbackKeyHolds(base, completedOps, true);
     const stateResources = recordsToReplay(base);
+    getNestedCleanupQueue()?.tree.rewound.set(childStackName, () => Object.entries(stateResources));
     const mintedOrphans: StackOrphanRecord[] = [];
     const rolledBackCreates: RolledBackCreate[] = [];
     const supersededHost: { supersededResources?: SupersededResourceRecord[] } = {};

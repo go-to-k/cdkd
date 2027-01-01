@@ -8,6 +8,7 @@ import {
 } from '../../../provisioning/resource-name.js';
 import { timePhase } from '../../../utils/phase-timings.js';
 import { type ResourceChange, type ResourceState } from '../../../types/state.js';
+import { getAppStackRecords } from '../../app-stack-records.js';
 import { DagExecutor } from '../../dag-executor.js';
 import { recordAfterMovedFailure } from '../../../provisioning/cloud-control/moved-identifier.js';
 import { extractTemplateAttributes } from '../record-shape.js';
@@ -60,6 +61,7 @@ import {
 } from '../../unfinished-nested-creates.js';
 import { isUnfinishedCreateRow } from '../../../state/nested-child-record.js';
 import type { DeployRun } from './run.js';
+import { InterruptedError } from '../../deploy-engine.js';
 import { enqueueReadersOfInPlaceReplacement } from './fallback-replaced-readers.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { journaledUpdatePolicy } from '../update-policy.js';
@@ -107,6 +109,13 @@ export async function provisionCreateUpdateNode(
     ? withoutVersionAttestation({ ...currentState.resources[logicalId] })
     : undefined;
 
+  // Before this write is listed as in flight: a delete that is sent may wait for the listed ones.
+  const app = getAppStackRecords();
+  for (let wait; (wait = app?.runningDeletes(engine.stackRegion, change.resourceType));) {
+    await wait;
+    // Not for a sibling's failure: this error could be taken for the cause and skip the rollback.
+    if (engine.userInterrupted) throw new InterruptedError('user');
+  }
   if (change.changeType === 'UPDATE') startedUpdates.add(logicalId);
   let settle!: (ok: boolean) => void;
   const settled = new Promise<boolean>((resolve) => {

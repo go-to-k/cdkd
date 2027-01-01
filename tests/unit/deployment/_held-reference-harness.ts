@@ -25,6 +25,7 @@ export const VALUE_OF: Record<string, string> = {
 export const SECRETS = [SECRET, SHORT, SECURE, SSM_SECURE];
 
 export async function deployOnce(input: {
+  stackName?: string;
   template: Bag;
   resources?: StackState['resources'];
   journalSegments?: Bag[];
@@ -39,9 +40,10 @@ export async function deployOnce(input: {
   /** A real provider, in place of the one that records what it is sent. */
   provider?: unknown;
 }) {
+  const stackName = input.stackName ?? 's';
   const state = {
     version: input.stateVersion ?? 19,
-    stackName: 's',
+    stackName,
     region: 'us-east-1',
     resources: structuredClone(input.resources ?? {}),
     outputs: structuredClone(input.outputs ?? {}),
@@ -77,7 +79,7 @@ export async function deployOnce(input: {
   const engine = new DeployEngine(
     {
       getState: vi.fn(async (name: string) => {
-        const found = name === 's' ? state : input.children?.[name];
+        const found = name === stackName ? state : input.children?.[name];
         return found === undefined ? null : { state: found, etag: 'e0' };
       }),
       saveState,
@@ -111,7 +113,7 @@ export async function deployOnce(input: {
     'us-east-1'
   );
   let thrown: unknown;
-  const run = () => engine.deploy('s', structuredClone(input.template) as never);
+  const run = () => engine.deploy(stackName, structuredClone(input.template) as never);
   await (
     input.nestedTemplates === undefined
       ? run()

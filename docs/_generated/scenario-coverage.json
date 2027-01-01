@@ -1344,6 +1344,11 @@
       "scenarios": []
     },
     {
+      "name": "cross-stack-move-holder",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cross-stack-references",
       "annotated": true,
       "scenarios": [
@@ -5962,6 +5967,7 @@
     "cross-region-concurrent-stacks",
     "cross-stack-early-delete-consumer",
     "cross-stack-export-in-use",
+    "cross-stack-move-holder",
     "cross-stack-replace-consumer-rollback",
     "custom-resource-failed-create",
     "custom-resource-noecho-answer",
