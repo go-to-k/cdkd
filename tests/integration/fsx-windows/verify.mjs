@@ -32,7 +32,7 @@ if (action === 'directory') {
   };
   writeFileSync(file, JSON.stringify(request));
 } else if (action === 'retry' || action === 'retried') {
-  const [Bucket, stack, id] = args;
+  const [Bucket, stack, id, destination] = args;
   assert.equal(stack, `CdkdFsxWindowsExample${process.env.CDKD_TEST_RUN_ID}`);
   const s3 = new S3({ region });
   const Key = `cdkd/${stack}/${region}/rollback-journal.json`;
@@ -47,11 +47,42 @@ if (action === 'directory') {
     assert.equal(previousState.resourceType, 'AWS::FSx::FileSystem');
     const attemptedProperties = structuredClone(previousState.properties);
     const config = attemptedProperties.WindowsConfiguration;
-    assert.equal(config.AuditLogConfiguration.FileAccessAuditLogLevel, 'FAILURE_ONLY');
-    config.AuditLogConfiguration = {
+    assert.deepEqual(config.AuditLogConfiguration, {
       FileAccessAuditLogLevel: 'DISABLED',
       FileShareAccessAuditLogLevel: 'DISABLED',
+    });
+    assert.equal(config.WeeklyMaintenanceStartTime, '1:05:00');
+    config.WeeklyMaintenanceStartTime = '3:06:00';
+    // Keep both declarations destination-free. Only AWS has logging enabled.
+    assert(destination.endsWith(`:log-group:/aws/fsx/${stack}`));
+    const fsx = new FSx({ region });
+    const read = async () => {
+      const { FileSystems } = await fsx.describeFileSystems({ FileSystemIds: [id] });
+      const fs = FileSystems[0];
+      assert.equal(fs.FileSystemId, id);
+      assert(fs.Tags.some(tag => tag.Key === 'cdkd-integ' && tag.Value === stack));
+      return fs;
     };
+    const before = await read();
+    assert.equal(before.Lifecycle, 'AVAILABLE');
+    assert.deepEqual(before.WindowsConfiguration.AuditLogConfiguration, config.AuditLogConfiguration);
+    await fsx.updateFileSystem({
+      FileSystemId: id,
+      WindowsConfiguration: { AuditLogConfiguration: {
+        FileAccessAuditLogLevel: 'FAILURE_ONLY',
+        FileShareAccessAuditLogLevel: 'SUCCESS_AND_FAILURE',
+        AuditLogDestination: destination,
+      } },
+    });
+    for (let i = 0; ; i++) {
+      const fs = await read();
+      const audit = fs.WindowsConfiguration.AuditLogConfiguration;
+      if (fs.Lifecycle === 'AVAILABLE' && audit.FileAccessAuditLogLevel === 'FAILURE_ONLY' &&
+          audit.FileShareAccessAuditLogLevel === 'SUCCESS_AND_FAILURE' &&
+          [destination, `${destination}:log-stream:audit_${id}`].includes(audit.AuditLogDestination)) break;
+      assert(i < 120 && fs.Lifecycle !== 'FAILED', 'Fixture audit destination did not become active');
+      await delay(10000);
+    }
     const attempt = {
       logicalId: 'SecretFs', physicalId: id, changeType: 'UPDATE', acceptedWrite: true,
       resourceType: previousState.resourceType, provisionedBy: 'sdk', previousState, attemptedProperties,

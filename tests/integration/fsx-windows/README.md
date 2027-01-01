@@ -76,13 +76,14 @@ before the directory is deleted.
    FileSystemId is unchanged (in-place, no replacement), the AD binding is
    untouched, and the aliases read back as declared (lowercased, any order).
    Then remove only `AuditLogConfiguration`, check that both levels are
-   `DISABLED` and the destination is absent. Declare both disabled levels
-   explicitly to exercise a repeated reset, then restore logging.
+   `DISABLED` and the destination is absent.
    A dependent SQS queue rejects a one-second retention period after
    logging is re-enabled. Check that rollback restores disabled levels
-   when the previous template omitted the audit block. Also seed an
-   interrupted disable attempt while logging is enabled. Retrying the
-   removal must turn logging off and clear the journal. Drop
+   when the previous template omitted the audit block. Declare both
+   disabled levels explicitly. Re-enable logging only in AWS using the
+   fixture's log group, then seed an interrupted maintenance change with
+   both levels still disabled and no destination. Retrying the removal
+   must turn logging off and clear the journal. Restore logging, then drop
    `DnsIps` from the password join, then `DomainJoinServiceAccountSecret`
    from the secret join. Each removal also changes that file system's
    maintenance window from `1:05:00` to `2:06:00` to prove the update

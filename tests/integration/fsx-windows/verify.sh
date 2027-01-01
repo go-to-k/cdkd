@@ -565,11 +565,11 @@ fi
 echo "    DNS aliases updated in place (${ALIASES_P4})"
 check_windows
 
-for removal in audit disabled '' retry '' dns dns,secret; do
+for removal in audit disabled retry '' dns dns,secret; do
   echo "==> Phase 4a: self-managed AD and audit removals (${removal:-restore audit})"
   if [ "${removal}" = retry ]; then
     aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | node verify.mjs retry "${REGION}" \
-      "${JOIN_ARN}" "${STATE_BUCKET}" "${STACK}" "${SECRET_FS_ID}"
+      "${JOIN_ARN}" "${STATE_BUCKET}" "${STACK}" "${SECRET_FS_ID}" "${AUDIT_ARN}"
     removal=audit
     retry=true
   else
@@ -591,12 +591,12 @@ for removal in audit disabled '' retry '' dns dns,secret; do
       exit 1
     fi
     plain="$(sed $'s/\033\\[[0-9;]*m//g' <<<"${out}")"
-    if ! grep -qE 'Failed to update SQS queue FailingQueue: .*(InvalidAttributeValue|MessageRetentionPeriod)' <<<"${plain}" ||
-       ! grep -qF 'SecretFs (AWS::FSx::FileSystem) updated' <<<"${plain}" ||
-       ! grep -qE 'Rollback: SecretFs restored successfully$' <<<"${plain}"; then
-      echo "FAIL: expected an audit update, queue refusal and successful rollback" >&2
-      exit 1
-    fi
+    grep -qF 'SecretFs (AWS::FSx::FileSystem) updated' <<<"${plain}" ||
+      { echo "FAIL: the audit update did not complete before rollback" >&2; exit 1; }
+    grep -qE 'Failed to update SQS queue FailingQueue: .*(InvalidAttributeValue|MessageRetentionPeriod)' <<<"${plain}" ||
+      { echo "FAIL: missing SQS retention refusal for FailingQueue" >&2; exit 1; }
+    grep -qE 'Rollback: SecretFs restored successfully$' <<<"${plain}" ||
+      { echo "FAIL: rollback did not restore SecretFs" >&2; exit 1; }
     check_windows
     echo "    rolled back the audit update to both levels disabled"
   fi
