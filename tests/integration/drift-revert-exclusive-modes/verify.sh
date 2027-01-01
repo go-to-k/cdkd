@@ -30,6 +30,8 @@ cd "$(dirname "$0")"
 STACK="CdkdDriftRevertExclusiveModes"
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}" AWS_DEFAULT_REGION="${REGION}" AWS_PAGER=""
+# Kinesis allows two mode switches in 24 hours per stream NAME, a recreated stream included.
+export STREAM_PREFIX="${STACK}-$(date +%s)"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -98,7 +100,7 @@ alarm() {
     --query 'MetricAlarms[0].[Statistic,ExtendedStatistic,EvaluateLowSampleCountPercentile]' --output text | tr '\t' ' '
 }
 stream() { # usage: stream <suffix>
-  aws kinesis describe-stream-summary --stream-name "${STACK}-$1" \
+  aws kinesis describe-stream-summary --stream-name "${STREAM_PREFIX}-$1" \
     --query 'StreamDescriptionSummary.[StreamModeDetails.StreamMode,StreamStatus]' --output text | tr '\t' ' '
 }
 
@@ -190,10 +192,9 @@ assert_drift "Phase 2 after the revert" 0 ""
 echo "==> Phase 3: switch again, both streams too, and deploy another property of each"
 switch_modes v1
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
-STREAM_ARN="arn:aws:kinesis:${REGION}:${ACCOUNT_ID}:stream/${STACK}"
-# Kinesis throttles this call for the whole account.
-AWS_MAX_ATTEMPTS=12 aws kinesis update-stream-mode --stream-arn "${STREAM_ARN}-Provisioned" --stream-mode-details StreamMode=ON_DEMAND
-AWS_MAX_ATTEMPTS=12 aws kinesis update-stream-mode --stream-arn "${STREAM_ARN}-OnDemand" --stream-mode-details StreamMode=PROVISIONED
+STREAM_ARN="arn:aws:kinesis:${REGION}:${ACCOUNT_ID}:stream/${STREAM_PREFIX}"
+aws kinesis update-stream-mode --stream-arn "${STREAM_ARN}-Provisioned" --stream-mode-details StreamMode=ON_DEMAND
+aws kinesis update-stream-mode --stream-arn "${STREAM_ARN}-OnDemand" --stream-mode-details StreamMode=PROVISIONED
 wait_for "ON_DEMAND ACTIVE" stream Provisioned
 wait_for "PROVISIONED ACTIVE" stream OnDemand
 export CDKD_TEST_UPDATE=true
@@ -207,7 +208,7 @@ revert "Phase 4 revert"
 assert_recorded_modes "Phase 4"
 expect "Phase 4: the provisioned stream" "PROVISIONED ACTIVE" "$(stream Provisioned)"
 expect "Phase 4: the on-demand stream" "ON_DEMAND ACTIVE" "$(stream OnDemand)"
-expect "Phase 4: open shards" "1" "$(aws kinesis describe-stream-summary --stream-name "${STACK}-Provisioned" --query StreamDescriptionSummary.OpenShardCount --output text)"
+expect "Phase 4: open shards" "1" "$(aws kinesis describe-stream-summary --stream-name "${STREAM_PREFIX}-Provisioned" --query StreamDescriptionSummary.OpenShardCount --output text)"
 assert_drift "Phase 4 after the revert" 0 ""
 
 echo "==> Phase 5: destroy"
@@ -215,8 +216,8 @@ LOG="${WORK_DIR}/destroy.txt"
 expect_rc "Phase 5 destroy" 0 "$(run_cdkd "${LOG}" destroy "${STACK}" --force)" "${LOG}"
 assert_gone "table still exists after destroy" aws dynamodb describe-table --table-name "${STACK}-table"
 assert_gone "queue still exists after destroy" aws sqs get-queue-url --queue-name "${STACK}-queue"
-assert_gone "provisioned stream still exists after destroy" aws kinesis describe-stream-summary --stream-name "${STACK}-Provisioned"
-assert_gone "on-demand stream still exists after destroy" aws kinesis describe-stream-summary --stream-name "${STACK}-OnDemand"
+assert_gone "provisioned stream still exists after destroy" aws kinesis describe-stream-summary --stream-name "${STREAM_PREFIX}-Provisioned"
+assert_gone "on-demand stream still exists after destroy" aws kinesis describe-stream-summary --stream-name "${STREAM_PREFIX}-OnDemand"
 assert_gone "schedule rule still exists after destroy" aws events describe-rule --name "${STACK}-schedule"
 assert_gone "pattern rule still exists after destroy" aws events describe-rule --name "${STACK}-pattern"
 assert_gone "role still exists after destroy" aws iam get-role --role-name "${STACK}-role"

@@ -39,7 +39,7 @@ export class DriftRevertExclusiveModesStack extends cdk.Stack {
       ['OnDemand', kinesis.StreamMode.ON_DEMAND],
     ] as const) {
       const stream = new kinesis.Stream(this, `${key}Stream`, {
-        streamName: name(key),
+        streamName: `${process.env['STREAM_PREFIX'] ?? this.stackName}-${key}`,
         streamMode,
         shardCount: streamMode === kinesis.StreamMode.PROVISIONED ? 1 : undefined,
         removalPolicy: cdk.RemovalPolicy.DESTROY,
