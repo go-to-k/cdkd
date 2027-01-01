@@ -201,15 +201,18 @@ function recordedEdge(
   return Array.isArray(record?.dependencies) && record.dependencies.includes(b);
 }
 
-/** The ids an op's resource answers to: its physical ids and every string attribute it records. */
-function idsOf(op: Op, current: ResourceState | undefined): string[] {
+/**
+ * The ids an op's resource answers to: its physical ids and `Arn`, or with `all`, every string
+ * attribute it records too (a URL, a queue name), which over-holds only.
+ */
+function idsOf(op: Op, current: ResourceState | undefined, all: boolean): string[] {
   return [op.physicalId, current, op.previousState].flatMap((v) => {
     const r = typeof v === 'object' && v !== null ? v : undefined;
-    // Every recorded attribute is a name AWS may answer to (a URL, a queue name): over-holds only.
-    const addresses = Object.values(r?.attributes ?? {}).filter(
-      (a) => typeof a === 'string' && !/^(true|false|-?\d+(\.\d+)?)$/i.test(a)
-    );
-    const ids = r === undefined ? [v] : [r.physicalId, ...addresses];
+    const attributes = r?.attributes ?? {};
+    const ids =
+      r === undefined
+        ? [v]
+        : [r.physicalId, ...(all ? Object.values(attributes) : [attributes['Arn']])];
     return ids.filter((id): id is string => typeof id === 'string' && readable(id) !== ANY);
   });
 }
@@ -238,9 +241,9 @@ export function sharedNameNeighbours(
     // A completed CREATE whose record is gone sends nothing: no one reads what it would touch.
     const acts =
       op.changeType !== 'CREATE' || current !== undefined || op.attemptedProperties !== undefined;
-    const own = idsOf(op, current);
+    const own = idsOf(op, current, false);
     if (acts)
-      for (const id of own.map((i) => i.toLowerCase()))
+      for (const id of idsOf(op, current, true).map((i) => i.toLowerCase()))
         byId.set(id, (byId.get(id) ?? new Set()).add(op.logicalId));
     const found = named.get(op.logicalId) ?? new Set<string>();
     for (const r of [current?.properties, op.previousState?.properties, op.attemptedProperties])

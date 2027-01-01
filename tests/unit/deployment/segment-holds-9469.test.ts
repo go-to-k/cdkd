@@ -530,6 +530,8 @@ describe('segmentHolds shared names (#9469)', () => {
     });
     expect(heldWith(alarm, queue('jobs'), created('X', 'AWS::SQS::Queue', 'https://sqs.example/jobs'))).toEqual(['W', 'X']);
     expect(heldWith(alarm, queue('other'), created('X', 'AWS::SQS::Queue', 'https://sqs.example/other'))).toEqual(['W']);
+    const numbered = record('AWS::CloudWatch::Alarm', { Dimensions: [{ Name: 'QueueName', Value: '123' }] }, 'a1');
+    expect(heldWith(numbered, queue('123'), created('X', 'AWS::SQS::Queue', 'https://sqs.example/123'))).toEqual(['W', 'X']);
   });
 });
 
