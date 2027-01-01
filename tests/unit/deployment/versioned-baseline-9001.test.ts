@@ -26,6 +26,7 @@ const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 beforeEach(() => vi.clearAllMocks());
 
 interface Version {
+  lastModified?: number;
   resources: unknown;
   stackInstanceId?: string | undefined;
 }
@@ -207,7 +208,7 @@ it.each(['OntapConfiguration', 'OpenZFSConfiguration'])(
     expect(record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-b'] });
     const newer = await nextDeploy({
       now, savedAt: 60_000, live: properties(['rtb-a', 'rtb-b', 'rtb-c']),
-      versions: [at(missed({ resourceType, properties: properties(['rtb-b']) })), at(prior)],
+      versions: [at(missed({ resourceType, properties: properties(['rtb-b']) }), { lastModified: 2 }), at(prior)],
       segments: [{
         ...operation('UPDATE', prior),
         operations: [{ logicalId: ID, resourceType, physicalId: 'r-1', changeType: 'UPDATE',
@@ -216,6 +217,30 @@ it.each(['OntapConfiguration', 'OpenZFSConfiguration'])(
     });
     expect(newer.reads).toBe(2);
     expect(newer.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-b'] });
+    const version = (id: string, lastModified: number) =>
+      at(missed({ resourceType, properties: properties([id]) }), { lastModified });
+    const sent = (old: ResourceState, id: string, timestamp: number) => ({
+      ...operation('UPDATE', old), timestamp,
+      operations: [{ logicalId: ID, resourceType, physicalId: 'r-1', changeType: 'UPDATE' as const,
+        previousState: old, properties: properties([id]), provisionedBy: 'sdk' as const }],
+    });
+    const b = missed({ resourceType, properties: properties(['rtb-b']) });
+    const accepted = await nextDeploy({
+      now, savedAt: 60_000, live: properties(['rtb-c', 'rtb-a']),
+      versions: [version('rtb-b', 4000), version('rtb-b', 2000), at(prior)],
+      segments: [sent(prior, 'rtb-b', 1000), {
+        ...operation('UPDATE', b), timestamp: 3000, operations: [],
+        failedOperations: [{ logicalId: ID, changeType: 'UPDATE', resourceType, physicalId: 'r-1',
+          previousState: b, attemptedProperties: properties(['rtb-c']), acceptedWrite: true }],
+      }],
+    });
+    expect(accepted.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-c'] });
+    const afterJournal = await nextDeploy({
+      now, savedAt: 60_000, live: properties(['rtb-d', 'rtb-a']),
+      versions: [version('rtb-d', 4000), version('rtb-c', 3000), version('rtb-b', 1000), at(prior)],
+      segments: [sent(b, 'rtb-c', 2000)],
+    });
+    expect(afterJournal.record.observedProperties?.[key]).toMatchObject({ RouteTableIds: ['rtb-d'] });
   }
 );
 

@@ -257,12 +257,13 @@ describe('FSx nested settings after omission', () => {
       expect(updates()).toEqual(saved.length ? [{ FileSystemId: physicalId, [key]: { RemoveRouteTableIds: saved } }] : []);
     });
 
-    it.each(['declared', 'omitted', 'retry', 'no baseline', 'journal', 'refresh', 'journal change', 'readded', 'first read'])(
+    it.each(['declared', 'omitted', 'retry', 'no baseline', 'journal', 'refresh', 'journal change', 'readded', 'first read', 'interrupted', 'never applied'])(
       'preserves an outside ' + key + ' route across a sibling edit ($0) and clear', async (mode) => {
         const retry = mode === 'retry' || mode === 'no baseline';
-        const moved = mode === 'journal change' || mode === 'readded';
+        const interrupted = mode === 'interrupted' || mode === 'never applied';
+        const moved = mode === 'journal change' || mode === 'readded' || interrupted;
         const journal = mode === 'journal' || mode === 'refresh' || moved;
-        const managed = retry || moved ? b : a;
+        const managed = mode === 'interrupted' ? a : retry || moved ? b : a;
         const outside = mode === 'readded' ? a : 'rtb-cccc';
         const time = { WeeklyMaintenanceStartTime: '2:06:00' };
         const prior = journal
@@ -276,7 +277,10 @@ describe('FSx nested settings after omission', () => {
           ...(moved ? [{ timestamp: 1, operations: [{
             ...op, previousState: initial, properties: props([b]),
           }] }] : []),
-          { timestamp: 2, failedOperations: [{
+          ...(interrupted ? [{ timestamp: 2, operations: [], failedOperations: [{
+            ...op, previousState: record(props([b])), attemptedProperties: props([a]), acceptedWrite: true,
+          }] }] : []),
+          { timestamp: 3, failedOperations: [{
             ...op, previousState: prior, attemptedProperties: props([outside]), acceptedWrite: false,
           }], operations: [{
             ...op, previousState: moved ? record(props([b])) : initial,

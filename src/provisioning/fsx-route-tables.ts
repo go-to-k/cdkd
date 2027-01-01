@@ -21,6 +21,46 @@ export function readRouteIds(config: unknown): string[] | undefined {
 
 type Bag = Record<string, unknown>;
 
+export interface FsxRouteWrite {
+  at: number;
+  pending: boolean;
+  ids: string[];
+}
+
+export function routeWrite(
+  bag: Bag | undefined,
+  at: number,
+  pending = false
+): FsxRouteWrite | undefined {
+  const ids = routeIds(bag?.['OntapConfiguration']) ?? routeIds(bag?.['OpenZFSConfiguration']);
+  return ids ? { at, pending, ids } : undefined;
+}
+
+/** Snapshot versions repeat the last successful declaration even after a later
+ * attempt failed. Only its first appearance is evidence of a write. */
+export function routeHistory(
+  prior: ResourceState,
+  versions: readonly (FsxRouteWrite | undefined)[],
+  journal: readonly FsxRouteWrite[] = []
+): FsxRouteWrite[] {
+  const writes = [...journal];
+  let previous = routeWrite(prior.properties, 0);
+  for (let i = versions.length - 1; i >= 0; i--) {
+    const next = versions[i];
+    if (
+      next &&
+      !(
+        next.ids.length === previous?.ids.length &&
+        next.ids.every((id) => previous!.ids.includes(id))
+      )
+    ) {
+      writes.push(next);
+    }
+    previous = next;
+  }
+  return writes.sort((a, b) => b.at - a.at);
+}
+
 /** An omitted list keeps its previous associations. Only an interrupted
  * write's possible route changes can advance that baseline. */
 export function withSettledRoutes(
@@ -28,8 +68,7 @@ export function withSettledRoutes(
   target: ResourceState,
   read: Record<string, unknown>,
   attempts?: FsxRouteAttempts,
-  later?: readonly Bag[],
-  failed?: WeakMap<object, boolean>
+  history?: readonly FsxRouteWrite[]
 ): ((bag: Bag) => Bag) | undefined {
   if (
     (prior && (prior.provisionedBy !== 'sdk' || prior.physicalId !== target.physicalId)) ||
@@ -51,15 +90,12 @@ export function withSettledRoutes(
       routeIds(prior?.properties?.[key]) ?? readRouteIds(prior?.observedProperties?.[key]);
     const pending = [...(attempts?.lists ?? [])];
     // Newest first. A completed declaration supersedes all older associations.
-    for (const bag of later ?? []) {
-      const list = routeIds(bag[key]);
-      if (!list) continue;
-      const accepted = failed?.get(bag);
-      if (accepted === undefined) {
-        before = list;
+    for (const write of history ?? []) {
+      if (!write.pending) {
+        before = write.ids;
         break;
       }
-      if (accepted) pending.push(list);
+      pending.push(write.ids);
     }
     if (!before && !pending.length) return undefined;
     for (const id of before ?? []) ids.add(id);

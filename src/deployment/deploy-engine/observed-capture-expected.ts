@@ -57,14 +57,7 @@ export async function installExpectedBaseline(
   const older = prior?.observedProperties === undefined ? journaled : undefined;
   const routes =
     target.resourceType === 'AWS::FSx::FileSystem' &&
-    withSettledRoutes(
-      older?.record ?? prior,
-      target,
-      read,
-      routeAttempts,
-      older?.fsxHistory ?? older?.later,
-      older?.fsxAttempts
-    );
+    withSettledRoutes(older?.record ?? prior, target, read, routeAttempts, older?.fsxHistory);
   if (routes) read = routes(read);
   const readContext = buildReadCurrentStateContext({ resources: stateResources }, logicalId);
   const unsentSince = (since: ResourceState): Set<string> =>

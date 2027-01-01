@@ -1,4 +1,9 @@
 import type { ResourceState, StackState } from '../../types/state.js';
+import {
+  type FsxRouteWrite,
+  routeHistory,
+  routeWrite,
+} from '../../provisioning/fsx-route-tables.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { childStoredInParentTypes } from '../child-of-recreated-parent.js';
@@ -121,7 +126,8 @@ function takenFrom(
  * answered for one of them: a baseline has no use without that, and a read can fail in every deploy.
  */
 export async function versionedBaselines(
-  state: Pick<StackState, 'resources' | 'stackInstanceId'>,
+  state: Pick<StackState, 'resources' | 'stackInstanceId'> &
+    Partial<Pick<StackState, 'lastModified'>>,
   journal: JournalVerdicts,
   /** Whatever else can show that the stack has a secret: the journal and the template. */
   alsoRead: unknown,
@@ -133,6 +139,7 @@ export async function versionedBaselines(
   if (!journal.complete) return found;
   const { stackInstanceId } = state;
   const pending = new Map<string, { now: ResourceState; proof: Proof | undefined; later: Bag[] }>();
+  let routes: Map<string, (FsxRouteWrite | undefined)[]> | undefined;
   let secretSeen = false;
   /** Of a journaled baseline: `later` once the walk found more. */
   const overtook = new Map<string, { now: ResourceState; later: Bag[] }>();
@@ -144,6 +151,9 @@ export async function versionedBaselines(
       const proof = proofFor(record, stackInstanceId);
       if (proof === undefined && !overtaken) continue;
       const sent = withKeysNotKnown(record.properties, unsettledPropertiesOf(record));
+      if (record.resourceType === 'AWS::FSx::FileSystem') {
+        (routes ??= new Map()).set(logicalId, [routeWrite(sent, state.lastModified ?? 0)]);
+      }
       pending.set(logicalId, {
         // The deploy goes on changing the records it loaded.
         now: { ...record },
@@ -165,7 +175,13 @@ export async function versionedBaselines(
         if (!isBag(raw) || !isBag(before.properties) || !isSameResource(now, before, proof)) {
           pending.delete(logicalId);
         } else if (lostItsBaseline(before)) {
-          later.push(withKeysNotKnown(before.properties, unsettledPropertiesOf(before)));
+          const props = withKeysNotKnown(before.properties, unsettledPropertiesOf(before));
+          later.push(props);
+          routes
+            ?.get(logicalId)
+            ?.push(
+              routeWrite(props, typeof body['lastModified'] === 'number' ? body['lastModified'] : 0)
+            );
           if (journal.found.has(logicalId)) {
             overtook.set(logicalId, { now, later });
           }
@@ -177,7 +193,13 @@ export async function versionedBaselines(
             before.observedBaselineRefused !== true
           ) {
             const baseline = takenFrom(before, now, logicalId, body, later, secretSeen);
-            if (journal.fsxAttempts) baseline.fsxAttempts = journal.fsxAttempts;
+            const versions = routes?.get(logicalId);
+            if (versions)
+              baseline.fsxHistory = routeHistory(
+                before,
+                versions,
+                journal.fsxWrites?.get(logicalId)
+              );
             found.set(logicalId, baseline);
           }
         }
@@ -193,12 +215,9 @@ export async function versionedBaselines(
     const all = [...journaled, ...later];
     const mayRepeat = mayRepeatFromJournal(record, now, all);
     const baseline: JournaledBaseline = { record, later: all, mayRepeat };
-    if (now.resourceType === 'AWS::FSx::FileSystem') {
-      // The versions after the journal are newer than the declarations it holds.
-      const versions = later.slice(1 + (journal.later.get(logicalId)?.length ?? 0));
-      baseline.fsxHistory = [later[0]!, ...versions, ...journaled];
-      baseline.fsxAttempts = journal.fsxAttempts;
-    }
+    const versions = routes?.get(logicalId);
+    if (versions)
+      baseline.fsxHistory = routeHistory(record, versions, journal.fsxWrites?.get(logicalId));
     found.set(logicalId, baseline);
   }
   return found;
