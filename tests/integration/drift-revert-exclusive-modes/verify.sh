@@ -191,8 +191,9 @@ echo "==> Phase 3: switch again, both streams too, and deploy another property o
 switch_modes v1
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STREAM_ARN="arn:aws:kinesis:${REGION}:${ACCOUNT_ID}:stream/${STACK}"
-aws kinesis update-stream-mode --stream-arn "${STREAM_ARN}-Provisioned" --stream-mode-details StreamMode=ON_DEMAND
-aws kinesis update-stream-mode --stream-arn "${STREAM_ARN}-OnDemand" --stream-mode-details StreamMode=PROVISIONED
+# Kinesis throttles this call for the whole account.
+AWS_MAX_ATTEMPTS=12 aws kinesis update-stream-mode --stream-arn "${STREAM_ARN}-Provisioned" --stream-mode-details StreamMode=ON_DEMAND
+AWS_MAX_ATTEMPTS=12 aws kinesis update-stream-mode --stream-arn "${STREAM_ARN}-OnDemand" --stream-mode-details StreamMode=PROVISIONED
 wait_for "ON_DEMAND ACTIVE" stream Provisioned
 wait_for "PROVISIONED ACTIVE" stream OnDemand
 export CDKD_TEST_UPDATE=true
