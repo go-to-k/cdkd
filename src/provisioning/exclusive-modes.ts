@@ -157,7 +157,8 @@ export function withOneMode(
   const rule = ruleOf(resourceType);
   if (rule === undefined) return baseline;
   const unnamed = rule.unnamed?.(declared);
-  const earlierMode = from?.earlier && (modeOf(rule, from.earlier, declared) ?? unnamed);
+  const earlierNamed = from?.earlier && modeOf(rule, from.earlier, declared);
+  const earlierMode = from?.earlier && (earlierNamed ?? unnamed);
   const mode =
     unnamed !== undefined && unnamed === earlierMode ? unnamed : modeOf(rule, baseline, declared);
   if (mode === undefined) return baseline;
@@ -169,11 +170,15 @@ export function withOneMode(
   const live = from && modeOf(rule, from.read, {});
   const movedInAws = live !== undefined && live !== mode;
   if (!movedInAws && !keys.some(isOther)) return baseline;
+  const defaults = (route !== 'cc-api' && rule.defaults?.[mode]) || {};
   const earlier =
     from?.earlier !== undefined && earlierMode === mode
-      ? withOneMode(resourceType, from.earlier, declared, route)
+      ? {
+          // An older snapshot can lack the key that names the mode; a revert needs it.
+          ...(earlierNamed === undefined && defaults),
+          ...withOneMode(resourceType, from.earlier, declared, route),
+        }
       : undefined;
-  const defaults = (route !== 'cc-api' && rule.defaults?.[mode]) || {};
   const out = { ...baseline };
   for (const key of keys) {
     const kept = from?.removed(key) ? undefined : earlier;

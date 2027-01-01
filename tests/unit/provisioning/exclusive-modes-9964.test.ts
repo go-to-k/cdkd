@@ -285,12 +285,12 @@ describe('a mode switched outside cdkd (#9964)', () => {
     expect(await sentByRevert(stored, KMS)).toEqual(PLAIN);
   });
 
-  it('keeps it reported from an older snapshot that left the empty key out', async () => {
+  it('reports and reverts it from an older snapshot that left the empty key out', async () => {
     const properties = { QueueName: 'q', SqsManagedSseEnabled: false };
     const { KmsMasterKeyId: _unread, ...older } = PLAIN as Bag;
     const stored = await deployed(recordOf('AWS::SQS::Queue', properties, older), KMS);
-    expect(stored.observedProperties).toEqual(older);
-    expect(await changesOf(stored, KMS)).not.toEqual([]);
+    expect(stored.observedProperties).toEqual(PLAIN);
+    expect(await sentByRevert(stored, KMS)).toEqual(PLAIN);
   });
 
   it('reads a boolean an older record holds as text', () => {
