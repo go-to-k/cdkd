@@ -438,6 +438,12 @@ async delete(
 Before you treat "not found" as success, call `assertRegionMatch`
 (`src/provisioning/region-check.ts`), as the example does.
 
+Some services also answer "not found" to a delete while the resource is still
+being created. Create one, delete it at once and read it back. If the read
+still finds it, confirm each "not found" with `confirmDeleteMiss`
+(`src/provisioning/confirm-delete-miss.ts`). Record the result for your type in
+`tests/unit/provisioning/delete-miss-verdicts.ts`; a test fails until you do.
+
 > [!WARNING]
 > A destroy that runs against the wrong region gets "not found" for every
 > resource. Without the region check, cdkd would remove them all from state

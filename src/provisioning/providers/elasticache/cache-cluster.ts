@@ -1,4 +1,6 @@
 import type { ElastiCacheProvider } from '../elasticache-provider.js';
+import { joinUnlessDatabaseGone } from '../../confirm-delete-miss.js';
+import { rethrowDeleteStarted } from '../../delete-started.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import {
   CreateCacheClusterCommand,
@@ -161,13 +163,30 @@ export async function deleteCacheCluster(
     } catch (deleteError) {
       // Wait on a delete already under way. Confirm it by cluster STATUS or, under a final
       // snapshot, by the snapshot it is taking, never by the error message.
-      if (
-        !(await joinsInFlightDelete(
+      const site = cacheClusterInFlightSite.call(this, physicalId, resourceType);
+      if (isCacheClusterGone(deleteError)) {
+        await joinUnlessDatabaseGone(
+          this,
           deleteError,
-          finalSnapshotId,
-          cacheClusterInFlightSite.call(this, physicalId, resourceType)
-        ))
-      ) {
+          {
+            logicalId,
+            physicalId,
+            resourceType,
+            noun: 'CacheCluster',
+            deleteCall: 'DeleteCacheCluster',
+            readCall: 'DescribeCacheClusters',
+            readStatus: async () =>
+              (await this.describeCacheCluster(physicalId))?.CacheClusterStatus,
+            isNotFound: isCacheClusterGone,
+            takesFinalSnapshot:
+              finalSnapshotId === undefined
+                ? undefined
+                : () =>
+                    joinsInFlightDelete(deleteError, finalSnapshotId, { ...site, faults: 'any' }),
+          },
+          context
+        );
+      } else if (!(await joinsInFlightDelete(deleteError, finalSnapshotId, site))) {
         throw deleteError;
       }
       this.logger.debug(safeMsg`CacheCluster ${logicalId} is already deleting; waiting for it`);
@@ -181,7 +200,9 @@ export async function deleteCacheCluster(
 
     this.logger.debug(`Successfully initiated deletion of CacheCluster ${logicalId}`);
 
-    await this.waitForClusterDeleted(logicalId, physicalId, cacheDeleteWaitMs());
+    await this.waitForClusterDeleted(logicalId, physicalId, cacheDeleteWaitMs()).catch(
+      rethrowDeleteStarted
+    );
   } catch (error) {
     if (isCacheClusterGone(error)) {
       const clientRegion = await this.getClient().config.region();

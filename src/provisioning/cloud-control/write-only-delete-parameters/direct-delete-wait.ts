@@ -1,6 +1,7 @@
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
 import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { markIfMisreadAsGone } from '../../already-deleted-message.js';
 import type { DirectDeleteLogger } from '../write-only-delete-parameters.js';
 import {
   joinsInFlightDelete,
@@ -62,7 +63,7 @@ export async function deleteThenWaitGone(opts: {
         templateNamedSnapshot: true,
       }))
     ) {
-      throw error;
+      throw error instanceof Error ? markIfMisreadAsGone(error, error) : error;
     }
     opts.logger.debug(
       safeMsg`${opts.what} is already deleting with its final snapshot; waiting for it`

@@ -60,6 +60,7 @@ import {
   keptIdempotentRuntimeNote,
   retireFailedRuntimeCreate,
   waitForRuntimeReady,
+  runtimeReadsAsGone,
   waitForRuntimeGoneAfterDelete,
   waitForRuntimeSettledBeforeDelete,
   type RuntimeWaitDeps,
@@ -638,7 +639,11 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
         })
       );
     } catch (error) {
-      if (error instanceof ResourceNotFoundException) {
+      if (
+        error instanceof ResourceNotFoundException ||
+        (errorNamed(error, 'AccessDeniedException') &&
+          (await runtimeReadsAsGone(this.waitDeps(), physicalId)))
+      ) {
         const clientRegion = await this.client.config.region();
         assertRegionMatch(
           clientRegion,
