@@ -19,7 +19,7 @@ export interface SegmentHolds {
   readonly acting?: ReadonlySet<string>;
   /** The failed ops replayed after the completed ops, which a held completed op holds too. */
   readonly laterFailed?: readonly string[];
-  /** Completed ops that refuse or take `--orphan`: held by no read, so they still refuse or orphan. */
+  /** Completed ops refusing their replacement's routing or taking `--orphan`: held by no read. */
   readonly inert?: ReadonlySet<string>;
 }
 

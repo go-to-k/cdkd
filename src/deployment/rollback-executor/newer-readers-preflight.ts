@@ -116,7 +116,8 @@ export function newerReaderHit(args: NewerReaderArgs): NewerReaderHit | undefine
 
 /**
  * Every hit, which ids of this segment a record that stays may be sent a call on, and which
- * completed ops refuse or take `--orphan`: a verdict no earlier step changes, and none sends a call.
+ * completed ops refuse their replacement's routing or take `--orphan`: verdicts no earlier step
+ * changes, and neither sends a call.
  */
 export function newerReaderHits(args: NewerReaderArgs): {
   hits: NewerReaderHit[];
