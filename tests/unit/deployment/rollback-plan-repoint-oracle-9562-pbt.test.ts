@@ -262,6 +262,7 @@ vi.mock('../../../src/cli/commands/rollback/preview.js', async (importOriginal) 
 });
 
 import fc from 'fast-check';
+import { SLOT_ROW_TYPES } from '../../../src/deployment/rollback-executor/shared-name-neighbours.js';
 import { build, topSpec, type Built } from './_repoint-oracle-scenarios.js';
 import { nestedChildFailedOps } from '../../../src/deployment/nested-child-failed-ops.js';
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
@@ -886,7 +887,7 @@ async function findings(s: Scenario): Promise<string[]> {
       const ops = [...inRun[0]!.operations, ...(inRun[0]!.failedOperations ?? [])];
       const heldNow = new Set([...preflight, ...ran]);
       const twinOf = (a: (typeof ops)[number], b: (typeof ops)[number]) =>
-        a.logicalId !== b.logicalId && a.resourceType === b.resourceType && a.physicalId !== undefined && a.physicalId === b.physicalId;
+        a.logicalId !== b.logicalId && !SLOT_ROW_TYPES.has(a.resourceType) && a.resourceType === b.resourceType && a.physicalId !== undefined && a.physicalId === b.physicalId;
       for (const a of ops)
         for (const b of ops)
           if (heldNow.has(a.logicalId) && twinOf(a, b)) {

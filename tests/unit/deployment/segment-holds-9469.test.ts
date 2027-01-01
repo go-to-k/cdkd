@@ -572,8 +572,14 @@ describe('segmentHolds shared names (#9469)', () => {
         same: { SubnetId: 'subnet-1', RouteTableId: 'rtb-2' },
         other: { SubnetId: 'subnet-2', RouteTableId: 'rtb-1' },
       },
+      'AWS::IAM::UserToGroupAddition': {
+        w: { GroupName: 'g', Users: ['alice'] },
+        same: { GroupName: 'G', Users: ['bob', 'Alice'] },
+        other: { GroupName: 'g', Users: ['bob'] },
+      },
     };
     expect([...SLOT_ROW_TYPES].sort()).toEqual(Object.keys(rows).sort());
+    for (const type of SLOT_ROW_TYPES) expect(TREE_SHARED_TYPES.has(type), type).toBe(true);
     const idOf = (type: string, props: Record<string, unknown>, fallback: string) =>
       type === 'AWS::IAM::Policy' ? (props['PolicyName'] as string) : fallback;
     let defaulted = 0;
@@ -614,6 +620,17 @@ describe('segmentHolds shared names (#9469)', () => {
     const logs = (id: string, days: number) => record('AWS::Logs::LogGroup', { RetentionInDays: days }, id);
     expect(heldWith(logs('g', 1), logs('g', 7), created('X', 'AWS::Logs::LogGroup', 'g'))).toEqual(['W', 'X']);
     expect(heldWith(logs('g', 1), logs('G', 7), created('X', 'AWS::Logs::LogGroup', 'G'))).toEqual(['W']);
+    // The Account and subscription pairs are held by their shared type too; the log groups pin twins,
+    // and a replacement that changed type keeps its old id under its old type.
+    const retyped: CompletedOperation = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::Logs::Destination',
+      provisionedBy: 'sdk',
+      physicalId: 'd',
+      previousState: logs('g', 7),
+    };
+    expect(heldWith(logs('g', 1), record('AWS::Logs::Destination', {}, 'd'), retyped)).toEqual(['W', 'X']);
   });
 
   it('holds the delete of any principal or parent a held record names by an unreadable value', () => {
@@ -635,9 +652,42 @@ describe('segmentHolds shared names (#9469)', () => {
       expect(heldWith(fn(value), group, logUpdate), value).toEqual(['W']);
     }
     expect(heldWith(fn('https://sqs.example/other'), queue, created('X', 'AWS::SQS::Queue', queue.physicalId))).toEqual(['W']);
+    // A bare `*` is a wildcard, not a hidden id.
+    const wildcard = record('AWS::IAM::ManagedPolicy', { PolicyDocument: { Statement: [{ Effect: 'Allow', Action: 's3:*', Resource: '*' }] } }, 'arn:aws:iam::123456789012:policy/p');
+    expect(heldWith(wildcard, record('AWS::S3::Bucket', {}, 'b'), created('X', 'AWS::S3::Bucket', 'b'))).toEqual(['W']);
+    expect(heldWith(fn('***'), record('AWS::Logs::LogGroup', {}, 'lg'), created('X', 'AWS::Logs::LogGroup', 'lg'))).toEqual(['W', 'X']);
     let deep: unknown = 'https://sqs.example/other';
     for (let i = 0; i < 40; i++) deep = { v: deep };
     expect(heldWith(fn(deep), queue, created('X', 'AWS::SQS::Queue', queue.physicalId))).toEqual(['W', 'X']);
+  });
+  it('holds the delete of a parent the measured child table says takes a held child, by any spelling', () => {
+    const permission = (fnName: unknown) => record('AWS::Lambda::Permission', { FunctionName: fnName, Action: 'lambda:InvokeFunction', Principal: 's3.amazonaws.com' }, 'perm-1');
+    const worker = record('AWS::Lambda::Function', {}, 'worker');
+    const create = created('X', 'AWS::Lambda::Function', 'worker');
+    expect(heldWith(permission('123456789012:function:worker'), worker, create)).toEqual(['W', 'X']);
+    expect(heldWith(permission('arn:aws:lambda:us-east-1:123456789012:function:worker:live'), worker, create)).toEqual(['W', 'X']);
+    expect(heldWith(permission('123456789012:function:other'), worker, create)).toEqual(['W']);
+    const filter = (group: unknown) => record('AWS::Logs::MetricFilter', { LogGroupName: group, FilterPattern: '' }, 'mf-1');
+    const lg = record('AWS::Logs::LogGroup', {}, 'app');
+    expect(heldWith(filter({ 'Fn::ImportValue': 'x' }), lg, created('X', 'AWS::Logs::LogGroup', 'app'))).toEqual(['W', 'X']);
+    expect(heldWith(filter('other'), lg, created('X', 'AWS::Logs::LogGroup', 'app'))).toEqual(['W']);
+  });
+
+  it("holds a user's revert that writes a membership a held group addition may name", () => {
+    const addition = (users: unknown) => record('AWS::IAM::UserToGroupAddition', { GroupName: 'G', Users: users }, 'add-1');
+    const user = (groups: string[]) => record('AWS::IAM::User', { Groups: groups }, 'alice');
+    const revert = (): CompletedOperation => ({
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::IAM::User',
+      provisionedBy: 'sdk',
+      physicalId: 'alice',
+      previousState: user([]),
+    });
+    expect(heldWith(addition(['{{resolve:ssm:/member}}']), user(['g']), revert())).toEqual(['W', 'X']);
+    expect(heldWith(addition(['Alice']), user(['G']), revert())).toEqual(['W', 'X']);
+    expect(heldWith(addition(['bob']), user(['G']), revert())).toEqual(['W']);
+    expect(heldWith(addition(['{{resolve:ssm:/member}}']), user(['H']), revert())).toEqual(['W']);
   });
 });
 

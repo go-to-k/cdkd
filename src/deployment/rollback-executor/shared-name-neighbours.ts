@@ -12,6 +12,11 @@ import { recordSetKey } from '../../provisioning/providers/route53/record-set-ke
 import { isRedactedRecordedValue } from '../../provisioning/redacted-delete-address.js';
 import { mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
 import { TREE_SHARED_TYPES } from '../shared-id-types.js';
+import {
+  cascadeParentTypes,
+  namesParentResource,
+  parentNamingProperties,
+} from '../child-of-recreated-parent.js';
 
 type Op = {
   logicalId: string;
@@ -23,6 +28,8 @@ type Op = {
 };
 
 const ANY = '*';
+/** A literal nothing can spell: a masked, referenced or too-deep value, which may name any id. */
+const OPAQUE = '\u0000opaque';
 
 const readable = (value: unknown): string =>
   typeof value === 'string' &&
@@ -59,6 +66,7 @@ export const SLOT_ROW_TYPES: ReadonlySet<string> = new Set([
   'AWS::SNS::TopicPolicy',
   'AWS::EC2::SubnetNetworkAclAssociation',
   'AWS::EC2::SubnetRouteTableAssociation',
+  'AWS::IAM::UserToGroupAddition',
 ]);
 
 /** The AWS-side objects, other than inline policies, a record writes in place, one slot each. */
@@ -113,14 +121,33 @@ function slotKeys(record: ResourceState | undefined): string[][] {
         return principals.map((p) => ['managed', kind, nameKey(p), arn]);
       });
     }
+    case 'AWS::IAM::UserToGroupAddition': {
+      const group = nameKey(props['GroupName']);
+      const users = props['Users'];
+      return Array.isArray(users)
+        ? users.map((u) => ['membership', group, nameKey(u)])
+        : [['membership', group, ANY]];
+    }
     default: {
       const kind = principalKindOf(record.resourceType);
-      const arns = props['ManagedPolicyArns'];
-      if (kind === undefined || arns === undefined || arns === null) return [];
+      if (kind === undefined) return [];
       const principal = nameKey(record.physicalId);
-      return Array.isArray(arns)
-        ? arns.map((a) => ['managed', kind, principal, readable(a)])
-        : [['managed', kind, principal, ANY]];
+      const arns = props['ManagedPolicyArns'];
+      const managed =
+        arns === undefined || arns === null
+          ? []
+          : Array.isArray(arns)
+            ? arns.map((a) => ['managed', kind, principal, readable(a)])
+            : [['managed', kind, principal, ANY]];
+      // A user's `Groups` writes the memberships a `UserToGroupAddition` writes too.
+      const groups = kind === 'user' ? props['Groups'] : undefined;
+      const memberships =
+        groups === undefined || groups === null
+          ? []
+          : Array.isArray(groups)
+            ? groups.map((g) => ['membership', nameKey(g), principal])
+            : [['membership', ANY, principal]];
+      return [...managed, ...memberships];
     }
   }
 }
@@ -178,11 +205,41 @@ function opKeys(op: Op, stateResources: Readonly<Record<string, ResourceState>>)
 }
 
 /** Whether the op's replay deletes a principal or a parent, which takes what is written on it. */
+const CASCADE_PARENT_TYPES = cascadeParentTypes();
 function cascadeDeletes(op: Op, current: ResourceState | undefined): boolean {
   const type = op.resourceType ?? current?.resourceType ?? '';
   return (
-    (principalKindOf(type) !== undefined || PARENT_SLOTS[type] !== undefined) &&
+    (principalKindOf(type) !== undefined ||
+      PARENT_SLOTS[type] !== undefined ||
+      CASCADE_PARENT_TYPES.has(type)) &&
     replayDeletes(op, current)
+  );
+}
+
+/**
+ * Whether a child's records name a parent whose delete takes it (the measured child table): by
+ * id or a Lambda address, IAM names in any case, or by a value nothing can read.
+ */
+function namesCascadeParent(
+  child: ReadonlyArray<readonly [string | undefined, Record<string, unknown> | undefined]>,
+  parentType: string,
+  parentIds: readonly string[]
+): boolean {
+  return child.some(([childType, props]) =>
+    parentNamingProperties(childType ?? '').some(({ property, parentTypes }) => {
+      if (!parentTypes.includes(parentType)) return false;
+      const value = props?.[property];
+      const values: unknown[] = Array.isArray(value) ? value : [value];
+      return values.some((v) => {
+        if (v === undefined || v === null) return false;
+        if (typeof v !== 'string' || readable(v) === ANY) return true;
+        return parentIds.some(
+          (id) =>
+            namesParentResource(v, { resourceType: parentType, physicalId: id }) ||
+            v.toLowerCase() === id.toLowerCase()
+        );
+      });
+    })
   );
 }
 
@@ -206,13 +263,14 @@ const collide = (a: readonly string[][], b: readonly string[][]): boolean =>
 /**
  * Every readable string a record holds in its properties, however deep, case-folded for every id
  * (IAM names ignore case; elsewhere it over-holds). A value matches an id only whole; a masked or
- * referenced one may be any id, and adds `ANY`.
+ * referenced one may be any id, and adds `OPAQUE`; a bare `*` names nothing.
  */
 function literals(value: unknown, out: Set<string>, depth = 0): void {
   if (typeof value === 'string') {
-    if (value !== '') out.add(readable(value) === ANY ? ANY : value.toLowerCase());
+    if (value !== '' && value !== ANY)
+      out.add(readable(value) === ANY ? OPAQUE : value.toLowerCase());
   } else if (value !== null && typeof value === 'object') {
-    if (depth >= 32) out.add(ANY);
+    if (depth >= 32) out.add(OPAQUE);
     else for (const v of Object.values(value)) literals(v, out, depth + 1);
   }
 }
@@ -243,6 +301,19 @@ function idsOf(op: Op, current: ResourceState | undefined, all: boolean): string
   });
 }
 
+/** An op's own ids (physical id, `Arn`), each under the type of the record that holds it. */
+function typedOwnIds(op: Op, current: ResourceState | undefined): Array<[string, string]> {
+  const out: Array<[string, unknown]> = [
+    [op.resourceType ?? current?.resourceType ?? '', op.physicalId],
+  ];
+  for (const r of [current, op.previousState])
+    if (r !== undefined && r !== null && typeof r === 'object')
+      out.push([r.resourceType, r.physicalId], [r.resourceType, r.attributes?.['Arn']]);
+  return out.filter(
+    (e): e is [string, string] => typeof e[1] === 'string' && readable(e[1]) !== ANY
+  );
+}
+
 /**
  * For each op, the other ops whose records (current, old or attempted) may name one AWS-side object
  * written in place: an inline policy on a principal, a Route 53 record set, a queue's, topic's or
@@ -259,6 +330,11 @@ export function sharedNameNeighbours(
   const byOwnId = new Map<string, Set<string>>();
   const named = new Map<string, Set<string>>();
   const cascading = new Set<string>();
+  const childRecords = new Map<
+    string,
+    Array<readonly [string | undefined, Record<string, unknown> | undefined]>
+  >();
+  const parentOf = new Map<string, { type: string; ids: string[] }>();
   const ownIds = new Map<string, Set<string>>();
   const typeOf = new Map<string, string | undefined>();
   for (const op of ops) {
@@ -275,13 +351,25 @@ export function sharedNameNeighbours(
       for (const id of idsOf(op, current, true).map((i) => i.toLowerCase()))
         byId.set(id, (byId.get(id) ?? new Set()).add(op.logicalId));
       // Records of one type under one id write one object; a row type's id may not be whole.
-      const type = op.resourceType ?? current?.resourceType ?? '';
-      if (!SLOT_ROW_TYPES.has(type))
-        for (const id of idsOf(op, current, false)) {
-          const key = JSON.stringify([type, id]);
-          byOwnId.set(key, (byOwnId.get(key) ?? new Set()).add(op.logicalId));
-        }
+      for (const [type, id] of typedOwnIds(op, current)) {
+        if (SLOT_ROW_TYPES.has(type)) continue;
+        const key = JSON.stringify([type, id]);
+        byOwnId.set(key, (byOwnId.get(key) ?? new Set()).add(op.logicalId));
+      }
     }
+    childRecords.set(op.logicalId, [
+      ...(childRecords.get(op.logicalId) ?? []),
+      [current?.resourceType, current?.properties],
+      [op.previousState?.resourceType, op.previousState?.properties],
+      [op.resourceType, op.attemptedProperties],
+    ]);
+    if (cascadeDeletes(op, current))
+      parentOf.set(op.logicalId, {
+        type: op.resourceType ?? current?.resourceType ?? '',
+        ids: [op.physicalId, current?.physicalId, op.previousState?.physicalId].filter(
+          (id): id is string => typeof id === 'string' && readable(id) !== ANY
+        ),
+      });
     const found = named.get(op.logicalId) ?? new Set<string>();
     for (const r of [current?.properties, op.previousState?.properties, op.attemptedProperties])
       literals(r, found);
@@ -305,9 +393,12 @@ export function sharedNameNeighbours(
   };
   for (const [a, ka] of keysOf) for (const [b, kb] of keysOf) if (collide(ka, kb)) link(a, b);
   for (const twins of byOwnId.values()) for (const a of twins) for (const b of twins) link(a, b);
+  for (const [a, records] of childRecords)
+    for (const [b, parent] of parentOf)
+      if (namesCascadeParent(records, parent.type, parent.ids)) link(a, b);
   for (const [a, found] of named) {
     // An unreadable value may name any principal or parent, whose delete takes what it writes.
-    if (found.has(ANY)) for (const b of cascading) link(a, b);
+    if (found.has(OPAQUE)) for (const b of cascading) link(a, b);
     for (const value of found)
       for (const b of byId.get(value) ?? [])
         if (!sameRecordedName(a, b, value) && !recordedEdge(a, b, stateResources)) link(a, b);
