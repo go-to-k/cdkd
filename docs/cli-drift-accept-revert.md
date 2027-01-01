@@ -507,6 +507,7 @@ The same applies to an EC2 launch template's default and latest version
 numbers. Database snapshots can share an engine version.
 A guardrail can still supply its ID after one version is deleted. A copy
 of that ID on a version in another stack cannot prove the guardrail still exists.
+An RDS snapshot can also retain the ID of a deleted database instance or cluster.
 A queue policy using its queue's URL as a physical ID, a nested stack output, or a custom resource
 returning an ARN as data or as its physical ID does not establish ownership.
 

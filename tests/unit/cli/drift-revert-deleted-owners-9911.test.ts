@@ -202,10 +202,27 @@ it('a version in an unselected stack cannot vouch for its deleted parent by copy
       const source = report('S', { Target: parent }, [{ ...deleted, resourceType }]);
       source.crossStackWriters = { siblings: { child }, unreadableWriterStacks: [] };
       expect(deletedResourceIds([source])[0]!.ids, resourceType + '.' + key).toContain(id);
+      source.crossStackWriters.siblings.owner = { ...parent, physicalId: 'other' };
+      expect(deletedResourceIds([source])[0]!.ids, resourceType + '.' + key).not.toContain(id);
       checked++;
     }
   }
   expect(checked).toBeGreaterThanOrEqual(11);
+});
+
+it.each([
+  ['AWS::Bedrock::AutomatedReasoningPolicy', 'PolicyId', 'AutomatedReasoningPolicyVersion', 'PolicyId'],
+  ['AWS::RDS::DBInstance', 'DbiResourceId', 'DBSnapshot', 'DbiResourceId'],
+  ['AWS::RDS::DBCluster', 'DBClusterResourceId', 'ClusterSnapshot', 'DbClusterResourceId'],
+])('only %s owns its %s when a %s also records it', (resourceType, key, childType, copy) => {
+  const id = 'db-ABC123';
+  const parent = { resourceType, physicalId: 'parent', properties: {}, attributes: { [key]: id } };
+  const child = { resourceType: resourceType.split('::').slice(0, 2).join('::') + '::' + childType,
+    physicalId: 'child', properties: {}, attributes: { [copy]: id } };
+  const ids = (target: ResourceState, other: ResourceState) => deletedResourceIds([report('S',
+    { Target: target, Other: other }, [{ ...deleted, resourceType: target.resourceType }])])[0]!.ids;
+  expect(ids(parent, child)).toContain(id);
+  expect(ids(child, parent)).not.toContain(id);
 });
 
 it('a URL cannot shield a deleted function by forwarding its qualified ARN under the same key', () => {

@@ -33,6 +33,14 @@ function stringLeaves(value: unknown, into: Set<string>): Set<string> {
 
 const isBareToken = (value: string): boolean => /^[A-Za-z]+$/.test(value) || /^[0-9]+$/.test(value);
 
+// Snapshots keep these IDs even after the source is gone. ClusterSnapshot spells it DbClusterResourceId.
+function isDatabaseId(type: string, key: string): boolean {
+  return (
+    (type === 'AWS::RDS::DBInstance' && key === 'dbiresourceid') ||
+    (type === 'AWS::RDS::DBCluster' && key === 'dbclusterresourceid')
+  );
+}
+
 // A version can repeat its parent's GuardrailId or the shorter PolicyId of an AutomatedReasoningPolicy.
 function isOwnId(typeName: string, key: string): boolean {
   return (
@@ -64,6 +72,9 @@ function indexOwner(record: WriterRecord, live: Set<string>): void {
     if (typeof value !== 'string' || !value) continue;
     // Prompt.Id appears as PromptVersion.PromptId. Guardrail already uses GuardrailId.
     const key = name.toLowerCase();
+    if (isDatabaseId(type, key) && !inputs.has(value)) {
+      live.add(injectiveKey('identity', key, value));
+    }
     if (isOwnId(typeName, key) && !inputs.has(value)) {
       live.add(injectiveKey('identity', (type + name).toLowerCase(), value));
     }
@@ -111,6 +122,7 @@ function deletedIds(record: WriterRecord, live: ReadonlySet<string>): string[] {
         live.has(injectiveKey('identity', (type + name).toLowerCase(), value)) ||
         (!parts.includes(value) &&
           !isOwnId(typeName, name.toLowerCase()) &&
+          !isDatabaseId(type, name.toLowerCase()) &&
           !(value.startsWith('arn:') && isOwnArnAttribute(type, name)) &&
           live.has(injectiveKey('attribute', name, value))))
     )
