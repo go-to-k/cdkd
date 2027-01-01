@@ -14,7 +14,7 @@ import { mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.j
 import { TREE_SHARED_TYPES } from '../shared-id-types.js';
 import {
   cascadeParentTypes,
-  namesParentResource,
+  lambdaFunctionNameOf,
   parentNamingProperties,
 } from '../child-of-recreated-parent.js';
 
@@ -217,31 +217,35 @@ function cascadeDeletes(op: Op, current: ResourceState | undefined): boolean {
 }
 
 /**
- * Whether a child's records name a parent whose delete takes it (the measured child table): by
- * id or a Lambda address, IAM names in any case, or by a value nothing can read.
+ * Whether a child's records are of a type a delete of `parentType` takes (the measured child
+ * table). By type, not by name: a child can name its parent by spellings the ids do not show.
  */
-function namesCascadeParent(
-  child: ReadonlyArray<readonly [string | undefined, Record<string, unknown> | undefined]>,
-  parentType: string,
-  parentIds: readonly string[]
-): boolean {
-  return child.some(([childType, props]) =>
-    parentNamingProperties(childType ?? '').some(({ property, parentTypes }) => {
-      if (!parentTypes.includes(parentType)) return false;
-      const value = props?.[property];
-      const values: unknown[] = Array.isArray(value) ? value : [value];
-      return values.some((v) => {
-        if (v === undefined || v === null) return false;
-        if (typeof v !== 'string' || readable(v) === ANY) return true;
-        return parentIds.some(
-          (id) =>
-            namesParentResource(v, { resourceType: parentType, physicalId: id }) ||
-            v.toLowerCase() === id.toLowerCase()
-        );
-      });
-    })
+function childOfType(child: ReadonlyArray<string | undefined>, parentType: string): boolean {
+  return child.some(
+    (type) =>
+      !KEYED_CHILD_TYPES.has(type ?? '') &&
+      parentNamingProperties(type ?? '').some(({ parentTypes }) => parentTypes.includes(parentType))
   );
 }
+
+/** Children whose slot keys already meet their parent's delete keys, an unreadable name as any. */
+export const KEYED_CHILD_TYPES: ReadonlySet<string> = new Set([
+  'AWS::IAM::Policy',
+  'AWS::IAM::RolePolicy',
+  'AWS::IAM::UserPolicy',
+  'AWS::IAM::GroupPolicy',
+  'AWS::SQS::QueuePolicy',
+  'AWS::SQS::QueueInlinePolicy',
+  'AWS::SNS::TopicPolicy',
+  'AWS::SNS::TopicInlinePolicy',
+  'AWS::S3::BucketPolicy',
+]);
+
+const LAMBDA_PARENT_TYPES: ReadonlySet<string> = new Set([
+  'AWS::Lambda::Function',
+  'AWS::Lambda::Alias',
+  'AWS::Lambda::Version',
+]);
 
 /** Whether the op's replay deletes its resource: a CREATE it takes back, or a replacement. */
 function replayDeletes(op: Op, current: ResourceState | undefined): boolean {
@@ -330,11 +334,9 @@ export function sharedNameNeighbours(
   const byOwnId = new Map<string, Set<string>>();
   const named = new Map<string, Set<string>>();
   const cascading = new Set<string>();
-  const childRecords = new Map<
-    string,
-    Array<readonly [string | undefined, Record<string, unknown> | undefined]>
-  >();
-  const parentOf = new Map<string, { type: string; ids: string[] }>();
+  const childTypes = new Map<string, Array<string | undefined>>();
+  const parentType = new Map<string, string>();
+  const lambdaNames = new Map<string, Set<string>>();
   const ownIds = new Map<string, Set<string>>();
   const typeOf = new Map<string, string | undefined>();
   for (const op of ops) {
@@ -357,19 +359,26 @@ export function sharedNameNeighbours(
         byOwnId.set(key, (byOwnId.get(key) ?? new Set()).add(op.logicalId));
       }
     }
-    childRecords.set(op.logicalId, [
-      ...(childRecords.get(op.logicalId) ?? []),
-      [current?.resourceType, current?.properties],
-      [op.previousState?.resourceType, op.previousState?.properties],
-      [op.resourceType, op.attemptedProperties],
+    childTypes.set(op.logicalId, [
+      ...(childTypes.get(op.logicalId) ?? []),
+      current?.resourceType,
+      op.previousState?.resourceType,
+      op.attemptedProperties === undefined ? undefined : op.resourceType,
     ]);
-    if (cascadeDeletes(op, current))
-      parentOf.set(op.logicalId, {
-        type: op.resourceType ?? current?.resourceType ?? '',
-        ids: [op.physicalId, current?.physicalId, op.previousState?.physicalId].filter(
-          (id): id is string => typeof id === 'string' && readable(id) !== ANY
-        ),
-      });
+    if (cascadeDeletes(op, current)) {
+      const type = op.resourceType ?? current?.resourceType ?? '';
+      parentType.set(op.logicalId, type);
+      if (LAMBDA_PARENT_TYPES.has(type))
+        lambdaNames.set(
+          op.logicalId,
+          new Set(
+            [op.physicalId, current?.physicalId, op.previousState?.physicalId].flatMap((id) => {
+              const name = typeof id === 'string' ? lambdaFunctionNameOf(id) : undefined;
+              return name === undefined ? [] : [name.toLowerCase()];
+            })
+          )
+        );
+    }
     const found = named.get(op.logicalId) ?? new Set<string>();
     for (const r of [current?.properties, op.previousState?.properties, op.attemptedProperties])
       literals(r, found);
@@ -393,9 +402,13 @@ export function sharedNameNeighbours(
   };
   for (const [a, ka] of keysOf) for (const [b, kb] of keysOf) if (collide(ka, kb)) link(a, b);
   for (const twins of byOwnId.values()) for (const a of twins) for (const b of twins) link(a, b);
-  for (const [a, records] of childRecords)
-    for (const [b, parent] of parentOf)
-      if (namesCascadeParent(records, parent.type, parent.ids)) link(a, b);
+  for (const [a, types] of childTypes)
+    for (const [b, type] of parentType) if (childOfType(types, type)) link(a, b);
+  // A value naming a deleted function, by any address form or qualifier, reads what goes with it.
+  for (const [a, found] of named)
+    for (const [b, names] of lambdaNames)
+      for (const value of found)
+        if (value !== OPAQUE && names.has(lambdaFunctionNameOf(value) ?? '')) link(a, b);
   for (const [a, found] of named) {
     // An unreadable value may name any principal or parent, whose delete takes what it writes.
     if (found.has(OPAQUE)) for (const b of cascading) link(a, b);

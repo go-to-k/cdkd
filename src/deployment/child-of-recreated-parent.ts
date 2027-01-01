@@ -217,12 +217,9 @@ export function cascadeParentTypes(): ReadonlySet<string> {
   );
 }
 
-/** Whether a child's value names this parent: its id, or a Lambda address of it. */
-export function namesParentResource(
-  value: unknown,
-  parent: { resourceType: string; physicalId: string }
-): boolean {
-  return namesPhysicalId(value, parent.physicalId) || namesLambdaParent(value, parent);
+/** The function a Lambda name, partial or full ARN, qualified or not, addresses. */
+export function lambdaFunctionNameOf(value: string): string | undefined {
+  return lambdaFunctionParts(value)?.name;
 }
 
 export function childStoredInParentTypes(): readonly string[] {

@@ -5,7 +5,14 @@
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { segmentHolds } from '../../../src/deployment/rollback-executor/segment-holds.js';
-import { SLOT_ROW_TYPES } from '../../../src/deployment/rollback-executor/shared-name-neighbours.js';
+import {
+  KEYED_CHILD_TYPES,
+  SLOT_ROW_TYPES,
+} from '../../../src/deployment/rollback-executor/shared-name-neighbours.js';
+import {
+  childStoredInParentTypes,
+  parentNamingProperties,
+} from '../../../src/deployment/child-of-recreated-parent.js';
 import { TREE_SHARED_TYPES } from '../../../src/deployment/shared-id-types.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import type {
@@ -660,17 +667,60 @@ describe('segmentHolds shared names (#9469)', () => {
     for (let i = 0; i < 40; i++) deep = { v: deep };
     expect(heldWith(fn(deep), queue, created('X', 'AWS::SQS::Queue', queue.physicalId))).toEqual(['W', 'X']);
   });
-  it('holds the delete of a parent the measured child table says takes a held child, by any spelling', () => {
+  it('holds the delete of every parent the measured child table says takes a held child, by type', () => {
     const permission = (fnName: unknown) => record('AWS::Lambda::Permission', { FunctionName: fnName, Action: 'lambda:InvokeFunction', Principal: 's3.amazonaws.com' }, 'perm-1');
     const worker = record('AWS::Lambda::Function', {}, 'worker');
     const create = created('X', 'AWS::Lambda::Function', 'worker');
     expect(heldWith(permission('123456789012:function:worker'), worker, create)).toEqual(['W', 'X']);
-    expect(heldWith(permission('arn:aws:lambda:us-east-1:123456789012:function:worker:live'), worker, create)).toEqual(['W', 'X']);
-    expect(heldWith(permission('123456789012:function:other'), worker, create)).toEqual(['W']);
-    const filter = (group: unknown) => record('AWS::Logs::MetricFilter', { LogGroupName: group, FilterPattern: '' }, 'mf-1');
-    const lg = record('AWS::Logs::LogGroup', {}, 'app');
-    expect(heldWith(filter({ 'Fn::ImportValue': 'x' }), lg, created('X', 'AWS::Logs::LogGroup', 'app'))).toEqual(['W', 'X']);
-    expect(heldWith(filter('other'), lg, created('X', 'AWS::Logs::LogGroup', 'app'))).toEqual(['W']);
+    expect(heldWith(permission('123456789012:function:other'), worker, create)).toEqual(['W', 'X']);
+    // A scaling policy may name its target by ResourceId and dimension, which no id spells.
+    const policy = record('AWS::ApplicationAutoScaling::ScalingPolicy', { PolicyName: 'p', ResourceId: 'service/c/s', ScalableDimension: 'ecs:service:DesiredCount', ServiceNamespace: 'ecs' }, 'arn:aws:autoscaling:policy/p');
+    const target = record('AWS::ApplicationAutoScaling::ScalableTarget', {}, 'service/c/s|ecs:service:DesiredCount|ecs');
+    expect(heldWith(policy, target, created('X', target.resourceType, target.physicalId))).toEqual(['W', 'X']);
+    // A failed parent CREATE with no id still takes the child.
+    const failedTarget: CompletedOperation = { logicalId: 'X', changeType: 'CREATE', resourceType: target.resourceType, provisionedBy: 'sdk', attemptedProperties: { MinCapacity: 1 } } as never;
+    expect(heldWith(policy, undefined, failedTarget)).toEqual(['W', 'X']);
+    // A failed child CREATE with no record is a child by the type it attempted.
+    const failedPolicy: CompletedOperation = { logicalId: 'X', changeType: 'CREATE', resourceType: policy.resourceType, provisionedBy: 'sdk', attemptedProperties: { PolicyName: 'p' } } as never;
+    expect(heldWith(target, undefined, failedPolicy)).toEqual(['W', 'X']);
+    // A parent of another type, or an in-place update of the parent, takes nothing.
+    expect(heldWith(policy, worker, create)).toEqual(['W']);
+    const targetUpdate: CompletedOperation = { logicalId: 'X', changeType: 'UPDATE', resourceType: target.resourceType, provisionedBy: 'sdk', physicalId: target.physicalId, previousState: { ...target, properties: { MinCapacity: 2 } } };
+    expect(heldWith(policy, target, targetUpdate)).toEqual(['W']);
+  });
+
+  it('holds every table child with a delete of each parent type it lists; by type or a keyed name', () => {
+    let pairs = 0;
+    for (const childType of childStoredInParentTypes()) {
+      for (const { property, parentTypes } of parentNamingProperties(childType)) {
+        for (const parentType of parentTypes) {
+          pairs++;
+          // A keyed child is held by its name (masked here); any other by type, naming another parent.
+          const named = KEYED_CHILD_TYPES.has(childType) ? ['***'] : 'other-parent';
+          const child = record(childType, { [property]: named }, 'child-id');
+          const held = heldWith(child, record(parentType, {}, 'parent-id'), created('X', parentType, 'parent-id'));
+          expect(held, `${childType} -> ${parentType}`).toEqual(['W', 'X']);
+        }
+      }
+    }
+    expect(pairs).toBeGreaterThan(15);
+    // A keyed child is held by its name, not its type (the keyed rows' own cases pin the name).
+    for (const type of KEYED_CHILD_TYPES) expect(parentNamingProperties(type).length, type).toBeGreaterThan(0);
+    // A child that survives its parent's delete is not held by type.
+    const profile = record('AWS::IAM::InstanceProfile', { Unrelated: 'c-only' }, 'profile-id');
+    expect(parentNamingProperties('AWS::IAM::InstanceProfile')).toEqual([]);
+    expect(heldWith(profile, record('AWS::IAM::Role', {}, 'parent-id'), created('X', 'AWS::IAM::Role', 'parent-id'))).toEqual(['W']);
+  });
+
+  it("holds a Lambda function's, alias's or version's delete when a held record names the function", () => {
+    const config = (fn: string) => record('AWS::Lambda::EventInvokeConfig', { FunctionName: fn, Qualifier: 'live', MaximumRetryAttempts: 0 }, `${fn}|live`);
+    const aliasArn = 'arn:aws:lambda:us-east-1:123456789012:function:worker:live';
+    const alias = record('AWS::Lambda::Alias', { FunctionName: 'worker', Name: 'live' }, aliasArn);
+    expect(heldWith(config('worker'), alias, created('X', 'AWS::Lambda::Alias', aliasArn))).toEqual(['W', 'X']);
+    expect(heldWith(config('other'), alias, created('X', 'AWS::Lambda::Alias', aliasArn))).toEqual(['W']);
+    const fnArn = 'arn:aws:lambda:us-east-1:123456789012:function:worker';
+    const mapping = record('AWS::Lambda::EventSourceMapping', { FunctionName: fnArn, EventSourceArn: 'arn:aws:sqs:us-east-1:123456789012:q' }, 'uuid-1');
+    expect(heldWith(mapping, record('AWS::Lambda::Function', {}, 'worker'), created('X', 'AWS::Lambda::Function', 'worker'))).toEqual(['W', 'X']);
   });
 
   it("holds a user's revert that writes a membership a held group addition may name", () => {
