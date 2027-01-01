@@ -315,6 +315,7 @@ gates:
       - "src/cli/commands/rollback/superseded-segments.ts"
       - "src/cli/commands/rollback/segment-finish.ts"
       - "src/deployment/rollback-executor/segment-holds.ts"
+      - "src/deployment/rollback-executor/shared-name-neighbours.ts"
       - "src/deployment/cc-pending-requests.ts"
       - "src/deployment/child-of-recreated-parent.ts"
       - "src/deployment/dag-executor.ts"

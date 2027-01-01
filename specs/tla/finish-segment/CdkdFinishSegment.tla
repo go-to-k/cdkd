@@ -16,6 +16,7 @@
      src/cli/commands/rollback/segment-finish.ts
      src/cli/commands/rollback/replay.ts
      src/cli/commands/rollback/preview.ts
+     src/deployment/rollback-executor/shared-name-neighbours.ts
 
    Ids: S1's ops X, Y, Z, and M, a record a newer deploy wrote that S1 has
    no op for.  T, a record a newer segment left on its deploy's copy, reads
@@ -39,8 +40,36 @@
    unselected (`unsel`: no --revert-failed); it never runs, and main's
    run-time gate covers what reads it, which this model leaves out.
 
-     Start  the held set, from disk: the fixpoint of what T, M or a held op
-            reads (through M), and every op an edge puts after a held op.
+   Verdicts (`verdict`, with Verdicts): an op acts (changes its copy when it
+   runs), is fixed (`--orphan` or a refused replacement routing: read from the
+   flag and the journaled op alone, it never changes its copy), or is liftable
+   (a stale-update refusal: `staleInPlaceId` reads other records and the
+   run's moves, so at its own step it may act).  A hit counts only an acting
+   target (newer-readers-preflight.ts#newerReaderHits, `acting`); the held
+   closure's read rule skips only the fixed ops (`INERT`, `inert`), and
+   ExemptLiftable = TRUE (`F-stale-prefix`, before 6b26f8d2b5) skipped the
+   liftable ones too.  T and M read no liftable op: a hit skips it on main as
+   well, which is main's case, not this model's.
+
+   Run moves (`moved`, with RunMoves): one read the run's own moves create
+   (the failed pass moves an id the replay order then follows) that the
+   preflight and the plan do not see.  The run closes its held set over it
+   as well (replay-completed.ts#replayRollbackUnbound, `heldOrder`;
+   segment-finish.ts#widenedHolds, the `Also HELD` line).  A plan a move
+   may decide names no sure set for S1, only "May be HELD at run time"
+   (preview.ts#printPass, `moveDecides`, MOVED_HOLD), so what the run
+   holds is in the plan's sure set or, with a move, in its possible line.
+
+   Shared names (`shares`, with SharedNames): two ops whose records name one
+   AWS-side object written in place (an inline policy on a principal, a
+   Route 53 record set; shared-name-neighbours.ts#sharedNameNeighbours).  An
+   op that acts writes over what the other's record holds, so the closure
+   holds both (segment-holds.ts#closeHeld, `sharesName`).
+
+     Start  the held set: the fixpoint of what T or M reads among the acting
+            ops, what a held op reads but a fixed op, and every op an edge
+            (the run's moves' too, RunWidens) puts after a held op, and
+            every op naming an object a held op names (ShareHold).
             Without Finish (main) any hold refuses S1.
      Step   a non-held op whose kept predecessors ran.
      End    with no op held the segment pops; else it stays as it is.
@@ -56,29 +85,43 @@
    FailedAwaits = FALSE (`F-await`): a late failed op runs though what it
    awaits is held; KeepHeld = FALSE (`F-forget`): finishing pops S1 with held
    ops in it; PlanSame = FALSE (`F-plan`): the plan still says S1 is refused
-   while the run finishes it. *)
-EXTENDS Naturals
+   while the run finishes it; ExemptLiftable = TRUE (`F-stale-prefix`): a
+   lifted stale refusal reverts under a held reader; RunWidens = FALSE
+   (`F-moved-prefix`): the run holds only the preflight's set and runs past
+   a read its own move made; PlanMoved = FALSE (`F-moved-plan`): the plan
+   names a sure set a move widens; ShareHold = FALSE (`F-shares-prefix`,
+   before the shared-name closure): an unheld op overwrites the inline
+   policy a held op's record holds. *)
+EXTENDS Naturals, FiniteSets
 
 CONSTANTS Finish, Seed, WalkHeld, ByOrder, PreDrop, FailedAwaits, KeepHeld, PlanSame,
-  MaxInterrupts, HiddenReads, InPlaces, Unselected, FailedOps, Cycles
+  MaxInterrupts, HiddenReads, InPlaces, Unselected, FailedOps, Cycles,
+  Verdicts, ExemptLiftable, RunMoves, RunWidens, PlanMoved, SharedNames, ShareHold
 
 Ops == {"X", "Y", "Z"}
 Ids == Ops \cup {"M"}
 NoId == "none"
 
 VARIABLES tRead, mRead, cur, old, hidden, inPlace, unsel, failedOp, awaits, rank,
-  ran, journal, held, phase, interrupts, planHeld
+  verdict, moved, shares, ran, acted, journal, held, phase, interrupts, planHeld, planMay
 
 vars == <<tRead, mRead, cur, old, hidden, inPlace, unsel, failedOp, awaits, rank,
-  ran, journal, held, phase, interrupts, planHeld>>
-graph == <<tRead, mRead, cur, old, hidden, inPlace, unsel, failedOp, awaits, rank>>
+  verdict, moved, shares, ran, acted, journal, held, phase, interrupts, planHeld, planMay>>
+graph == <<tRead, mRead, cur, old, hidden, inPlace, unsel, failedOp, awaits, rank,
+  verdict, moved, shares>>
+NoEdge == <<NoId, NoId>>
 
-\* An order edge: x runs before y.
+\* An order edge the preflight sees: x runs before y.
 Edge(x, y) == (cur[x] = y /\ ~inPlace[y]) \/ old[y] = x \/ hidden[y] = x
+\* y reads x's old version through a move only the run makes: y runs after x.
+Moved(x, y) == moved = <<x, y>>
+RunEdge(x, y) == Edge(x, y) \/ Moved(x, y)
+\* x's and y's records name one object written in place.
+Shares(x, y) == shares = <<x, y>> \/ shares = <<y, x>>
 \* A late failed op awaits the completed op whose reverted value it reads.
 Await(x, y) == awaits = <<y, x>>
 \* The edges the replay keeps once it dropped those closing a cycle.
-Kept(x, y) == (Edge(x, y) /\ rank[x] < rank[y]) \/ Await(x, y)
+Kept(x, y) == (RunEdge(x, y) /\ rank[x] < rank[y]) \/ Await(x, y)
 \* A failed op in its own pass runs before the completed ops.
 Pass(x, y) == x \in Ops /\ failedOp = x /\ awaits = <<NoId, NoId>> /\ y # x
 Before(x, y) == Kept(x, y) \/ Pass(x, y)
@@ -86,26 +129,38 @@ Before(x, y) == Kept(x, y) \/ Pass(x, y)
 Reads(r) == IF r = "T" THEN {tRead} ELSE IF r = "M" THEN {mRead} ELSE {cur[r]}
 Reach(rs) == LET direct == UNION {Reads(r) : r \in rs}
              IN direct \cup (IF "M" \in direct THEN {mRead} ELSE {})
+Acting == {x \in Ops : verdict[x] = "act"}
+\* What the read rule skips: the fixed ops, and the liftable ones with ExemptLiftable.
+Exempt == {x \in Ops : verdict[x] = "fixed" \/ (ExemptLiftable /\ verdict[x] = "liftable")}
 
-RECURSIVE Close(_, _)
-Close(h, todo) ==
-  LET seeded == Reach({"T", "M"} \cup (IF WalkHeld THEN h ELSE {})) \cap todo
-      edge(x, y) == IF PreDrop THEN Edge(x, y) ELSE Kept(x, y)
+\* `run`: the run's own closure, over its moves' reads too (RunWidens); else the preflight's.
+RECURSIVE Close(_, _, _)
+Close(h, todo, run) ==
+  LET seeded == ((Reach({"T", "M"}) \cap Acting) \cup
+                 (IF WalkHeld THEN Reach(h) \ Exempt ELSE {})) \cap todo
+      edge(x, y) == IF PreDrop THEN (Edge(x, y) \/ (run /\ Moved(x, y))) ELSE Kept(x, y)
       after == {y \in todo : \E x \in h :
                   IF ByOrder THEN (edge(x, y) /\ ~Await(x, y)) \/ (FailedAwaits /\ Await(x, y))
                   ELSE old[y] = x \/ cur[x] = y}
-      next == h \cup seeded \cup after
-  IN IF next = h THEN h ELSE Close(next, todo)
+      named == {y \in todo : ShareHold /\ \E x \in h : Shares(x, y)}
+      next == h \cup seeded \cup after \cup named
+  IN IF next = h THEN h ELSE Close(next, todo, run)
 
-HeldFrom(done) == IF Seed THEN Close({}, Ops \ (done \cup unsel)) ELSE {}
+HeldFrom(done, run) == IF Seed THEN Close({}, Ops \ (done \cup unsel), run) ELSE {}
 
 PlanHeldFrom(h) == IF PlanSame THEN h ELSE (IF h # {} THEN Ops ELSE {})
+\* A move the plan sees may decide the check: no sure set, every op only possibly held.
+MoveDecides == PlanMoved /\ moved # NoEdge
 
 Init ==
   /\ tRead \in Ids \cup {NoId} /\ mRead \in Ops \cup {NoId}
   /\ cur \in [Ops -> Ids \cup {NoId}] /\ old \in [Ops -> Ops \cup {NoId}]
   /\ hidden \in [Ops -> (IF HiddenReads THEN Ops \cup {NoId} ELSE {NoId})]
-  /\ inPlace \in [Ops -> (IF InPlaces THEN BOOLEAN ELSE {FALSE})]
+  /\ verdict \in [Ops -> (IF Verdicts THEN {"act", "fixed", "liftable"} ELSE {"act"})]
+  /\ Cardinality({x \in Ops : verdict[x] # "act"}) <= 1
+  \* A lifted stale refusal is an in-place revert: it moves no copy and takes no order edge.
+  /\ inPlace \in {f \in [Ops -> BOOLEAN] :
+       \A x \in Ops : IF verdict[x] = "liftable" THEN f[x] ELSE (f[x] => InPlaces)}
   /\ \A x \in Ops : cur[x] # x /\ old[x] # x /\ hidden[x] # x
   /\ unsel \in (IF Unselected THEN {{}} \cup {{x} : x \in Ops} ELSE {{}})
   \* What reverts onto an op that never runs is main's case.
@@ -117,34 +172,44 @@ Init ==
   \* Without Cycles the graph is acyclic and the replay drops no edge.
   /\ \A x, y \in Ops : Await(x, y) => rank[x] < rank[y]
   /\ Cycles \/ \A x, y \in Ops : Edge(x, y) => rank[x] < rank[y]
+  \* A hit skips a liftable op on main too: main's case, not this model's.
+  /\ \A x \in Reach({"T", "M"}) \cap Ops : verdict[x] # "liftable"
+  /\ moved \in {NoEdge} \cup (IF RunMoves THEN {<<x, y>> : x, y \in Ops \ unsel} ELSE {})
+  /\ moved # NoEdge => moved[1] # moved[2] /\ rank[moved[1]] < rank[moved[2]]
+  /\ shares \in {NoEdge} \cup (IF SharedNames THEN {<<x, y>> : x, y \in Ops \ unsel} ELSE {})
+  /\ shares # NoEdge => shares[1] # shares[2]
   \* A failed op's own pass and an edge into it cannot both hold: main's pass order wins.
   /\ \A x \in Ops : Pass(failedOp, x) => ~Kept(x, failedOp)
-  /\ ran = {} /\ journal = TRUE /\ held = {} /\ phase = "idle" /\ interrupts = 0
-  /\ planHeld = PlanHeldFrom(HeldFrom({}))
+  /\ ran = {} /\ acted = {} /\ journal = TRUE /\ held = {} /\ phase = "idle" /\ interrupts = 0
+  /\ planHeld = IF MoveDecides THEN {} ELSE PlanHeldFrom(HeldFrom({}, FALSE))
+  /\ planMay = IF MoveDecides THEN Ops ELSE {}
 
 Start ==
   /\ phase = "idle" /\ journal
-  /\ IF ~Finish /\ Close({}, Ops \ (ran \cup unsel)) # {}
+  /\ IF ~Finish /\ Close({}, Ops \ (ran \cup unsel), FALSE) # {}
        THEN phase' = "refused" /\ UNCHANGED held
-       ELSE held' = HeldFrom(ran) /\ phase' = "run"
-  /\ UNCHANGED <<graph, ran, journal, interrupts, planHeld>>
+       ELSE held' = HeldFrom(ran, RunWidens) /\ phase' = "run"
+  /\ UNCHANGED <<graph, ran, acted, journal, interrupts, planHeld, planMay>>
 
 Step(x) ==
   /\ phase = "run" /\ x \notin ran \cup held \cup unsel
   /\ \A y \in Ops : Before(y, x) => y \in ran \cup held \cup unsel
   /\ ran' = ran \cup {x}
-  /\ UNCHANGED <<graph, journal, held, phase, interrupts, planHeld>>
+  \* A fixed op never changes its copy; a liftable one may, once its refusal is lifted.
+  /\ \E acts \in (IF verdict[x] = "liftable" THEN BOOLEAN ELSE {verdict[x] = "act"}) :
+       acted' = IF acts THEN acted \cup {x} ELSE acted
+  /\ UNCHANGED <<graph, journal, held, phase, interrupts, planHeld, planMay>>
 
 End ==
   /\ phase = "run" /\ ~\E x \in Ops : ENABLED Step(x)
   /\ journal' = (KeepHeld /\ held # {})
   /\ phase' = "done"
-  /\ UNCHANGED <<graph, ran, held, interrupts, planHeld>>
+  /\ UNCHANGED <<graph, ran, acted, held, interrupts, planHeld, planMay>>
 
 Interrupt ==
   /\ phase = "run" /\ interrupts < MaxInterrupts
   /\ phase' = "idle" /\ held' = {} /\ interrupts' = interrupts + 1
-  /\ UNCHANGED <<graph, ran, journal, planHeld>>
+  /\ UNCHANGED <<graph, ran, acted, journal, planHeld, planMay>>
 
 Stop == phase \in {"done", "refused"}
 Done == Stop /\ UNCHANGED vars
@@ -152,10 +217,12 @@ Done == Stop /\ UNCHANGED vars
 Next == Start \/ (\E x \in Ops : Step(x)) \/ End \/ Interrupt \/ Done
 Spec == Init /\ [][Next]_vars /\ WF_vars(Start) /\ WF_vars(End) /\ \A x \in Ops : WF_vars(Step(x))
 
-Ver(y) == IF y \in ran THEN "old" ELSE "new"
-Holds(y, v) == y \in {"M", NoId} \/ Ver(y) = v
+\* An op that ran without acting left its copy as it was: reading it at new holds, and reading
+\* its old version is main's refused or orphaned op, not this model's.
+Holds(y, v) == y \in {"M", NoId} \/ (v = "new" /\ y \notin acted) \/ (v = "old" /\ y \in ran)
 
-TypeOK == ran \subseteq Ops /\ held \subseteq Ops /\ planHeld \subseteq Ops /\ journal \in BOOLEAN
+TypeOK == ran \subseteq Ops /\ acted \subseteq ran /\ held \subseteq Ops /\ planHeld \subseteq Ops
+  /\ planMay \subseteq Ops /\ journal \in BOOLEAN
   /\ phase \in {"idle", "run", "done", "refused"} /\ interrupts \in 0..MaxInterrupts
 
 \* Every record reads the version of each id it expects, stated without the held set.  An op that
@@ -167,14 +234,18 @@ NoReadOfGone ==
   /\ \A x \in ran : \A y \in {old[x], hidden[x]} :
        (Stop \/ y \notin Ops \/ rank[y] < rank[x]) => Holds(y, "old")
   /\ \A x \in ran : awaits[1] = x => Holds(awaits[2], "old")
-  /\ \A x \in Ops \ (ran \cup unsel) : cur[x] \in ran =>
+  /\ \A x \in ran : moved[2] = x => Holds(moved[1], "old")
+  \* A held op's record still holds the object it names: no op that acted wrote over it.
+  /\ \A y \in held : \A x \in acted : ~Shares(x, y)
+  /\ \A x \in Ops \ (ran \cup unsel) : cur[x] \in acted =>
        x \notin held /\ ~Stop /\ (inPlace[cur[x]] \/ rank[cur[x]] < rank[x])
 \* An op that has not run stays in the journal (no orphan of the copies only it records).
 NoOrphan == (Ops \ unsel) \ ran # {} => journal
 \* Every op no staying record needs has run once the run stops, over any re-run.
-FinishesUnheld == Stop => \A x \in Ops \ (unsel \cup Close({}, Ops \ unsel)) : x \in ran
-\* The plan never shows held an op the run does, and names every op the run holds.
-PlanShowsEveryAct == (\A x \in ran : x \notin planHeld) /\ held \subseteq planHeld
+FinishesUnheld == Stop => \A x \in Ops \ (unsel \cup Close({}, Ops \ unsel, RunWidens)) : x \in ran
+\* The plan never shows held an op the run does, and names every op the run holds: in its sure
+\* set, or, where a move may decide, in its "May be HELD at run time" line.
+PlanShowsEveryAct == (\A x \in ran : x \notin planHeld) /\ held \subseteq planHeld \cup planMay
 \* With no newer reader, finishing holds nothing: the run is main's.
 NoReaderNoHold == Reach({"T", "M"}) \cap Ops = {} => held = {}
 Converges == <>Stop

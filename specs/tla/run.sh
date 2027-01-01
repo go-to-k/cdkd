@@ -84,8 +84,8 @@ BUG_CONFIGS="$BUG_CONFIGS live-identity/LI-9741-acts:NeverActs live-identity/LI-
 CI_CONFIGS="$CI_CONFIGS kept-creates/K kept-creates/K-chain"
 BUG_CONFIGS="$BUG_CONFIGS kept-creates/K-prefix:NoDeleteReadByNewer kept-creates/K-chain-prefix:NoDeleteReadByNewer kept-creates/K-restored-prefix:RefusesOnlyForLeft kept-creates/K-stale-proof:NoDeleteReadByNewer kept-creates/K-uncontained-prefix:OwnSegmentRuns kept-creates/K-unrecorded-prefix:NoDeleteReadByNewer kept-creates/K-leave-prefix:NoDeleteReadByNewer"
 # finish-segment/CdkdFinishSegment.tla (#9469): a segment a newer record reads runs all but what it holds.
-CI_CONFIGS="$CI_CONFIGS finish-segment/F finish-segment/F-failed"
-BUG_CONFIGS="$BUG_CONFIGS finish-segment/F-prefix:FinishesUnheld finish-segment/F-anyway:NoReadOfGone finish-segment/F-walk:NoReadOfGone finish-segment/F-order:NoReadOfGone finish-segment/F-drop:NoReadOfGone finish-segment/F-await:NoReadOfGone finish-segment/F-forget:NoOrphan finish-segment/F-plan:PlanShowsEveryAct"
+CI_CONFIGS="$CI_CONFIGS finish-segment/F finish-segment/F-failed finish-segment/F-inert finish-segment/F-moved finish-segment/F-shares"
+BUG_CONFIGS="$BUG_CONFIGS finish-segment/F-prefix:FinishesUnheld finish-segment/F-anyway:NoReadOfGone finish-segment/F-walk:NoReadOfGone finish-segment/F-order:NoReadOfGone finish-segment/F-drop:NoReadOfGone finish-segment/F-await:NoReadOfGone finish-segment/F-forget:NoOrphan finish-segment/F-plan:PlanShowsEveryAct finish-segment/F-stale-prefix:NoReadOfGone finish-segment/F-moved-prefix:NoReadOfGone finish-segment/F-moved-plan:PlanShowsEveryAct finish-segment/F-shares-prefix:NoReadOfGone"
 # moved-id-cleanup/CdkdMovedIdCleanup.tla (#9470).
 CI_CONFIGS="$CI_CONFIGS moved-id-cleanup/M moved-id-cleanup/M-forget"
 BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-prefix:NoReaderOnDeletedId moved-id-cleanup/M-left-prefix:NoReaderOnDeletedId moved-id-cleanup/M-seg-prefix:NoReaderOnDeletedId"
