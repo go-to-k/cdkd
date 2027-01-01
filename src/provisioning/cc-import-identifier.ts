@@ -82,7 +82,7 @@ async function snapshotPrimaryIdentifierFields(
   return primaryIdentifierFields(PRIMARY_IDENTIFIER_SNAPSHOT.get(resourceType));
 }
 
-function primaryIdentifierFields(primary: unknown): readonly string[] | undefined {
+export function primaryIdentifierFields(primary: unknown): readonly string[] | undefined {
   if (!Array.isArray(primary) || primary.length === 0) return undefined;
   const fields: string[] = [];
   for (const pointer of primary) {

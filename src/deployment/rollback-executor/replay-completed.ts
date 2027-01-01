@@ -1,4 +1,5 @@
 import { restoredRecordsOf } from './plan/new-copy-readers.js';
+import { readerRepointOp } from './reader-repoint-op.js';
 import {
   noteRegeneratedNow,
   noteRegeneratedSecrets,
@@ -690,14 +691,7 @@ export async function replayRollbackUnbound(
       repointsSent.set(logicalId, sentFor);
       const failuresBefore = result.failures;
       const skippedBefore = result.skipped;
-      const readerOp: CompletedOperation = {
-        logicalId,
-        changeType: 'UPDATE',
-        resourceType: record.resourceType,
-        provisionedBy: record.provisionedBy,
-        physicalId: record.physicalId,
-        previousState: record,
-      };
+      const readerOp = readerRepointOp(logicalId, record);
       noteHeldRecord(readerOp, stateResources[logicalId]);
       await replaySingle(
         readerOp,

@@ -367,7 +367,8 @@ const EXPECTED_STACK_NAME_RENDERS = 5;
 // type.
 // 59 -> 61 (go-to-k/cdkd#9713): the plan row of a moved custom-resource id renders the op's
 // logical id and type.
-const EXPECTED_SAFE_REFERENCES = 61;
+// 61 -> 62 (go-to-k/cdkd#9562): the plan's link-stop line renders the logical ids the run skips.
+const EXPECTED_SAFE_REFERENCES = 62;
 
 /**
  * Bare `safeRoleArn` references -- 1 declaration plus the role-ARN renders of

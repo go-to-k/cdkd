@@ -96,6 +96,9 @@ BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-attemptreads-prefix:NoAttemptReadDe
 # retained-copies/CdkdRetainedCopies.tla (#9444, #9594).
 CI_CONFIGS="$CI_CONFIGS retained-copies/R-9444 retained-copies/R-9594"
 BUG_CONFIGS="$BUG_CONFIGS retained-copies/R-9444-prefix:RetainedNamed retained-copies/R-9444-order-prefix:RetainedNamed retained-copies/R-9594-prefix:RetainedNamed"
+# repoint-plan/CdkdRepointPlan.tla (#9562).
+CI_CONFIGS="$CI_CONFIGS repoint-plan/R"
+BUG_CONFIGS="$BUG_CONFIGS repoint-plan/R-prefix:PlanShowsEveryDelete repoint-plan/R-sweep-prefix:PlanShowsEveryDelete repoint-plan/R-pending-prefix:PlanShowsEveryDelete repoint-plan/R-carry-prefix:PlanShowsEveryDelete repoint-plan/R-failed-prefix:PlanShowsEveryDelete repoint-plan/R-revision-prefix:PlanShowsEveryDelete repoint-plan/R-additive-prefix:PlanShowsEveryDelete repoint-plan/R-reached-prefix:PlanShowsEveryDelete repoint-plan/R-failedreader-prefix:PlanShowsEveryDelete repoint-plan/R-held-prefix:PlanShowsEveryDelete repoint-plan/R-refusal-prefix:PlanShowsEveryRefusal repoint-plan/R-isolated-prefix:RunUnchanged repoint-plan/R-asks-prefix:RunUnchanged repoint-plan/R-registry-prefix:PlanShowsEveryRefusal repoint-plan/R-unplanned-prefix:PlanShowsEveryRefusal"
 # queued-reader-hold/CdkdQueuedReaderHold.tla (#9641).
 CI_CONFIGS="$CI_CONFIGS queued-reader-hold/Q queued-reader-hold/Q-registry"
 BUG_CONFIGS="$BUG_CONFIGS queued-reader-hold/Q-prefix:NoUnusedKept queued-reader-hold/Q-release-prefix:NoDeleteUnderReader queued-reader-hold/A-prefix:NoDeleteUnderReader"
@@ -475,6 +478,7 @@ module_for() {
     kept-creates) echo CdkdKeptCreates.tla ;;
     moved-id-cleanup) echo CdkdMovedIdCleanup.tla ;;
     retained-copies) echo CdkdRetainedCopies.tla ;;
+    repoint-plan) echo CdkdRepointPlan.tla ;;
     queued-reader-hold) echo CdkdQueuedReaderHold.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
     create-over-leftover) echo CdkdCreateOverLeftover.tla ;;

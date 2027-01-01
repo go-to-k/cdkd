@@ -106,6 +106,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'import',
     why: "Builds each imported record from the template's properties.",
   },
+  'src/cli/commands/rollback/preview-link-stops.ts#addReaderStops': {
+    sites: 1,
+    kind: 'transient',
+    why: "The plan's copy of the run's reader re-point record, only classified, never saved.",
+  },
   'src/cli/commands/scrub/noecho.ts#applyScrubNoEcho': {
     sites: 1,
     kind: 'mask',
