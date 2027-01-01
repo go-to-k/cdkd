@@ -1157,6 +1157,7 @@
       "resourceType": "AWS::AppSync::GraphQLApi",
       "integs": [
         "appsync",
+        "appsync-merged-api",
         "appsync-schema-update-drift",
         "cc-patch-read-back-paths",
         "cc-read-back-resends",
@@ -1174,6 +1175,9 @@
       "signals": {
         "appsync": [
           "l1"
+        ],
+        "appsync-merged-api": [
+          "l2"
         ],
         "appsync-schema-update-drift": [
           "l1",
@@ -18120,6 +18124,7 @@
     "AWS::AppConfig::DeploymentStrategy",
     "AWS::AppConfig::HostedConfigurationVersion",
     "AWS::AppSync::FunctionConfiguration",
+    "AWS::AppSync::SourceApiAssociation",
     "AWS::ApplicationAutoScaling::ScalableTarget",
     "AWS::ApplicationAutoScaling::ScalingPolicy",
     "AWS::Assurance::Environment",
