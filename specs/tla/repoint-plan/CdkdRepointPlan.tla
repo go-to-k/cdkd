@@ -95,7 +95,7 @@
    (`bare-revision`) moves nothing, yet leaves X's own record unproven, so X
    stays a newer resource and the run refuses when X reads what the older
    segment changes (`selfReads`): the narrowed plan still leaves that check to
-   the run (PlanSelfUnproven).
+   the run (PlanSelfUnproven), as it does for a revision with readers.
 
    Witnesses (each flag off fails PlanShowsEveryDelete, PlanShowsEveryRefusal
    or RunUnchanged): PlanSweep
@@ -137,11 +137,13 @@ vars == <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, newI
 fixed == <<origin, where, jKind, chain, held, refusalReal, guess, mainStops, gate, seeded,
   unplanned, staticRefusal, kFlips, kDeletes, selfReads>>
 
+\* A revision X mints leaves X's own record unproven, so X stays a newer resource.
+SelfUnproven(o) == o \in {"revision", "bare-revision"}
 \* The run's own refusal of the older segment, as main's run decides it: a moved reader, Z kept by
 \* the delete registry, or a newer child segment the parent never replays.
 MainRefuses == (refusalReal /\ newId = "fresh" /\ "J" \in repointed) \/ gate \/ unplanned \/
   (staticRefusal /\ ~("K" \in moved /\ kFlips)) \/
-  (selfReads /\ origin = "bare-revision" /\ newId = "fresh")
+  (selfReads /\ SelfUnproven(origin) /\ newId = "fresh")
 \* A plan that is not isolated may act on its guess: mark an op the run reads, or refuse.
 PlanActsOnGuess(g) == ~PlanIsolated /\ g
 \* Where main's plan walks the segment, it asks AWS; a plan that does not leaves the run to ask.
@@ -150,6 +152,7 @@ PlanSkipsAsk(g, ms) == ~PlanAsksAsMain /\ ~ms /\ g
 \* The plan, decided before the run from what it can know: the journal and state.
 Named(o, w, h) ==
   { rr \in Readers :
+      /\ o # "bare-revision"
       /\ (h => PlanHeldMoves)
       /\ (o = "failed" => PlanFailedUpstream)
       /\ (o = "revision" => PlanRevision)
@@ -163,8 +166,6 @@ KReach(o, k, c) == c /\ k = "custom" /\ "J" \in Reached(o)
 \* K's older row shows its worst case (a possible delete k).
 KRowWorst(o, k, c) ==
   IF PlanNarrows THEN ~PlanNarrowsDirect /\ KReach(o, k, c) ELSE o # "none"
-\* A mover whose own record the run cannot prove put back stays a newer resource.
-SelfUnproven(o) == o = "bare-revision"
 \* The plan stops at the check's refusal: nothing it does not know decides it.
 Definite(o, k, c, sd, u, sr) ==
   /\ sr /\ ~sd /\ ~u

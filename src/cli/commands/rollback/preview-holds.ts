@@ -185,12 +185,16 @@ export class PlannedRepoints {
     // whose reversal the newer-reader check models, leaves its own record unproven there.
     for (const op of ops) {
       if (!seeds.includes(op.logicalId)) continue;
-      if (!isReplacementOp(op as CompletedOperation)) this.unprovenNow.add(op.logicalId);
+      // As the check itself reads the op: from the journal alone.
+      if (!isReplacementOp(op as CompletedOperation) && mayMoveReaders(op, {}, failed)) {
+        this.unprovenNow.add(op.logicalId);
+      }
       const types = [op.resourceType, op.previousState?.resourceType ?? ''];
       if (types.some(isCustomResourceType) && !reached.has(op.logicalId)) {
         this.moving.set(op.logicalId, [op.logicalId]);
         this.selfMoved.add(op.logicalId);
         this.movingNow.add(op.logicalId);
+        this.copyLeavers.add(op.logicalId);
       }
     }
     for (const [id, upstreams] of reached) {

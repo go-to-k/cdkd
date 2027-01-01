@@ -13,7 +13,10 @@ import {
   upstream,
   type Journal,
 } from './_repoint-plan-harness.js';
-import type { CompletedOperation } from '../../../src/deployment/rollback-executor/types.js';
+import type {
+  CompletedOperation,
+  FailedOperation,
+} from '../../../src/deployment/rollback-executor/types.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const topic = (id: string, tag: string): ResourceState => ({ ...upstream(id, tag), dependencies: [] });
@@ -95,6 +98,32 @@ describe('a move decides only the rows it reaches (#9639)', () => {
         P: topic('p-1', 'new'),
         R: { ...reader('r-1', 'x-old-1'), dependencies: ['X', 'P'] },
       },
+    };
+    const older = (await planText(journal)).split('Segment 1/2')[1] ?? '';
+    expect(older).toMatch(/^ {4}(May be REFUSED at run time|REFUSED):/m);
+  });
+
+  it("a failed custom resource's own move, with no reader, leaves the older check to the run", async () => {
+    // Its revert may answer another physical id; a copy a policy keeps then reads D, which the
+    // older segment changes, though no newer id is left.
+    const x = (tag: string): ResourceState => ({
+      ...reader('x-1', 'd-1'),
+      dependencies: ['D'],
+      properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:h', Tag: tag },
+    });
+    const failedX = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: 'Custom::Reader',
+      provisionedBy: 'sdk',
+      physicalId: 'x-1',
+      previousState: x('old'),
+      attemptedProperties: x('new').properties,
+    } as unknown as FailedOperation;
+    const journal: Journal = {
+      segments: [{ ops: [inPlace('D', 'd-1')] }, { ops: [], failed: [failedX] }],
+      state: { X: x('new'), D: topic('d-1', 'new') },
+      revertFailed: true,
     };
     const older = (await planText(journal)).split('Segment 1/2')[1] ?? '';
     expect(older).toMatch(/^ {4}(May be REFUSED at run time|REFUSED):/m);
