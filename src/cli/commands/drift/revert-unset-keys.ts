@@ -336,7 +336,7 @@ export function withoutOtherMode(
   const restored = new Set(changes.map((change) => change.path.split('.', 1)[0]!));
   const otherThan = (bag: Record<string, unknown>): string[] =>
     settingsOfAnotherMode(resourceType, bag, declared, aws, restored).filter(
-      (key) => !hasOwnKey(bag, key)
+      (key) => !hasOwnKey(bag, key) && !(hasOwnKey(declared, key) && restored.has(key))
     );
   const byRecord = otherThan(recorded);
   const other = byRecord.length > 0 ? byRecord : otherThan(baseline);

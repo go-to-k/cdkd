@@ -293,6 +293,40 @@ describe('a mode switched outside cdkd (#9964)', () => {
     expect(await sentByRevert(stored, KMS)).toEqual(PLAIN);
   });
 
+  it('fills in a setting an older snapshot of a stream did not have yet', async () => {
+    const stream = CASES['AWS::Kinesis::Stream']!;
+    const properties = { StreamModeDetails: { StreamMode: 'ON_DEMAND' } };
+    const before = {
+      ...stream.common,
+      ...properties,
+      RecordDistributionStrategy: 'USER_PARTITION_KEY',
+    };
+    const { RecordDistributionStrategy: _unread, ...older } = before as Bag;
+    const after = {
+      ...stream.common,
+      StreamModeDetails: { StreamMode: 'PROVISIONED' },
+      ShardCount: 4,
+    };
+    const stored = await deployed(recordOf('AWS::Kinesis::Stream', properties, older), after);
+    expect(stored.observedProperties).toEqual(before);
+  });
+
+  it('never drops a setting the template declares and the revert restores', () => {
+    const live = { KmsMasterKeyId: 'b', SqsManagedSseEnabled: false };
+    const changes = [
+      { path: 'KmsMasterKeyId', stateValue: 'a', awsValue: 'b' },
+      { path: 'SqsManagedSseEnabled', stateValue: true, awsValue: false },
+    ];
+    const sent = withoutOtherMode(
+      'AWS::SQS::Queue',
+      { properties: { KmsMasterKeyId: 'a' }, observedProperties: { SqsManagedSseEnabled: true } },
+      changes,
+      { KmsMasterKeyId: 'a', SqsManagedSseEnabled: true },
+      live
+    );
+    expect(sent['KmsMasterKeyId']).toBe('a');
+  });
+
   it('reads a boolean an older record holds as text', () => {
     const properties = { SqsManagedSseEnabled: 'true' };
     const changes = [{ path: 'SqsManagedSseEnabled', stateValue: 'true', awsValue: false }];
