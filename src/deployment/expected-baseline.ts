@@ -95,10 +95,17 @@ export async function baselineHoldingExpected(
   const expected = await expectedBaselineOf(args);
   const { record, unsent, readContext } = args;
   const prior = args.against === 'template' ? undefined : record.observedProperties;
-  const oneMode = withOneMode(record.resourceType, expected.baseline, record.properties ?? {}, {
-    read: args.read,
-    earlier: unsent ?? prior,
-  });
+  const oneMode = withOneMode(
+    record.resourceType,
+    expected.baseline,
+    record.properties ?? {},
+    record.provisionedBy,
+    {
+      read: args.read,
+      earlier: unsent ?? prior,
+      removed: (key) => args.sentFrom?.some((bag) => hasOwnKey(bag, key)) === true,
+    }
+  );
   if (oneMode !== expected.baseline) {
     const moved = Object.keys({ ...oneMode, ...expected.baseline }).filter(
       (key) => !isDeepStrictEqual(oneMode[key], expected.baseline[key])

@@ -7,7 +7,11 @@ type ReadonlyBag = Readonly<Bag>;
 interface ModeRule {
   /** The mode a value of the key exists in; `undefined` when it exists in any, or cannot be read. */
   readonly modeAt: Readonly<Record<string, (value: unknown) => string | undefined>>;
-  /** What AWS reports at a key of the mode when nobody set it. */
+  /** Keys that only tune a mode: declaring one does not choose it. */
+  readonly tuning?: readonly string[];
+  /** The mode of a template whose mode keys name none. */
+  readonly unnamed?: (declared: ReadonlyBag) => string | undefined;
+  /** What the SDK route's read reports at a key of the mode when nobody set it. */
   readonly defaults?: Readonly<Record<string, ReadonlyBag>>;
 }
 
@@ -36,6 +40,7 @@ const MODE_RULES: Readonly<Record<string, ModeRule>> = {
         isBag(value) && Number(value['ReadCapacityUnits']) > 0 ? 'PROVISIONED' : undefined,
       OnDemandThroughput: whenSet('PAY_PER_REQUEST'),
     },
+    tuning: ['OnDemandThroughput'],
     defaults: {
       PAY_PER_REQUEST: { ProvisionedThroughput: { ReadCapacityUnits: 0, WriteCapacityUnits: 0 } },
     },
@@ -47,6 +52,7 @@ const MODE_RULES: Readonly<Record<string, ModeRule>> = {
       ShardCount: whenSet('PROVISIONED'),
       RecordDistributionStrategy: whenSet('ON_DEMAND'),
     },
+    tuning: ['RecordDistributionStrategy'],
     defaults: {
       PROVISIONED: { StreamModeDetails: { StreamMode: 'PROVISIONED' } },
       ON_DEMAND: { RecordDistributionStrategy: 'USER_PARTITION_KEY' },
@@ -56,9 +62,14 @@ const MODE_RULES: Readonly<Record<string, ModeRule>> = {
     modeAt: {
       KmsMasterKeyId: (value) =>
         value === '' ? 'not-kms' : typeof value === 'string' ? 'kms' : undefined,
-      SqsManagedSseEnabled: (value) => (value === true || value === 'true' ? 'not-kms' : undefined),
+      SqsManagedSseEnabled: (value) => (value === true ? 'not-kms' : undefined),
       KmsDataKeyReusePeriodSeconds: whenSet('kms'),
     },
+    tuning: ['KmsDataKeyReusePeriodSeconds'],
+    unnamed: (declared) =>
+      hasOwnKey(declared, 'SqsManagedSseEnabled') && !hasOwnKey(declared, 'KmsMasterKeyId')
+        ? 'not-kms'
+        : undefined,
     defaults: {
       kms: { SqsManagedSseEnabled: false, KmsDataKeyReusePeriodSeconds: 300 },
       'not-kms': { KmsMasterKeyId: '' },
@@ -70,6 +81,7 @@ const MODE_RULES: Readonly<Record<string, ModeRule>> = {
         value === 'provisioned' ? value : oneOf('bursting', 'elastic')(value) && 'not-provisioned',
       ProvisionedThroughputInMibps: whenSet('provisioned'),
     },
+    tuning: ['ProvisionedThroughputInMibps'],
   },
   'AWS::AutoScaling::AutoScalingGroup': {
     modeAt: {
@@ -90,14 +102,14 @@ function agreedMode(
   rule: ModeRule,
   bag: ReadonlyBag,
   keys: readonly string[]
-): string | undefined | 'conflict' {
+): string | undefined {
   const modes = new Set(keys.map((key) => modeAt(rule, bag, key)).filter((m) => m !== undefined));
   return modes.size > 1 ? 'conflict' : [...modes][0];
 }
 
 /** The template's keys decide; AWS may have moved the others. */
 function modeOf(rule: ModeRule, bag: ReadonlyBag, declared: ReadonlyBag): string | undefined {
-  const keys = Object.keys(rule.modeAt);
+  const keys = Object.keys(rule.modeAt).filter((key) => !rule.tuning?.includes(key));
   const own = agreedMode(
     rule,
     bag,
@@ -137,12 +149,22 @@ export function withOneMode(
   resourceType: string,
   baseline: Bag,
   declared: ReadonlyBag,
-  from?: { read: ReadonlyBag; earlier: ReadonlyBag | undefined }
+  route: 'sdk' | 'cc-api' | undefined,
+  from?: {
+    read: ReadonlyBag;
+    earlier: ReadonlyBag | undefined;
+    /** The write took the key out of the template, so `earlier` no longer says what AWS holds. */
+    removed: (key: string) => boolean;
+  }
 ): Bag {
   const rule = ruleOf(resourceType);
-  const mode = rule && modeOf(rule, baseline, declared);
-  if (rule === undefined || mode === undefined) return baseline;
-  const keys = Object.keys(rule.modeAt);
+  if (rule === undefined) return baseline;
+  const earlierMode = from?.earlier && modeOf(rule, from.earlier, declared);
+  const unnamed = rule.unnamed?.(declared);
+  const mode =
+    unnamed !== undefined && unnamed === earlierMode ? unnamed : modeOf(rule, baseline, declared);
+  if (mode === undefined) return baseline;
+  const keys = Object.keys(rule.modeAt).filter((key) => !hasOwnKey(declared, key));
   const isOther = (key: string): boolean => {
     const at = modeAt(rule, baseline, key);
     return at !== undefined && at !== mode;
@@ -151,14 +173,14 @@ export function withOneMode(
   const movedInAws = live !== undefined && live !== mode;
   if (!movedInAws && !keys.some(isOther)) return baseline;
   const earlier =
-    from?.earlier !== undefined && modeOf(rule, from.earlier, declared) === mode
-      ? withOneMode(resourceType, from.earlier, declared)
+    from?.earlier !== undefined && earlierMode === mode
+      ? withOneMode(resourceType, from.earlier, declared, route)
       : undefined;
-  const defaults = rule.defaults?.[mode] ?? {};
+  const defaults = (route !== 'cc-api' && rule.defaults?.[mode]) || {};
   const out = { ...baseline };
   for (const key of keys) {
-    if (hasOwnKey(declared, key)) continue;
-    const source = earlier ?? (isOther(key) || !hasOwnKey(out, key) ? defaults : out);
+    const kept = from?.removed(key) ? undefined : earlier;
+    const source = kept ?? (isOther(key) || !hasOwnKey(out, key) ? defaults : out);
     if (hasOwnKey(source, key)) defineOwnKey(out, key, source[key]);
     else delete out[key];
   }
@@ -169,6 +191,7 @@ export function withOneMode(
 export function withOneModeRecorded<
   T extends {
     resourceType: string;
+    provisionedBy?: 'sdk' | 'cc-api' | undefined;
     properties?: Bag;
     observedProperties?: Bag;
     ccUnsetKeysAtCapture?: string[];
@@ -176,7 +199,12 @@ export function withOneModeRecorded<
 >(record: T): T {
   const recorded: unknown = record.observedProperties;
   if (!isBag(recorded)) return record;
-  const healed = withOneMode(record.resourceType, recorded, record.properties ?? {});
+  const healed = withOneMode(
+    record.resourceType,
+    recorded,
+    record.properties ?? {},
+    record.provisionedBy
+  );
   if (healed === recorded) return record;
   const dropped = Object.keys(recorded).filter((key) => !hasOwnKey(healed, key));
   const unset = record.ccUnsetKeysAtCapture;

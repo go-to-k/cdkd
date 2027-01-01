@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { buildRevertNewProperties } from '../../../src/cli/commands/drift/revert-payload.js';
-import { unsetKeyRevertSplit } from '../../../src/cli/commands/drift/revert-unset-keys.js';
+import {
+  unsetKeyRevertSplit,
+  withoutOtherMode,
+} from '../../../src/cli/commands/drift/revert-unset-keys.js';
 import { baselineHoldingExpected } from '../../../src/deployment/expected-baseline.js';
 import { unsentKeys } from '../../../src/deployment/unsent-baseline.js';
 import { stampCcUnsetKeysAtCapture } from '../../../src/provisioning/cc-unset-at-capture.js';
@@ -229,6 +232,114 @@ describe('a mode switched outside cdkd (#9964)', () => {
       before
     );
     expect(await changesOf(record, { ...common, ...modes['provisioned']!.read })).toEqual([]);
+  });
+
+  it.each(ROWS)('$name: without a snapshot, --revert sends none of the other mode', async (row) => {
+    const { observedProperties: _none, ...record } = recordOf(row.type, row.properties, row.before);
+    const changes = await computeDriftChanges({
+      resource: record,
+      logicalId: 'R',
+      provider: registry.getProvider(row.type),
+      comparisonBaseline: row.properties,
+      aws: row.after,
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    expect(changes).not.toEqual([]);
+    const overlay = buildRevertNewProperties(changes, row.properties, row.after, {
+      preserveUntemplated: true,
+    });
+    const sent = withoutOtherMode(row.type, record, changes, overlay, row.after);
+    expect(sent).toMatchObject(row.properties);
+    const idle: Bag = {
+      ProvisionedThroughput: { ReadCapacityUnits: 0, WriteCapacityUnits: 0 },
+      SqsManagedSseEnabled: false,
+      KmsMasterKeyId: '',
+    };
+    for (const [key, value] of Object.entries(sent)) {
+      if (Object.hasOwn(row.properties, key)) continue;
+      expect([(row.before as Bag)[key], idle[key]]).toContainEqual(value);
+    }
+  });
+
+  it.each(ROWS)('$name: a mixed record without a list of unset keys sends one mode', async (row) => {
+    const mixed = { ...row.after, ...pick(row.before, Object.keys(row.properties)) };
+    const { ccUnsetKeysAtCapture: _none, ...older } = recordOf(row.type, row.properties, mixed);
+    const healed = withOneModeRecorded(older as ResourceState);
+    const changes = await changesOf(healed, row.after);
+    const overlay = buildRevertNewProperties(changes, healed.observedProperties!, row.after);
+    const sent = withoutOtherMode(row.type, healed, changes, overlay, row.after);
+    for (const [key, value] of Object.entries(sent)) {
+      const allowed = [(row.before as Bag)[key], healed.observedProperties![key]];
+      expect(allowed).toContainEqual(value);
+    }
+  });
+
+  const SQS = CASES['AWS::SQS::Queue']!;
+  const KMS = { ...SQS.common, ...SQS.modes['kms']!.read };
+  const PLAIN = { ...SQS.common, SqsManagedSseEnabled: false, KmsMasterKeyId: '' };
+
+  it('keeps an unencrypted queue moved to KMS reported after a deploy', async () => {
+    const properties = { QueueName: 'q', SqsManagedSseEnabled: false };
+    const stored = await deployed(recordOf('AWS::SQS::Queue', properties, PLAIN), KMS);
+    expect(stored.observedProperties).toEqual(PLAIN);
+    expect(await sentByRevert(stored, KMS)).toEqual(PLAIN);
+  });
+
+  it('keeps KMS taken with --accept on that queue', async () => {
+    const properties = { QueueName: 'q', SqsManagedSseEnabled: false };
+    const accepted = recordOf('AWS::SQS::Queue', properties, KMS);
+    expect(withOneModeRecorded(accepted)).toBe(accepted);
+    expect((await deployed(accepted, KMS)).observedProperties).toEqual(KMS);
+  });
+
+  it('does not bring back a setting the same deploy removed', async () => {
+    const before = { QueueName: 'q', KmsMasterKeyId: 'alias/aws/sqs', KmsDataKeyReusePeriodSeconds: 600 };
+    const { KmsDataKeyReusePeriodSeconds: _removed, ...properties } = before;
+    const { baseline } = await baselineHoldingExpected({
+      logicalId: 'R',
+      record: recordOf('AWS::SQS::Queue', properties, { ...KMS, ...before }),
+      read: { ...SQS.common, ...SQS.modes['managed']!.read },
+      provider: registry.getProvider('AWS::SQS::Queue'),
+      against: 'template',
+      keys: unsentKeys('AWS::SQS::Queue', before, properties),
+      unsent: { ...KMS, ...before },
+      sentFrom: [before],
+    });
+    expect(baseline).toEqual(KMS);
+  });
+
+  const TUNING: Record<string, Bag> = {
+    'AWS::DynamoDB::Table': { OnDemandThroughput: { MaxReadRequestUnits: 5, MaxWriteRequestUnits: 5 } },
+    'AWS::Kinesis::Stream': { RecordDistributionStrategy: 'USER_PARTITION_KEY' },
+    'AWS::SQS::Queue': { KmsDataKeyReusePeriodSeconds: 300 },
+    'AWS::EFS::FileSystem': { ProvisionedThroughputInMibps: 2 },
+  };
+  it.each(
+    Object.entries(TUNING).flatMap(([type, properties]) =>
+      Object.entries(CASES[type]!.modes).map(([mode, { read }]) => ({ type, mode, properties, read }))
+    )
+  )('$type $mode: a template that only tunes a mode does not choose it', async (row) => {
+    for (const live of [row.read, { ...row.read, ...row.properties }]) {
+      const record = recordOf(row.type, row.properties, live);
+      expect(withOneModeRecorded(record)).toBe(record);
+      const { baseline } = await baselineHoldingExpected({
+        logicalId: 'R',
+        record: { ...record, observedProperties: undefined },
+        read: live,
+        provider: registry.getProvider(row.type),
+        against: 'template',
+      });
+      expect(baseline).toEqual({ ...live, ...row.properties });
+    }
+  });
+
+  it('adds no value in the SDK spelling to a Cloud Control baseline', () => {
+    const mixed = { SqsManagedSseEnabled: true, KmsMasterKeyId: 'alias/aws/sqs' };
+    const record = recordOf('AWS::SQS::Queue', { SqsManagedSseEnabled: true }, mixed);
+    const healed = (provisionedBy: 'sdk' | 'cc-api') =>
+      withOneModeRecorded({ ...record, provisionedBy }).observedProperties;
+    expect(healed('cc-api')).toEqual({ SqsManagedSseEnabled: true });
+    expect(healed('sdk')).toEqual({ SqsManagedSseEnabled: true, KmsMasterKeyId: '' });
   });
 
   it('leaves a template that declares settings of both modes alone', () => {

@@ -12,7 +12,7 @@
   a deploy records only one mode. A baseline an older version recorded with both is
   read as one. An ECS service's launch type still cannot be restored in place.
   Changed: `src/provisioning/exclusive-modes.ts`,
-  `src/cli/commands/drift/{detect,revert-unset-keys}.ts`,
+  `src/cli/commands/drift/{detect,revert-outcome,revert-unset-keys}.ts`,
   `src/deployment/expected-baseline.ts`,
   `src/provisioning/providers/dynamodb-table-provider.ts`,
   `src/provisioning/unset-revert-verdicts.ts`.

@@ -321,6 +321,27 @@ export function narrowSdkRouteRevert(
   return narrowRevertRouteTargets(overlay, aws);
 }
 
+/** Drops what AWS set for the mode being undone, which no recorded list of unset keys need name. */
+export function withoutOtherMode(
+  resourceType: string,
+  record: Pick<ResourceState, 'observedProperties' | 'properties'>,
+  changes: readonly PropertyDrift[],
+  overlay: Record<string, unknown>,
+  aws: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  const declared = record.properties ?? {};
+  const baseline = record.observedProperties ?? declared;
+  const other = settingsOfAnotherMode(
+    resourceType,
+    baseline,
+    declared,
+    aws,
+    new Set(changes.map((change) => change.path.split('.', 1)[0]!))
+  ).filter((key) => !hasOwnKey(baseline, key));
+  if (other.length === 0) return overlay;
+  return Object.fromEntries(Object.entries(overlay).filter(([key]) => !other.includes(key)));
+}
+
 export function unsetKeyRevertRefusal(
   keys: readonly string[],
   irreversible: Readonly<Record<string, string>> = {}
