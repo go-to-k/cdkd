@@ -14,6 +14,12 @@ import {
   staleShapeInputs,
   staleShapeReplaceableKeys,
 } from '../intrinsic-resolver/getatt-stale-shape.js';
+import {
+  holdsMovedPort,
+  memberPortAttributes,
+  memberPortMayBeOld,
+  withMovedPort,
+} from '../../provisioning/db-cluster-member-port.js';
 import { readRecordAttributes, readRecordProperties } from '../read-only-attribute-healer.js';
 import { type StateNamingSecrets, secretNamePrintingBags } from '../secret-name-needles.js';
 import {
@@ -142,15 +148,15 @@ export class AttributeHealer {
 
   /**
    * Compares `attributes` by reference: a metadata-only update re-spreads the record but keeps
-   * that object.
+   * that object. A port its cluster moved replaces it with no write of the resource.
    */
-  private isLoaded(logicalId: string, resource: ResourceState): boolean {
+  isLoaded(logicalId: string, resource: ResourceState): boolean {
     const { baseline } = this.deps;
     const loaded = Object.hasOwn(baseline, logicalId) ? baseline[logicalId] : undefined;
     return (
       loaded !== undefined &&
       loaded.physicalId === resource.physicalId &&
-      loaded.attributes === resource.attributes
+      (loaded.attributes === resource.attributes || holdsMovedPort(resource))
     );
   }
 
@@ -294,7 +300,7 @@ export class AttributeHealer {
     this.deps.logger.debug(
       safeMsg`Re-read the attributes of ${displaySafe(logicalId)} (${displaySafe(resource.resourceType)}) from AWS — its state record lacked (or held a stale copy of) one a Fn::GetAtt asked for: ${Object.keys(outcome.attributes).length} attribute(s) read`
     );
-    return outcome;
+    return { ...outcome, attributes: withMovedPort(resource, outcome.attributes) };
   }
 
   /** Merge only, never replace: keys the record holds are kept unless known stale or placeholder. */
@@ -322,6 +328,11 @@ export class AttributeHealer {
       return record;
     }
     const staleKeys = staleShapeReplaceableKeys(record);
+    const portKeys = new Set(
+      !holdsMovedPort(record) && memberPortMayBeOld(record, this.deps.baseline)
+        ? memberPortAttributes(record.resourceType)
+        : []
+    );
     const pending = new Set(healed.pendingKeys ?? []);
     const merged = mergeHealedAttributes(
       record.attributes,
@@ -336,7 +347,8 @@ export class AttributeHealer {
           healedValue,
           this.deps.resolvedSecretsOf(logicalId)
         ) ||
-        staleKeys.has(key)
+        staleKeys.has(key) ||
+        (portKeys.has(key) && !isDeepStrictEqual(value, healedValue))
     );
     const attributes = withoutUnreportedStaleKeys(
       merged,

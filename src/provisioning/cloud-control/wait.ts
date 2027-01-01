@@ -30,6 +30,7 @@ import {
   CloudControlWaitAbandonedError,
   type AbandonedRequestOutcome,
   failedOutcome,
+  noteNamedEarlier,
   rememberHandlerText,
 } from './shared.js';
 import { describePollFailure, isTransientPollFailure } from './poll-failure.js';
@@ -231,17 +232,16 @@ export async function waitForOperation(
               displaySafe(rawFailureMessage)
           );
         }
-        throw rememberHandlerText(
-          new CloudControlOperationFailedError(
-            `${operation} failed for ${logicalId}: ${failureMessage}${handlerAuthFailureHint(failureMessage)}`,
-            progressEvent.TypeName || 'Unknown',
-            logicalId,
-            progressEvent.Identifier,
-            progressEvent.ErrorCode,
-            operation
-          ),
-          rawFailureMessage
+        const failure = new CloudControlOperationFailedError(
+          `${operation} failed for ${logicalId}: ${failureMessage}${handlerAuthFailureHint(failureMessage)}`,
+          progressEvent.TypeName || 'Unknown',
+          logicalId,
+          progressEvent.Identifier,
+          progressEvent.ErrorCode,
+          operation
         );
+        if (!progressEvent.Identifier && lastSeenIdentifier) noteNamedEarlier(failure);
+        throw rememberHandlerText(failure, rawFailureMessage);
       }
 
       case 'CANCEL_COMPLETE':
@@ -532,4 +532,20 @@ export async function buildResumeCommand(
       : region;
   const regionFlag = safeRegion === undefined ? '' : ` --region ${shellQuote(safeRegion)}`;
   return `${withPasteableAwsProfile('aws cloudcontrol get-resource-request-status')} --request-token ${shellQuote(safeToken)}${regionFlag}`;
+}
+
+/** After a create, the identifier names an object cdkd never recorded, so that is not waited out. */
+export async function operationOnSameObject(
+  provider: CloudControlProvider,
+  token: string
+): Promise<'UPDATE' | 'DELETE' | undefined> {
+  try {
+    const { ProgressEvent } = await provider.cloudControlClient.send(
+      new GetResourceRequestStatusCommand({ RequestToken: token })
+    );
+    const running = ProgressEvent?.Operation;
+    return running === 'UPDATE' || running === 'DELETE' ? running : undefined;
+  } catch {
+    return undefined;
+  }
 }

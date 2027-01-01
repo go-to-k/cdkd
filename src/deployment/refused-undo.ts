@@ -1,6 +1,7 @@
 import { isAccessDeniedError } from '../provisioning/name-lookup.js';
 import { sgRuleKey } from '../provisioning/providers/ec2/sg-support.js';
 import { neverReadPathsOf } from '../provisioning/never-read-paths.js';
+import { runningOperationToken } from '../provisioning/running-operation-token.js';
 import { sgCidrKey, sgProtocolKey } from '../provisioning/sg-rule-identity.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { safeMsg } from '../utils/display-safe.js';
@@ -25,7 +26,8 @@ const isBag = (value: unknown): value is Bag =>
  * says nothing about what AWS holds, nor a conflict that passes.
  */
 function refusalOf(error: unknown): 'absent' | 'other' | undefined {
-  if (isThrottlingError(error)) return undefined;
+  // A read while the other operation runs shows the values from before it.
+  if (isThrottlingError(error) || runningOperationToken(error) !== undefined) return undefined;
   let link = error as
     | { name?: unknown; $metadata?: { httpStatusCode?: unknown }; cause?: unknown }
     | null

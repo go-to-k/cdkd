@@ -28,6 +28,18 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'which keys a left failed update may have sent (go-to-k/cdkd#9838); a wrong yes names one more key, which the guard then reads or holds on, never a redaction decision',
   },
+  'src/provisioning/providers/codebuild/drift.ts#withSecondaryAuthFromTemplate#mentionsMask(declaredAuth)': {
+    count: 1,
+    why: 'a mask or reference only stops the declared Auth from being copied or compared as a value; whether AWS or nothing stands there, no text is printed or proven public (#9920)',
+  },
+  "src/provisioning/providers/codebuild/drift.ts#withSecondaryAuthFromTemplate#mentionsMask(declaredAuth['Type'])": {
+    count: 1,
+    why: 'a mask or reference only stops the declared Auth from being copied or compared as a value; whether AWS or nothing stands there, no text is printed or proven public (#9920)',
+  },
+  'src/provisioning/providers/codebuild/drift.ts#holdsDynamicReference#mentionsDynamicReference(value)': {
+    count: 1,
+    why: 'a mask or reference only stops the declared Auth from being copied or compared as a value; whether AWS or nothing stands there, no text is printed or proven public (#9920)',
+  },
   'src/deployment/rollback-executor/masked-values-left.ts#replacedByPlainValue#holdsMaskLeaf(value)': {
     count: 1,
     why: 'the leaf a deploy sent where the record before it held a NoEcho mask: a literal *** only loses the mark that sends it again',

@@ -1,5 +1,14 @@
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
-import { carriedCopyVouched, heldByAnother, type ReplayMoves } from './plan/classify.js';
+import {
+  noteRevertOnRecreatedCopy,
+  skipUnlessCrossRunIdentity,
+} from './cross-run-identity-skip.js';
+import {
+  carriedCopyVouched,
+  heldByAnother,
+  isReplacementOp,
+  type ReplayMoves,
+} from './plan/classify.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { linkFroms, noteLinkSkip } from './recreated-copy-vouch.js';
@@ -174,11 +183,8 @@ export async function replaySingle(
           );
           return;
         }
-        const why =
-          current === undefined
-            ? undefined
-            : recreatedSkipCause(movedView, op, current, stateResources);
-        if (current !== undefined && why !== undefined) {
+        if (current !== undefined && skipKeepsLinkedCopy(action, op, stateResources, movedView)) {
+          const why = recreatedSkipCause(movedView, op, current, stateResources)!;
           noteLinkSkip(ctx, op.logicalId);
           // Only a CREATE's rollback would have deleted the copy; never suggest deleting a live one.
           const next =
@@ -258,12 +264,16 @@ export async function replaySingle(
         return await replayRevert(scope);
 
       case 'restore-policies': {
+        if (await skipUnlessCrossRunIdentity(scope, stateResources[op.logicalId]!.physicalId)) {
+          return;
+        }
         stateResources[op.logicalId] = withPreviousPolicies(
           stateResources[op.logicalId]!,
           op.previousState!
         );
+        noteRevertOnRecreatedCopy(op, stateResources[op.logicalId]!, scope.moves);
         logger.info(
-          safeMsg`  Rollback: ${safe(op.logicalId)} (${safe(op.resourceType)}) DeletionPolicy / UpdateReplacePolicy restored in state (no AWS call)`
+          safeMsg`  Rollback: ${safe(op.logicalId)} (${safe(op.resourceType)}) DeletionPolicy / UpdateReplacePolicy restored in state (no AWS write)`
         );
         await afterOp?.(op.logicalId);
         ctx.recordEvent?.({
@@ -317,6 +327,22 @@ export async function replaySingle(
   }
 }
 
+/**
+ * Whether the replay skips `op` on a copy a re-create link names and keeps the step journaled:
+ * the run goes no further (`takeLinkSkips`).
+ */
+export function skipKeepsLinkedCopy(
+  action: string,
+  op: CompletedOperation,
+  stateResources: Record<string, ResourceState>,
+  moves: ReplayMoves | undefined
+): boolean {
+  if (action !== 'skip-mismatch' || !Object.hasOwn(stateResources, op.logicalId)) return false;
+  const current = stateResources[op.logicalId]!;
+  if (moves?.heldCopy?.(op.logicalId, current.physicalId) === true) return false;
+  return recreatedSkipCause(moves, op, current, stateResources) !== undefined;
+}
+
 /** Why a skip leaves a copy a re-create link names; undefined: the generic line. */
 function recreatedSkipCause(
   moves: ReplayMoves | undefined,
@@ -331,7 +357,14 @@ function recreatedSkipCause(
     if (heldByAnother(stateResources, op.logicalId, current)) {
       return 'another resource of the stack records the same id';
     }
-    return carriedCopyVouched(op, current, moves)
+    const vouched = carriedCopyVouched(op, current, moves);
+    if (op.changeType === 'UPDATE' && !isReplacementOp(op) && vouched) {
+      return 'the record already holds what this update reverts to, and nothing journals that a run of this rollback restored that copy (ids are reused)';
+    }
+    if (op.changeType === 'UPDATE' && !isReplacementOp(op)) {
+      return 'an update compares its identity with AWS only for a type whose create returned it, and the record does not carry that identity (ids are reused)';
+    }
+    return vouched
       ? 'only a delete would compare its identity with AWS across runs, and this step sends none (ids are reused)'
       : 'the record does not carry the identity that copy was created with (ids are reused)';
   }

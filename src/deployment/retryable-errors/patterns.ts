@@ -35,6 +35,7 @@ export const IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS: readonly string[] = [
   'Trusted Entity',
   'Invalid principal in policy',
   'Verify in IAM that the role has adequate trust relationships',
+  'Verify in IAM that the role has adequate permissions',
   'The user with name',
   'Policy Error: PrincipalNotFound',
   'Invalid value for the parameter Policy',

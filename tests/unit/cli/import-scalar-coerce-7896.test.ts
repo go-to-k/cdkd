@@ -51,7 +51,7 @@ describe('cdkd import records converted scalars', () => {
       state,
       { Resources: { A: { Type: ALARM, Properties: declared } } },
       'us-east-1',
-      undefined as never,
+      {} as never,
       getLogger()
     );
     expect(state.resources['A']!.properties).toEqual({
@@ -89,7 +89,7 @@ describe('cdkd import records converted scalars', () => {
           Resources: { P: { Type: 'AWS::SSM::Parameter', Properties: properties } },
         } as never,
         'us-east-1',
-        undefined as never,
+        {} as never,
         getLogger()
       );
       expect(state.resources['P']!.properties).toMatchObject({ Name: '/app/p', Value: '***' });

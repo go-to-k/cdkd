@@ -9,6 +9,7 @@ import {
   baselineHoldingExpected,
   keysNeverSeeded,
 } from '../expected-baseline.js';
+import { olderBaselineCompleted } from '../../provisioning/uncaptured-keys.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
 import { withKeptSiblings } from '../outside-members.js';
@@ -74,7 +75,11 @@ export async function installExpectedBaseline(
     keys: ReadonlySet<string> | undefined,
     last: boolean
   ): Promise<ExpectedBaseline> => {
-    const earlier = recordedOf(since);
+    const recorded = recordedOf(since);
+    // Before the two are compared: a member the older baseline never read can be gone from AWS.
+    const earlier =
+      recorded &&
+      olderBaselineCompleted(provider, target.resourceType, recorded, since?.properties);
     const resent = unsettledPropertiesOf(since);
     const { unsettledProperties: _resent, ...settledSince } = since ?? {};
     return baselineHoldingExpected({

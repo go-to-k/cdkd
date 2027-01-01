@@ -1,3 +1,4 @@
+import { withReadOnceStateScan } from '../diff-recursive/read-once-backend.js';
 import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { GetParameterCommand } from '@aws-sdk/client-ssm';
 import { displayIdent } from '../../../utils/display-safe.js';
@@ -421,6 +422,7 @@ export async function buildResolvedParametersPerStack(args: {
   paramsByCdkdName: Map<string, Parameter[]>;
   intrinsicSkippedByCdkdName: Map<string, string[]>;
 }> {
+  const stateBackend = args.stateBackend && withReadOnceStateScan(args.stateBackend);
   const ssmCache = new Map<string, Promise<{ value: string; type?: string }>>();
   const paramsByCdkdName = new Map<string, Parameter[]>();
   const intrinsicSkippedByCdkdName = new Map<string, string[]>();
@@ -521,7 +523,7 @@ export async function buildResolvedParametersPerStack(args: {
         (name) => nodeByName.get(name)?.state
       ),
       stackIdOverride: () => parentNode.state?.signalReceiverStackId,
-      ...(args.stateBackend && { stateBackend: args.stateBackend }),
+      ...(stateBackend && { stateBackend }),
     };
     const conditions = await rowConditionVerdicts({
       template: parentNode.template,

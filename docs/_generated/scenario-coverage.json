@@ -455,6 +455,11 @@
       "scenarios": []
     },
     {
+      "name": "amazonmq-rabbitmq-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "api-cognito",
       "annotated": true,
       "scenarios": []
@@ -551,6 +556,11 @@
     {
       "name": "appsync",
       "annotated": true,
+      "scenarios": []
+    },
+    {
+      "name": "appsync-merged-api",
+      "annotated": false,
       "scenarios": []
     },
     {
@@ -802,6 +812,11 @@
     },
     {
       "name": "cc-flink-emr-settle",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "cc-force-quit-update",
       "annotated": false,
       "scenarios": []
     },
@@ -1596,8 +1611,18 @@
       "scenarios": []
     },
     {
+      "name": "diff-unreadable-condition-parameter",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "dlm-lifecycle-policy",
       "annotated": true,
+      "scenarios": []
+    },
+    {
+      "name": "dms-replication-instance-resize",
+      "annotated": false,
       "scenarios": []
     },
     {
@@ -1683,6 +1708,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-older-release-baseline",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-revert",
       "annotated": true,
       "scenarios": [
@@ -1724,6 +1754,11 @@
     },
     {
       "name": "drift-revert-events-connection-basic",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "drift-revert-exclusive-modes",
       "annotated": false,
       "scenarios": []
     },
@@ -2251,6 +2286,11 @@
     },
     {
       "name": "final-snapshot-delete-parameters",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "firehose-encryption-switch",
       "annotated": false,
       "scenarios": []
     },
@@ -3612,6 +3652,11 @@
     {
       "name": "output-never-resolved-diff",
       "annotated": true,
+      "scenarios": []
+    },
+    {
+      "name": "output-preview",
+      "annotated": false,
       "scenarios": []
     },
     {
@@ -5773,6 +5818,7 @@
     "acm-certificate",
     "agentcore-gateway-role-propagation",
     "alb-listener-rule-update",
+    "amazonmq-rabbitmq-update",
     "api-gateway-retained-references",
     "apigatewayv2-update-removal",
     "apigw-deployment-stage-update",
@@ -5787,6 +5833,7 @@
     "app-autoscaling-recreate",
     "appconfig",
     "appconfig-environment-delete-protection",
+    "appsync-merged-api",
     "appsync-schema-update-drift",
     "aps-workspace-late-default",
     "asg-destroy-running-instances",
@@ -5819,6 +5866,7 @@
     "cc-failed-update-revert",
     "cc-final-snapshot-handlers",
     "cc-flink-emr-settle",
+    "cc-force-quit-update",
     "cc-glue-catalog-encryption",
     "cc-handler-default-name",
     "cc-kept-removal-omission",
@@ -5930,6 +5978,8 @@
     "diff-orphan-retained-removal",
     "diff-prefix-migration",
     "diff-superseded-old-copy",
+    "diff-unreadable-condition-parameter",
+    "dms-replication-instance-resize",
     "docdb-fix-forward-orphan",
     "docdb-global-cluster",
     "docdb-restore",
@@ -5944,12 +5994,14 @@
     "drift-mirrored-values",
     "drift-nested-unset-members",
     "drift-no-snapshot-spellings",
+    "drift-older-release-baseline",
     "drift-revert-autoscaling",
     "drift-revert-batch-fargate",
     "drift-revert-cc-sg-rule-direction",
     "drift-revert-cloudfront-dependents",
     "drift-revert-create-only",
     "drift-revert-events-connection-basic",
+    "drift-revert-exclusive-modes",
     "drift-revert-firehose",
     "drift-revert-nested-write-only",
     "drift-revert-readback-placeholders",
@@ -6024,6 +6076,7 @@
     "fallback-recreate-children",
     "fifo-sqs-event-source",
     "final-snapshot-delete-parameters",
+    "firehose-encryption-switch",
     "firehose-iceberg-destination",
     "firehose-kinesis-source-replace",
     "firehose-kms-refused-create",
@@ -6176,6 +6229,7 @@
     "opensearch-domain-removal-replace",
     "orphan-getatt-takeover",
     "orphan-replaced-resource",
+    "output-preview",
     "parameter-held-reference",
     "partial-create-handback",
     "pcs-cluster-serial-create",

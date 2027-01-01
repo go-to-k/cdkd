@@ -18,10 +18,12 @@
      src/types/rollback-journal.ts
      src/cli/commands/rollback/replay.ts
      src/cli/commands/rollback/preview.ts
+     src/cli/commands/rollback/preview-child.ts
      src/deployment/nested-child-journal.ts
      src/deployment/deploy-engine/execute/rollback-step-save.ts
      src/cli/commands/rollback/superseded-segments.ts
      src/cli/commands/rollback/preview-holds.ts
+     src/cli/commands/rollback/preview-repoints.ts
      src/deployment/rollback-executor/plan/new-copy-readers.ts
 
    A COPY is a token; `idOf` is its physical id, which two tokens may share
@@ -48,7 +50,8 @@
    re-run after an interrupt loads them back with the segment
    (`loadSegmentMoves`).  Assumed: evidence loaded so vouches as
    CdkdLiveIdentity.tla says (#9741: an admitted type whose record carries
-   the link's identity, a done arm only on the reversal stamp); otherwise
+   the link's identity, a done arm only on a stamp, which a step that
+   recorded a skip never journals, #9445); otherwise
    the re-run skips the op and keeps the journal, outside this model.
 
    A mark is written when an op leaves the record on a copy of its generation:
@@ -261,14 +264,15 @@ Act(i, evs, hs) ==
 PlannedLeft == IF PreviewPlannedFirst THEN {}
                ELSE UNION {segs[j].lm : j \in {k \in 2..Len(segs) : ~segs[k].child}}
 
-\* What the plan's own newer held reversals leave (preview.ts `planHolds`, `markPlannedLeft`):
+\* What the plan's own newer held reversals leave (preview-holds.ts `predictHolds`,
+\* preview-repoints.ts `markPlannedLeft`):
 \* the record's copy, as the run's marks do.
 PlannedHeld == IF PreviewMarksPlanned
                  THEN UNION {IF (segs[j].hold \/ (segs[j].rt /\ PreviewGuessesRuntime))
                                 /\ ~segs[j].child THEN {RecId} ELSE {} : j \in 2..Len(segs)}
                  ELSE {}
 
-\* The plan of a nested child (preview.ts `previewNestedChildRevert`).
+\* The plan of a nested child (preview-child.ts `previewNestedChildRevert`).
 Preview ==
   /\ phase = "preview"
   /\ previewAct' = Act(1, IF PreviewLoadsNewer THEN EvNow(1) ELSE ev \cup segs[1].re,

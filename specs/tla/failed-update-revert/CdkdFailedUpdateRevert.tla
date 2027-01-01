@@ -50,6 +50,7 @@
      src/provisioning/cloud-control/update.ts
      src/provisioning/cloud-control/failed-update-marks.ts
      src/provisioning/cloud-control/feature-group-second-call.ts
+     src/provisioning/cloud-control/replication-instance-resend.ts
      src/provisioning/cloud-control/whole-object-resend.ts
      src/provisioning/cloud-control/unapplied-update.ts
      src/deployment/deploy-engine/rollback/unsettled-revert.ts
@@ -91,7 +92,10 @@
                     next deploy sends again
                     (resent-updates.ts#updatesToResend), also a property
                     masked on both sides that the journal lists as sent
-                    (go-to-k/cdkd#9209, pinned by unit tests); before, only a
+                    (go-to-k/cdkd#9209, pinned by unit tests).  A provider's
+                    own marks of an update a force-quit cut off travel in the
+                    journal and return to the record
+                    (resent-updates.ts#adoptJournaledMarks); before, only a
                     provider that marked its own keys was reverted.  `uns`
                     stands for that note here.  CustomRoute: a custom
                     resource, noted once its handler was called; the same
@@ -112,13 +116,19 @@
 
      ReportApplied  the handler made the whole change and reported a failure;
                     the read does not show it yet (`lag`).
-     Land           SageMaker finishes: the read shows it (`lag` ends).
+     Land           the service finishes: the read shows it (`lag` ends).
      SettleApplied  SettleSecondCall (main, #8945): feature-group-second-call.ts#settleSecondCallRefusal
                     reads the group until it shows everything sent, then the
                     update succeeds and marks nothing; before, the failure
                     was final (GiveUp).  Not modelled: the wait's bound, after
                     which it is the failure it was (pinned by unit tests),
                     and two actions refused on the first call (`nothing`).
+                    The same for a DMS replication instance, whose handler
+                    stops waiting before DMS is done (main, #9959):
+                    replication-instance-resend.ts#resendWhileInstanceChanges
+                    sends the patch again, which waits for DMS.  Not modelled
+                    (pinned by a property test): a re-send that DMS refused
+                    and the handler reported as a success.
 
      NextDeploy     the next deploy re-sends every unsettled name.  A name
                     the handler refuses when re-sent fails it again: this

@@ -18,7 +18,7 @@ type MarkedBy = Pick<DeployEngine, 'unsettledMarks' | 'replacementRun'>;
 
 /** Whether AWS accepted a write that the provider's own marks may not describe. */
 export function ranAcceptedWrite(engine: MarkedBy, logicalId: string): boolean {
-  return engine.replacementRun.acceptedWrites.has(logicalId);
+  return engine.replacementRun.ranAcceptedWrite(logicalId);
 }
 
 type RunFlags = Pick<FailedOperation, 'ownUpdateMarked' | 'acceptedWrite'>;
@@ -78,6 +78,19 @@ export function stampOwnUpdateMarks(
     stamped.push(op);
   }
   return stamped;
+}
+
+/** Right before the journal write: AWS's answer can come while the state is being saved. */
+export function refreshAcceptedWrites(
+  engine: MarkedBy,
+  failedOperations: readonly FailedOperation[]
+): void {
+  for (const op of failedOperations) {
+    if (op.changeType !== 'UPDATE') continue;
+    const late = engine.replacementRun.recordedAfterDeadline.has(op.logicalId);
+    if (late || ranAcceptedWrite(engine, op.logicalId)) op.acceptedWrite = true;
+    else delete op.acceptedWrite;
+  }
 }
 
 export function syncOwnUpdateMarks(

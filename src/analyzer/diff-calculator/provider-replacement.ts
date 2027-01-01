@@ -17,6 +17,21 @@ const snsSubscriptionReplacement: ProviderReplacementPlanner = (recorded, desire
   return plan.kind === 'replace' ? plan.reason : undefined;
 };
 
+const SNS_DEFAULTS = { FilterPolicy: '', FilterPolicyScope: 'MessageAttributes' } as const;
+
+const snsSubscriptionMayReplace: ProviderReplacementEntry['mayReplace'] = (property) => {
+  if (property.mayBeAbsent('SubscriptionRoleArn')) return true;
+  const names = ['FilterPolicy', 'FilterPolicyScope'] as const;
+  if (!names.some(property.isUnknown)) return false;
+  return names.every((name) => {
+    if (property.isUnknown(name)) return true;
+    const [was, will] = (property.change(name) ?? []).map(
+      (value) => recordedSubscriptionAttributes({ [name]: value })[name] ?? SNS_DEFAULTS[name]
+    );
+    return was !== will && will !== '';
+  });
+};
+
 /**
  * Only a `Name` change is marked: `Type` / `SetIdentifier` changes use the same batch, but
  * CloudFormation shows an update.
@@ -32,10 +47,22 @@ const recordSetRenameReplacement: ProviderReplacementPlanner = (recorded, desire
     : undefined;
 };
 
+/** What a diff knows of a desired property by its name. */
+export interface DesiredProperty {
+  /** Only the deploy knows its value. */
+  readonly isUnknown: (property: string) => boolean;
+  /** Only the deploy knows whether it is there. */
+  readonly mayBeAbsent: (property: string) => boolean;
+  /** The recorded and the desired value; undefined when they are the same. */
+  readonly change: (property: string) => readonly [unknown, unknown] | undefined;
+}
+
 interface ProviderReplacementEntry {
   /** Keep these string literals: `scripts/gen-provider-replace-branches.ts` reads them as text. */
   readonly properties: readonly string[];
   readonly plan: ProviderReplacementPlanner;
+  /** Whether `plan` may find a replacement once the deploy knows every value. */
+  readonly mayReplace: (property: DesiredProperty) => boolean;
   readonly oldDeleted: 'before-create' | 'during-deploy';
 }
 
@@ -44,22 +71,29 @@ interface ProviderReplacementEntry {
  * record). Keys are also read as text.
  */
 // Each planner property needs CloudFormation evidence in `../replacement-rules/evidence.ts`.
-export const PROVIDER_REPLACEMENT_PLANNERS: ReadonlyMap<string, ProviderReplacementEntry> = new Map(
+export const PROVIDER_REPLACEMENT_PLANNERS: ReadonlyMap<string, ProviderReplacementEntry> = new Map<
+  string,
+  ProviderReplacementEntry
+>([
   [
-    [
-      'AWS::SNS::Subscription',
-      {
-        properties: ['FilterPolicy', 'FilterPolicyScope', 'SubscriptionRoleArn'],
-        plan: snsSubscriptionReplacement,
-        oldDeleted: 'before-create',
-      },
-    ],
-    [
-      'AWS::Route53::RecordSet',
-      { properties: ['Name'], plan: recordSetRenameReplacement, oldDeleted: 'during-deploy' },
-    ],
-  ]
-);
+    'AWS::SNS::Subscription',
+    {
+      properties: ['FilterPolicy', 'FilterPolicyScope', 'SubscriptionRoleArn'],
+      plan: snsSubscriptionReplacement,
+      mayReplace: snsSubscriptionMayReplace,
+      oldDeleted: 'before-create',
+    },
+  ],
+  [
+    'AWS::Route53::RecordSet',
+    {
+      properties: ['Name'],
+      plan: recordSetRenameReplacement,
+      mayReplace: ({ isUnknown }) => isUnknown('Name') || isUnknown('Type'),
+      oldDeleted: 'during-deploy',
+    },
+  ],
+]);
 
 export function providerReplacementOldDeleted(
   resourceType: string

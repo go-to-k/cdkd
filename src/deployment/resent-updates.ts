@@ -6,9 +6,16 @@ import {
   supersededJournalSegmentsOf,
 } from '../types/state/superseded-journal-segments.js';
 import type { FailedOperation } from './rollback-executor/types.js';
+import { CLASSIC_ELB_EVIDENCE_PATHS } from '../provisioning/cloud-control/elb-classic-held-before.js';
 import { isRedactedRecordedValue } from '../provisioning/redacted-delete-address.js';
 import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
-import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
+import {
+  unsettledItemsOf,
+  unsettledPropertiesOf,
+  withUnsettledItems,
+  withoutItemPath,
+  withUnsettledProperties,
+} from '../state/unsettled-properties.js';
 import { deepEqualJsonValue } from './secret-redaction/redact-path/json-equality.js';
 
 type Bag = Readonly<Record<string, unknown>>;
@@ -58,6 +65,35 @@ function failedAttempts(
   return out;
 }
 
+/** Newest first. A later update that failed on its own has saved the marks before it. */
+function journaledMarks(
+  ops: readonly FailedOperation[]
+): NonNullable<FailedOperation['cutOffMarks']>[] {
+  const saved = ops.findIndex((op) => op.ownUpdateMarked === true && op.cutOffMarks === undefined);
+  return (saved === -1 ? ops : ops.slice(0, saved)).flatMap((op) => op.cutOffMarks ?? []);
+}
+
+/** Puts back the marks a force-quit could only journal, so those keys converge. */
+export function adoptJournaledMarks(
+  state: Pick<StackState, 'resources' | 'supersededJournalSegments'>,
+  segments: readonly RollbackJournalSegment[] | null | undefined
+): void {
+  for (const [logicalId, ops] of failedAttempts(state, segments)) {
+    // Oldest first: the latest evidence replaces an earlier one.
+    for (const marks of journaledMarks(ops).reverse()) {
+      let record = withUnsettledProperties(
+        state.resources[logicalId]!,
+        unsettledPropertiesOf(marks)
+      );
+      for (const path of CLASSIC_ELB_EVIDENCE_PATHS) {
+        if (marks.unsettledItems !== undefined && Object.hasOwn(marks.unsettledItems, path))
+          record = withoutItemPath(record, path);
+      }
+      state.resources[logicalId] = withUnsettledItems(record, unsettledItemsOf(marks));
+    }
+  }
+}
+
 /** What each failed update of a resource sent, newest first, for the keys its record names unsettled. */
 export function sentByFailedUpdates(
   state: Pick<StackState, 'resources' | 'supersededJournalSegments'>,
@@ -95,20 +131,20 @@ export function updatesToResend(
     const recorded = record.properties ?? {};
     // Those converge from what AWS holds.
     const unsettled = unsettledPropertiesOf(record);
-    const keys = new Set(
-      accepted
-        .flatMap(({ attemptedProperties: bag, sentAsChanged }) =>
-          bag === undefined
-            ? []
-            : [...Object.keys(recorded), ...Object.keys(bag)].filter(
-                (key) =>
-                  !deepEqualJsonValue(recorded[key], bag[key]) ||
-                  // Both hide the value, so equal masks prove nothing.
-                  (mentionsMask(bag[key]) && sentAsChanged?.includes(key) !== false)
-              )
-        )
-        .filter((key) => !unsettled.has(key))
-    );
+    const keys = new Set([
+      ...journaledMarks(ops).flatMap((marked) => [...unsettledPropertiesOf(marked)]),
+      ...accepted.flatMap(({ attemptedProperties: bag, sentAsChanged }) =>
+        bag === undefined
+          ? []
+          : [...Object.keys(recorded), ...Object.keys(bag)].filter(
+              (key) =>
+                !deepEqualJsonValue(recorded[key], bag[key]) ||
+                // Both hide the value, so equal masks prove nothing.
+                (mentionsMask(bag[key]) && sentAsChanged?.includes(key) !== false)
+            )
+      ),
+    ]);
+    for (const key of unsettled) keys.delete(key);
     if (keys.size > 0) out.set(logicalId, { attempts: sent, keys });
   }
   return out;

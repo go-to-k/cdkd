@@ -83,7 +83,8 @@ export interface CompletedOperation {
   nothingSent?: true | undefined;
   /**
    * This op's revert landed on a record with masked values: the unsettled marks it put there for
-   * those it could not send back, which leave a re-run nothing to replay. Dropped once a newer deploy
+   * those it could not send back, which leave a re-run nothing to replay; empty for a revert on a copy
+   * only an earlier run re-created (#9445). Dropped once a newer deploy
    * writes the resource. ADDITIVE, no `journalVersion` bump: absent says nothing.
    */
   maskedValuesLeft?: string[] | undefined;
@@ -197,6 +198,11 @@ export interface FailedOperation {
    */
   sentAsChanged?: string[] | undefined;
   /**
+   * What the provider marked when a force-quit cut the UPDATE off: the saved record may lack it, and
+   * marks in `previousState` are an earlier deploy's.
+   */
+  cutOffMarks?: Pick<ResourceState, 'unsettledProperties' | 'unsettledItems'> | undefined;
+  /**
    * Resolved desired properties; without them a Cloud Control revert patch (previous-vs-attempted)
    * is empty.
    */
@@ -239,6 +245,7 @@ export interface RollbackExecutorContext {
   sentInputs?: ((logicalId: string) => ReadonlyMap<string, string> | undefined) | undefined;
   deleteMarks?: ReplayDeleteMarks | undefined;
   beforeRevert?: ((logicalId: string) => Promise<void>) | undefined;
+  afterSkip?: ((logicalId: string, sent: boolean) => Promise<void>) | undefined;
   noteSending?: ((logicalId: string) => void) | undefined;
   /** Set ONLY on an explicit --remove-protection flag, never by a deploy's automatic rollback. */
   removeProtection?: boolean | undefined;

@@ -2,6 +2,7 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { FirehoseProvider } from '../firehose-provider.js';
 import {
   DescribeDeliveryStreamCommand,
+  ResourceInUseException,
   StartDeliveryStreamEncryptionCommand,
   StopDeliveryStreamEncryptionCommand,
   type DeliveryStreamEncryptionConfiguration,
@@ -17,16 +18,25 @@ import {
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
   sleepWithinDeadline,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import {
   ENCRYPTION_KEY,
   encryptionMatches,
   ENCRYPTION_POLL_INTERVAL_MS,
   ENCRYPTION_POLL_MAX_ATTEMPTS,
+  SETTLE_RESENDS,
   terminalEncryptionFailures,
 } from './shared.js';
 import { sdkWaitPolls } from '../../resource-timeout-registry.js';
 import { waitReads } from '../../status-read-again.js';
+
+function isSettled(
+  enc: DeliveryStreamEncryptionConfiguration | undefined,
+  streamStatus: string | undefined
+): boolean {
+  return streamStatus !== 'CREATING' && enc?.Status !== 'ENABLING' && enc?.Status !== 'DISABLING';
+}
 
 /**
  * Skip Start/Stop when the state already matches: AWS rejects a redundant call, including Stop
@@ -43,7 +53,7 @@ export async function applyEncryptionUpdate(
 ): Promise<void> {
   const settled = await this.waitForEncryption(logicalId, physicalId, resourceType, mask, {
     what: 'settle',
-    done: (enc) => enc?.Status !== 'ENABLING' && enc?.Status !== 'DISABLING',
+    done: isSettled,
   });
   if (desired.kind === 'absent') {
     if (settled?.Status !== 'ENABLED' && settled?.Status !== 'DISABLING_FAILED') return;
@@ -140,6 +150,49 @@ export function refuseToStartTransition(
 }
 
 /**
+ * AWS refuses an update or a delete while the stream is being created or its encryption switches,
+ * whoever started that. The stream's own state decides, not the refusal's wording. `send` must
+ * re-read what it sends: a switch can move the version id.
+ */
+export async function sendWhenSettled(
+  this: FirehoseProvider,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string,
+  mask: MaskerFn,
+  send: () => Promise<void>
+): Promise<void> {
+  let refusal: unknown;
+  for (let resends = 0; ; resends++) {
+    throwIfDeadlineExpired(refusal);
+    try {
+      return await send();
+    } catch (error) {
+      refusal = error;
+      if (!(error instanceof ResourceInUseException) || resends >= SETTLE_RESENDS) throw error;
+      this.logger.debug(
+        safeMsg`Firehose delivery stream ${logicalId} is busy; sending the call again once it settles`
+      );
+      const watch = startInterruptWatch(`Firehose ${logicalId} encryption settle`);
+      try {
+        // A read can lag behind the refusal.
+        await sleepWithinDeadline(
+          Math.max(0, Math.min(ENCRYPTION_POLL_INTERVAL_MS, enclosingDeadlineRemainingMs()))
+        );
+        await this.waitForEncryption(logicalId, physicalId, resourceType, mask, {
+          what: 'settle',
+          done: isSettled,
+        });
+        // The wait returns on a settled read without asking again.
+        if (watch.isInterrupted()) throw watch.onInterrupted();
+      } finally {
+        watch.dispose();
+      }
+    }
+  }
+}
+
+/**
  * With `staleFailure`, `failed` counts only after `inProgress` is seen, so an old failure isn't
  * blamed on this call.
  */
@@ -151,7 +204,10 @@ export async function waitForEncryption(
   mask: MaskerFn,
   opts: {
     what: 'settle' | 'enable' | 'disable';
-    done: (enc: DeliveryStreamEncryptionConfiguration | undefined) => boolean;
+    done: (
+      enc: DeliveryStreamEncryptionConfiguration | undefined,
+      streamStatus: string | undefined
+    ) => boolean;
     inProgress?: 'ENABLING' | 'DISABLING';
     failed?: 'ENABLING_FAILED' | 'DISABLING_FAILED';
     staleFailure?: boolean;
@@ -193,8 +249,9 @@ export async function waitForEncryption(
       );
       const enc = resp?.DeliveryStreamDescription?.DeliveryStreamEncryptionConfiguration;
       if (resp) {
-        if (done(enc)) return enc;
-        last = enc?.Status;
+        const streamStatus = resp.DeliveryStreamDescription?.DeliveryStreamStatus;
+        if (done(enc, streamStatus)) return enc;
+        last = enc?.Status ?? streamStatus;
       }
       if (last !== undefined && last === inProgress) sawInProgress = true;
       if (failed !== undefined && last === failed && (sawInProgress || !opts.staleFailure)) {

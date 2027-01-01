@@ -31,6 +31,7 @@ const LOAD_TIMEOUT_MS = 30_000;
 /** Each may import only another one listed here, so copying it beside the split cannot hide a cycle. */
 const LEAF_DEPENDENCIES = [
   'utils/display-safe.ts',
+  'utils/json-text-mark.ts',
   'utils/own-keys.ts',
   'utils/parameter-types.ts',
   'utils/tag-list-key.ts',

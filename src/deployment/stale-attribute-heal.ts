@@ -28,6 +28,8 @@ export type StaleAttributeHealer = {
     logicalId: string,
     resource: ResourceState
   ) => Promise<Record<string, unknown> | undefined>;
+  /** Whether this deploy wrote the record. */
+  readonly wroteRecord?: (logicalId: string, resource: ResourceState) => boolean;
 };
 
 export type StaleAttributeHealPhase =

@@ -271,9 +271,9 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     const shown = await plan([older, newer], state, listed);
     const deleted = await run([older, newer], state, listed);
     expect(deleted.includes('x')).toBe(!keptX);
-    // Never hidden; a listing reversal is decided at run time, so the plan shows the worst case.
+    // Never hidden; a listed copy may hold the delete, so the plan shows the worst case either way.
     expect(planDeletes(shown, 'X')).toBe(true);
-    expect(/decided at run time/.test(shown)).toBe(keptX);
+    expect(shown).toMatch(/decided at run time\) X\b/);
   });
 
   it('a row the run decides at run time never hides an older delete behind a refusal', async () => {

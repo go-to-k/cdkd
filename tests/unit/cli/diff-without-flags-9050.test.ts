@@ -119,7 +119,9 @@ describe('a refusal only a flag lifts, judged without flags', () => {
     const moves = await under(['Flag'], without());
     expect(moves.blocking).toBe('');
     expect(possible(moves)).toBe(true);
-    expect((await under(['Flag'], {})).blocking).toBe((await under([], {})).blocking);
+    const diffed = await under(['Flag'], {});
+    expect(diffed.blocking).toBe('');
+    expect(diffed.warnings).toContain(reason);
   });
 
   it('only warns for a nested stack on an unsettled condition', async () => {

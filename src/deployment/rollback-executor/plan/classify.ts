@@ -144,6 +144,8 @@ export interface ReplayMoves {
   linkNames?: (logicalId: string, fromId: string, copyId: string) => boolean;
   /** A copy only an earlier run's re-create made: no re-create of this run made it. */
   carriedCopy?: (logicalId: string, physicalId: string) => boolean;
+  /** A copy a re-create of this run or an earlier one made. */
+  recreatedCopy?: (logicalId: string, physicalId: string) => boolean;
   /** A copy a newer segment's op left in the record (`heldCopies`): no op's own, as ids recur. */
   heldCopy?: (logicalId: string, physicalId: string) => boolean;
   /** Record a re-create's own result, when it succeeds. */
@@ -381,6 +383,16 @@ const GUARDED_ACTS: ReadonlySet<RollbackActionKind> = new Set([
   'reverse-replacement',
   'reverse-replacement-readopt',
 ]);
+/** Acts a carried copy takes only after the replay reads that AWS still answers its identity. */
+export const IDENTITY_READ_ACTS: ReadonlySet<RollbackActionKind> = new Set([
+  'revert',
+  'restore-policies',
+]);
+/** Arms that read a carried copy's identity before their first send: a miss stops the run. */
+export const CROSS_RUN_READ_ACTS: ReadonlySet<RollbackActionKind> = new Set([
+  ...IDENTITY_READ_ACTS,
+  'reverse-replacement',
+]);
 /** Arms that send nothing to the record's copy, and never keep it as the op's. */
 const LEAVES_COPY: ReadonlySet<RollbackActionKind> = new Set([
   'skip-mismatch',
@@ -410,7 +422,7 @@ export function classifyRollbackOp(
       current.physicalId,
       current.provisionedBy ?? 'sdk'
     ) ||
-    // The reversal stamp, and an in-place revert's `maskedValuesLeft` (#9807), land only after a
+    // The reversal stamp, and an in-place revert's `maskedValuesLeft` (#9807, #9445), land only after a
     // save recorded the copy: state names it, and taking the step as done sends nothing to it (#9452).
     (action === 'skip-already-done' &&
       (op.reversal !== undefined || op.maskedValuesLeft !== undefined))
@@ -418,9 +430,10 @@ export function classifyRollbackOp(
     return action;
   }
   // Only an earlier run's re-create made the record's copy (#9741), and its id can be reused: act
-  // on it only by a delete the provider guards, on a vouched link; an in-place revert is #9445's.
-  if (action === 'revert' || action === 'restore-policies') return action;
-  return GUARDED_ACTS.has(action) && carriedCopyVouched(op, current, moves)
+  // on it only on a vouched link, by a delete the provider guards or a revert after a live
+  // identity read (#9445).
+  return (GUARDED_ACTS.has(action) || IDENTITY_READ_ACTS.has(action)) &&
+    carriedCopyVouched(op, current, moves)
     ? action
     : 'skip-mismatch';
 }
@@ -519,7 +532,7 @@ function classifyOnce(
   ) {
     return 'skip-mismatch';
   }
-  if (staleInPlaceId(op, current, moves)) return 'refuse-stale-update';
+  if (staleInPlaceId(op, current, moves, stateResources)) return 'refuse-stale-update';
   // The id moved even where the recorded properties do not show why (a masked or dynamic value).
   if (movedIdLeftForCleanup(op) && current.physicalId === op.physicalId) return 'revert';
   if (nothingToRevert(op, current)) {
@@ -562,12 +575,14 @@ function childMovedUnderSameRow(op: CompletedOperation, previous: ResourceState)
 
 /**
  * The record names a copy this in-place update never touched: neither id the op journaled (its
- * own copy before and after) nor a copy a re-create of this run made from it (#9435).
+ * own copy before and after), a copy a re-create of this run made from it (#9435), nor one an
+ * earlier run's re-create made from it on a vouched link (#9445: the revert reads its identity).
  */
 function staleInPlaceId(
   op: CompletedOperation,
   current: ResourceState,
-  moves: ReplayMoves
+  moves: ReplayMoves,
+  stateResources: Record<string, ResourceState>
 ): boolean {
   return (
     op.physicalId !== undefined &&
@@ -575,7 +590,12 @@ function staleInPlaceId(
     hasAddressablePhysicalId(current) &&
     current.physicalId !== op.physicalId &&
     current.physicalId !== op.previousState?.physicalId &&
-    moves.ownedTo?.(op.logicalId, op.physicalId) !== current.physicalId
+    moves.ownedTo?.(op.logicalId, op.physicalId) !== current.physicalId &&
+    !(
+      moves.carriedCopy?.(op.logicalId, current.physicalId) === true &&
+      !heldByAnother(stateResources, op.logicalId, current) &&
+      carriedCopyVouched(op, current, moves)
+    )
   );
 }
 

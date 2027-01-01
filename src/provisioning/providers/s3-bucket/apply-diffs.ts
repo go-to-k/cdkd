@@ -365,7 +365,12 @@ export async function applySubConfigDiffs(
         );
         return;
       }
-      const applied = await this.applyReplicationConfiguration(bucketName, cfg, applierWarn);
+      const applied = await this.applyReplicationConfiguration(
+        bucketName,
+        cfg,
+        context?.desiredFromAwsReadback === true ? 'readback' : 'template',
+        applierWarn
+      );
       if (!applied) retainPrevious('ReplicationConfiguration');
     },
     async () => {

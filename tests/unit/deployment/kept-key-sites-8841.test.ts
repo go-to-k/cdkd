@@ -27,6 +27,7 @@ const RETAIN_DECISION =
 // its key through the choke point, or record why it drops no key record), then update the count.
 const DECISIONS: Record<string, number> = {
   'src/analyzer/destructive-changes.ts': 2,
+  'src/analyzer/undecided-gates.ts': 2,
   'src/cli/commands/destroy-runner/child-records.ts': 1,
   'src/cli/commands/destroy-runner/delete-resource.ts': 2,
   'src/cli/commands/destroy-runner/helpers.ts': 2,
@@ -34,6 +35,7 @@ const DECISIONS: Record<string, number> = {
   'src/cli/commands/destroy-runner/run.ts': 2,
   'src/cli/commands/destroy-runner/unsettled-marker.ts': 2,
   'src/cli/commands/import/deployed-only.ts': 3,
+  'src/cli/commands/rollback/preview-holds.ts': 1,
   'src/deployment/cc-create-keys.ts': 1,
   'src/deployment/deploy-engine/delete.ts': 2,
   'src/deployment/deploy-engine/deploy-flow/change-summary.ts': 1,
@@ -108,8 +110,10 @@ const CHOKE_POINT = /keepRetainedAccessKeys\(|noteRetainedResource\(/;
 // Every src file deciding to keep a resource either keeps access keys through the choke point,
 // or is reviewed here: it drops or overwrites no AccessKey record on that decision.
 const REVIEWED: Record<string, string> = {
+  'src/cli/commands/rollback/preview-holds.ts': 'plan text only',
   'src/state/recorded-policies.ts': 'reads a recorded policy; the delete sites act on it',
   'src/analyzer/destructive-changes.ts': 'plan warnings only',
+  'src/analyzer/undecided-gates.ts': 'plan warnings only',
   'src/cli/commands/destroy-runner/child-records.ts': 'nested stack rows only',
   'src/cli/commands/destroy-runner/delete-resource.ts':
     'collects the kept record; under-lock.ts keeps its key before the state goes',

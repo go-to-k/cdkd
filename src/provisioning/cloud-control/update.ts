@@ -81,7 +81,9 @@ import {
   writesTopLevelObject,
 } from '../cc-nested-create-only-patch.js';
 import { patchWrittenTopLevelKeys } from '../cc-readback-omitted-removals.js';
-import { markTouchedKeysOnFailure, patchTouchedTopLevelKeys } from './failed-update-marks.js';
+import { markTouched, markTouchedKeysOnFailure, notingRequest } from './failed-update-marks.js';
+import { sendWithoutRefusedUnchanged, unchangedResentKeys, type UpdateMarks } from './unchanged-write-only-resend.js'; // prettier-ignore
+import { resendWhileInstanceChanges } from './replication-instance-resend.js';
 import { retryHandlerToken } from './handler-token-retry.js';
 import { settleSecondCallRefusal } from './feature-group-second-call.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
@@ -634,15 +636,15 @@ export async function applyUpdateInIdLogScope(
     );
 
     await requireFeatureKeysModel(target, patch, cleanProperties, context, live, idLog);
-    const submitOnce = async (ops: readonly JsonPatchOp[]) => {
-      const updateResponse = await this.cloudControlClient.send(
-        new UpdateResourceCommand({
-          TypeName: resourceType,
-          Identifier: target.physicalId,
-          PatchDocument: JSON.stringify(ops),
-        })
-      );
-      if (!updateResponse.ProgressEvent?.RequestToken) {
+    const submitOnce = async (ops: readonly JsonPatchOp[], marks: UpdateMarks) => {
+      const command = new UpdateResourceCommand({
+        TypeName: resourceType,
+        Identifier: target.physicalId,
+        PatchDocument: JSON.stringify(ops),
+      });
+      const response = await notingRequest(this.cloudControlClient.send(command), context);
+      const token = response.ProgressEvent?.RequestToken;
+      if (!token) {
         throw new ProvisioningError(
           `Failed to update resource ${logicalId}: No request token received`,
           resourceType,
@@ -650,10 +652,7 @@ export async function applyUpdateInIdLogScope(
           physicalId
         );
       }
-      this.logger.debug(
-        `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
-      );
-      const token = updateResponse.ProgressEvent.RequestToken;
+      this.logger.debug(`Update request submitted for ${logicalId}, token: ${token}`);
       markAttemptedAliasEntries(resourceType, ops, cleanProperties, context);
       const wait = settleSecondCallRefusal(
         this.waitForOperation(token, logicalId, 'UPDATE', resourceType),
@@ -667,15 +666,17 @@ export async function applyUpdateInIdLogScope(
           debug: (message) => idLog.debug(message),
         }
       );
-      const event = await markTouchedKeysOnFailure(wait, ops, context);
+      const event = await markTouchedKeysOnFailure(wait, ops, marks);
       await moveTarget();
       return event;
     };
-    const submit = (ops: readonly JsonPatchOp[]) =>
-      retryHandlerToken(resourceType, () => submitOnce(ops), {
-        sleep: (ms) => this.sleep(ms),
-        debug: (message) => idLog.debug(message),
-      });
+    const debug = (message: string) => idLog.debug(message);
+    const unchanged = unchangedResentKeys(resourceType, patch, cleanProperties, cleanPreviousProperties, context); // prettier-ignore
+    const instance = { logicalId, desired: cleanProperties, info: (m: string) => idLog.info(m), read: () => readCcResourceModelOutcome.call(this, resourceType, target.physicalId, idLog, { retryThrottles: true }) }; // prettier-ignore
+    const sendOnce = (ops: readonly JsonPatchOp[], marks: UpdateMarks) =>
+      resendWhileInstanceChanges(resourceType, ops, () => retryHandlerToken(resourceType, () => submitOnce(ops, marks), { sleep: (ms) => this.sleep(ms), debug }), instance); // prettier-ignore
+    const submit = (ops: readonly JsonPatchOp[], written?: string[]) =>
+      sendWithoutRefusedUnchanged(ops, { unchanged, written, debug, marks: context }, sendOnce);
     const sent: string[] = [];
     const stepUnapplied: string[][] = [];
     let preSendLive: Record<string, unknown> | undefined;
@@ -695,6 +696,8 @@ export async function applyUpdateInIdLogScope(
         classicElbAttachedPorts: context?.classicElbAttachedPorts,
         replaying: context?.replayingState === true,
         markAttempted: context?.markAttempted,
+        noteAccepted: () => context?.noteRequest?.(Promise.resolve(true)),
+        markTouched: () => markTouched(patch, context),
         stickinessSentBefore: context?.unsettledItems?.get(CLASSIC_ELB_STICKINESS_SENT_PATH),
         log: idLog,
         patch,
@@ -757,8 +760,7 @@ export async function applyUpdateInIdLogScope(
                 live.invalidate();
                 const submitRecorded = (patch: readonly JsonPatchOp[]) => {
                   stopInterruptedResend(idLog);
-                  sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(patch));
-                  return submit(patch);
+                  return submit(patch, sent);
                 };
                 const submitHeld = (patch: readonly JsonPatchOp[]) =>
                   resendWhileSecretNameHeld(resourceType, patch, submitRecorded, {
@@ -795,8 +797,7 @@ export async function applyUpdateInIdLogScope(
         if (rest) {
           // AWS holds these now. At --resource-timeout the engine saves the marks at once, not when
           // the tag calls end; a success clears them.
-          for (const key of [...patchTouchedTopLevelKeys(rest.patch), 'Tags'])
-            context?.markUnsettled?.(key);
+          markTouched([...rest.patch, { op: 'replace', path: '/Tags' }], context);
           segment = await rest.finish();
           if (segment?.sent)
             sent.push(...patchWrittenTopLevelKeys(patch.filter((op) => op.path === '/Tags')));

@@ -112,7 +112,6 @@ cc-api AWS::Athena::DataCatalog 2 071d413b8856d3e8
 cc-api AWS::Athena::SystemTables 2 071d413b8856d3e8
 cc-api AWS::Athena::WorkGroup 33 a118dec2e088fb75
 cc-api AWS::AuditManager::Assessment 18 853a5f98fb034e1a
-cc-api AWS::AuditManager::AssessmentFramework 5 a4248570b961ff0f
 cc-api AWS::AutoScaling::AutoScalingGroup 101 85b88da60d70d9c7
 cc-api AWS::AutoScaling::LaunchConfiguration 14 9c86a8a057449dfd
 cc-api AWS::AutoScaling::ScalingPolicy 93 55247f412585601f
@@ -548,7 +547,6 @@ cc-api AWS::EC2::RouteServer 2 071d413b8856d3e8
 cc-api AWS::EC2::RouteServerEndpoint 2 071d413b8856d3e8
 cc-api AWS::EC2::RouteServerPeer 4 37603bde8a7b5549
 cc-api AWS::EC2::RouteTable 2 071d413b8856d3e8
-cc-api AWS::EC2::SecondaryNetwork 2 071d413b8856d3e8
 cc-api AWS::EC2::SecurityGroup 19 bfec94f14396f839
 cc-api AWS::EC2::Snapshot 2 071d413b8856d3e8
 cc-api AWS::EC2::SpotFleet 192 0852b480a60c4f07
@@ -578,7 +576,7 @@ cc-api AWS::EC2::VPCEndpoint 6 516dd888f20ca802
 cc-api AWS::EC2::VPCEndpointService 2 071d413b8856d3e8
 cc-api AWS::EC2::VPCPeeringConnection 8 cbf2a7f5ad2b395c
 cc-api AWS::EC2::VPNConcentrator 2 071d413b8856d3e8
-cc-api AWS::EC2::VPNConnection 19 e96290540a3fc676
+cc-api AWS::EC2::VPNConnection 29 21546791528352c6
 cc-api AWS::EC2::VPNGateway 2 071d413b8856d3e8
 cc-api AWS::EC2::VerifiedAccessEndpoint 30 35cb85575306073e
 cc-api AWS::EC2::VerifiedAccessGroup 4 5398aea0aa9a4293
@@ -913,7 +911,6 @@ cc-api AWS::LicenseManager::LicenseAssetRuleSet 48 455029214ecfac57
 cc-api AWS::LicenseManager::LicenseConfiguration 7 5b7cc27bd0ca10c4
 cc-api AWS::LicenseManager::ReportGenerator 8 184e022e1898872c
 cc-api AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider 2 071d413b8856d3e8
-cc-api AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint 2 071d413b8856d3e8
 cc-api AWS::Lightsail::Bucket 4 d7366c36539ec1d6
 cc-api AWS::Lightsail::Certificate 2 071d413b8856d3e8
 cc-api AWS::Lightsail::Container 26 171b8bbc93eaed20
@@ -998,7 +995,7 @@ cc-api AWS::MediaPackageV2::ChannelGroup 2 071d413b8856d3e8
 cc-api AWS::MediaPackageV2::OriginEndpoint 137 139a7b4f6507f8b3
 cc-api AWS::MediaPackageV2::OriginEndpointPolicy 2 9a83f3a015acef36
 cc-api AWS::MediaTailor::Channel 16 34eb557269d1f657
-cc-api AWS::MediaTailor::Function 48 6bc33705c11399cc
+cc-api AWS::MediaTailor::Function 51 0b80d45f90a16c16
 cc-api AWS::MediaTailor::LiveSource 5 8b137494454d729c
 cc-api AWS::MediaTailor::PlaybackConfiguration 43 513d9c0f46dbbac2
 cc-api AWS::MediaTailor::PrefetchSchedule 30 3c84c16bfc2cc5d2

@@ -170,13 +170,15 @@ echo "    OK: the record no longer holds Arn"
 echo "==> Phase 3: cdkd diff of v2 writes no state"
 IDENTITY_BEFORE_DIFF=$(state_object_identity)
 # stderr is kept apart so a warning cannot land between a report row and the value under it.
-DIFF_ERR_FILE=$(mktemp)
+DIFF_ERR_FILE=$(mktemp diff-stderr.XXXXXX)
 set +e
 DIFF_OUT=$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>"${DIFF_ERR_FILE}")
 DIFF_RC=$?
 set -e
 DIFF_ERR=$(cat "${DIFF_ERR_FILE}")
+rm -f "${DIFF_ERR_FILE}"
+DIFF_ERR_FILE=""
 if [ "${DIFF_RC}" -ne 0 ]; then
   echo "FAIL: cdkd diff exited ${DIFF_RC}" >&2
   echo "${DIFF_OUT}" >&2
@@ -223,8 +225,10 @@ if grep -qF "Cannot resolve Fn::GetAtt" <<<"${DEPLOY_2}"; then
   echo "FAIL: the deploy exited 0 but still refused the Fn::GetAtt (the output was skipped, not resolved)" >&2
   exit 1
 fi
-if ! grep -qF "No changes detected" <<<"${DEPLOY_2}"; then
-  echo "FAIL: the v2 deploy did not take the no-change path — this run did not exercise the heal-on-no-change case" >&2
+if ! grep -qF "Persisted Outputs-only change (no resource diff)." <<<"${DEPLOY_2}" ||
+   ! grep -qF "Output keys (including export aliases): 1 added, 0 changed, 0 removed." <<<"${DEPLOY_2}" ||
+   grep -qF "Stack is up to date." <<<"${DEPLOY_2}"; then
+  echo "FAIL: the v2 deploy did not report the healed output as its only change" >&2
   exit 1
 fi
 
@@ -264,7 +268,8 @@ DEPLOY_3=$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)
 DEPLOY_3_RC=$?
 set -e
-if [ "${DEPLOY_3_RC}" -ne 0 ] || ! grep -qF "No changes detected" <<<"${DEPLOY_3}"; then
+if [ "${DEPLOY_3_RC}" -ne 0 ] || ! grep -qF "No changes detected" <<<"${DEPLOY_3}" ||
+   grep -qF "No resource changes." <<<"${DEPLOY_3}"; then
   echo "FAIL: the re-deploy did not take the no-change path (rc=${DEPLOY_3_RC})" >&2
   echo "${DEPLOY_3}" >&2
   exit 1

@@ -39,7 +39,7 @@ cleanup() {
   set +eu
   rm -f "${DEPLOY_LOG}"
   if [ "${DEPLOY_STARTED}" = "1" ] && [ -n "${STATE_BUCKET:-}" ]; then
-    if node "${LOCAL_DIST}" state destroy "${STACK}" --yes --state-bucket "${STATE_BUCKET:-}" --region "${REGION}"; then
+    if node "${LOCAL_DIST}" state destroy "${STACK}" --yes --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --stack-region "${REGION}"; then
       aws s3 rm "s3://${STATE_BUCKET:-}/${STATE_KEY}" >/dev/null 2>&1 || true
       aws s3 rm "s3://${STATE_BUCKET:-}/${LOCK_KEY}" >/dev/null 2>&1 || true
     fi
@@ -120,7 +120,53 @@ if [ "${RECORDED}" != "2" ]; then
   exit 1
 fi
 
-echo "==> Phase 3: destroy"
+orders_lambda() {
+  local id
+  id="$(aws bedrock-agentcore-control list-gateway-targets --gateway-identifier "${GATEWAY_ID}" --region "${REGION}" --query "items[?name=='orders'].targetId | [0]" --output text)" || return 1
+  aws bedrock-agentcore-control get-gateway-target --gateway-identifier "${GATEWAY_ID}" --target-id "${id}" --region "${REGION}" --query 'targetConfiguration.mcp.lambda.lambdaArn' --output text || return 1
+}
+role_policies() {
+  local name names
+  names="$(aws iam list-role-policies --role-name "${ROLE_NAME}" --query 'PolicyNames' --output text)" || return 1
+  for name in ${names}; do
+    aws iam get-role-policy --role-name "${ROLE_NAME}" --policy-name "${name}" --query PolicyDocument --output json | jq -cS . || return 1
+  done
+}
+
+echo "==> Phase 3: a failed deploy that moved a target and its grant rolls both back (go-to-k/cdkd#9947)"
+LAMBDA_BEFORE="$(orders_lambda)"
+POLICY_BEFORE="$(role_policies)"
+STARTED="$(date +%s)"
+if CDKD_TEST_UPDATE=true CDKD_TEST_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes --verbose 2>&1 | tee "${DEPLOY_LOG}"; then
+  echo "FAIL: phase 3: the deploy succeeded; its parameter must be refused" >&2
+  exit 1
+fi
+TOOK="$(($(date +%s) - STARTED))"
+for WANT in "Rollback: Restoring GatewayOrdersTarget[A-Za-z0-9]* " "Rollback: GatewayOrdersTarget[A-Za-z0-9]* restored successfully" "Boom .*failed CREATE"; do
+  if ! grep -qE "${WANT}" "${DEPLOY_LOG}"; then
+    echo "FAIL: phase 3: no line '${WANT}': the deploy must move the target, then fail on Boom alone" >&2
+    exit 1
+  fi
+done
+LAMBDA_AFTER="$(orders_lambda)"
+POLICY_AFTER="$(role_policies)"
+if [ "${LAMBDA_AFTER}" != "${LAMBDA_BEFORE}" ]; then
+  echo "FAIL: phase 3: the target calls ${LAMBDA_AFTER} after the rollback, expected ${LAMBDA_BEFORE}" >&2
+  exit 1
+fi
+if [ "${POLICY_AFTER}" != "${POLICY_BEFORE}" ]; then
+  echo "FAIL: phase 3: the gateway role's policies differ after the rollback" >&2
+  exit 1
+fi
+LEFT="$(read_state "sorted(k for k in s['resources'] if k.startswith('OrdersNext') or k == 'Boom')")"
+if [ "${LEFT}" != "[]" ]; then
+  echo "FAIL: phase 3: state still holds ${LEFT} after the rollback" >&2
+  exit 1
+fi
+echo "    OK: target and policy are back after ${TOOK}s"
+assert_targets "billing,orders"
+
+echo "==> Phase 4: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force
 assert_gone "gateway ${GATEWAY_ID} still exists after destroy" aws bedrock-agentcore-control get-gateway --gateway-identifier "${GATEWAY_ID}" --region "${REGION}"
 assert_gone "gateway role ${ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${ROLE_NAME}"
@@ -128,4 +174,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-
 
 trap - EXIT INT TERM
 rm -f "${DEPLOY_LOG}"
-echo "[verify] PASS — agentcore-gateway-role-propagation (targets created beside their gateway role's policy, then destroyed)"
+echo "[verify] PASS — agentcore-gateway-role-propagation (targets created beside their gateway role's policy, moved and rolled back, then destroyed)"

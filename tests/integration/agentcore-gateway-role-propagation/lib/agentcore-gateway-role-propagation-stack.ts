@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as agentcore from 'aws-cdk-lib/aws-bedrockagentcore';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 /**
@@ -19,7 +20,7 @@ export class AgentcoreGatewayRolePropagationStack extends cdk.Stack {
         handler: 'index.handler',
         code: lambda.Code.fromInline('exports.handler = async () => ({ ok: true });'),
       });
-    const addTarget = (name: string, fn: lambda.Function): void => {
+    const addTarget = (name: string, fn: lambda.Function): agentcore.GatewayTarget =>
       gateway.addLambdaTarget(`${name}Target`, {
         gatewayTargetName: name.toLowerCase(),
         lambdaFunction: fn,
@@ -31,8 +32,17 @@ export class AgentcoreGatewayRolePropagationStack extends cdk.Stack {
           },
         ]),
       });
-    };
-    addTarget('Orders', addFunction('Orders'));
+    // Moves the target to a new function, and the policy's grant with it; then the deploy fails.
+    const move = process.env.CDKD_TEST_FAIL === 'true';
+    const orders = addTarget('Orders', addFunction(move ? 'OrdersNext' : 'Orders'));
+    if (move) {
+      const boom = new ssm.CfnParameter(this, 'Boom', {
+        type: 'String',
+        value: 'nope',
+        allowedPattern: '^[0-9]+$',
+      });
+      boom.node.addDependency(orders);
+    }
     // Both phases have the function, so in phase 2 the update of the existing role's policy is the
     // only fresh write the new target can reach.
     const billing = addFunction('Billing');

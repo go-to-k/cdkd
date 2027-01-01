@@ -1,5 +1,10 @@
 import { withClusterDecidedValues } from '../../../provisioning/db-cluster-member-baseline.js';
 import { withFailedTagCaptureUnread } from '../../../provisioning/unread-keys.js';
+import {
+  declaredKeysHeldByTemplate,
+  withoutKeys,
+  withUncapturedKeysUnread,
+} from '../../../provisioning/uncaptured-keys.js';
 import { isDeepStrictEqual } from 'node:util';
 import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
@@ -42,7 +47,11 @@ import {
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { sdkRevertFillPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
 import { createOnlyRevertRefusal } from './revert-create-only.js';
-import { narrowSdkRouteRevert, unsetKeyRevertRefusal } from './revert-unset-keys.js';
+import {
+  narrowSdkRouteRevert,
+  unsetKeyRevertRefusal,
+  withoutOtherMode,
+} from './revert-unset-keys.js';
 import { elbv2AttributeKeys } from '../../../provisioning/elbv2-attributes-patch.js';
 import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
 import {
@@ -185,8 +194,21 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
   for (const id of otherPhysicalIds(report.state.resources, outcome.logicalId)) {
     recordPhysicalNameCopy(secrets, id);
   }
-  const revertBaseline = driftBaselineOf(
-    withFailedTagCaptureUnread(stateResource, outcome.awsProperties)
+  const providerKeys = new Set(outcome.providerKeys);
+  const revertBaseline = withoutKeys(
+    driftBaselineOf(
+      withUncapturedKeysUnread(
+        withFailedTagCaptureUnread(stateResource, outcome.awsProperties),
+        outcome.awsProperties
+      )
+    ),
+    providerKeys
+  );
+  const templateKeys = new Set(
+    declaredKeysHeldByTemplate(
+      withFailedTagCaptureUnread(stateResource, outcome.awsProperties),
+      outcome.awsProperties
+    ).filter((key) => !providerKeys.has(key))
   );
   const unresolvedTokens = new Set<string>();
   const noteUnresolved = (tokens: string[]): void => {
@@ -402,15 +424,26 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     );
     if (provider.canonicalizeDriftPair) {
       const uncanonicalized = desiredProperties;
-      desiredProperties = (
-        await provider.canonicalizeDriftPair(
-          outcome.resourceType,
-          desiredProperties,
-          outcome.awsProperties,
-          stateResource.properties ?? {},
-          stateResource
-        )
-      ).baseline;
+      const pairedOf = async (bag: Record<string, unknown>): Promise<Record<string, unknown>> =>
+        (
+          await provider.canonicalizeDriftPair!(
+            outcome.resourceType,
+            bag,
+            outcome.awsProperties,
+            stateResource.properties ?? {},
+            stateResource
+          )
+        ).baseline;
+      desiredProperties = await pairedOf(uncanonicalized);
+      if (templateKeys.size > 0) {
+        // A provider tells an older release's baseline by the keys it lacks.
+        const recorded = await pairedOf(withoutKeys(uncanonicalized, templateKeys));
+        const isTemplateKey = ([key]: [string, unknown]): boolean => templateKeys.has(key);
+        desiredProperties = {
+          ...withoutKeys(recorded, templateKeys),
+          ...Object.fromEntries(Object.entries(desiredProperties).filter(isTemplateKey)),
+        };
+      }
       pairRewritten = pairRewrittenKeys(
         uncanonicalized,
         desiredProperties,
@@ -444,7 +477,9 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
           live: outcome.awsProperties,
           declared: stateResource.properties ?? {},
         },
-        outcome.changes
+        outcome.resourceType === 'AWS::EC2::VPNConnection'
+          ? outcome.changes
+          : outcome.changes.filter((change) => !templateKeys.has(change.path.split('.', 1)[0]!))
       );
       desiredProperties = nested.desired;
       nestedWithheld = nested.withheld;
@@ -463,23 +498,18 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     // one, which a pair rule would drop.
     let overlaid = stripDerivedEchoMembers(
       outcome.resourceType,
-      buildRevertNewProperties(
-        outcome.changes,
-        desiredProperties,
-        outcome.awsProperties,
-        stateResource.observedProperties === undefined
-          ? {
-              preserveUntemplated: true,
-              // ELBv2 merges these lists by key; copying in unowned entries could undo a change
-              // made after detection.
-              verbatimKeys: [
-                ...verbatimEchoDriftKeys(outcome.resourceType),
-                ...(provisionedBy === 'cc-api' ? elbv2AttributeKeys(outcome.resourceType) : []),
-              ],
-              absentMeansDefault: noBoundary.absent,
-            }
-          : {
-              absentMeansDefault: [
+      buildRevertNewProperties(outcome.changes, desiredProperties, outcome.awsProperties, {
+        preserveUntemplated: stateResource.observedProperties === undefined || templateKeys,
+        // ELBv2 merges these lists by key; copying in unowned entries could undo a change
+        // made after detection.
+        verbatimKeys: [
+          ...verbatimEchoDriftKeys(outcome.resourceType),
+          ...(provisionedBy === 'cc-api' ? elbv2AttributeKeys(outcome.resourceType) : []),
+        ],
+        absentMeansDefault:
+          stateResource.observedProperties === undefined
+            ? noBoundary.absent
+            : [
                 ...driftAbsentMeansDefaultKeys(
                   provider,
                   outcome.resourceType,
@@ -489,13 +519,21 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
                 ...(args.unsetKeys?.reset ?? []),
                 ...resentRemovals,
               ],
-            }
-      ),
+      }),
       stateResource.properties ?? {},
       { undeclaredOnlyRules: true, isSent: true }
     );
     if (provisionedBy === 'sdk' && outcome.resourceType === 'AWS::EC2::Route') {
       overlaid = narrowSdkRouteRevert(
+        stateResource,
+        outcome.changes,
+        overlaid,
+        outcome.awsProperties
+      );
+    }
+    if (provisionedBy === 'sdk') {
+      overlaid = withoutOtherMode(
+        outcome.resourceType,
         stateResource,
         outcome.changes,
         overlaid,

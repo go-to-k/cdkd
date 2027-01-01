@@ -36,6 +36,7 @@ import {
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackState, StateImportEntry, StateOutputReadEntry } from '../../../types/state.js';
+import { withReadOnceStateScan } from '../diff-recursive/read-once-backend.js';
 import { crossStackReadsForPartialSave } from '../../../deployment/deploy-engine/state-persist.js';
 import { stateSecretNameNeedles } from '../../../deployment/secret-name-needles.js';
 import {
@@ -262,7 +263,7 @@ export async function resolveImportedProperties(
     ...(Object.keys(parameters).length > 0 && { parameters }),
     ...(Object.keys(conditions).length > 0 && { conditions }),
     givenNumberTexts: givenNumberTexts(template, parameters, undefined),
-    stateBackend,
+    stateBackend: withReadOnceStateScan(stateBackend),
     stackName: stackState.stackName,
     stackIdTail: () => stackIdTailOf(stackState, stackState.stackName),
     resolvedStackName: stackNameResolverFor(

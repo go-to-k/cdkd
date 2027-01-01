@@ -35,7 +35,14 @@ deploy did not change, and a step that deletes a resource (a replacement's new
 copy, a created resource) runs after whatever refers to it has moved off it. A
 Lambda event source mapping whose failure destination needs the function
 role's policy is restored after that policy; a created resource that refers
-to a replacement's new copy is deleted before that copy. When restoring a
+to a replacement's new copy is deleted before that copy. A policy that names a
+role (`AWS::IAM::Policy`, `AWS::IAM::ManagedPolicy`) is also restored before a
+resource whose previous configuration uses that role, directly or through
+another resource, even though neither refers to the other: an AgentCore gateway
+target gets its old function back once the gateway's role may invoke it. That
+order gives way when the policy itself has to wait for the resource: the policy
+is replaced, or needs something that is, and the resource still uses the new
+copy. When restoring a
 Secrets Manager secret makes AWS generate a new value (the deploy had changed
 its `GenerateSecretString`), the secret is restored before the resources that
 read it through a `{{resolve:secretsmanager:...}}` reference, and they get its
@@ -117,13 +124,16 @@ reverts them once the failure is fixed, and `--orphan` for the replacement
 leaves both. Otherwise the rollback names `cdkd deploy`.
 
 A rollback re-run that finds a resource on a copy an earlier, interrupted run
-re-created acts on that copy only by a delete, and only when the record carries
-the identity the re-create's create call returned (a RoleId, a creation time).
+re-created acts on that copy only by a delete or an in-place revert, and only
+when the record carries the identity the re-create's create call returned (a
+RoleId, a creation time).
 Names are reused: a fixed-name resource deleted and created again between the
 two runs gets the same id. The delete compares that identity with the live
 resource and sends nothing when another resource holds the name; a reversal
 that re-creates the old copy first reads the identity before it creates
-anything. An in-place revert on such a copy is sent as before. This holds for an IAM role, user, group, instance profile or managed
+anything; an in-place revert (or a step that only restores the DeletionPolicy
+in state) first reads the identity right before it would send, and reverts
+only while AWS still answers it. This holds for an IAM role, user, group, instance profile or managed
 policy and an ECR repository deployed through the SDK. Any other step on such a
 copy (one that would take it as already reverted, unless the earlier run's
 journal records that its reversal or revert landed, or a copy of another type, a
@@ -205,6 +215,12 @@ deleted after it. cdkd keeps no copy of a `NoEcho` value, so the handler may get
 `***` for one in `OldResourceProperties`. If the call fails too, cdkd warns and
 goes on, deleting the created resources as well, and
 `cdkd rollback <stack> --revert-failed` tries again.
+
+Any other resource whose own update failed also waits for the policies of the
+role its previous configuration uses, when the same deploy changed them. It goes
+first, as before, when it may already use the new copy of a resource that deploy
+replaced, directly or through a resource it created, or when the failed update
+removed it.
 
 When the failed update itself removed the resource (an API Gateway method's
 handler deletes the method before it applies the change), the rollback

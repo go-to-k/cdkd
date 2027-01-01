@@ -27,6 +27,7 @@ cd "$(dirname "$0")"
 
 STACK="StepFunctionsS3Stack"
 BAD_STACK="StepFunctionsS3BadStack"
+CODE_STACK="StepFunctionsS3MissingCodeStack"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
@@ -37,11 +38,13 @@ cleanup() {
   set +eu
   destroy_rc=0
   if [ -x "${LOCAL_DIST}" ]; then
-    node "${LOCAL_DIST}" state destroy "${BAD_STACK}" --state-bucket "${STATE_BUCKET:-}" \
-      --region "${REGION}" --yes >/dev/null 2>&1
-    if aws s3 ls "s3://${STATE_BUCKET:-}/cdkd/${BAD_STACK}/${REGION}/state.json" >/dev/null 2>&1; then
-      echo "WARN: ${BAD_STACK} still has state; destroy it by hand" >&2
-    fi
+    for side in "${BAD_STACK}" "${CODE_STACK}"; do
+      node "${LOCAL_DIST}" state destroy "${side}" --state-bucket "${STATE_BUCKET:-}" \
+        --region "${REGION}" --yes >/dev/null 2>&1
+      if aws s3 ls "s3://${STATE_BUCKET:-}/cdkd/${side}/${REGION}/state.json" >/dev/null 2>&1; then
+        echo "WARN: ${side} still has state; destroy it by hand" >&2
+      fi
+    done
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --yes >/dev/null 2>&1
     destroy_rc=$?
@@ -52,6 +55,7 @@ cleanup() {
     fi
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${BAD_STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${CODE_STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
   set -eu
 }
@@ -103,6 +107,49 @@ if [ -n "${BAD_ROLES}" ] && [ "${BAD_ROLES}" != "None" ]; then
   exit 1
 fi
 echo "    OK: InvalidDefinition on the first answer, nothing left"
+
+echo "==> Phase 0b: a code object that is not in S3 fails at once, on update and on create (#9928)"
+code_deploy() { # usage: code_deploy <mode>
+  node "${LOCAL_DIST}" deploy "${CODE_STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+    -c codeBucket="${STATE_BUCKET}" -c code="$1" --yes --verbose 2>&1
+}
+CODE_OUT=$(code_deploy inline) || {
+  echo "${CODE_OUT}" | tail -40
+  echo "FAIL: #9928 the baseline deploy of ${CODE_STACK} failed" >&2
+  exit 1
+}
+for mode in missing missing-new; do
+  CODE_RC=0
+  CODE_OUT=$(code_deploy "${mode}") || CODE_RC=$?
+  if [ "${CODE_RC}" -eq 0 ] || ! grep -q 'S3 Error Code: NoSuchKey' <<<"${CODE_OUT}"; then
+    echo "${CODE_OUT}" | tail -40
+    echo "FAIL: #9928 ${mode}: the missing object did not end the deploy with NoSuchKey (rc=${CODE_RC})" >&2
+    exit 1
+  fi
+  # The hash keeps the function's role (NewServiceRole...) out.
+  if grep -E 'Retrying (Existing|New)[0-9A-F]{8} ' <<<"${CODE_OUT}"; then
+    echo "FAIL: #9928 ${mode}: the missing object was retried" >&2
+    exit 1
+  fi
+done
+node "${LOCAL_DIST}" destroy "${CODE_STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  -c codeBucket="${STATE_BUCKET}" -c code=inline --force
+assert_gone "state of ${CODE_STACK} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${CODE_STACK}/${REGION}/state.json"
+CODE_FNS=$(aws lambda list-functions --region "${REGION}" --query "Functions[?contains(FunctionName, '${CODE_STACK}')].FunctionName" --output text)
+if [ -n "${CODE_FNS}" ] && [ "${CODE_FNS}" != "None" ]; then
+  echo "FAIL: #9928 a function is left: ${CODE_FNS}" >&2
+  exit 1
+fi
+for _ in 1 2 3 4 5 6; do
+  CODE_ROLES=$(aws iam list-roles --query "Roles[?contains(RoleName, '${CODE_STACK}')].RoleName" --output text)
+  if [ -z "${CODE_ROLES}" ] || [ "${CODE_ROLES}" = "None" ]; then break; fi
+  sleep 5
+done
+if [ -n "${CODE_ROLES}" ] && [ "${CODE_ROLES}" != "None" ]; then
+  echo "FAIL: #9928 a role is left: ${CODE_ROLES}" >&2
+  exit 1
+fi
+echo "    OK: NoSuchKey on the first answer, nothing left"
 
 echo "==> Phase 1: deploy with the local binary"
 node "${LOCAL_DIST}" deploy "${STACK}" \

@@ -4,7 +4,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { shownLogicalId } from './messages.js';
 import { deepEqual } from './plan/classify.js';
-import type { CompletedOperation } from './types.js';
+import type { CompletedOperation, RollbackReplayResult } from './types.js';
 
 export type ReversalFact = NonNullable<CompletedOperation['reversal']>;
 export type ReversedNewCopy = ReversalFact['newCopy'];
@@ -173,6 +173,8 @@ export function reversalFact(
   };
 }
 
+type Counts = Pick<RollbackReplayResult, 'skipped' | 'failures'>;
+
 /**
  * The reversals of one replay, stamped at a landed step save and again whenever their fact moves
  * on (the new copy's delete lands or it is kept): a later op's step save also holds a restored
@@ -182,6 +184,10 @@ export class PendingReversalStamps {
   private readonly pending = new Map<CompletedOperation, (() => ReversalFact) | undefined>();
   private readonly record: RecordReversal | undefined;
   private readonly stamped = new Map<CompletedOperation, ReversalFact | undefined>();
+  private readonly refused = new Set<CompletedOperation>();
+  private step:
+    | { op: CompletedOperation; at: Counts; now: Counts; left: string[] | undefined }
+    | undefined;
 
   constructor(record: RecordReversal | undefined) {
     this.record = record;
@@ -191,13 +197,55 @@ export class PendingReversalStamps {
     return this.record !== undefined;
   }
 
+  /** `op`'s step starts: a skip or failure it records from here on refuses its stamps. The counts now. */
+  begin(op: CompletedOperation, counts: Counts): Counts {
+    const at = { skipped: counts.skipped, failures: counts.failures };
+    this.step = { op, at, now: counts, left: op.maskedValuesLeft };
+    return at;
+  }
+
+  /**
+   * The step ended. A skip refuses its stamps; a failure only before its save does (`add`), since a
+   * failure after it may be that save's own, which a later save stamps.
+   */
+  end(op: CompletedOperation): void {
+    if (this.step?.op === op && this.step.now.skipped > this.step.at.skipped) this.refuse(op);
+    this.step = undefined;
+  }
+
+  /**
+   * No stamp of an op whose step was recorded as skipped or failed is journaled, or a re-run would
+   * take it as done with no read (#9445: a put-back's identity read refused the copy).
+   */
+  private refuse(op: CompletedOperation): void {
+    this.refused.add(op);
+    this.pending.delete(op);
+    // The step's revert may have set it on `op` in memory; a reader later in this run must not see it.
+    if (this.step?.op === op) {
+      if (this.step.left === undefined) delete op.maskedValuesLeft;
+      else op.maskedValuesLeft = this.step.left;
+    }
+  }
+
+  private refusedNow(op: CompletedOperation): boolean {
+    const step = this.step;
+    if (
+      step?.op === op &&
+      (step.now.skipped > step.at.skipped || step.now.failures > step.at.failures)
+    ) {
+      this.refuse(op);
+    }
+    return this.refused.has(op);
+  }
+
   add(op: CompletedOperation, fact?: () => ReversalFact): void {
-    if (this.record !== undefined) this.pending.set(op, fact ?? this.pending.get(op));
+    if (this.record === undefined || this.refusedNow(op)) return;
+    this.pending.set(op, fact ?? this.pending.get(op));
   }
 
   /** `replayed`: the copy of `op` this replay ran, which the revert wrote its names on. */
   addMaskedValuesLeft(op: CompletedOperation, replayed: CompletedOperation): void {
-    if (replayed.maskedValuesLeft === undefined) return;
+    if (replayed.maskedValuesLeft === undefined || this.refusedNow(op)) return;
     op.maskedValuesLeft = replayed.maskedValuesLeft;
     this.add(op);
   }

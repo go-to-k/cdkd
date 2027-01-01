@@ -414,7 +414,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11: ReadonlyArray<
   ],
   ['AWS::EC2::RouteServerEndpoint', { Tags: RESET_11 }],
   ['AWS::EC2::RouteServerPeer', { Tags: RESET_11 }],
-  ['AWS::EC2::SecondaryNetwork', { Tags: RESET_11 }],
   ['AWS::EC2::Snapshot', { Tags: RESET_11 }],
   [
     'AWS::EC2::TrafficMirrorSession',

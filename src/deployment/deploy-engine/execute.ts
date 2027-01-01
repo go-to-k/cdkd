@@ -71,6 +71,7 @@ import { type ForceQuitFlushRegistrar, withForceQuitFlushScope } from '../force-
 import { forceQuitFlusher } from './execute/force-quit-flush.js';
 import { RemovalMarking } from './execute/removal-marker.js';
 import type { AffectedExport } from '../export-change-guard.js';
+import { refreshAcceptedWrites } from './execute/own-update-marks.js';
 import { retryStateSaveOverOwnWrite } from '../../state/state-save-conflict.js';
 import { StateError } from '../../utils/error-handler.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
@@ -480,6 +481,7 @@ async function executeDeploymentBody(
     // `takeOver` waits for a started force-quit flush; writing a second segment would replay
     // operations twice.
     if (await forceQuit.takeOver()) {
+      refreshAcceptedWrites(engine, failedOperations);
       await rollbackFailedDeploy(run, error, initialDeploy, currentEtag);
     }
 

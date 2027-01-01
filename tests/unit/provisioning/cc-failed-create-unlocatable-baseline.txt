@@ -100,7 +100,6 @@ AWS::Assurance::Environment
 AWS::Athena::CapacityReservation
 AWS::Athena::NamedQuery
 AWS::AuditManager::Assessment
-AWS::AuditManager::AssessmentFramework
 AWS::AutoScaling::ScalingPolicy
 AWS::AutoScalingPlans::ScalingPlan
 AWS::B2BI::Capability
@@ -443,7 +442,6 @@ AWS::EC2::RouteServer
 AWS::EC2::RouteServerEndpoint
 AWS::EC2::RouteServerPeer
 AWS::EC2::RouteTable
-AWS::EC2::SecondaryNetwork
 AWS::EC2::SecurityGroup
 AWS::EC2::SecurityGroupEgress
 AWS::EC2::SecurityGroupIngress

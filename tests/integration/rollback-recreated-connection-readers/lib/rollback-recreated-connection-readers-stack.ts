@@ -31,7 +31,7 @@ export class RollbackRecreatedConnectionReadersStack extends cdk.Stack {
     });
 
     // A reader the failed deploy never reaches: its physical id derives from the ARN it reads, so
-    // the rollback's re-point moves it, and the id it moves off is deleted (#9641).
+    // the rollback's re-point moves it, and the id it moves off is deleted (#9562, #9641).
     const readerHandler = new lambda.Function(this, 'ReaderHandler', {
       runtime: lambda.Runtime.NODEJS_22_X,
       handler: 'index.handler',

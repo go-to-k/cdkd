@@ -81,7 +81,7 @@ export function unchangedWriteOnlySecretProperties(
     return undefined;
   }
   let out: Set<string> | undefined;
-  for (const key of writeOnlyKeysKeptWhenOmittedCandidates(resourceType)) {
+  for (const key of writeOnlyKeysKeptWhenOmittedCandidates(resourceType, desired)) {
     if (unsettled.has(key) || changed.has(key)) continue;
     if (!sameAttestedVersion(key, previous, desired, record, secrets, maskSecrets)) continue;
     (out ??= new Set()).add(key);
@@ -98,7 +98,7 @@ export function recordToWriteAhead(
   const { resourceType, record, changed, desired, secrets, maskSecrets } = input;
   const recorded = record.properties ?? {};
   const drop = new Set<string>();
-  for (const key of writeOnlyKeysKeptWhenOmittedCandidates(resourceType)) {
+  for (const key of writeOnlyKeysKeptWhenOmittedCandidates(resourceType, desired)) {
     if (!Object.hasOwn(recorded, key)) continue;
     const attested = [...referenceTokensIn(recorded[key])].filter(
       (token) => recordedProvenanceOf(record, token)?.versionsSent === true

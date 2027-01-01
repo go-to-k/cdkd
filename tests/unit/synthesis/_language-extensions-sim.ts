@@ -3,14 +3,20 @@
  * Measured on us-east-1: NoValue is `null` in a JSON document and counts in `Fn::Length`; a
  * function over a resource stays, and a JSON document holding one becomes an `Fn::Sub`; a reference
  * to a resource whose condition is false fails the change set wherever it stands, and so does an
- * SSM dynamic reference to a parameter that does not exist (here: any not under `/there/`).
+ * SSM dynamic reference to a parameter that does not exist (here: any not under `/there/`). What
+ * reads a `NoEcho` parameter stays too, an `Fn::If` included unless its condition settles by the
+ * members of an `Fn::Or` / `Fn::And` that stand before the one that reads it.
  */
+import { escapeJsonText, jsonTextDepth } from '../../../src/utils/json-text-mark.js';
+
 type Bag = Record<string, unknown>;
 
 export interface SimEnv {
   values: Record<string, unknown>;
   /** Leave what only a deploy knows; `false` is the final evaluation, where every value is text. */
   transform: boolean;
+  /** Appended to what a resource answers, so that text can need escaping. */
+  suffix?: string;
 }
 
 const DROP = Symbol('AWS::NoValue');
@@ -32,6 +38,16 @@ export function simulate(template: Bag, env: SimEnv): Bag {
       }
     }
   };
+  const secret = new Set(
+    Object.entries((template['Parameters'] ?? {}) as Record<string, Bag>).flatMap(([k, p]) =>
+      env.transform && p['NoEcho'] === true ? [k] : []
+    )
+  );
+  const readsSecret = (node: unknown): boolean => {
+    const text = JSON.stringify(node) ?? '';
+    if ([...secret].some((s) => text.includes(`{"Ref":"${s}"}`) || text.includes(`\${${s}}`))) return true;
+    return Object.entries(conditions).some(([k, v]) => v !== node && (text.includes(`"Condition":"${k}"`) || text === JSON.stringify(k)) && readsSecret(v));
+  };
   const mappings = (template['Mappings'] ?? {}) as Record<string, Record<string, Bag>>;
 
   const verdict = (name: string): boolean => {
@@ -51,8 +67,24 @@ export function simulate(template: Bag, env: SimEnv): Bag {
     if (fn === 'Fn::Or') return list.some((x) => test(x, loops));
     throw new Error(`condition function ${fn}`);
   };
+  /** `undefined` once it meets a member it does not know, left to right. */
+  const settled = (node: unknown): boolean | undefined => {
+    const [fn, args] = Object.entries(node as Bag)[0]!;
+    if (fn === 'Condition') return settled(conditions[args as string]);
+    if (fn === 'Fn::Equals') return readsSecret(node) ? undefined : test(node, {});
+    const list = args as unknown[];
+    if (fn === 'Fn::Not') {
+      const inner = settled(list[0]);
+      return inner === undefined ? undefined : !inner;
+    }
+    for (const member of list) {
+      const value = settled(member);
+      if (value === undefined || value === (fn === 'Fn::Or')) return value;
+    }
+    return fn === 'Fn::And';
+  };
   const known = (name: string, loops: Bag): boolean =>
-    Object.hasOwn(loops, name) || Object.hasOwn(env.values, name);
+    Object.hasOwn(loops, name) || (Object.hasOwn(env.values, name) && !secret.has(name));
   const lookup = (name: string, loops: Bag): unknown =>
     Object.hasOwn(loops, name) ? loops[name] : env.values[name];
   /** Settled arguments still holding a function: the deploy evaluates it. */
@@ -98,11 +130,11 @@ export function simulate(template: Bag, env: SimEnv): Bag {
         if (args === 'AWS::NoValue') return DROP;
         const target = settle(args, loops) as string;
         if (known(target, loops)) return lookup(target, loops);
-        return env.transform ? { Ref: target } : `id-${target}`;
+        return env.transform ? { Ref: target } : `id-${target}${env.suffix ?? ''}`;
       }
       case 'Fn::GetAtt':
-        if (typeof args === 'string') return env.transform ? node : `att-${args}`;
-        return env.transform ? { [fn]: settle(args, loops) } : `att-${(settle(args, loops) as string[]).join('.')}`;
+        if (typeof args === 'string') return env.transform ? node : `att-${args}${env.suffix ?? ''}`;
+        return env.transform ? { [fn]: settle(args, loops) } : `att-${(settle(args, loops) as string[]).join('.')}${env.suffix ?? ''}`;
       case 'Fn::Sub': {
         const vars = isBag(list[1]) && Array.isArray(args) ? (settle(list[1], loops) as Bag) : {};
         const names = [...String(Array.isArray(args) ? args[0] : args).matchAll(/\$\{([^}]+)\}/g)].map((m) => m[1]!);
@@ -113,9 +145,9 @@ export function simulate(template: Bag, env: SimEnv): Bag {
           return { [fn]: Array.isArray(args) ? [filled, vars] : filled };
         }
         const read = (n: string): unknown =>
-          known(n, loops) ? lookup(n, loops) : n.includes('.') ? `att-${n}` : `id-${n}`;
+          known(n, loops) ? lookup(n, loops) : `${n.includes('.') ? 'att' : 'id'}-${n}${env.suffix ?? ''}`;
         return String(Array.isArray(args) ? args[0] : args).replace(/\$\{([^}]+)\}/g, (_w, n) =>
-          text(Object.hasOwn(vars, n) ? vars[n] : read(n))
+          escapeJsonText(text(Object.hasOwn(vars, n) ? vars[n] : read(n)), jsonTextDepth(n))
         );
       }
       case 'Fn::Join': {
@@ -124,6 +156,7 @@ export function simulate(template: Bag, env: SimEnv): Bag {
         return (members as unknown[]).map(text).join(list[0] as string);
       }
       case 'Fn::If':
+        if (readsSecret(list[0]) && settled({ Condition: list[0] }) === undefined) return { [fn]: [list[0], ...list.slice(1).map((v) => settle(v, loops))] };
         return settle(verdict(list[0] as string) ? list[1] : list[2], loops);
       case 'Fn::Select':
       {
@@ -147,6 +180,7 @@ export function simulate(template: Bag, env: SimEnv): Bag {
         return document(args, loops);
       case 'Fn::FindInMap': {
         const [map, a, b, options] = list;
+        if (open([settle(a, loops), settle(b, loops)])) return { [fn]: list };
         const row = mappings[map as string]?.[text(settle(a, loops))];
         const found = row?.[text(settle(b, loops))];
         if (found !== undefined) return found;
@@ -157,20 +191,20 @@ export function simulate(template: Bag, env: SimEnv): Bag {
     const out: Bag = {};
     for (const [key, value] of Object.entries(node)) {
       if (key.startsWith('Fn::ForEach::')) {
-        const [variable, collection, body] = value as [string, unknown, Bag];
+        const [variable, collection, members] = value as [string, unknown, Bag];
         for (const item of settle(collection, loops) as string[]) {
           const inner = { ...loops, [variable]: item };
-          for (const [k, v] of Object.entries(body)) {
-            const settled = settle({ [k]: v }, inner) as Bag;
-            for (const [sk, sv] of Object.entries(settled)) {
+          for (const [k, v] of Object.entries(members)) {
+            const body = settle({ [k]: v }, inner) as Bag;
+            for (const [sk, sv] of Object.entries(body)) {
               out[sk.replaceAll(`\${${variable}}`, item).replaceAll(`&{${variable}}`, item)] = sv;
             }
           }
         }
         continue;
       }
-      const settled = settle(value, loops);
-      if (settled !== DROP) out[key] = settled;
+      const own = settle(value, loops);
+      if (own !== DROP) out[key] = own;
     }
     return out;
   };

@@ -1,3 +1,5 @@
+import { withOneModeRecorded } from '../../../provisioning/exclusive-modes.js';
+import { defineOwnKey } from '../../../utils/own-keys.js';
 import { boundedReadRetry, type BoundedReadRetry } from '../../../deployment/guard-read-retry.js';
 import {
   loadJournalRetryingThrottles,
@@ -170,6 +172,10 @@ export async function runDriftForStack(
         );
         unreadablePropertyBags = new Set(repaired);
       }
+    }
+    for (const [id, record] of Object.entries(state.resources)) {
+      const healed = withOneModeRecorded(record);
+      if (healed !== record) defineOwnKey(state.resources, id, healed);
     }
     // The resolver scopes lookups to its constructor region; do not swap clients with
     // setAwsClients to compensate.

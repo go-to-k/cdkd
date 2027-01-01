@@ -254,7 +254,7 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     measuredOn: '2026-12-24',
     evidence: '#8040',
     remeasure:
-      'remove Description alone from a Glue schema, then again beside a Compatibility change; remove TypeName from a CloudFormation resource default version that declares VersionId. For types in earlier batch files, remove HttpConfig from an AppSync HTTP data source or HlsTagProcessorConfiguration from an HLS_TAG_PROCESSOR MediaTailor function. In eu-central-1, remove Name from a Connect analytics widget (only the executed update refuses it; Connect needs a role as the caller, so pass --role-arn).',
+      'remove Description alone from a Glue schema, then again beside a Compatibility change; remove TypeName from a CloudFormation resource default version that declares VersionId. For types in earlier batch files, remove HttpConfig from an AppSync HTTP data source, HlsTagProcessorConfiguration from an HLS_TAG_PROCESSOR MediaTailor function, or DashNodeProcessorConfiguration from a DASH_NODE_PROCESSOR one. In eu-central-1, remove Name from a Connect analytics widget (only the executed update refuses it; Connect needs a role as the caller, so pass --role-arn).',
   },
   {
     id: 'cc-readback-omitted-sdb-domain-description',
@@ -1411,6 +1411,17 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     evidence: '#9391 (us-east-1)',
     remeasure:
       'per shape, a CREATE change set of a template whose condition holds it as an `Fn::Equals` operand (and once in a condition nothing reads); expect a ValidationError ("Fn::If cannot be preprocessed", "Cannot use <fn> in Conditions.", "Cannot reference resources in the Conditions block", "Unresolved condition dependencies"), while `Fn::Join` / `Fn::Select` / `Fn::Split` / `Fn::Sub` / `Fn::FindInMap` / `Fn::Base64` / `Fn::Cidr` / a pseudo `Ref` create',
+  },
+  {
+    id: 'create-conflict-resend',
+    file: 'src/provisioning/cloud-control/update-conflict-resend.ts',
+    subject:
+      'a create refused with `ResourceConflict` for longer than 133 s, such as an `AWS::AppConfig::Deployment` while another one runs in its environment',
+    kind: 'runtime',
+    measuredOn: '2027-01-01',
+    evidence: '#9927 (us-east-1)',
+    remeasure:
+      'two deployments to one environment with the `AppConfig.AllAtOnce` strategy (10-minute bake); expect CREATE_FAILED about 133 s after the first `StartDeployment`, with five more in CloudTrail 4, 8, 17, 35 and 69 s apart',
   },
   {
     id: 'policy-intrinsic-refusals',

@@ -59,7 +59,7 @@ async function importedTail(marker: Partial<StackState>): Promise<unknown> {
     lastModified: 0,
     ...marker,
   };
-  await resolveImportedProperties(state, template, 'us-east-1', undefined as never, getLogger());
+  await resolveImportedProperties(state, template, 'us-east-1', {} as never, getLogger());
   return (state.resources['Res']!.properties as Record<string, unknown>)['Tail'];
 }
 

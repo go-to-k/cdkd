@@ -478,11 +478,11 @@ export async function compareWithRecord(
     ...unsettledPropertiesOf(currentResource),
     ...(change.propertyChanges ?? []).flatMap((row) => (row.unsettled === true ? [row.path] : [])),
   ]);
-  const movedAsWritten = (key: string): boolean =>
+  const changedAsWritten = (key: string): boolean =>
     movedMasked.has(key) ||
-    rewrittenPaths.has(key) ||
     keyOrderFreeJson(desiredForSkipCheckAsWritten[key]) !==
       keyOrderFreeJson(currentPropsAsWritten[key]);
+  const movedAsWritten = (key: string): boolean => rewrittenPaths.has(key) || changedAsWritten(key);
   const applyAttributeOnlyUpdate = (
     attributeChanges: NonNullable<typeof change.attributeChanges>
   ): void => {
@@ -592,6 +592,7 @@ export async function compareWithRecord(
     recordMatchesDesired,
     unsettledNames,
     movedAsWritten,
+    changedAsWritten,
     applyAttributeOnlyUpdate,
     schemaCreateOnly,
     echoCandidates,

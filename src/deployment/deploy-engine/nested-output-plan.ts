@@ -9,7 +9,10 @@ import {
   computedGetAttOwners,
   extractGetAttRefs,
 } from '../../analyzer/diff-calculator/in-place-promotion.js';
-import { moversOfRead } from '../../analyzer/diff-calculator/sibling-moved-attrs.js';
+import {
+  followsPlannedMover,
+  moversOfRead,
+} from '../../analyzer/diff-calculator/sibling-moved-attrs.js';
 import { referencedLogicalIds } from '../../analyzer/skipped-outputs.js';
 import {
   mentionsMask,
@@ -68,11 +71,20 @@ export function mayReplace(
 
 /**
  * Whether `value` reads an attribute another resource can move while its owner has no change (an
- * Elastic IP, its instance's address). That resource can be in any stack, so no plan rules it out.
+ * Elastic IP, its instance's address). That resource can be in any stack, so no plan rules it out,
+ * except for one the owner itself names: the owner is read again where that one is elsewhere.
  */
-function readsSiblingMoved(value: unknown, template: CloudFormationTemplate): boolean {
+function readsSiblingMoved(
+  value: unknown,
+  template: CloudFormationTemplate,
+  planned: ReadonlyMap<string, ResourceChange>,
+  resources: StackState['resources']
+): boolean {
+  if (followsPlannedMover(value, planned, template, resources)) return true;
   const moves = (logicalId: string, attribute: string): boolean =>
-    moversOfRead(template.Resources?.[logicalId]?.Type ?? '', attribute) !== undefined;
+    moversOfRead(template.Resources?.[logicalId]?.Type ?? '', attribute)?.some(
+      (mover) => mover.namedByOwner !== true
+    ) === true;
   return (
     computedGetAttOwners(value).some((logicalId) => moves(logicalId, COMPUTED_READ)) ||
     [...extractGetAttRefs(value)].some(([logicalId, attributes]) =>
@@ -155,7 +167,7 @@ export function nestedOutputPlans(
   /** Whether everything `value` reads is already what the deploy will pass. */
   const readsStay = async (value: unknown): Promise<boolean> => {
     const read = takenFnIfArms(value, conditions);
-    if (readsSiblingMoved(read, template)) return false;
+    if (readsSiblingMoved(read, template, planned, currentState.resources)) return false;
     const attributeReads = extractGetAttRefs(read);
     const computed = new Set(computedGetAttOwners(read));
     for (const logicalId of referencedLogicalIds({ Value: read })) {
@@ -186,7 +198,7 @@ export function nestedOutputPlans(
   };
 
   const stay: NestedOutputsStay = async (logicalId, reads, value) => {
-    if (readsSiblingMoved(value, template)) return false;
+    if (readsSiblingMoved(value, template, planned, currentState.resources)) return false;
     const change = changes.get(logicalId);
     if (change?.changeType !== 'UPDATE' || change.resourceType !== NESTED_STACK_TYPE) return false;
     if (![...reads].every((read) => read.startsWith(OUTPUT_READ_PREFIX))) return false;
@@ -224,7 +236,12 @@ export async function stayingOutputs(
       ([key, output]) =>
         Object.hasOwn(currentState.outputs, key) &&
         !mentionsMask(currentState.outputs[key]) &&
-        !readsSiblingMoved(output, template) &&
+        !readsSiblingMoved(
+          takenFnIfArms(output, input.conditions),
+          template,
+          input.changes,
+          currentState.resources ?? {}
+        ) &&
         !valueMentionsDynamicReference([output, currentState.outputs[key]])
     )
   );

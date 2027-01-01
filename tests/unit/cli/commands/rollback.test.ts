@@ -367,7 +367,8 @@ const EXPECTED_STACK_NAME_RENDERS = 5;
 // type.
 // 59 -> 61 (go-to-k/cdkd#9713): the plan row of a moved custom-resource id renders the op's
 // logical id and type.
-const EXPECTED_SAFE_REFERENCES = 61;
+// 61 -> 62 (go-to-k/cdkd#9562): the plan's link-stop line renders the logical ids the run skips.
+const EXPECTED_SAFE_REFERENCES = 62;
 
 /**
  * Bare `safeRoleArn` references -- 1 declaration plus the role-ARN renders of
@@ -870,7 +871,7 @@ describe('rollbackCommand', () => {
       // carries the matching negative control for the template path.
       // `beforeReplace` / `beforeOldDelete` mark the record before an update that replaces the
       // resource deletes it (go-to-k/cdkd#9242).
-      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), beforeOldDelete: expect.any(Function), maskStackSecretNames: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, previousIsAttempted: true, recordSecretProperties: new Set(), recordedAttributes: {}, removedProperties: new Set() }
+      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), beforeReplace: expect.any(Function), beforeOldDelete: expect.any(Function), maskStackSecretNames: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, runningOperationWaits: { count: 0 }, previousIsAttempted: true, recordSecretProperties: new Set(), recordedAttributes: {}, removedProperties: new Set() }
     );
     expect(backend.saveState).toHaveBeenCalled();
     expect(backend.popRollbackJournalSegment).toHaveBeenCalled();

@@ -6,9 +6,11 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   journalOwnUpdateMarks,
+  refreshAcceptedWrites,
   stampOwnUpdateMarks,
   syncOwnUpdateMarks,
 } from '../../../src/deployment/deploy-engine/execute/own-update-marks.js';
+import { ReplacementRunState } from '../../../src/deployment/deploy-engine/replacement/run-state.js';
 import { rewriteRollbackJournalFailedOperations } from '../../../src/state/s3-state-backend/rollback-journal.js';
 import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
 import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
@@ -20,10 +22,16 @@ const op = (logicalId: string, changeType: FailedOperation['changeType']): Faile
   resourceType: 'AWS::ApiGateway::Method',
 });
 
+const runState = (accepted: string[] = []): ReplacementRunState => {
+  const run = new ReplacementRunState();
+  for (const id of accepted) run.acceptedWrites.add(id);
+  return run;
+};
+
 const marks = (entries: Record<string, string[]>, accepted: string[] = []) =>
   ({
     unsettledMarks: new Map(Object.entries(entries).map(([id, names]) => [id, new Set(names)])),
-    replacementRun: { acceptedWrites: new Set(accepted) },
+    replacementRun: runState(accepted),
   }) as unknown as Parameters<typeof stampOwnUpdateMarks>[0];
 
 describe('stampOwnUpdateMarks', () => {
@@ -68,6 +76,93 @@ describe('an update AWS accepted a write of, with no mark of its own (go-to-k/cd
     expect(create).toEqual(op('C', 'CREATE'));
     expect(syncOwnUpdateMarks(marks({}), [accepted])).toEqual([accepted]);
     expect(accepted).toEqual(op('A', 'UPDATE'));
+  });
+});
+
+describe('an update the resource deadline cut off (go-to-k/cdkd#9944)', () => {
+  const stamped = (act: (run: ReplacementRunState) => void): FailedOperation => {
+    const run = runState();
+    act(run);
+    const failed = op('A', 'UPDATE');
+    stampOwnUpdateMarks(
+      { unsettledMarks: new Map(), replacementRun: run } as unknown as Parameters<
+        typeof stampOwnUpdateMarks
+      >[0],
+      [failed]
+    );
+    return failed;
+  };
+
+  it.each<[string, (run: ReplacementRunState) => void, true | undefined]>([
+    ['says so once AWS answered after the deadline', (run) => {
+      run.cutOffAtDeadline.add('A');
+      run.sentIfCutOff.add('A');
+    }, true],
+    ['says nothing once AWS refused after the deadline', (run) => {
+      run.sentIfCutOff.add('A');
+      run.cutOffAtDeadline.add('A');
+      run.sentIfCutOff.delete('A');
+    }, undefined],
+    ['says nothing of an update that failed on its own', (run) => void run.sentIfCutOff.add('A'), undefined],
+    ['says nothing once it was reverted', (run) => {
+      run.sentIfCutOff.add('A');
+      run.cutOffAtDeadline.add('A');
+      run.forgetAcceptedWrite('A');
+    }, undefined],
+  ])('%s', (_what, act, accepted) => {
+    expect(stamped(act).acceptedWrite).toBe(accepted);
+  });
+});
+
+describe('noteUpdateRecorded (go-to-k/cdkd#9944)', () => {
+  it.each([
+    ['an ordinary update', false, { wasReplaced: false }, [true, false]],
+    ['one cut off at its deadline', true, { wasReplaced: false }, [true, true]],
+    ['a replacement: a force-quit saves the new resource itself', false, { wasReplaced: true }, [false, false]],
+    ['one that sent nothing', true, { wasReplaced: false, sentNothing: true }, [false, false]],
+  ] as const)('%s', (_what, cutOff, result, [forceQuit, late]) => {
+    const run = runState(['A']);
+    if (cutOff) run.cutOffAtDeadline.add('A');
+    run.noteUpdateRecorded('A', result);
+    expect(run.ranAcceptedWrite('A')).toBe(false);
+    expect([run.sentIfCutOff.has('A'), run.recordedAfterDeadline.has('A')]).toEqual([
+      forceQuit,
+      late,
+    ]);
+    run.forgetAcceptedWrite('A');
+    expect(run.recordedAfterDeadline.has('A')).toBe(false);
+  });
+});
+
+describe('noteUpdateReturned (go-to-k/cdkd#9944)', () => {
+  it.each([
+    ['an in-place update, whose marks go with it', [], { wasReplaced: false }, true],
+    ['a replacement', ['A'], { wasReplaced: true }, false],
+    ['one that sent nothing', [], { wasReplaced: false, sentNothing: true }, false],
+  ] as const)('%s', (_what, accepted, result, expected) => {
+    const run = runState([...accepted]);
+    run.noteUpdateReturned('A', result);
+    expect(run.ranAcceptedWrite('A')).toBe(expected);
+  });
+});
+
+describe('refreshAcceptedWrites (go-to-k/cdkd#9944)', () => {
+  it('follows an answer that came after the stamp, both ways, and leaves the own marks', () => {
+    const run = runState();
+    for (const id of ['A', 'B']) run.cutOffAtDeadline.add(id);
+    run.sentIfCutOff.add('B');
+    const engine = { unsettledMarks: new Map([['A', new Set(['X'])]]), replacementRun: run } as unknown as Parameters<
+      typeof stampOwnUpdateMarks
+    >[0];
+    const ops = [op('A', 'UPDATE'), op('B', 'UPDATE')];
+    stampOwnUpdateMarks(engine, ops);
+    expect(ops.map((o) => o.acceptedWrite)).toEqual([undefined, true]);
+
+    run.sentIfCutOff.add('A');
+    run.sentIfCutOff.delete('B');
+    refreshAcceptedWrites(engine, ops);
+    expect(ops.map((o) => o.acceptedWrite)).toEqual([true, undefined]);
+    expect(ops[0]!.ownUpdateMarked).toBe(true);
   });
 });
 

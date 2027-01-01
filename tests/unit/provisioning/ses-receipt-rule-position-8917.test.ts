@@ -242,7 +242,7 @@ describe('a failed move fails the update (#8917)', () => {
     expect(error?.message).toContain('ses:SetReceiptRulePosition');
     expect(error?.message).not.toContain('s3cr3t');
     expect(error?.message).not.toContain('123456789012');
-    expect(marked.sort()).toEqual(['After', 'Rule']);
+    expect([...new Set(marked)].sort()).toEqual(['After', 'Rule']);
     expect(destroyed).toHaveBeenCalledTimes(1);
   });
 

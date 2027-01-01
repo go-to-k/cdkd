@@ -21,7 +21,7 @@ JAR="${TLA_JAR:-$HERE/.tools/tla2tools.jar}"
 CI_CONFIGS="lock/A lock/B lock/C lock/D lock/E journal/P1w journal/P3 journal/P3b
 journal/P2 journal/P2d journal/P4 journal/P24x journal/P5 journal/P6
 dag/S1 dag/S2 dag/S3 dag/S4 dag/S5 dag/S6 dag/S8 dag/S9 dag/S10 dag/S10w dag/D1 dag/D2 dag/L1 dag/L2
-traits/R traits/R-7632 traits/R-7723 traits/R-7725 traits/R-7725b traits/R-7747 traits/R-8534 traits/R-8803 traits/R-9025 traits/R-9121
+traits/R traits/R-7632 traits/R-7723 traits/R-7725 traits/R-7725b traits/R-7747 traits/R-8534 traits/R-8803 traits/R-9025 traits/R-9946 traits/R-9121
 rollback-order/O3 rollback-order/O3n rollback-order/O4
 rollback-order/F1 rollback-order/F2 rollback-order/F3 rollback-order/F4 rollback-order/F5
 rollback-order/O3-8001 rollback-order/O3-8632 rollback-order/O3-8674 rollback-order/O3-9401"
@@ -34,11 +34,14 @@ rollback-order/O3-8001 rollback-order/O3-8632 rollback-order/O3-8674 rollback-or
 BUG_CONFIGS="lock/B-prefix:NoLostUpdate lock/D-prefix:NoLostUpdate
 journal/P2-prefix:NoStaleReplay journal/P2d-prefix:NoStaleReplay journal/P4-prefix:NoStaleJournal journal/P1w-prefix:NoUntrackedOrphan journal/P5-prefix:NoUntrackedOrphan journal/P5j-prefix:NoStaleJournal journal/P5r-prefix:DeployConverges journal/P6-prefix:DeployConverges
 dag/S3-prefix:NoLostResource dag/S5-prefix:NoDispatchAfterFailure dag/S9-prefix:NoLostLearnedResource dag/S10-prefix:NoLostLearnedResource traits/R-prefix:P2 traits/R-7619-prefix:RefusedReplacementKeepsOld traits/R-7653-prefix:P2
-traits/R-7632-prefix:RefusedReplacementKeepsOld traits/R-7723-prefix:ReaderOnLiveCopy traits/R-7725-prefix:ReaderOnLiveCopy traits/R-7747-prefix:RerunConverges traits/R-7725b-prefix:LateRecreateConverges traits/R-8534-prefix:P2 traits/R-8803-prefix:DeployRefusalsRetried traits/R-9025-prefix:DeployRefusalsRetried traits/R-9106-prefix:P2 traits/R-9121-prefix:P2
+traits/R-7632-prefix:RefusedReplacementKeepsOld traits/R-7723-prefix:ReaderOnLiveCopy traits/R-7725-prefix:ReaderOnLiveCopy traits/R-7747-prefix:RerunConverges traits/R-7725b-prefix:LateRecreateConverges traits/R-8534-prefix:P2 traits/R-8803-prefix:DeployRefusalsRetried traits/R-9025-prefix:DeployRefusalsRetried traits/R-9946-prefix:DeployRefusalsRetried traits/R-9106-prefix:P2 traits/R-9121-prefix:P2
 rollback-order/O3-6423-prefix:NoRefusal rollback-order/O3-7377-prefix:NoRefusal rollback-order/O3-7537-prefix:NoRefusal
 rollback-order/F1-prefix:NoRefusal rollback-order/F2-prefix:NoRefusal rollback-order/F3-prefix:NoRefusal rollback-order/F4-prefix:NoRefusal rollback-order/F5-prefix:NoRefusal
 rollback-order/O3-8001-prefix:NoRefusal rollback-order/O3-8632-prefix:NoRefusal rollback-order/O3-8674-prefix:NoRefusal rollback-order/O3-9401-prefix:NoDanglingWrite
-journal/P1:NoUntrackedOrphan dag/S7:NoLostResource rollback-order/I3:NoRefusal"
+journal/P1:NoUntrackedOrphan dag/S7:NoLostResource"
+# #9947: a role's policy is restored before what only reaches the role.
+CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9947"
+BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9947-prefix:NoRefusal"
 # #9465: a delete-first reversal over an in-place reader whose revert failed (O3-9401 holds the fix).
 CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9465-pdf"
 BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9465-prefix:NoStrandedReader rollback-order/O3-9465-order-prefix:NoStrandedReader"
@@ -80,7 +83,7 @@ CI_CONFIGS="$CI_CONFIGS attempt-guard/G"
 BUG_CONFIGS="$BUG_CONFIGS attempt-guard/G-prefix:NoChangeUnderShownAttempt attempt-guard/G-carry-prefix:NoChangeUnderShownAttempt attempt-guard/G-noread-prefix:NoChangeUnderShownAttempt attempt-guard/G-unproved-prefix:HoldEarned"
 # live-identity/CdkdLiveIdentity.tla (#9741, #9445): a carried re-create link acts only on a live identity match.
 CI_CONFIGS="$CI_CONFIGS live-identity/LI-9741"
-BUG_CONFIGS="$BUG_CONFIGS live-identity/LI-9741-acts:NeverActs live-identity/LI-9741-acts-carried:NeverActsCarried live-identity/LI-9741-nocheck-prefix:NoStaleAct live-identity/LI-9741-compare-record-not-aws-prefix:NoStaleAct live-identity/LI-9741-chain-without-replaced-identity-prefix:NoStaleAct live-identity/LI-9741-same-id-unchecked-prefix:NoStaleAct"
+BUG_CONFIGS="$BUG_CONFIGS live-identity/LI-9741-acts:NeverActs live-identity/LI-9741-acts-carried:NeverActsCarried live-identity/LI-9741-nocheck-prefix:NoStaleAct live-identity/LI-9741-compare-record-not-aws-prefix:NoStaleAct live-identity/LI-9741-chain-without-replaced-identity-prefix:NoStaleAct live-identity/LI-9741-same-id-unchecked-prefix:NoStaleAct live-identity/LI-9445-stamp-on-skip-prefix:DoneSettled"
 CI_CONFIGS="$CI_CONFIGS kept-creates/K kept-creates/K-chain"
 BUG_CONFIGS="$BUG_CONFIGS kept-creates/K-prefix:NoDeleteReadByNewer kept-creates/K-chain-prefix:NoDeleteReadByNewer kept-creates/K-restored-prefix:RefusesOnlyForLeft kept-creates/K-stale-proof:NoDeleteReadByNewer kept-creates/K-uncontained-prefix:OwnSegmentRuns kept-creates/K-unrecorded-prefix:NoDeleteReadByNewer kept-creates/K-leave-prefix:NoDeleteReadByNewer"
 # moved-id-cleanup/CdkdMovedIdCleanup.tla (#9470).
@@ -99,6 +102,9 @@ BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-attemptreads-prefix:NoAttemptReadDe
 # retained-copies/CdkdRetainedCopies.tla (#9444, #9594).
 CI_CONFIGS="$CI_CONFIGS retained-copies/R-9444 retained-copies/R-9594"
 BUG_CONFIGS="$BUG_CONFIGS retained-copies/R-9444-prefix:RetainedNamed retained-copies/R-9444-order-prefix:RetainedNamed retained-copies/R-9594-prefix:RetainedNamed"
+# repoint-plan/CdkdRepointPlan.tla (#9562).
+CI_CONFIGS="$CI_CONFIGS repoint-plan/R"
+BUG_CONFIGS="$BUG_CONFIGS repoint-plan/R-prefix:PlanShowsEveryDelete repoint-plan/R-sweep-prefix:PlanShowsEveryDelete repoint-plan/R-pending-prefix:PlanShowsEveryDelete repoint-plan/R-carry-prefix:PlanShowsEveryDelete repoint-plan/R-failed-prefix:PlanShowsEveryDelete repoint-plan/R-revision-prefix:PlanShowsEveryDelete repoint-plan/R-additive-prefix:PlanShowsEveryDelete repoint-plan/R-reached-prefix:PlanShowsEveryDelete repoint-plan/R-failedreader-prefix:PlanShowsEveryDelete repoint-plan/R-held-prefix:PlanShowsEveryDelete repoint-plan/R-refusal-prefix:PlanShowsEveryRefusal repoint-plan/R-isolated-prefix:RunUnchanged repoint-plan/R-asks-prefix:RunUnchanged repoint-plan/R-registry-prefix:PlanShowsEveryRefusal repoint-plan/R-unplanned-prefix:PlanShowsEveryRefusal repoint-plan/R-narrow-prefix:PlanExactOutsideReach repoint-plan/R-check-prefix:PlanShowsEveryDelete repoint-plan/R-self-prefix:PlanShowsEveryRefusal repoint-plan/R-copy-prefix:PlanShowsEveryRefusal repoint-plan/R-readercopy-prefix:PlanShowsEveryRefusal"
 # queued-reader-hold/CdkdQueuedReaderHold.tla (#9641).
 CI_CONFIGS="$CI_CONFIGS queued-reader-hold/Q queued-reader-hold/Q-registry"
 BUG_CONFIGS="$BUG_CONFIGS queued-reader-hold/Q-prefix:NoUnusedKept queued-reader-hold/Q-release-prefix:NoDeleteUnderReader queued-reader-hold/A-prefix:NoDeleteUnderReader"
@@ -161,6 +167,9 @@ BUG_CONFIGS="$BUG_CONFIGS lost-child-readers/L-prefix:ReaderOnLiveChild"
 # migrate-nested-outputs/CdkdMigrateNestedOutputs.tla (#9198).
 CI_CONFIGS="$CI_CONFIGS migrate-nested-outputs/M"
 BUG_CONFIGS="$BUG_CONFIGS migrate-nested-outputs/M-prefix:ExportsServed migrate-nested-outputs/M-root-prefix:ExportsServed"
+# output-preview/CdkdOutputPreview.tla (#9926).
+CI_CONFIGS="$CI_CONFIGS output-preview/P"
+BUG_CONFIGS="$BUG_CONFIGS output-preview/P-alias-prefix:NoSpeculation output-preview/P-name-prefix:NoSpeculation output-preview/P-sibling-prefix:NoSpeculation"
 # lost-resolvers/CdkdLostResolvers.tla.
 CI_CONFIGS="$CI_CONFIGS lost-resolvers/LR"
 BUG_CONFIGS="$BUG_CONFIGS lost-resolvers/LR-prefix:ResolverBackOrNamed"
@@ -346,6 +355,12 @@ BUG_CONFIGS="$BUG_CONFIGS list-entry-removal/E-prefix:SuccessIsDeployed list-ent
 # pending-id-add/CdkdPendingIdAdd.tla (#9372).
 CI_CONFIGS="$CI_CONFIGS pending-id-add/P"
 BUG_CONFIGS="$BUG_CONFIGS pending-id-add/P-prefix:RecordIsLive"
+# force-quit-update/CdkdForceQuitUpdate.tla (#9940).
+CI_CONFIGS="$CI_CONFIGS force-quit-update/Q"
+BUG_CONFIGS="$BUG_CONFIGS force-quit-update/Q-note-prefix:SuccessIsDeployed force-quit-update/Q-wait-prefix:NeverRefused"
+# busy-call/CdkdBusyCall.tla (#9924, #9927).
+CI_CONFIGS="$CI_CONFIGS busy-call/B busy-call/B-create"
+BUG_CONFIGS="$BUG_CONFIGS busy-call/B-prefix:BusyNeverFails busy-call/B-create-prefix:BusyNeverFails busy-call/B-create-long:BusyNeverFails"
 # endpoint-change/CdkdEndpointChange.tla (#9367).
 CI_CONFIGS="$CI_CONFIGS endpoint-change/E"
 BUG_CONFIGS="$BUG_CONFIGS endpoint-change/E-prefix:OthersRestored endpoint-change/E-wait-prefix:OthersRestored"
@@ -447,6 +462,7 @@ module_for() {
     lost-child-readers) echo CdkdLostChildReaders.tla ;;
     lost-resolvers) echo CdkdLostResolvers.tla ;;
     migrate-nested-outputs) echo CdkdMigrateNestedOutputs.tla ;;
+    output-preview) echo CdkdOutputPreview.tla ;;
     regenerated-secret) echo CdkdRegeneratedSecret.tla ;;
     band-recreate) echo CdkdBandRecreate.tla ;;
     gc-scan) echo CdkdGcScan.tla ;;
@@ -479,6 +495,7 @@ module_for() {
     attempt-guard) echo CdkdAttemptGuard.tla ;;
     moved-id-cleanup) echo CdkdMovedIdCleanup.tla ;;
     retained-copies) echo CdkdRetainedCopies.tla ;;
+    repoint-plan) echo CdkdRepointPlan.tla ;;
     queued-reader-hold) echo CdkdQueuedReaderHold.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
     create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
@@ -494,6 +511,8 @@ module_for() {
     list-entry-removal) echo CdkdListEntryRemoval.tla ;;
     lattice-target-drain) echo CdkdLatticeDrain.tla ;;
     throttled-destroy) echo CdkdThrottledDestroy.tla ;;
+    force-quit-update) echo CdkdForceQuitUpdate.tla ;;
+    busy-call) echo CdkdBusyCall.tla ;;
     endpoint-change) echo CdkdEndpointChange.tla ;;
     pending-id-add) echo CdkdPendingIdAdd.tla ;;
     reverted-version) echo CdkdRevertedVersion.tla ;;
@@ -708,7 +727,7 @@ mbt() {
 # checks the i-th model of CI_SPLIT_MODELS, and part n every other model, so
 # the parts cover CI_CONFIGS whatever is added to it. n must be one more than
 # the models listed, so a matrix that drops a part is refused, not left short.
-CI_SPLIT_MODELS="rollback-order lock"
+CI_SPLIT_MODELS="rollback-order lock repoint-plan"
 
 ci_configs() {
   local sel=${1:-} split i n entry model m hit

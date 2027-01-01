@@ -111,12 +111,14 @@ import {
 import { writeOnlySecretsForUpdate } from './update-in-place/write-only-secret-skip.js';
 import { baselinePendingField } from '../observed-capture-missed.js';
 import { takeCurrentVersions, versionsAfterUpdate } from '../same-content-versions.js';
+import { followPortMove } from '../../provisioning/db-cluster-member-port.js';
 
 export async function updateInPlace(
   engine: DeployEngine,
   {
     changedProperties,
     noEchoOnlyChangedProperties,
+    changedAsWritten,
     conditions,
     counts,
     currentProps,
@@ -141,6 +143,7 @@ export async function updateInPlace(
   }: {
     changedProperties: ReadonlySet<string>;
     noEchoOnlyChangedProperties?: ReadonlySet<string>;
+    changedAsWritten?: ReadonlySet<string>;
     conditions: Record<string, boolean> | undefined;
     counts: ProvisionCounts | undefined;
     currentProps: Record<string, unknown>;
@@ -474,8 +477,16 @@ export async function updateInPlace(
               }),
               ...removal.context,
               changedProperties: changedForProvider,
-              ...noEchoUpdateContext(engine, logicalId, noEchoOnlyForProvider, changedForProvider),
+              ...noEchoUpdateContext(
+                engine,
+                logicalId,
+                noEchoOnlyForProvider,
+                changedForProvider,
+                changedAsWritten
+              ),
+              ...(changedAsWritten !== undefined && { changedAsWritten }),
               ...sinks,
+              ...(accepted.noteRequest && { noteRequest: accepted.noteRequest }),
               ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
               ...recordObservedContext(unsettled, currentResource),
               recordSecretProperties: secretPropertiesOf(currentResource.properties),
@@ -508,7 +519,7 @@ export async function updateInPlace(
     engine.replacementRun.settleProviderOldDelete(logicalId, result);
     if (result.sentNothing === true) engine.replacementRun.updatesThatSentNothing.add(logicalId);
     engine.unsettledMarks.delete(logicalId);
-    engine.replacementRun.acceptedWrites.delete(logicalId);
+    engine.replacementRun.noteUpdateReturned(logicalId, result);
     attemptMarks = engine.unsettledItemMarks.get(logicalId);
     engine.unsettledItemMarks.delete(logicalId);
     // Only the provider's own partial replacement goes here; the deliberate Retain survivor is
@@ -831,6 +842,8 @@ export async function updateInPlace(
       observedBaselineRefusalReason: 'unverifiable-parameter' as const,
     }),
   };
+  engine.replacementRun.noteUpdateRecorded(logicalId, result);
+  followPortMove(stateResources, logicalId, currentResource);
   engine.stackRecordsView?.ccCreateKeys?.record(logicalId, stateResources[logicalId]);
   clearCreatedReport();
   // The claim stays 'update' even after a replacement: a principal claims only on its own Policies

@@ -33,9 +33,13 @@ export const isTransformType = (type: string): boolean => type.startsWith('AWS::
 
 const DISCONTINUED = 'service discontinued: in no regional registry bundle, the spec keeps it';
 const REMOVED = 'in no regional registry schema (15 regions read), the spec keeps it';
+const WITHDRAWN = 'withdrawn by AWS: DescribeType answers TypeNotFoundException in every region, the spec keeps it';
 
 export const SPEC_ONLY: Readonly<Record<string, string>> = {
   'type AWS::CDK::Metadata': 'a no-op CDK adds to every stack: DescribeType answers TypeNotFoundException',
+  'type AWS::AuditManager::AssessmentFramework': WITHDRAWN,
+  'type AWS::EC2::SecondaryNetwork': WITHDRAWN,
+  'type AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint': WITHDRAWN,
   'type AWS::IoTEvents::AlarmModel': DISCONTINUED,
   'type AWS::IoTEvents::DetectorModel': DISCONTINUED,
   'type AWS::IoTEvents::Input': DISCONTINUED,

@@ -57,6 +57,8 @@ const DECISIONS: Readonly<Record<string, string>> = {
   'src/deployment/stack-records-scope.ts':
     'drops sibling-owned members from the drift baseline; the own-write key list is separate',
   'src/provisioning/readback-key-aliases.ts': 'respells a key of an earlier record, never saved',
+  'src/provisioning/exclusive-modes.ts':
+    "on load by drift, drops a stored snapshot's settings of another mode: no own write",
   'src/provisioning/cloud-control/versioned-read-members.ts':
     'on load, takes a member from the version object an earlier read stored: no own write (go-to-k/cdkd#9269)',
   'src/deployment/deploy-engine/observed-capture-expected.ts':
@@ -71,6 +73,8 @@ const DECISIONS: Readonly<Record<string, string>> = {
     'a sibling record handed to a read, never saved (go-to-k/cdkd#9645)',
   'src/deployment/cross-stack-writers.ts':
     'a record of another stack handed to a read, never saved (go-to-k/cdkd#9645)',
+  'src/deployment/expected-baseline.ts':
+    'a copy for the drift comparator, never saved; only members of a held key are added (go-to-k/cdkd#9920)',
   'src/deployment/unsent-baseline.ts': 'a copy for the drift comparator, never saved (go-to-k/cdkd#8969)',
   'src/deployment/unsent-members.ts': 'a copy for the drift comparator, never saved (go-to-k/cdkd#9714)',
   'src/deployment/rollback-executor/prior-baseline.ts':

@@ -518,11 +518,14 @@ They yield no candidate (`SPEC_TYPES_WITHOUT_REGISTRY_SCHEMA`).
 | `AWS::Serverless::LayerVersion` | an AWS::Serverless type: the SAM transform expands it before any deploy, so cdkd never sees it |
 | `AWS::Serverless::SimpleTable` | an AWS::Serverless type: the SAM transform expands it before any deploy, so cdkd never sees it |
 | `AWS::Serverless::StateMachine` | an AWS::Serverless type: the SAM transform expands it before any deploy, so cdkd never sees it |
+| `AWS::AuditManager::AssessmentFramework` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::CDK::Metadata` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
+| `AWS::EC2::SecondaryNetwork` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::IoTEvents::AlarmModel` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::IoTEvents::DetectorModel` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::IoTEvents::Input` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::IoTFleetHub::Application` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
+| `AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::LookoutMetrics::Alert` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::LookoutMetrics::AnomalyDetector` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::LookoutVision::Project` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |

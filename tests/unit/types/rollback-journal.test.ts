@@ -697,6 +697,23 @@ describe('parseRollbackJournal refuses a malformed operation (issue #3140)', () 
     ).toContain('sentAsChanged is only valid on an UPDATE.');
   });
 
+  it('accepts cutOffMarks as an object on an UPDATE only', () => {
+    const update = { ...op, changeType: 'UPDATE', previousState: { physicalId: 'p' } };
+    const cutOffMarks = { unsettledProperties: ['Tags'] };
+    expect(
+      parseRollbackJournal(journalWith([], [{ ...update, cutOffMarks }]), 'S').segments[0]!
+        .failedOperations![0]
+    ).toMatchObject({ cutOffMarks });
+    for (const bad of ['A', ['A'], null]) {
+      expect(messageOf(journalWith([], [{ ...update, cutOffMarks: bad }]))).toContain(
+        'cutOffMarks must be an object when present'
+      );
+    }
+    expect(
+      messageOf(journalWith([], [{ ...update, changeType: 'CREATE', cutOffMarks }]))
+    ).toContain('cutOffMarks is only valid on an UPDATE.');
+  });
+
   // go-to-k/cdkd#4604: the pair lets the classifier delete an orphan beside
   // the record it names, so a value outside the engine's shape is planted.
   it('refuses a planted replacedPhysicalId / replacedResourceType pair', () => {

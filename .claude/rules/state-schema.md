@@ -112,7 +112,7 @@ Id stacks only: the generated-name suffix hashes the generation (`src/state/name
 
 ## `conditionVerdicts` (no bump)
 
-A deploy's verdict for each condition `cdkd diff` cannot evaluate (its closure reads a secret-fed parameter). `fingerprint` hashes the condition's definitions and the inputs they read (a secret-fed one as its `{{resolve:...}}`); the diff reuses one ONLY on an equal fingerprint, else FALSE. All three: `src/deployment/condition-verdicts.ts`. Absent/malformed = none (`readRecordedConditionVerdicts`); spreading writers carry it.
+A deploy's verdict for each condition `cdkd diff` cannot evaluate (its closure reads a secret-fed parameter). `fingerprint` hashes the condition's definitions and the inputs they read (a secret-fed one as its `{{resolve:...}}`); the diff reuses one ONLY on an equal fingerprint (unequal = undecided, none = FALSE). All three: `src/deployment/condition-verdicts.ts`. Absent/malformed = none (`readRecordedConditionVerdicts`); spreading writers carry it.
 
 ## `outputs`
 

@@ -777,6 +777,8 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'deployment/intrinsic-resolver/pseudo-parameter-values.ts': 'the entry point',
   'utils/aws-partition.ts': 'the partition table the entry point derives Partition and URLSuffix from',
   'synthesis/transient-stack-values.ts': 'gives no value: turns a transient value back into the Ref',
+  'synthesis/macro-expander.ts': 'gives no value: names what an added parameter is turned back into',
+  'synthesis/nested-macro-expansion.ts': "the top-level stack's own name, passed on to a nested stack",
   'assets/asset-redirect.ts': 'folds asset names in the spelling of the asset-manifest region',
   'assets/asset-manifest-loader.ts': 'asset manifest placeholders, a cx-api contract',
   'assets/file-asset-publisher.ts': 'asset manifest placeholders, a cx-api contract',
@@ -798,6 +800,8 @@ const ALLOWED_SHAPES: Readonly<Record<string, readonly string[]>> = {
   'deployment/intrinsic-resolver/pseudo-parameter-values.ts': ['bag field', 'equality ternary', 'switch case'],
   'local/ecs-task-resolver/role-arn.ts': ['placeholder constant'],
   'provisioning/providers/glue/ids-catalog.ts': ['placeholder constant'],
+  'synthesis/macro-expander.ts': ['restore target'],
+  'synthesis/nested-macro-expansion.ts': ['map set'],
   'synthesis/transient-stack-values.ts': ['restore target'],
   'utils/aws-partition.ts': ['bag shorthand'],
 };

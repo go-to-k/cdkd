@@ -934,6 +934,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'go-to-k/cdkd#9838: which keys a left failed update may have sent; a wrong yes names one more key, which the guard holds on',
   },
+  'src/provisioning/uncaptured-keys.ts#keysProviderCompletes#mentionsMask(properties?.[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9920: a hit only sends the key to the template comparison, which masks it as for any record; it prints no value',
+  },
   'src/deployment/deploy-engine/reverted-nested-runs.ts#holdsOnlyReverted#holdsMaskLeaf(row.properties?.[name])': {
     count: 1,
     why: 'over-asks: a nested stack left out for it is named by a warning on every deploy',

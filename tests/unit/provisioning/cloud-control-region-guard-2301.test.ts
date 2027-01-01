@@ -24,7 +24,8 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 
 const mockWriteOnlyLookup = vi.fn(() => Promise.resolve(new Set<string>()));
-vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
+vi.mock('../../../src/provisioning/write-only-properties.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   getTopLevelWriteOnlyProperties: () => mockWriteOnlyLookup(),
 }));
 

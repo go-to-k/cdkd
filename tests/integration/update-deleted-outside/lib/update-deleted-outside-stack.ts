@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
@@ -15,6 +16,15 @@ export class UpdateDeletedOutsideStack extends cdk.Stack {
       });
       // verify.sh reads records and greps output by these fixed logical ids.
       (target.node.defaultChild as sqs.CfnQueue).overrideLogicalId('Target');
+      const group = new logs.CfnLogGroup(this, 'Group', {
+        logGroupName: `/apps/${this.stackName}`,
+        retentionInDays: 3,
+      });
+      new ssm.CfnParameter(this, 'ArnReference', {
+        name: `/cdkd-integ/${this.stackName}/arn`,
+        type: 'String',
+        value: group.attrArn,
+      });
     }
     // Both providers mark a property before they send it; only the stream's has a transition read.
     if (!modes.has('marked-removed')) {
@@ -29,7 +39,7 @@ export class UpdateDeletedOutsideStack extends cdk.Stack {
       new cdk.CfnResource(this, 'Bucket', {
         type: 'AWS::S3Tables::TableBucket',
         properties: {
-          TableBucketName: `${this.stackName.toLowerCase()}-${this.account}`,
+          TableBucketName: `${this.stackName.toLowerCase()}-${this.account}${process.env['CDKD_TEST_TABLE_SUFFIX'] ?? ''}`,
           UnreferencedFileRemoval: {
             Status: 'Enabled',
             UnreferencedDays: 5,

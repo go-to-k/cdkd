@@ -43,8 +43,6 @@ const DELETE_FIRST_IN_SLOT: Readonly<Record<string, (view: SlotView) => boolean>
     v.same('NetworkInterfaceId') || (v.same('InstanceId') && v.same('DeviceIndex')),
   'AWS::EC2::TransitGatewayRouteTableAssociation': (v) => v.same('TransitGatewayAttachmentId'),
   'AWS::EKS::IdentityProviderConfig': (v) => v.same('ClusterName'),
-  'AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint': (v) =>
-    v.same('IdentityProviderArn'),
   'AWS::Logs::AccountPolicy': (v) => v.same('PolicyType') && v.sameOrUnset('SelectionCriteria'),
   // Another profile shares the VPC only under a priority of its own.
   'AWS::Route53Profiles::ProfileAssociation': (v) =>

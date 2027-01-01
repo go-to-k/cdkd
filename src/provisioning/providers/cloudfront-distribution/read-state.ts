@@ -7,7 +7,7 @@ import {
   NoSuchResource,
   type DistributionConfig,
 } from '@aws-sdk/client-cloudfront';
-import { DISTRIBUTION_LIST_ORDER, isStagingConfig } from './shared.js';
+import { DISTRIBUTION_LIST_ORDER, isStagingConfig, loggingWithoutBucket } from './shared.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import {
@@ -75,7 +75,7 @@ export function canonicalizeDriftProperties(
   resourceType: string,
   properties: Record<string, unknown>
 ): Record<string, unknown> {
-  return withoutStagingPolicyId(resourceType, withoutCallerReference(resourceType, properties));
+  return withoutStagingPolicyId(resourceType, canonicalConfig(resourceType, properties));
 }
 
 function withoutStagingPolicyId(
@@ -106,24 +106,20 @@ export function canonicalizeUnsettledProperties(
   resourceType: string,
   properties: Record<string, unknown>
 ): Record<string, unknown> {
-  return withoutCallerReference(resourceType, properties);
+  return canonicalConfig(resourceType, properties);
 }
 
-function withoutCallerReference(
+function canonicalConfig(
   resourceType: string,
   properties: Record<string, unknown>
 ): Record<string, unknown> {
   if (resourceType !== 'AWS::CloudFront::Distribution') return properties;
   const config = properties['DistributionConfig'];
-  if (
-    typeof config !== 'object' ||
-    config === null ||
-    Array.isArray(config) ||
-    !hasOwnKey(config, 'CallerReference')
-  ) {
-    return properties;
-  }
+  if (typeof config !== 'object' || config === null || Array.isArray(config)) return properties;
+  const logging = loggingWithoutBucket((config as Record<string, unknown>)['Logging']);
+  if (!logging && !hasOwnKey(config, 'CallerReference')) return properties;
   const { CallerReference: _dropped, ...rest } = config as Record<string, unknown>;
+  if (logging) rest['Logging'] = logging;
   return { ...properties, DistributionConfig: rest };
 }
 
@@ -175,30 +171,32 @@ export async function importImpl(
   return null;
 }
 
-/** With no `Locations`, `convertToSdkFormat` sends `none` whatever type the template declares. */
 export function getMirroredMembers(
   this: CloudFrontDistributionProvider,
   resourceType: string,
   properties: Record<string, unknown>
 ): Promise<MirroredMember[]> {
-  const path = ['DistributionConfig', 'Restrictions', 'GeoRestriction'];
-  const geo = path.reduce<unknown>(
-    (value, key) =>
-      typeof value === 'object' && value !== null
-        ? (value as Record<string, unknown>)[key]
-        : undefined,
-    properties
-  ) as Record<string, unknown> | undefined;
-  if (
-    resourceType !== 'AWS::CloudFront::Distribution' ||
-    typeof geo !== 'object' ||
-    geo === null ||
-    geo['RestrictionType'] === undefined ||
-    ['Locations', 'Items', 'Quantity'].some((key) => geo[key] !== undefined)
-  ) {
-    return Promise.resolve([]);
+  if (resourceType !== 'AWS::CloudFront::Distribution') return Promise.resolve([]);
+  const config = properties['DistributionConfig'] as Record<string, unknown> | undefined;
+  const mirrors: MirroredMember[] = [];
+  if (loggingWithoutBucket(config?.['Logging'])) {
+    mirrors.push({
+      path: ['DistributionConfig', 'Logging', 'Prefix'],
+      holdsDeclared: (live) => live === '',
+    });
   }
-  return Promise.resolve([
-    { path: [...path, 'RestrictionType'], holdsDeclared: (live) => live === 'none' },
-  ]);
+  const restrictions = config?.['Restrictions'] as Record<string, unknown> | undefined;
+  const geo = restrictions?.['GeoRestriction'] as Record<string, unknown> | undefined;
+  if (
+    typeof geo === 'object' &&
+    geo !== null &&
+    geo['RestrictionType'] !== undefined &&
+    !['Locations', 'Items', 'Quantity'].some((key) => geo[key] !== undefined)
+  ) {
+    mirrors.push({
+      path: ['DistributionConfig', 'Restrictions', 'GeoRestriction', 'RestrictionType'],
+      holdsDeclared: (live) => live === 'none',
+    });
+  }
+  return Promise.resolve(mirrors);
 }

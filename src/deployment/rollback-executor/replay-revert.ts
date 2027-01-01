@@ -35,6 +35,13 @@ import { deepEqual, movedIdLeftForCleanup } from './plan.js';
 import { nothingToRevert, templatePoliciesDiffer, withPreviousPolicies } from './plan/classify.js';
 import { noteLeftLiveCopy, queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
 import {
+  crossRunIdentityBeforeSend,
+  crossRunIdentitySkipped,
+  skipUnlessCrossRunIdentity,
+} from './cross-run-identity-skip.js';
+import { crossRunIdentities } from './recreated-copy-vouch.js';
+import { noteRevertOnRecreatedCopy } from './cross-run-identity-skip.js';
+import {
   movedOffIdAlreadyDeleted,
   movedOffIdWasReused,
   replayMovedIdReadopt,
@@ -109,6 +116,7 @@ import { restoredBaseline, withUnprovenUnsettled } from '../unsettled-convergenc
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 import { noteDeletedCopy } from './delete-first-readers.js';
 import { noteNewCopyKept } from './reversal-stamp.js';
+import { followPortMove } from '../../provisioning/db-cluster-member-port.js';
 
 /**
  * No `reason` for a deferred delete that was never sent: a reason on the event marks a survivor
@@ -719,10 +727,37 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
           isInterrupted,
           secrets,
           mask,
-          ctx.logOnlyNeedlesFor?.(op.logicalId)
+          ctx.logOnlyNeedlesFor?.(op.logicalId),
+          false,
+          countedRead
         )
       )
     );
+  // Only an earlier run's re-create made this copy: send each attempt only while AWS answers its
+  // identity.
+  const identityRead = crossRunIdentityBeforeSend(s, current.physicalId);
+  let sends = 0;
+  const countedRead =
+    identityRead &&
+    (async () => {
+      await identityRead();
+      sends++;
+    });
+  // The put-back's read refusing leaves the revert landed, but the copy is no longer ours.
+  let putBackSkipped = false;
+  const putBackRead =
+    countedRead &&
+    (() =>
+      countedRead().catch((error: unknown) => {
+        putBackSkipped ||= crossRunIdentitySkipped(error);
+        throw error;
+      }));
+  // Before the unsettled mark is saved too: a skip that sent nothing leaves nothing to resend.
+  if (identityRead !== undefined && (await skipUnlessCrossRunIdentity(s, current.physicalId))) {
+    // The segment's saves mark every revert's keys until it settles: not this one's.
+    await ctx.afterSkip?.(op.logicalId, false);
+    return;
+  }
   // Before the revert is marked sent: a hold sends nothing.
   await currentAttemptGuard()?.admit({
     logicalId: op.logicalId,
@@ -742,12 +777,21 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
         ...{ logicalId: op.logicalId, resourceType: op.resourceType, restored: record, current },
         ...{ held: kept, viaCloudControl, warn: warnKept },
       })),
-  }).catch((error: unknown) => {
+  }).catch(async (error: unknown) => {
     stateResources[op.logicalId] = owed.keptOn(stateResources[op.logicalId]!);
-    throw error;
+    if (!crossRunIdentitySkipped(error)) throw error;
+    // An earlier attempt may have landed: save what it owes. None did: withdraw the marks, which
+    // would make the next deploy send them to another owner's resource.
+    await ctx.afterSkip?.(op.logicalId, sends > 0);
+    return undefined;
   });
+  if (reverted === undefined) return;
   const { result: revertResult, desired: desiredProps } = reverted;
   restored = reverted.record;
+  // A copy only an earlier run re-created keeps the identity its create returned, not the old one's.
+  if (crossRunIdentities(op.logicalId, current.physicalId) !== undefined) {
+    restored = onRecordedCopy(restored, current, undefined);
+  }
   // `NoEcho` returned attributes must become needles BEFORE the redaction below, or they persist
   // in the clear.
   if (revertResult) recordNoEchoAttributeValues(revertResult, secrets, desiredProps);
@@ -769,47 +813,50 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     secrets,
     ctx.region
   );
+  const refreshed = await withRefreshedObservedBaseline(revertedRecord, {
+    provider,
+    routedTo: revertVia,
+    providerRegistry: ctx.providerRegistry,
+    op,
+    tagSends,
+    leftOut: revertResult?.leftOutProperties,
+    desiredProps: reverted.template,
+    sentBeside: reverted.beside,
+    restored: restoreBase,
+    stateResources,
+    secrets,
+    noEcho,
+    mask,
+    logger,
+    inScope: inOriginalPrefix,
+    capture: ctx.captureObservedState,
+    otherStacks: ctx.otherStacks,
+    publicTokens: new Set([ctx.region, stackName]),
+    ...putBackAfter(revertResult, {
+      provider,
+      op,
+      physicalId: revertAddressedId,
+      forwardProps: currentProps,
+      applied: true,
+      restored,
+      current,
+      maskStackSecretNames: replayStackMask(s),
+      shared: {
+        ...(revertClaimed && { inlinePolicyClaimed: revertClaimed }),
+        ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
+      },
+      ctx,
+      isInterrupted,
+      secrets,
+      mask,
+      inScope: inOriginalPrefix,
+      beforeSend: putBackRead,
+    }),
+  });
+  // A put-back refused by the identity read read the baseline from a copy that is not ours.
   stateResources[op.logicalId] = maskRestoredNoEchoRecord(
     redactRollbackRecord(
-      await withRefreshedObservedBaseline(revertedRecord, {
-        provider,
-        routedTo: revertVia,
-        providerRegistry: ctx.providerRegistry,
-        op,
-        tagSends,
-        leftOut: revertResult?.leftOutProperties,
-        desiredProps: reverted.template,
-        sentBeside: reverted.beside,
-        restored: restoreBase,
-        stateResources,
-        secrets,
-        noEcho,
-        mask,
-        logger,
-        inScope: inOriginalPrefix,
-        capture: ctx.captureObservedState,
-        otherStacks: ctx.otherStacks,
-        publicTokens: new Set([ctx.region, stackName]),
-        ...putBackAfter(revertResult, {
-          provider,
-          op,
-          physicalId: revertAddressedId,
-          forwardProps: currentProps,
-          applied: true,
-          restored,
-          current,
-          maskStackSecretNames: replayStackMask(s),
-          shared: {
-            ...(revertClaimed && { inlinePolicyClaimed: revertClaimed }),
-            ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
-          },
-          ctx,
-          isInterrupted,
-          secrets,
-          mask,
-          inScope: inOriginalPrefix,
-        }),
-      }),
+      putBackSkipped ? revertedRecord : refreshed,
       secrets,
       new Set([ctx.region, stackName]),
       restored.properties,
@@ -844,6 +891,8 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   );
   const left = { op, current, noEcho, stateResources, stackName, ctx };
   stateResources[op.logicalId] = withMaskedValuesLeft(stateResources[op.logicalId]!, left);
+  noteRevertOnRecreatedCopy(op, current, s.moves);
+  followPortMove(stateResources, op.logicalId, current);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   // This run's revert left the previous copy on a moved or answered id: an older op on the
   // previous id owns it (#9435).
@@ -870,7 +919,9 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     );
   }
   const rollbackPartial = updatePartialReason(revertResult);
-  if (rollbackPartial !== undefined) {
+  if (putBackSkipped) {
+    // The skip's warning is the op's line.
+  } else if (rollbackPartial !== undefined) {
     // Keep the mask: `updatePartialMessage` renders provider-authored prose about a bag this
     // replay resolved to plaintext.
     logger.warn(
@@ -880,6 +931,8 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     logger.info(`  Rollback: ${safe(op.logicalId)} restored ${revertedHow(op)}`);
   }
   await afterOp?.(op.logicalId);
+  // The skip is the op's recorded outcome.
+  if (putBackSkipped) return;
   ctx.recordEvent?.({
     eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
     stackName,
@@ -906,7 +959,7 @@ function answeredMove(
     : undefined;
 }
 
-function onRecordedCopy(
+export function onRecordedCopy(
   restored: ResourceState,
   current: ResourceState,
   answered: string | undefined

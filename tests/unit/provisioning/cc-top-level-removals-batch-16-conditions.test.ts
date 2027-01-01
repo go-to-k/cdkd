@@ -137,6 +137,7 @@ const REFUSED_BY_A_SIBLING_VALUE: ReadonlyArray<
   ['AWS::MediaTailor::Function', 'AwsServiceRequestConfiguration', 'FunctionType', ['AWS_SERVICE_REQUEST'], ['HTTP_REQUEST']],
   ['AWS::MediaTailor::Function', 'ConcurrentExecutorConfiguration', 'FunctionType', ['CONCURRENT_EXECUTOR'], ['HTTP_REQUEST']],
   ['AWS::MediaTailor::Function', 'CustomOutputConfiguration', 'FunctionType', ['CUSTOM_OUTPUT'], ['HTTP_REQUEST']],
+  ['AWS::MediaTailor::Function', 'DashNodeProcessorConfiguration', 'FunctionType', ['DASH_NODE_PROCESSOR'], ['HTTP_REQUEST']],
   ['AWS::MediaTailor::Function', 'HlsTagProcessorConfiguration', 'FunctionType', ['HLS_TAG_PROCESSOR'], ['HTTP_REQUEST']],
   ['AWS::MediaTailor::Function', 'HttpRequestConfiguration', 'FunctionType', ['HTTP_REQUEST'], ['CUSTOM_OUTPUT']],
   ['AWS::MediaTailor::Function', 'SequentialExecutorConfiguration', 'FunctionType', ['SEQUENTIAL_EXECUTOR'], ['HTTP_REQUEST']],
@@ -219,7 +220,7 @@ describe('batch 16 refusals (go-to-k/cdkd#8040)', () => {
     const plain = NO_LIFT.flatMap(([type, properties]) => properties.map((p) => `${type}.${p}`));
     const recorded = [...CC_TOP_LEVEL_REMOVALS].flatMap(([type, rows]) =>
       Object.entries(rows)
-        .filter(([, row]) => refusesRemoval(row) && ((row.measuredOn === '2026-12-24' && ['#8040', '#9153'].includes(row.evidence)) || row.evidence === '#9489'))
+        .filter(([, row]) => refusesRemoval(row) && ((row.measuredOn === '2026-12-24' && ['#8040', '#9153'].includes(row.evidence)) || ['#9489', '#9904'].includes(row.evidence)))
         .map(([property]) => `${type}.${property}`)
     );
     expect(recorded.sort()).toEqual([...pairs, ...plain, 'AWS::ARCZonalShift::ZonalAutoshiftConfiguration.PracticeRunConfiguration', 'AWS::DataZone::Domain.SingleSignOn', 'AWS::Transfer::Server.EndpointDetails', 'AWS::Transfer::Server.EndpointType'].sort());

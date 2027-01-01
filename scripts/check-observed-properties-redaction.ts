@@ -210,12 +210,11 @@ export const EXEMPTIONS: readonly Exemption[] = [
       'none; what is left was judged at the site that wrote it',
   },
   {
-    file: 'src/provisioning/providers/elbv2/oidc-secret.ts',
-    fn: 'withoutRecordOidcSecret',
+    file: 'src/provisioning/exclusive-modes.ts',
+    fn: 'withOneModeRecorded',
     count: 1,
     reason:
-      'a state load (go-to-k/cdkd#8399) takes one member, an OIDC client secret, out of the stored bag ' +
-      'and adds none',
+      'drift drops members of a stored snapshot on load, or sets a constant mode default; it copies no AWS read',
   },
   {
     file: 'src/provisioning/cloud-control/versioned-read-members.ts',
@@ -268,6 +267,15 @@ export const EXEMPTIONS: readonly Exemption[] = [
     count: 1,
     reason:
       "the comparator's in-memory copy of a record with the baseline to store, which is redacted when it is saved (#9714)",
+  },
+  {
+    file: 'src/deployment/expected-baseline.ts',
+    fn: 'withOlderBaselineCompleted',
+    count: 1,
+    reason:
+      'the stored baseline with members of the same record\'s declared properties added ' +
+      '(`completeOlderBaseline` gets no AWS read), on a copy for the comparator; a deploy passes resolved ' +
+      'properties, and what it keeps of them leaves through the persist choke point like the read',
   },
   {
     file: 'src/deployment/unsent-baseline.ts',
@@ -380,13 +388,6 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     reason: 'a baseline loses the members another record may own as a redacted value, never gains one (#8931)',
   },
   {
-    file: 'src/provisioning/providers/elbv2/oidc-secret.ts',
-    fn: 'withoutRecordOidcSecret',
-    count: 1,
-    kind: 'stored-rewrite',
-    reason: 'a stored baseline loses the OIDC client secret an older capture kept (#8399)',
-  },
-  {
     file: 'src/cli/commands/import/observed-capture.ts',
     fn: 'captureObservedForImportedResources',
     count: 1,
@@ -458,6 +459,13 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     reason: 'the baseline to store on an in-memory copy for the comparator, never saved (#9714)',
   },
   {
+    file: 'src/deployment/expected-baseline.ts',
+    fn: 'withOlderBaselineCompleted',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'the stored baseline with declared members an older cdkd never read, for the comparator',
+  },
+  {
     file: 'src/deployment/unsent-baseline.ts',
     fn: 'keepUnsent',
     count: 1,
@@ -507,6 +515,13 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     count: 1,
     kind: 'stored-rewrite',
     reason: 'an API Gateway Method baseline stored in the SDK shape takes CloudFormation\'s names and response lists (#8690)',
+  },
+  {
+    file: 'src/provisioning/exclusive-modes.ts',
+    fn: 'withOneModeRecorded',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'a stored snapshot without the settings of a mode its template does not name',
   },
   {
     file: 'src/provisioning/cloud-control/versioned-read-members.ts',

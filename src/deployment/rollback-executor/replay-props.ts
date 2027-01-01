@@ -37,6 +37,7 @@ import {
   type RecordedSecretValues,
 } from '../secret-redaction.js';
 import { defineOwnKey } from '../../utils/own-keys.js';
+import { refuseUnescapedReference } from '../intrinsic-resolver/dynamic-refs.js';
 import { pointerTo, trimsOfLeaf } from '../trimmed-references.js';
 import {
   ReplayResolvers,
@@ -76,7 +77,7 @@ export async function resolveReplayProps(
       refuseUnprovenReplaySecret(v, path, logicalId, execCtx, recordedRegions);
       const trims = trimsOfLeaf(provenance, v, pointer);
       const leafPins = await pins.forLeaf(v, recordedRegions);
-      return await resolveLeafByRegion(
+      const filled = await resolveLeafByRegion(
         v,
         path,
         logicalId,
@@ -89,6 +90,7 @@ export async function resolveReplayProps(
         },
         recordedRegions
       );
+      return refuseUnescapedReference(v, filled, leafPins);
     }
     if (Array.isArray(v)) {
       const out: unknown[] = new Array(v.length) as unknown[];

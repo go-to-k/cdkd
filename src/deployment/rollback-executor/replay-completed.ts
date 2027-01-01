@@ -1,4 +1,5 @@
 import { restoredRecordsOf } from './plan/new-copy-readers.js';
+import { readerRepointOp } from './reader-repoint-op.js';
 import {
   noteRegeneratedNow,
   noteRegeneratedSecrets,
@@ -68,6 +69,7 @@ import {
   revertReferences,
 } from './plan.js';
 import { isReplacementOp } from './plan/classify.js';
+import { warnOfUnmatchableMove } from './unmatchable-move-warning.js';
 import { noteJournaledDeletedCopies, warnReaderOfDeletedCopy } from './delete-first-readers.js';
 import { recordRollbackSkip, retainedSurvivorId, safe, shownLogicalId } from './messages.js';
 import {
@@ -84,6 +86,7 @@ import {
   type RevisionMoves,
 } from './revision-readers.js';
 import {
+  IN_PLACE_ACTIONS,
   noteEarlierReplayCopy,
   REVERSAL_ACTIONS,
   settleLostCopyRevert,
@@ -450,8 +453,7 @@ export async function replayRollbackUnbound(
   const keptForCleanup = keptUntilCleanup(movedIdCleanups, newCopyReaders, options.stepSaved);
   const pendingNewIds = new Set<string>();
   const runOp = async (op: CompletedOperation, deferral?: ReplayDeferral): Promise<void> => {
-    const failuresBefore = result.failures;
-    const skippedBefore = result.skipped;
+    const { failures: failuresBefore, skipped: skippedBefore } = stamps.begin(op, result);
     // Decide before the revert, which overwrites the record compared against.
     const regenerates = revertRegeneratesSecret(op, stateResources);
     const pendingRegeneration = pendingRegenerating.get(op.logicalId);
@@ -516,7 +518,7 @@ export async function replayRollbackUnbound(
       options.onOrphan,
       inlinePolicyWriters,
       // Note a move, and the restored record a reversal's stamp waits on, before the save.
-      (revertMayMoveRevision(op) || newCopyFate !== undefined || action === 'revert') &&
+      (revertMayMoveRevision(op) || newCopyFate !== undefined || IN_PLACE_ACTIONS.has(action)) &&
         afterOp !== undefined
         ? async (logicalId: string): Promise<void> => {
             if (logicalId === op.logicalId) {
@@ -573,6 +575,7 @@ export async function replayRollbackUnbound(
       discardedProducers,
       () => heldRevert(op)
     );
+    stamps.end(op);
     if (postponed) {
       if (pendingRegeneration !== undefined) {
         pendingRegenerating.set(op.logicalId, pendingRegeneration);
@@ -627,20 +630,11 @@ export async function replayRollbackUnbound(
       !settledHeldIds.has(op.logicalId) &&
       !unrestoredCopies.has(op.logicalId)
     ) {
-      const readers = Object.entries(stateResources)
-        .filter(
-          ([id, record]) =>
-            id !== op.logicalId &&
-            Array.isArray(record?.dependencies) &&
-            record.dependencies.includes(op.logicalId)
-        )
-        .map(([id]) => id)
-        .sort();
-      if (readers.length > 0) {
-        ctx.logger.warn(
-          safeMsg`Rollback re-created ${shownLogicalId(op.logicalId)} under a new physical id that cannot be matched safely in its readers' records, so ${readers.map(shownLogicalId).join(', ')} may still reference the copy it replaced. Run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName))} to move them to the current one.`
-        );
-      }
+      const restored = (id: string): boolean =>
+        operations.some((o) => o.logicalId === id && o.changeType === 'UPDATE') &&
+        !orphanLogicalIds.has(id) &&
+        ![...failedOps].some((failed) => failed.logicalId === id);
+      warnOfUnmatchableMove(op, stateResources, restored, stackName, ctx.logger);
     }
     if (moved === 'none' || !revisionMoves.has(op.logicalId)) return;
     reversalUpstreams.add(op.logicalId);
@@ -689,14 +683,7 @@ export async function replayRollbackUnbound(
       repointsSent.set(logicalId, sentFor);
       const failuresBefore = result.failures;
       const skippedBefore = result.skipped;
-      const readerOp: CompletedOperation = {
-        logicalId,
-        changeType: 'UPDATE',
-        resourceType: record.resourceType,
-        provisionedBy: record.provisionedBy,
-        physicalId: record.physicalId,
-        previousState: record,
-      };
+      const readerOp = readerRepointOp(logicalId, record);
       noteHeldRecord(readerOp, stateResources[logicalId]);
       await replaySingle(
         readerOp,

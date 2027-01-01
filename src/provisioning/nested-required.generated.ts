@@ -2455,10 +2455,6 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ],
   ['AWS::AuditManager::Assessment', '{"Tags":{"$":["Key","Value"]}}'],
   [
-    'AWS::AuditManager::AssessmentFramework',
-    '{"ControlSets":{"$":["Controls","Name"],"Controls":{"$":["Id"]}},"Tags":{"$":["Key","Value"]}}',
-  ],
-  [
     'AWS::AutoScaling::AutoScalingGroup',
     '{"AvailabilityZoneImpairmentPolicy":{"$":["ImpairedZoneHealthCheckBehavior","ZonalShiftEnabled"]},"CapacityReservationSpecification":{"$":["CapacityReservationPreference"]},"LaunchTemplate":{"$":["Version"]},"LifecycleHookSpecificationList":{"$":["LifecycleHookName","LifecycleTransition"]},"MetricsCollection":{"$":["Granularity"]},"MixedInstancesPolicy":{"$":["LaunchTemplate"],"InstancesDistribution":{"DistributionSegments":{"$":["TargetCapacityTypes"]}},"LaunchTemplate":{"$":["LaunchTemplateSpecification"],"LaunchTemplateSpecification":{"$":["Version"]},"Overrides":{"InstanceRequirements":{"$":["MemoryMiB","VCpuCount"]},"LaunchTemplateSpecification":{"$":["Version"]}}}},"NotificationConfiguration":{"$":["TopicARN"]},"NotificationConfigurations":{"$":["TopicARN"]},"Tags":{"$":["Key","PropagateAtLaunch","Value"]},"TrafficSources":{"$":["Identifier","Type"]}}',
   ],
@@ -3496,7 +3492,6 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ['AWS::EC2::RouteServerEndpoint', '{"Tags":{"$":["Key","Value"]}}'],
   ['AWS::EC2::RouteServerPeer', '{"Tags":{"$":["Key","Value"]}}'],
   ['AWS::EC2::RouteTable', '{"Tags":{"$":["Key","Value"]}}'],
-  ['AWS::EC2::SecondaryNetwork', '{"Tags":{"$":["Key","Value"]}}'],
   ['AWS::EC2::Snapshot', '{"Tags":{"$":["Key","Value"]}}'],
   [
     'AWS::EC2::SpotFleet',
@@ -4208,10 +4203,6 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ],
   ['AWS::LicenseManager::ReportGenerator', '{"Tags":{"$":["Key","Value"]}}'],
   ['AWS::LicenseManagerLinuxSubscriptions::SubscriptionProvider', '{"Tags":{"$":["Key","Value"]}}'],
-  [
-    'AWS::LicenseManagerUserSubscriptions::LicenseServerEndpoint',
-    '{"LicenseServerSettings":{"$":["ServerSettings","ServerType"],"ServerSettings":{"$":["RdsSalSettings"],"RdsSalSettings":{"$":["RdsSalCredentialsProvider"],"RdsSalCredentialsProvider":{"$":["SecretsManagerCredentialsProvider"],"SecretsManagerCredentialsProvider":{"$":["SecretId"]}}}}},"Tags":{"$":["Key","Value"]}}',
-  ],
   ['AWS::Lightsail::Bucket', '{"Tags":{"$":["Key"]}}'],
   ['AWS::Lightsail::Certificate', '{"Tags":{"$":["Key"]}}'],
   ['AWS::Lightsail::Container', '{"Tags":{"$":["Key"]}}'],
@@ -4348,7 +4339,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::MediaTailor::Function',
-    '{"AwsServiceRequestConfiguration":{"$":["MethodType","RequestTimeoutMilliseconds","Runtime","TargetRegion","TargetService","Url"],"Cache":{"$":["TtlMaximumSeconds","TtlMinimumSeconds"]}},"ConcurrentExecutorConfiguration":{"$":["FunctionList","MaxConcurrency","Output","Runtime","TimeoutMilliseconds"]},"CustomOutputConfiguration":{"$":["Runtime"]},"HlsTagProcessorConfiguration":{"$":["Runtime","TagFilter"]},"HttpRequestConfiguration":{"$":["MethodType","RequestTimeoutMilliseconds","Runtime","Url"],"Cache":{"$":["TtlMaximumSeconds","TtlMinimumSeconds"]}},"SequentialExecutorConfiguration":{"$":["FunctionList","Runtime","TimeoutMilliseconds"]},"Tags":{"$":["Key","Value"]},"VastRequestConfiguration":{"$":["MethodType","RequestTimeoutMilliseconds","Runtime","Url"],"Cache":{"$":["TtlMaximumSeconds","TtlMinimumSeconds"]}}}',
+    '{"AwsServiceRequestConfiguration":{"$":["MethodType","RequestTimeoutMilliseconds","Runtime","TargetRegion","TargetService","Url"],"Cache":{"$":["TtlMaximumSeconds","TtlMinimumSeconds"]}},"ConcurrentExecutorConfiguration":{"$":["FunctionList","MaxConcurrency","Output","Runtime","TimeoutMilliseconds"]},"CustomOutputConfiguration":{"$":["Runtime"]},"DashNodeProcessorConfiguration":{"$":["NodeFilter","Runtime"]},"HlsTagProcessorConfiguration":{"$":["Runtime","TagFilter"]},"HttpRequestConfiguration":{"$":["MethodType","RequestTimeoutMilliseconds","Runtime","Url"],"Cache":{"$":["TtlMaximumSeconds","TtlMinimumSeconds"]}},"SequentialExecutorConfiguration":{"$":["FunctionList","Runtime","TimeoutMilliseconds"]},"Tags":{"$":["Key","Value"]},"VastRequestConfiguration":{"$":["MethodType","RequestTimeoutMilliseconds","Runtime","Url"],"Cache":{"$":["TtlMaximumSeconds","TtlMinimumSeconds"]}}}',
   ],
   [
     'AWS::MediaTailor::LiveSource',

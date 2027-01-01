@@ -52,6 +52,8 @@ export type DriftOutcome =
       withheld?: WithheldMembers;
       /** Properties a new baseline takes from the record, as AWS may show a moved secret there. */
       recordedInstead?: ReadonlyArray<readonly [key: string, value: unknown]>;
+      /** Declared keys an older baseline lacks and the provider's pair step completes. */
+      providerKeys?: readonly string[];
       /** Masks the first key of a readback path that may show a secret which left its place. */
       withoutStrayKeys?: (path: string) => string;
       secrets: RecordedSecretValues;

@@ -369,3 +369,40 @@ describe('a rollback restore never vouches for a sent version (go-to-k/cdkd#6824
     expect(recordedProvenanceOf(restored, TOKEN)).toEqual({ region: REGION, versions: [V1] });
   });
 });
+
+describe('a key AWS takes only at create is never attested as sent (go-to-k/cdkd#9953)', () => {
+  const broker = (EngineType: string): ResourceState =>
+    record(undefined, {
+      resourceType: 'AWS::AmazonMQ::Broker',
+      properties: { EngineType, Users: [{ Username: 'admin', Password: TOKEN }] },
+    });
+
+  it.each([
+    ['RABBITMQ', false],
+    ['RabbitMQ', false],
+    ['ACTIVEMQ', true],
+  ])('%s: %s', (engine, sent) => {
+    const before = broker(engine);
+    const desired = { EngineType: engine, Users: [{ Username: 'admin', Password: PLAIN }] };
+    const named = unchangedWriteOnlySecretProperties(
+      input({
+        resourceType: 'AWS::AmazonMQ::Broker',
+        record: before,
+        previous: before.properties,
+        desired,
+      })
+    );
+    expect(named?.has('Users') === true).toBe(sent);
+    expect(
+      sentWriteOnlySecretTokens({ resumedCreates: new Map() } as never, 'Br', before)?.has(TOKEN) ===
+        true
+    ).toBe(sent);
+    const ahead = recordToWriteAhead({
+      ...input({ secrets: pass([V2]) }),
+      resourceType: 'AWS::AmazonMQ::Broker',
+      record: before,
+      desired,
+    });
+    expect(ahead !== undefined).toBe(sent);
+  });
+});

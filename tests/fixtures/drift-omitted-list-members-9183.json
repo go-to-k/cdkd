@@ -570,7 +570,6 @@
    "ReplicationConfiguration.Rules.Destination.StorageClass",
    "ReplicationConfiguration.Rules.Filter.And.Prefix",
    "ReplicationConfiguration.Rules.Filter.Prefix",
-   "ReplicationConfiguration.Rules.Prefix",
    "ReplicationConfiguration.Rules.Priority",
    "WebsiteConfiguration.RoutingRules.RedirectRule.HostName",
    "WebsiteConfiguration.RoutingRules.RedirectRule.HttpRedirectCode",

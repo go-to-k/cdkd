@@ -33,6 +33,7 @@ import {
   runLinksRecord,
   vouches,
   carriedCopyAt,
+  recreatedCopyAt,
   hasUnsavableRunLink,
 } from './recreated-copy-vouch.js';
 
@@ -815,12 +816,14 @@ export function replayMovesOf(
     linkNames: (logicalId, fromId, copyId) => linkNamesCopy(moves, logicalId, fromId, copyId),
     heldCopy: (logicalId, physicalId) => isHeldCopy(moves, logicalId, physicalId),
     carriedCopy: (logicalId, physicalId) => carriedCopyAt(moves, logicalId, physicalId),
+    recreatedCopy: (logicalId, physicalId) => recreatedCopyAt(moves, logicalId, physicalId),
     noteRecreated: (stateResources, recreated) =>
       noteRecreatedCopy(moves, stateResources, recreated, listedIds()),
     noteOwned: (logicalId, from, to) => {
       const owned = ownedMovesOf(moves);
       owned.set(logicalId, new Map([...(owned.get(logicalId) ?? []), [from, to]]));
-      noteRunLink(moves, logicalId, { from, to });
+      // A revert onto a copy only an earlier run re-created made nothing: its vouch still speaks (#9445).
+      if (!carriedCopyAt(moves, logicalId, to)) noteRunLink(moves, logicalId, { from, to });
     },
     noteKnown: (physicalId) => noteKnownCopy(moves, physicalId),
     withMoves: (record) => withMovedDependencyValues(record, record.properties, moves),

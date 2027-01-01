@@ -79,7 +79,7 @@ cdkd rollback replays it, newest first
 | --- | --- |
 | Created a resource | Deletes it |
 | Updated a resource | Restores its previous properties, `DeletionPolicy` and `UpdateReplacePolicy` |
-| Changed only a resource's `DeletionPolicy` / `UpdateReplacePolicy` | Restores the previous policies in state, with no AWS call |
+| Changed only a resource's `DeletionPolicy` / `UpdateReplacePolicy` | Restores the previous policies in state, with no AWS write |
 | Replaced a resource | Adopts the old one again, or re-creates it if it was deleted, then deletes the new one |
 | Deleted a resource | Does nothing |
 | Failed on a resource | Leaves that resource as it is |
@@ -147,6 +147,48 @@ In order, the command does the following:
    a re-create and a delete, or a revert, which for a custom resource may
    delete the id it moves off), and `May be REFUSED at run time` marks where
    the newer-resource check may stop a segment.
+
+   A re-created resource may come back under a new physical id or ARN, and
+   the rollback then updates every resource that reads the one it replaced,
+   journaled or not. A reverted resource that mints a new revision moves the
+   journaled readers whose operations replay after it. A reader moved this
+   way may move its own readers in turn. The plan cannot tell whether an id
+   changes, so it lists every resource that records a dependency on such a
+   step, directly or through another, as `decided at run time`, at its own
+   row or after the row that may move it. It names what its rollback may
+   then send: for a custom resource, the delete of the physical id the update
+   moves it off, and for a replaced resource, a reversal that deletes its new
+   copy.
+
+   A delete-first reversal the rollback keeps for a listed copy still
+   moves its readers onto the copy it keeps. Because the plan cannot pin such
+   a move, every op after the first one that may move a resource, in this and
+   every older segment and in the nested stacks they revert, shows the most it
+   may do beside what the plan knows of it. Where a newer step may move a value,
+   or a nested stack's revert puts back recorded dependencies, an older
+   segment's newer-resource check shows `May be REFUSED at run time`. So does
+   one a newer failed op the rollback reverts may decide, or a nested stack's
+   newer segment that its parent does not replay. Once the rollback may hold
+   a delete at all (a failed operation, including an ordinary failed create,
+   a read an earlier rollback saved, a copy listed for the next deploy, a
+   copy the deploy made that its record no longer names, or a copy a step
+   other than a plain delete may leave live), every later delete of another
+   resource, in this and every older segment and in their nested stacks,
+   shows as `decided at run time`, and a refusal the plan was sure of shows
+   as `May be REFUSED at run time`: the plan does not work out which copy
+   reads what. A row the plan keeps is never shown that way. None of this
+   makes the plan read more: it reads the nested stacks it reads without
+   these predictions, and lists their rows at their worst case. A nested
+   stack it would not read is named as decided at run time, without a
+   preview.
+
+   An op the rollback skips because only an earlier run of `cdkd rollback`
+   re-created its copy keeps that segment in the journal, and the rollback
+   undoes no older segment. The plan says `STOPS here` after that segment, or
+   `May stop here at run time` when an earlier row decides it or the stop
+   depends on an identity AWS answers, and shows the older segments' rows as
+   `decided at run time`. A nested stack's stop fails its parent's segment
+   the same way.
 4. **Asks for confirmation.** `--force` or `-y` skips the prompt.
 5. **Undoes the segments**, newest first. cdkd saves the state record after
    each operation and removes a segment from the journal once the segment

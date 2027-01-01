@@ -149,6 +149,12 @@ export interface UpdateContext extends SecretMaskingContext {
   noEchoOnlyChangedProperties?: ReadonlySet<string> | undefined;
 
   /**
+   * Keys the template changed: another literal, another reference, or a NoEcho value whose digest
+   * differs. A new value behind the same reference is no change, as under CloudFormation.
+   */
+  changedAsWritten?: ReadonlySet<string> | undefined;
+
+  /**
    * Properties the record holds as a mask or a reference: either side of the update can show their
    * value of today instead.
    */
@@ -161,6 +167,15 @@ export interface UpdateContext extends SecretMaskingContext {
    * only.
    */
   markUnsettled?: ((propertyName: string) => void) | undefined;
+
+  /**
+   * A request of this update was sent to Cloud Control, and whether it was accepted; its marks
+   * follow only if the wait fails.
+   */
+  noteRequest?: ((accepted: Promise<boolean>) => void) | undefined;
+
+  /** Shared by every attempt of one update, so its retries do not start the count again. */
+  runningOperationWaits?: { count: number } | undefined;
 
   /**
    * Call only after the add succeeds, naming items AWS lacked before: convergence may remove them.

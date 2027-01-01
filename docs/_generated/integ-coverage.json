@@ -247,6 +247,7 @@
         "cc-to-sdk-reroute-common-types-7",
         "drift-nested-unset-members",
         "drift-sdk-unset-keys",
+        "language-extensions",
         "sdk-to-cc-identifier",
         "superseded-stage-equal-id"
       ],
@@ -302,6 +303,9 @@
         "drift-sdk-unset-keys": [
           "l1"
         ],
+        "language-extensions": [
+          "literal"
+        ],
         "sdk-to-cc-identifier": [
           "l1",
           "literal"
@@ -330,6 +334,7 @@
         "cc-to-sdk-reroute-common-types-7",
         "cc-to-sdk-reroute-rest-api",
         "drift-nested-unset-members",
+        "drift-older-release-baseline",
         "drift-sdk-unset-keys",
         "local-start-api-user-pool-authorizer",
         "sdk-to-cc-identifier",
@@ -387,6 +392,10 @@
         ],
         "drift-nested-unset-members": [
           "l1"
+        ],
+        "drift-older-release-baseline": [
+          "l1",
+          "literal"
         ],
         "drift-sdk-unset-keys": [
           "l1"
@@ -458,8 +467,10 @@
         "cc-to-sdk-reroute-rest-api",
         "destroy-nested-cross-region",
         "drift-nested-unset-members",
+        "drift-older-release-baseline",
         "drift-sdk-unset-keys",
         "drift-unread-properties",
+        "language-extensions",
         "local-invoke-nested-stack-from-state",
         "local-start-api-user-pool-authorizer",
         "nested-stack-move-holder",
@@ -531,11 +542,17 @@
         "drift-nested-unset-members": [
           "l1"
         ],
+        "drift-older-release-baseline": [
+          "l1"
+        ],
         "drift-sdk-unset-keys": [
           "l1"
         ],
         "drift-unread-properties": [
           "l1"
+        ],
+        "language-extensions": [
+          "literal"
         ],
         "local-invoke-nested-stack-from-state": [
           "literal"
@@ -588,6 +605,7 @@
         "drift-dependent-readers",
         "drift-nested-unset-members",
         "drift-sdk-unset-keys",
+        "language-extensions",
         "superseded-stage-equal-id"
       ],
       "signals": {
@@ -637,6 +655,9 @@
         ],
         "drift-sdk-unset-keys": [
           "l1"
+        ],
+        "language-extensions": [
+          "literal"
         ],
         "superseded-stage-equal-id": [
           "l1",
@@ -1054,6 +1075,7 @@
       "integs": [
         "appconfig",
         "appconfig-environment-delete-protection",
+        "drift-older-release-baseline",
         "export-composite-identifiers",
         "force-delete-options",
         "migrate-from-cfn"
@@ -1063,6 +1085,9 @@
           "literal"
         ],
         "appconfig-environment-delete-protection": [
+          "literal"
+        ],
+        "drift-older-release-baseline": [
           "literal"
         ],
         "export-composite-identifiers": [
@@ -1132,6 +1157,7 @@
       "resourceType": "AWS::AppSync::GraphQLApi",
       "integs": [
         "appsync",
+        "appsync-merged-api",
         "appsync-schema-update-drift",
         "cc-patch-read-back-paths",
         "cc-read-back-resends",
@@ -1149,6 +1175,9 @@
       "signals": {
         "appsync": [
           "l1"
+        ],
+        "appsync-merged-api": [
+          "l2"
         ],
         "appsync-schema-update-drift": [
           "l1",
@@ -1448,6 +1477,7 @@
         "destroy-nested-cross-region",
         "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
+        "diff-unreadable-condition-parameter",
         "export-nested-stack",
         "generated-name-lifecycle",
         "import-migrate-cfn-drift",
@@ -1500,6 +1530,9 @@
           "literal"
         ],
         "diff-fail-on-destructive": [
+          "literal"
+        ],
+        "diff-unreadable-condition-parameter": [
           "literal"
         ],
         "export-nested-stack": [
@@ -1736,6 +1769,7 @@
         "deep-getatt-chains",
         "drift-cc-unset-keys",
         "drift-nested-unset-members",
+        "drift-revert-exclusive-modes",
         "drift-sdk-unset-keys",
         "ecs-service-update-props",
         "full-stack-demo",
@@ -1767,6 +1801,10 @@
         ],
         "drift-nested-unset-members": [
           "l1"
+        ],
+        "drift-revert-exclusive-modes": [
+          "l1",
+          "literal"
         ],
         "drift-sdk-unset-keys": [
           "l1"
@@ -1912,6 +1950,7 @@
         "export-composite-identifiers",
         "import-attribute-readback-final",
         "import-migrate-cfn-drift",
+        "language-extensions",
         "local-start-alb-cognito-from-state",
         "local-start-api-user-pool-authorizer",
         "propagation-races-2",
@@ -2009,6 +2048,10 @@
           "l1"
         ],
         "import-migrate-cfn-drift": [
+          "l2",
+          "literal"
+        ],
+        "language-extensions": [
           "l2",
           "literal"
         ],
@@ -2301,6 +2344,7 @@
         "destroy-force-quit-inflight",
         "drift-revert",
         "drift-revert-autoscaling",
+        "drift-revert-exclusive-modes",
         "drift-revert-readback-placeholders",
         "drift-unapplied-update",
         "drift-unread-properties",
@@ -2375,6 +2419,10 @@
           "l2"
         ],
         "drift-revert-autoscaling": [
+          "l2",
+          "literal"
+        ],
+        "drift-revert-exclusive-modes": [
           "l2",
           "literal"
         ],
@@ -2703,6 +2751,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -2711,6 +2760,7 @@
         "drift-managed-instances-provider",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
+        "drift-older-release-baseline",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -2915,6 +2965,9 @@
         "diagnose-failed-deploy": [
           "l2"
         ],
+        "dms-replication-instance-resize": [
+          "l2"
+        ],
         "docdb-fix-forward-orphan": [
           "l2"
         ],
@@ -2938,6 +2991,10 @@
         ],
         "drift-no-snapshot-spellings": [
           "l2"
+        ],
+        "drift-older-release-baseline": [
+          "l1",
+          "literal"
         ],
         "drift-revert-arrays": [
           "l2"
@@ -3304,6 +3361,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -3505,6 +3563,9 @@
           "l2"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -3961,6 +4022,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -4159,6 +4221,9 @@
           "l2"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -4534,6 +4599,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -4740,6 +4806,9 @@
           "l2"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -5660,6 +5729,7 @@
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -5922,6 +5992,9 @@
           "l1"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -6421,6 +6494,7 @@
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -6617,6 +6691,9 @@
           "l2"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -7013,6 +7090,7 @@
         "destroy-network-gaps",
         "diagnose-failed-deploy",
         "diff-cross-stack-ssm",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -7317,6 +7395,9 @@
         "diff-cross-stack-ssm": [
           "l1",
           "literal"
+        ],
+        "dms-replication-instance-resize": [
+          "l2"
         ],
         "docdb-fix-forward-orphan": [
           "l2"
@@ -7901,6 +7982,7 @@
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
+        "dms-replication-instance-resize",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -8110,6 +8192,9 @@
           "literal"
         ],
         "diagnose-failed-deploy": [
+          "l2"
+        ],
+        "dms-replication-instance-resize": [
           "l2"
         ],
         "docdb-fix-forward-orphan": [
@@ -9718,6 +9803,7 @@
         "declared-default-in-place",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
+        "drift-revert-exclusive-modes",
         "ecs-schedule-targets",
         "eventbridge",
         "eventbridge-api-destination",
@@ -9726,6 +9812,7 @@
         "getatt-asg-arn-rule-name",
         "iam-propagation-stress",
         "import-rule-event-bus",
+        "language-extensions",
         "migrate-from-cfn",
         "nested-cleanup-at-root",
         "nested-stack-secret",
@@ -9750,6 +9837,10 @@
         ],
         "drift-revert-arrays": [
           "l1"
+        ],
+        "drift-revert-exclusive-modes": [
+          "l1",
+          "literal"
         ],
         "ecs-schedule-targets": [
           "l2"
@@ -9777,6 +9868,9 @@
         ],
         "import-rule-event-bus": [
           "l1",
+          "literal"
+        ],
+        "language-extensions": [
           "literal"
         ],
         "migrate-from-cfn": [
@@ -10267,6 +10361,7 @@
         "conditions-and-if",
         "declared-default-in-place",
         "diff-prefix-migration",
+        "diff-unreadable-condition-parameter",
         "drift-revert",
         "drift-verbatim-readback",
         "failed-update-accepted-write",
@@ -10301,6 +10396,10 @@
           "l1"
         ],
         "diff-prefix-migration": [
+          "literal"
+        ],
+        "diff-unreadable-condition-parameter": [
+          "l1",
           "literal"
         ],
         "drift-revert": [
@@ -10568,12 +10667,15 @@
         "diff-intrinsic-target-change",
         "diff-prefix-migration",
         "diff-superseded-old-copy",
+        "diff-unreadable-condition-parameter",
         "dlm-lifecycle-policy",
+        "dms-replication-instance-resize",
         "docdb-neptune",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert",
+        "drift-revert-exclusive-modes",
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
         "drift-revert-untouched-list-entries",
@@ -10598,6 +10700,7 @@
         "export",
         "export-imported-bucket-notification",
         "failed-update-accepted-write",
+        "firehose-encryption-switch",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-kms-refused-create",
@@ -10936,9 +11039,16 @@
         "diff-superseded-old-copy": [
           "l2"
         ],
+        "diff-unreadable-condition-parameter": [
+          "l1",
+          "literal"
+        ],
         "dlm-lifecycle-policy": [
           "l2",
           "literal"
+        ],
+        "dms-replication-instance-resize": [
+          "l2"
         ],
         "docdb-neptune": [
           "l2"
@@ -10954,6 +11064,10 @@
         ],
         "drift-revert": [
           "l2"
+        ],
+        "drift-revert-exclusive-modes": [
+          "l1",
+          "literal"
         ],
         "drift-revert-firehose": [
           "l2"
@@ -11031,6 +11145,9 @@
         ],
         "failed-update-accepted-write": [
           "l1"
+        ],
+        "firehose-encryption-switch": [
+          "l2"
         ],
         "firehose-iceberg-destination": [
           "l1"
@@ -11892,6 +12009,7 @@
         "create-only-resolved-move",
         "destroy-force-quit-inflight",
         "destroy-nested-cross-region",
+        "drift-revert-exclusive-modes",
         "drift-revert-firehose",
         "dynamodb-globaltable-replica-settings",
         "dynamodb-ondemand",
@@ -11931,6 +12049,10 @@
           "l2"
         ],
         "destroy-nested-cross-region": [
+          "l2",
+          "literal"
+        ],
+        "drift-revert-exclusive-modes": [
           "l2",
           "literal"
         ],
@@ -12027,6 +12149,7 @@
         "create-only-resolved-move",
         "drift-nested-unset-members",
         "drift-revert-firehose",
+        "firehose-encryption-switch",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-kms-refused-create",
@@ -12055,6 +12178,10 @@
         ],
         "drift-revert-firehose": [
           "l1"
+        ],
+        "firehose-encryption-switch": [
+          "l1",
+          "literal"
         ],
         "firehose-iceberg-destination": [
           "l1",
@@ -12187,6 +12314,7 @@
         "bench-cdk-sample",
         "bootstrap-free-region",
         "cache-streaming",
+        "cc-force-quit-update",
         "cc-removal-read-back-groups",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-2",
@@ -12285,6 +12413,7 @@
         "lambda-versioning",
         "lambda-vpc-pending-consumers",
         "lambda-vpc-update-while-pending",
+        "language-extensions",
         "legacy-synthesizer-assets",
         "local-aws-emulator",
         "local-engine-role-identity",
@@ -12368,6 +12497,7 @@
         "stack-lock-renewal",
         "stage-assets",
         "stepfunctions",
+        "stepfunctions-s3-definition",
         "stepfunctions-sync-managed-rule",
         "tags-propagation",
         "update-replace",
@@ -12422,6 +12552,9 @@
           "l2"
         ],
         "cache-streaming": [
+          "l2"
+        ],
+        "cc-force-quit-update": [
           "l2"
         ],
         "cc-removal-read-back-groups": [
@@ -12744,6 +12877,9 @@
           "l2",
           "literal"
         ],
+        "language-extensions": [
+          "literal"
+        ],
         "legacy-synthesizer-assets": [
           "l2",
           "literal"
@@ -13018,6 +13154,9 @@
           "l2"
         ],
         "stepfunctions": [
+          "l2"
+        ],
+        "stepfunctions-s3-definition": [
           "l2"
         ],
         "stepfunctions-sync-managed-rule": [
@@ -13372,6 +13511,7 @@
         "apigw-stage-props",
         "apigw-stage-throttling",
         "cache-streaming",
+        "cc-force-quit-update",
         "cc-kept-removal-omission",
         "cc-protection-flip",
         "cc-read-back-resends",
@@ -13445,6 +13585,7 @@
         "tags-propagation",
         "type-change-replacement",
         "unrecognized-key-autoroute",
+        "update-deleted-outside",
         "wide-independent"
       ],
       "signals": {
@@ -13460,6 +13601,9 @@
           "literal"
         ],
         "cache-streaming": [
+          "l2"
+        ],
+        "cc-force-quit-update": [
           "l2"
         ],
         "cc-kept-removal-omission": [
@@ -13702,6 +13846,9 @@
           "l1",
           "literal"
         ],
+        "update-deleted-outside": [
+          "l1"
+        ],
         "wide-independent": [
           "l2",
           "literal"
@@ -13748,6 +13895,7 @@
       "integs": [
         "db-cluster-major-upgrade",
         "docdb-neptune",
+        "neptune-cluster-port",
         "neptune-fix-forward-orphan",
         "neptune-restore"
       ],
@@ -13758,6 +13906,10 @@
         ],
         "docdb-neptune": [
           "l1"
+        ],
+        "neptune-cluster-port": [
+          "l1",
+          "literal"
         ],
         "neptune-fix-forward-orphan": [
           "l1"
@@ -14343,6 +14495,7 @@
         "event-driven",
         "export",
         "failed-update-accepted-write",
+        "firehose-encryption-switch",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-kms-refused-create",
@@ -14404,6 +14557,7 @@
         "stream-delete-redeploy",
         "synthetics-canary",
         "tags-propagation",
+        "update-deleted-outside",
         "update-policy-mutations",
         "update-replace",
         "vpc-lambda-cr-race"
@@ -14566,6 +14720,9 @@
         ],
         "failed-update-accepted-write": [
           "l1"
+        ],
+        "firehose-encryption-switch": [
+          "l2"
         ],
         "firehose-iceberg-destination": [
           "l1"
@@ -14764,6 +14921,9 @@
         ],
         "tags-propagation": [
           "l2"
+        ],
+        "update-deleted-outside": [
+          "l1"
         ],
         "update-policy-mutations": [
           "l2",
@@ -15090,6 +15250,7 @@
         "diff-cross-stack-ssm",
         "drift-cc-unset-keys",
         "drift-no-snapshot-spellings",
+        "drift-older-release-baseline",
         "drift-revert",
         "drift-revert-arrays",
         "drift-sdk-unset-keys",
@@ -15254,6 +15415,9 @@
         ],
         "drift-no-snapshot-spellings": [
           "l2"
+        ],
+        "drift-older-release-baseline": [
+          "l1"
         ],
         "drift-revert": [
           "l2"
@@ -15638,12 +15802,14 @@
         "diff-orphan-retained-removal",
         "diff-prefix-migration",
         "diff-superseded-old-copy",
+        "diff-unreadable-condition-parameter",
         "dlm-lifecycle-policy",
         "drift-cross-stack-writers",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-create-only",
+        "drift-revert-exclusive-modes",
         "drift-revert-readback-placeholders",
         "drift-s3-fresh-bucket-baseline",
         "drift-sdk-unset-keys",
@@ -15967,6 +16133,10 @@
         "diff-superseded-old-copy": [
           "l1"
         ],
+        "diff-unreadable-condition-parameter": [
+          "l1",
+          "literal"
+        ],
         "dlm-lifecycle-policy": [
           "l1"
         ],
@@ -15984,6 +16154,10 @@
         ],
         "drift-revert-create-only": [
           "l1"
+        ],
+        "drift-revert-exclusive-modes": [
+          "l2",
+          "literal"
         ],
         "drift-revert-readback-placeholders": [
           "l2"
@@ -16623,6 +16797,8 @@
     {
       "resourceType": "AWS::SSM::Parameter",
       "integs": [
+        "agentcore-gateway-role-propagation",
+        "amazonmq-rabbitmq-update",
         "apigw-deployment-stage-update",
         "appconfig",
         "batch-jobdefinition-ref",
@@ -16669,6 +16845,8 @@
         "destroy-targeted-region",
         "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
+        "diff-unreadable-condition-parameter",
+        "dms-replication-instance-resize",
         "docdb-neptune",
         "drift-cc-read-only-props",
         "drift-dependent-readers",
@@ -16741,6 +16919,7 @@
         "opensearch-domain-getatt",
         "orphan-getatt-takeover",
         "output-never-resolved-diff",
+        "output-preview",
         "outputs-only-export",
         "parameter-held-reference",
         "pcs-cluster-serial-create",
@@ -16824,6 +17003,12 @@
         "wide-independent"
       ],
       "signals": {
+        "agentcore-gateway-role-propagation": [
+          "l1"
+        ],
+        "amazonmq-rabbitmq-update": [
+          "l1"
+        ],
         "apigw-deployment-stage-update": [
           "literal"
         ],
@@ -16980,6 +17165,13 @@
           "l1",
           "l2",
           "literal"
+        ],
+        "diff-unreadable-condition-parameter": [
+          "l1",
+          "literal"
+        ],
+        "dms-replication-instance-resize": [
+          "l1"
         ],
         "docdb-neptune": [
           "l2"
@@ -17225,6 +17417,9 @@
         ],
         "output-never-resolved-diff": [
           "l2",
+          "literal"
+        ],
+        "output-preview": [
           "literal"
         ],
         "outputs-only-export": [
@@ -17490,6 +17685,7 @@
           "literal"
         ],
         "update-deleted-outside": [
+          "l1",
           "l2"
         ],
         "update-policy-mutations": [
@@ -17537,6 +17733,7 @@
     {
       "resourceType": "AWS::SecretsManager::Secret",
       "integs": [
+        "amazonmq-rabbitmq-update",
         "apigw-stage-props",
         "cc-datasync-object-storage-subdirectory",
         "cc-final-snapshot-handlers",
@@ -17567,6 +17764,7 @@
         "import-secret-observed",
         "lambda-esm-documentdb",
         "lambda-esm-self-managed-kafka",
+        "language-extensions",
         "local-aws-emulator",
         "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-from-state",
@@ -17592,6 +17790,9 @@
         "servicediscovery"
       ],
       "signals": {
+        "amazonmq-rabbitmq-update": [
+          "l2"
+        ],
         "apigw-stage-props": [
           "l1",
           "literal"
@@ -17688,6 +17889,10 @@
         ],
         "lambda-esm-self-managed-kafka": [
           "l2",
+          "literal"
+        ],
+        "language-extensions": [
+          "l1",
           "literal"
         ],
         "local-aws-emulator": [
@@ -18037,6 +18242,7 @@
     "AWS::AppConfig::DeploymentStrategy",
     "AWS::AppConfig::HostedConfigurationVersion",
     "AWS::AppSync::FunctionConfiguration",
+    "AWS::AppSync::SourceApiAssociation",
     "AWS::ApplicationAutoScaling::ScalableTarget",
     "AWS::ApplicationAutoScaling::ScalingPolicy",
     "AWS::Assurance::Environment",
@@ -18343,6 +18549,7 @@
     "AWS::SecretsManager::SecretTargetAttachment",
     "AWS::SecurityAgent::AgentSpace",
     "AWS::SecurityAgent::TargetDomain",
+    "AWS::Serverless::Api",
     "AWS::Serverless::Function",
     "AWS::ServiceCatalog::CloudFormationProduct",
     "AWS::ServiceCatalog::CloudFormationProvisionedProduct",

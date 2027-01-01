@@ -150,6 +150,7 @@ const DIFF_RECURSIVE_ORDER = [
   'naming-judges.ts',
   'masked-for-display.ts',
   'input-sources.ts',
+  'undecided-inputs.ts',
   'resolve-recording.ts',
   'compute-stack-diff.ts',
   'producer-states-from.ts',
@@ -277,7 +278,14 @@ const ROLLBACK_ORDER = [
   'outcome.ts',
   'deferred-readers.ts',
   'preview.ts',
+  'preview-child.ts',
   'preview-holds.ts',
+  'preview-repoints.ts',
+  'preview-left-live.ts',
+  'preview-apply.ts',
+  'preview-walk.ts',
+  'preview-link-stops.ts',
+  'preview-listed-rows.ts',
 ] as const;
 function rollbackModules(): string[] {
   return readdirSync(join(repoRoot, ROLLBACK_DIR), { recursive: true, encoding: 'utf8' })

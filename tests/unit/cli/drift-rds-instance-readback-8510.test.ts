@@ -393,7 +393,7 @@ describe('AWS::RDS::DBInstance AutomaticBackupReplicationKmsKeyId (go-to-k/cdkd#
     }
   });
 
-  it('a baseline captured before the read mapped it reports nothing for the key', async () => {
+  it('a baseline captured before the read mapped it is compared with the template there', async () => {
     replicating(OTHER_KEY_ARN);
     mockGetState.mockResolvedValue(
       instance(
@@ -401,7 +401,9 @@ describe('AWS::RDS::DBInstance AutomaticBackupReplicationKmsKeyId (go-to-k/cdkd#
         { observedProperties: { ...LEGACY_INSTANCE_OBSERVED, ...REPLICATION } }
       )
     );
-    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([
+      'AutomaticBackupReplicationKmsKeyId',
+    ]);
   });
 
   it('the key costs no call on an instance that does not replicate', async () => {
@@ -424,7 +426,7 @@ describe('AWS::RDS::DBInstance AutomaticBackupReplicationKmsKeyId (go-to-k/cdkd#
     ]);
   });
 
-  it('a revert moving the replication back to another region never sends the live key of the old one', async () => {
+  it('a revert moving the replication back to another region sends the declared key, never the live one of the old region', async () => {
     // Moved out of band to eu-west-1; the baseline predates the key's read.
     live.instance['DBInstanceAutomatedBackupsReplications'] = [
       { DBInstanceAutomatedBackupsArn: REPLICATION_ARN.replace('us-west-2', 'eu-west-1') },
@@ -441,10 +443,10 @@ describe('AWS::RDS::DBInstance AutomaticBackupReplicationKmsKeyId (go-to-k/cdkd#
       )
     );
     await runDrift(['--revert', '--yes']);
-    expect(sent('StopDBInstanceAutomatedBackupsReplicationCommand')).toEqual([]);
-    expect(sent('StartDBInstanceAutomatedBackupsReplicationCommand')).toEqual([]);
-    expect(logged.lines.join('\n')).toMatch(/cannot restart the automated backup replication/);
-    expect(exitCode()).not.toBe(0);
+    expect(sent('StopDBInstanceAutomatedBackupsReplicationCommand')).toHaveLength(1);
+    expect(sent('StartDBInstanceAutomatedBackupsReplicationCommand')).toEqual([
+      expect.objectContaining({ KmsKeyId: KEY_ARN }),
+    ]);
   });
 });
 

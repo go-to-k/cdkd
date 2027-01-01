@@ -12,9 +12,11 @@ export class S3ReplicationAndFilterStack extends cdk.Stack {
     const update = process.env.CDKD_TEST_UPDATE === 'true';
     const account = cdk.Stack.of(this).account;
 
-    const srcName = `cdkd-repl-src-${account}`;
-    const dstName = `cdkd-repl-dst-${account}`;
-    const logName = `cdkd-repl-log-${account}`;
+    const suffix = process.env.CDKD_TEST_RUN_ID || account;
+    const srcName = `cdkd-repl-src-${suffix}`;
+    const legacyName = `cdkd-repl-legacy-${suffix}`;
+    const dstName = `cdkd-repl-dst-${suffix}`;
+    const logName = `cdkd-repl-log-${suffix}`;
 
     // The auto-delete tag is required: S3 may deliver logs here, and cdkd refuses to delete a
     // non-empty bucket without it.
@@ -82,7 +84,7 @@ export class S3ReplicationAndFilterStack extends cdk.Stack {
     role.addToPolicy(
       new iam.PolicyStatement({
         actions: ['s3:GetReplicationConfiguration', 's3:ListBucket'],
-        resources: [`arn:aws:s3:::${srcName}`],
+        resources: [`arn:aws:s3:::${srcName}`, `arn:aws:s3:::${legacyName}`],
       })
     );
     role.addToPolicy(
@@ -92,7 +94,7 @@ export class S3ReplicationAndFilterStack extends cdk.Stack {
           's3:GetObjectVersionAcl',
           's3:GetObjectVersionTagging',
         ],
-        resources: [`arn:aws:s3:::${srcName}/*`],
+        resources: [`arn:aws:s3:::${srcName}/*`, `arn:aws:s3:::${legacyName}/*`],
       })
     );
     role.addToPolicy(
@@ -101,6 +103,27 @@ export class S3ReplicationAndFilterStack extends cdk.Stack {
         resources: [`arn:aws:s3:::${dstName}/*`],
       })
     );
+
+    // A V2 filter on any rule would require V2 selectors on every rule in the bucket.
+    const emptyFilter = process.env.CDKD_TEST_EMPTY_FILTER === 'true';
+    const legacy = new s3.CfnBucket(this, 'LegacyBucket', {
+      bucketName: legacyName,
+      versioningConfiguration: { status: 'Enabled' },
+      replicationConfiguration: {
+        role: role.roleArn,
+        rules: [
+          {
+            status: update ? 'Disabled' : 'Enabled',
+            destination: { bucket: dst.attrArn },
+            ...(update && { id: 'test-rule' }),
+            ...(emptyFilter
+              ? { filter: {}, priority: 12, deleteMarkerReplication: { status: 'Disabled' } }
+              : update && process.env.CDKD_TEST_REMOVAL !== 'true' && { prefix: 'archive/' }),
+          },
+        ],
+      },
+    });
+    legacy.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
     const src = new s3.CfnBucket(this, 'SourceBucket', {
       bucketName: srcName,

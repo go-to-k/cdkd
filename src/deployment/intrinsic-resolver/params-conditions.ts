@@ -31,6 +31,7 @@ import {
   recordInheritedPseudoParameterValues,
   refuseCoercedInheritedSecret,
 } from './parameter-secrets.js';
+import type { SsmReads } from './ssm-batch-reads.js';
 import { displayMasked, logOperand, maskValueLeaves } from './masking-display.js';
 import { abandonedUnit } from './masking.js';
 import { isSelectOutOfBounds, isSubValueRefusal } from './string-functions.js';
@@ -48,6 +49,53 @@ import {
   inheritedSecretsCarriedBy,
 } from './support.js';
 
+/**
+ * Reads ahead the SSM parameters `resolveParameters` needs. A key that can carry a parent's secret
+ * is left out: the binding may refuse it before any read.
+ */
+export async function readTemplateSsmParameters(
+  resolver: IntrinsicFunctionResolver,
+  template: CloudFormationTemplate,
+  userParameters: Record<string, string> | undefined,
+  options: {
+    skip?: (name: string) => boolean;
+    suppliedMayBeSecret: boolean;
+    /** The names the template references, scanned once for a caller that needs them too. */
+    referencedNames?: () => Set<string>;
+  }
+): Promise<SsmReads> {
+  const declared = template.Parameters;
+  if (!declared || typeof declared !== 'object') return new Map();
+  const typed = Object.entries(declared).filter(
+    ([name, definition]) =>
+      readsParameterStore((definition as { Type?: unknown } | null)?.Type) &&
+      !declaresNoEcho(definition) &&
+      options.skip?.(name) !== true
+  );
+  // Before the scan below: most CDK stacks declare one such parameter, for the bootstrap version.
+  if (typed.length < 2) return new Map();
+  const names: string[] = [];
+  let referenced: Set<string> | undefined;
+  for (const [name, definition] of typed) {
+    const { Default: fallback } = definition as unknown as Record<string, unknown>;
+    const supplied =
+      userParameters !== undefined && Object.hasOwn(userParameters, name)
+        ? userParameters[name]
+        : undefined;
+    if (supplied !== undefined) {
+      if (!options.suppliedMayBeSecret) names.push(boundParameterText(supplied));
+    } else if (
+      typeof fallback === 'string' &&
+      (referenced ??= options.referencedNames?.() ?? collectReferencedParameterNames(template)).has(
+        name
+      )
+    ) {
+      names.push(boundParameterText(fallback));
+    }
+  }
+  return names.length < 2 ? new Map() : resolver.readSsmParameters(names);
+}
+
 export async function resolveParameters(
   resolver: IntrinsicFunctionResolver,
   template: CloudFormationTemplate,
@@ -61,6 +109,8 @@ export async function resolveParameters(
     asDeployed?: true;
     /** Binds each text as given, untrimmed, as every cdkd before #9422 did. */
     asGiven?: true;
+    /** What `readTemplateSsmParameters` read for a caller that binds one parameter at a time. */
+    ssmReads?: SsmReads;
   }
 ): Promise<Record<string, unknown>> {
   const inheritedSecrets = options?.inheritedSecrets;
@@ -88,7 +138,15 @@ export async function resolveParameters(
     return parameters;
   }
 
-  let referencedNames: Set<string> | undefined;
+  let referenced: Set<string> | undefined;
+  const referencedNames = (): Set<string> =>
+    (referenced ??= collectReferencedParameterNames(template));
+  const ssmReads =
+    options?.ssmReads ??
+    (await readTemplateSsmParameters(resolver, template, userParameters, {
+      suppliedMayBeSecret: inheritedSecrets !== undefined || (options?.hidden?.size ?? 0) > 0,
+      referencedNames,
+    }));
   const padding = new Map<string, Padding>();
   const noteTrim = (name: string, given: unknown): void => {
     // A Number's text is padded too: only a text value takes the padding back.
@@ -122,7 +180,7 @@ export async function resolveParameters(
     let resolved: string;
     let ownRefusal: Error | undefined;
     try {
-      const read = await resolver.resolveSSMParameter(ssmPath);
+      const read = ssmReads.get(ssmPath) ?? (await resolver.resolveSSMParameter(ssmPath));
       const refused = ssmTypeRefusal(read.type);
       if (refused !== undefined && options?.asDeployed !== true) {
         throw (ownRefusal = markNonRetryable(
@@ -231,8 +289,7 @@ export async function resolveParameters(
       if (readsParameterStore(paramDef.Type)) {
         // Skip unreferenced SSM params: CDK's BootstrapVersion (used only in Rules) would
         // otherwise require `cdk bootstrap` in the target region.
-        referencedNames ??= collectReferencedParameterNames(template);
-        if (!referencedNames.has(name)) {
+        if (!referencedNames().has(name)) {
           resolver.logger.debug(
             `Parameter ${maskInherited(name)}: skipping SSM resolution (not referenced by Resources/Outputs/Conditions/Rules)`
           );

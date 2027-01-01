@@ -376,7 +376,8 @@ describe('generated: the model trait holds for every plan (#7556)', () => {
   const EDGES: Edge[] = ['none', 'none', 'none', 'ref', 'refOld', 'refNew', 'dep', 'depOld', 'depNew'];
 
 
-  it('every plan of the scenario space holds the trait (3000 runs)', () => {
+  // `implicit` (O3-9947): a policy of a role the reader reaches, which no record orders against it.
+  it.each([false, true])('every plan of the scenario space holds the trait (3000 runs, implicit grants %s)', (implicit) => {
     fc.assert(
       fc.property(tapeArb, (draws) => {
       const rand = tape(draws);
@@ -421,6 +422,18 @@ describe('generated: the model trait holds for every plan (#7556)', () => {
           (d) => kind[d] !== 'create' && !refOld(r).includes(d) && rand() < 0.4
         );
       });
+      const isPolicy = ids.map(() => implicit && rand() < 0.4);
+      const rolesRead = ids.map(() => [] as string[]);
+      if (implicit) {
+        for (let r = 0; r < n; r++) {
+          if (isPolicy[r] || !['inplace', 'cfGone', 'cfKeepGone', 'df'].includes(kind[r]!)) continue;
+          for (let d = 0; d < r; d++) {
+            if (!isPolicy[d] || kind[d] === 'create' || rand() < 0.5) continue;
+            rolesRead[r]!.push(`Hub${d}`);
+            if (!needs[r]!.includes(d) && !refOld(r).includes(d)) needs[r]!.push(d);
+          }
+        }
+      }
       const changed = new Set(ids.map((_, r) => r).filter((r) => kind[r] !== 'none'));
       // Forward: a changed resource waits for the nearest changed ones behind
       // its new dependencies, through unchanged ones.
@@ -431,6 +444,7 @@ describe('generated: the model trait holds for every plan (#7556)', () => {
           else for (const e of newDeps(d)) walk(e);
         };
         for (const d of newDeps(r)) walk(d);
+        for (const d of needs[r]!) if (implicit && changed.has(d) && !closure(r).has(d)) out.add(d);
         return out;
       };
       const done: number[] = [];
@@ -444,19 +458,51 @@ describe('generated: the model trait holds for every plan (#7556)', () => {
       }
       const isDone = (r: number) => done.includes(r);
 
+      // A conflict (the model's G9947): the policy's restore itself waits for the reader, since a
+      // delete-first copy, and an inline policy's (state never lists one), outlasts whatever names
+      // it. Its edge is dropped, so AWS may refuse.
+      const via = (from: number, deps: (r: number) => number[]): Set<number> => {
+        const out = new Set<number>([from]);
+        for (const r of out) for (const d of deps(r)) out.add(d);
+        return out;
+      };
+      const named = ids.map((_, r) => via(r, (x) => (isDone(x) ? newDeps(x) : oldDeps(x))));
+      const waits = (r: number): number[] => [
+        ...oldDeps(r),
+        ...needs[r]!,
+        ...((CF(kind[r]!) && isPolicy[r]) || kind[r] === 'df' ? ids.map((_, y) => y).filter((y) => named[y]!.has(r)) : []),
+      ];
+      const conflicts = (r: number, d: number): boolean => via(d, waits).has(r);
+      if (implicit) {
+        const refused = needs.map((ds, r) => ds.filter((d) => !closure(r).has(d) && conflicts(r, d)));
+        refused.forEach((ds, r) => (needs[r] = needs[r]!.filter((d) => !ds.includes(d))));
+      }
+
       // The records the rollback reads.
       const name = (r: number) => ids[r]!;
+      const asPolicy = (r: number, record: ResourceState): void => {
+        record.resourceType = 'AWS::IAM::Policy';
+        record.properties = { ...record.properties, Roles: [`role-${r}`] };
+        record.dependencies = [...(record.dependencies ?? []), `Role${r}`];
+      };
       const resources: Record<string, ResourceState> = {};
       for (let r = 0; r < n; r++) {
         if (kind[r] === 'create' && !isDone(r)) continue;
         const deps = (isDone(r) ? newDeps(r) : oldDeps(r)).map(name);
         const replaced = isDone(r) && CF(kind[r]!);
         resources[name(r)] = rec(replaced ? `${name(r)}-new` : name(r), { v: isDone(r) ? 'new' : 'old' }, deps);
+        if (!isPolicy[r]) resources[name(r)]!.dependencies!.push(...rolesRead[r]!);
+        else {
+          asPolicy(r, resources[name(r)]!);
+          resources[`Role${r}`] = rec(`role-${r}`, {}, [], 'AWS::IAM::Role');
+          resources[`Hub${r}`] = rec(`hub-${r}`, {}, [`Role${r}`]);
+        }
       }
       const ops: CompletedOperation[] = done.map((r) => {
         const id = name(r);
-        const prev = rec(id, { v: 'old' }, oldDeps(r).map(name));
-        switch (kind[r]) {
+        const prev = rec(id, { v: 'old' }, [...oldDeps(r).map(name), ...rolesRead[r]!]);
+        if (isPolicy[r]) asPolicy(r, prev);
+        const op = ((): CompletedOperation => { switch (kind[r]) {
           case 'create':
             return created(id);
           case 'inplace':
@@ -485,7 +531,8 @@ describe('generated: the model trait holds for every plan (#7556)', () => {
             };
           default:
             return { ...deleteFirst(id, []), previousState: prev };
-        }
+        } })();
+        return isPolicy[r] ? { ...op, resourceType: 'AWS::IAM::Policy' } : op;
       });
 
       // The model's AWS trait over the plan.

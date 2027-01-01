@@ -15,6 +15,7 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import type { RevertWriteMarks } from './revert-write-marks.js';
 import type { FailedOperation, FailedOpReplayResult } from './types.js';
+import { cdkdRemedy } from '../../utils/pasteable-command.js';
 
 export interface ReplayDeleteMarks {
   /** Resolves once a saved marker names `logicalId`; a throw means send no delete. */
@@ -114,6 +115,11 @@ export interface RevertGate {
   beforeRevert(logicalId: string): Promise<void>;
   /** Before a reversal sends a delete or a create: its resource may no longer match the record. */
   noteSending(logicalId: string): void;
+  /**
+   * A revert skipped for a reused id, before its first send or after an attempt: save the record as
+   * the skip leaves it, withdrawing the revert's marks when none of it was sent.
+   */
+  afterSkip(logicalId: string, sent: boolean): Promise<void>;
 }
 
 export function revertGate(
@@ -126,7 +132,8 @@ export function revertGate(
     beforeRevert: async (logicalId) => {
       const marks = reverts();
       if (marks === undefined || !marks.has(logicalId)) return;
-      if (saved !== marks && !(await save())) {
+      const admitted = marks.admit(logicalId);
+      if ((saved !== marks || admitted) && !(await save())) {
         throw markNonRetryable(
           new CdkdError(
             safeMsg`Could not record in the state of ${stackName} that the rollback reverts ${logicalId}, so its update was not sent. State keeps its record.`,
@@ -138,6 +145,18 @@ export function revertGate(
       marks.noteSent(logicalId);
     },
     noteSending: (logicalId) => reverts()?.noteSent(logicalId),
+    afterSkip: async (logicalId, sent) => {
+      const marks = reverts();
+      if (!sent) marks?.withdraw(logicalId);
+      if (!(await save())) {
+        throw markNonRetryable(
+          new CdkdError(
+            safeMsg`Could not save the state of ${stackName} after the rollback skipped ${logicalId}. Its record may still name keys as unsettled; settle it with ${cdkdRemedy('cdkd deploy')} or ${cdkdRemedy('cdkd destroy')}.`,
+            'ROLLBACK_REVERT_MARK_UNSAVED'
+          )
+        );
+      }
+    },
   };
 }
 

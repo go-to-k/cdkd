@@ -9,7 +9,7 @@ unlisted: true
 
 Run `vp run scenario-coverage` to regenerate.
 
-**102 / 103 canonical scenarios** have at least one integ fixture exercising them. **251 / 827 integ fixtures** carry a `.scenarios.json` sidecar (with 0+ tags); the rest are un-annotated and contributor-reviewed below.
+**102 / 103 canonical scenarios** have at least one integ fixture exercising them. **251 / 836 integ fixtures** carry a `.scenarios.json` sidecar (with 0+ tags); the rest are un-annotated and contributor-reviewed below.
 
 ## How this is computed
 
@@ -143,7 +143,7 @@ These canonical scenarios have NO integ fixture tagged with them. Each is a real
 | `warn-arm-effective-properties` | A provider warn arm that SKIPS or SUBSTITUTES a malformed DECLARED value must record what it actually SENT (`effectiveProperties`), not the declared value. The deploy SUCCEEDS, so recording the declared bag makes state describe something AWS does not hold: `readCurrentState` can never match it, every later `cdkd drift` re-reports the same difference, and `drift --revert` re-issues the same skipped call (issues #1591 / #1612 / #1653 / #1654). Only a real deploy can produce the record and only a real read-side run can prove it converges, so a mocked client agrees with whatever wire assumption the author had. Covered arms: the DynamoDB GlobalTable `StreamSpecification` warn-and-SKIP (retains the PREVIOUS value; drops it when the previous side is malformed too) and the Lambda URL `AuthType` warn-and-SUBSTITUTE (records the previous value on the substituted arm, drops the key on the OMITTED arm) — each asserting the recorded value, the untouched LIVE resource, and that the corrected template then diffs clean against that record (a `cdkd drift` assertion would be vacuous here: drift prefers the `observedProperties` baseline, which is a live read and therefore matches AWS either way). The Lambda arm additionally asserts the security consequence directly (the URL is still IAM-guarded) and that a reverse-replacement replay of a record with no `AuthType` ANNOUNCES the PUBLIC default it falls back to. | [`dynamodb-globaltable`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/dynamodb-globaltable/)<br>[`lambda-url-authtype-replay`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lambda-url-authtype-replay/) |
 | `wide-dag-throttle-retry` | Wide (~100-resource: 80 SSM Parameters + 10 IAM Roles + 10 SNS Topics, 10-deep SSM Fn::Sub chain) single-stack burst deployed under a HIGH `--concurrency` to stress the concurrency limiter + event-driven DAG executor + throttle/retry classifier: a `TooManyRequests` / `Rate exceeded` / HTTP 429 during the burst must be RETRIED (deploy still succeeds) not fatal, the chained subset proves strict DAG ordering, and the destroy burst absorbs ~100 deletes with 0 orphans. | [`throttle-wide-dag`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/throttle-wide-dag/) |
 
-## Un-annotated fixtures (576)
+## Un-annotated fixtures (585)
 
 These integ fixtures have no `.scenarios.json` sidecar. They may or may not exercise a canonical scenario — contributor review needed. To opt out (per-service smoke tests with no canonical pattern), add a sidecar with `{ "scenarios": [] }`.
 
@@ -152,6 +152,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`acm-certificate`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/acm-certificate/)
 - [`agentcore-gateway-role-propagation`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/agentcore-gateway-role-propagation/)
 - [`alb-listener-rule-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/alb-listener-rule-update/)
+- [`amazonmq-rabbitmq-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/amazonmq-rabbitmq-update/)
 - [`api-gateway-retained-references`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/api-gateway-retained-references/)
 - [`apigatewayv2-update-removal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/apigatewayv2-update-removal/)
 - [`apigw-deployment-stage-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/apigw-deployment-stage-update/)
@@ -166,6 +167,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`app-autoscaling-recreate`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/app-autoscaling-recreate/)
 - [`appconfig`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/appconfig/)
 - [`appconfig-environment-delete-protection`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/appconfig-environment-delete-protection/)
+- [`appsync-merged-api`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/appsync-merged-api/)
 - [`appsync-schema-update-drift`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/appsync-schema-update-drift/)
 - [`aps-workspace-late-default`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/aps-workspace-late-default/)
 - [`asg-destroy-running-instances`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asg-destroy-running-instances/)
@@ -198,6 +200,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`cc-failed-update-revert`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-failed-update-revert/)
 - [`cc-final-snapshot-handlers`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-final-snapshot-handlers/)
 - [`cc-flink-emr-settle`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-flink-emr-settle/)
+- [`cc-force-quit-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-force-quit-update/)
 - [`cc-glue-catalog-encryption`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-glue-catalog-encryption/)
 - [`cc-handler-default-name`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-handler-default-name/)
 - [`cc-kept-removal-omission`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-kept-removal-omission/)
@@ -309,6 +312,8 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`diff-orphan-retained-removal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-orphan-retained-removal/)
 - [`diff-prefix-migration`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-prefix-migration/)
 - [`diff-superseded-old-copy`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-superseded-old-copy/)
+- [`diff-unreadable-condition-parameter`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-unreadable-condition-parameter/)
+- [`dms-replication-instance-resize`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/dms-replication-instance-resize/)
 - [`docdb-fix-forward-orphan`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/docdb-fix-forward-orphan/)
 - [`docdb-global-cluster`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/docdb-global-cluster/)
 - [`docdb-restore`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/docdb-restore/)
@@ -323,12 +328,14 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`drift-mirrored-values`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-mirrored-values/)
 - [`drift-nested-unset-members`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-nested-unset-members/)
 - [`drift-no-snapshot-spellings`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-no-snapshot-spellings/)
+- [`drift-older-release-baseline`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-older-release-baseline/)
 - [`drift-revert-autoscaling`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-autoscaling/)
 - [`drift-revert-batch-fargate`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-batch-fargate/)
 - [`drift-revert-cc-sg-rule-direction`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-cc-sg-rule-direction/)
 - [`drift-revert-cloudfront-dependents`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-cloudfront-dependents/)
 - [`drift-revert-create-only`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-create-only/)
 - [`drift-revert-events-connection-basic`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-events-connection-basic/)
+- [`drift-revert-exclusive-modes`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-exclusive-modes/)
 - [`drift-revert-firehose`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-firehose/)
 - [`drift-revert-nested-write-only`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-nested-write-only/)
 - [`drift-revert-readback-placeholders`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-readback-placeholders/)
@@ -403,6 +410,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`fallback-recreate-children`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/fallback-recreate-children/)
 - [`fifo-sqs-event-source`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/fifo-sqs-event-source/)
 - [`final-snapshot-delete-parameters`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/final-snapshot-delete-parameters/)
+- [`firehose-encryption-switch`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/firehose-encryption-switch/)
 - [`firehose-iceberg-destination`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/firehose-iceberg-destination/)
 - [`firehose-kinesis-source-replace`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/firehose-kinesis-source-replace/)
 - [`firehose-kms-refused-create`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/firehose-kms-refused-create/)
@@ -555,6 +563,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`opensearch-domain-removal-replace`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/opensearch-domain-removal-replace/)
 - [`orphan-getatt-takeover`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/orphan-getatt-takeover/)
 - [`orphan-replaced-resource`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/orphan-replaced-resource/)
+- [`output-preview`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/output-preview/)
 - [`parameter-held-reference`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/parameter-held-reference/)
 - [`partial-create-handback`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/partial-create-handback/)
 - [`pcs-cluster-serial-create`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/pcs-cluster-serial-create/)

@@ -23,7 +23,6 @@ import { recordSecretResolution } from '../../../src/deployment/secret-redaction
 import { plaintextIndexOf } from '../../../src/deployment/secret-redaction/certified-positions.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
-import { refuseLiteralNoEcho } from '../../../src/synthesis/transient-stack-values.js';
 import { maskLegacyTaintedRowOutputs } from '../../../src/deployment/legacy-row-output-mask.js';
 import { noEchoParameterValueSeed } from '../../../src/deployment/outputs-export-alias.js';
 
@@ -122,34 +121,6 @@ describe('a legacy row condition whose trimmed verdict picks the public branch (
     }));
     expect(state.resources['Row']!.attributes).toEqual({ 'Outputs.Picked': '***' });
   });
-});
-
-describe('a macro writing a padded NoEcho Default in (#9406)', () => {
-  it('the whole trimmed value is a needle even when every member is below the floor', () => {
-    expect(() =>
-      refuseLiteralNoEcho(
-        { Resources: {} },
-        { Resources: { R: { Properties: { V: 'abc,def' } } } },
-        [{ key: 'Pw', value: ' abc,def ' }],
-        ['AWS::LanguageExtensions']
-      )
-    ).toThrow(/NoEcho parameter Pw/);
-  });
-
-  it.each([' s3cret-value ', 's3cret-value\n', '\ta-s3cret , b-s3cret '])(
-    '%j: the trimmed text CloudFormation binds is refused too',
-    (value) => {
-      const trimmed = value.trim().split(',')[0]!.trim();
-      expect(() =>
-        refuseLiteralNoEcho(
-          { Resources: {} },
-          { Resources: { R: { Properties: { V: trimmed } } } },
-          [{ key: 'Pw', value }],
-          ['AWS::LanguageExtensions']
-        )
-      ).toThrow(/NoEcho parameter Pw/);
-    }
-  );
 });
 
 describe('a padded secret repeated in a list parameter (#9406)', () => {

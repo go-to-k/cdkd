@@ -68,6 +68,10 @@ export interface LakeFormationRoleSwitchInput {
   properties: Record<string, unknown>;
   previousProperties: Record<string, unknown>;
   log: IdLogSink;
+  /** Not a mark: the next deploy would refuse an unsettled location that is gone. */
+  noteAccepted?: (() => void) | undefined;
+  /** The location exists again, with the new role, whatever ends this update. */
+  markTouched?: (() => void) | undefined;
 }
 
 async function readLiveRegistration(
@@ -105,9 +109,10 @@ function createRegistration(
   logicalId: string,
   resourceType: string,
   model: Record<string, unknown>,
-  log: IdLogSink
+  log: IdLogSink,
+  accepted?: () => void
 ): Promise<ProgressEvent> {
-  return runCcOperation(provider, 'CREATE', logicalId, resourceType, async () => {
+  const start = async () => {
     const { response } = await createWithoutReadOnly({
       logicalId,
       resourceType,
@@ -122,7 +127,8 @@ function createRegistration(
         ),
     });
     return response;
-  });
+  };
+  return runCcOperation(provider, 'CREATE', logicalId, resourceType, start, accepted);
 }
 
 export async function switchLakeFormationOffServiceLinkedRole(
@@ -136,7 +142,19 @@ export async function switchLakeFormationOffServiceLinkedRole(
     log.warn(
       `${logicalId}: the Lake Formation location is not registered with Lake Formation; registering it with the template's model instead of updating it`
     );
-    return createRegistration(provider, logicalId, resourceType, properties, log);
+    const made = createRegistration(
+      provider,
+      logicalId,
+      resourceType,
+      properties,
+      log,
+      input.noteAccepted
+    );
+    // A failed wait does not say that the register failed.
+    await made.catch(() => undefined);
+    const now = await readLiveRegistration(provider, resourceType, physicalId, log);
+    if (now !== undefined && now !== 'gone') input.markTouched?.();
+    return made;
   }
   if (!movesToOwnRole(resourceType, previousProperties, properties)) return undefined;
   if (live === undefined || !isServiceLinkedRoleArn(live['RoleArn'])) return undefined;
@@ -160,12 +178,16 @@ export async function switchLakeFormationOffServiceLinkedRole(
           provider.cloudControlClient.send(
             new DeleteResourceCommand({ TypeName: resourceType, Identifier: physicalId })
           ),
-        accepted
+        () => {
+          accepted();
+          input.noteAccepted?.();
+        }
       );
       deregistered = true;
     },
     second: async () => {
       event = await createRegistration(provider, logicalId, resourceType, properties, log);
+      input.markTouched?.();
     },
     recover: async (registerError) => {
       if (

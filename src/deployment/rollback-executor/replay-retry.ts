@@ -53,6 +53,7 @@ import { type RevertProof, withRevertedVersions } from '../same-content-versions
 import { keepRecordedIdentity } from '../recorded-identity-attributes.js';
 import { safe } from './messages.js';
 import { withoutVersionAttestation } from '../reference-provenance-record.js';
+import { createOnlyByValueKeys } from '../../provisioning/write-only-refused-on-update.js';
 import { markReplacedByRevert } from '../../provisioning/undeclared-unset-recapture.js';
 
 /**
@@ -98,7 +99,9 @@ export async function updateWithRollbackRetry(
   mask: MaskerFn,
   logOnlyNeedles?: RecordedSecretValues,
   /** The caller built the previous side from AWS itself, so its unsettled names are not re-read. */
-  previousSettled = false
+  previousSettled = false,
+  /** Awaited right before every attempt's send; a throw ends the retries. */
+  beforeSend?: () => Promise<void>
 ): Promise<ResourceUpdateResult | undefined> {
   const [, , resourceType, recordedDesired, recordedPrevious, context] = args;
   await currentAttemptGuard()?.admit({
@@ -139,7 +142,7 @@ export async function updateWithRollbackRetry(
     resourceType,
     removal.properties,
     await convertReplayedScalars(resourceType, previous, [secrets, logOnlyNeedles]),
-    { ...context, ...removal.context },
+    { ...context, ...removal.context, runningOperationWaits: { count: 0 } },
   ];
   // An injected reset is sent but never recorded: the record keeps the template.
   const recorded = (result: ResourceUpdateResult | undefined): ResourceUpdateResult | undefined => {
@@ -164,8 +167,14 @@ export async function updateWithRollbackRetry(
     }
     return result === undefined ? undefined : withoutInjectedRemovals(result, removal.injected);
   };
+  const attempt = async (
+    send: () => Promise<ResourceUpdateResult>
+  ): Promise<ResourceUpdateResult> => {
+    await beforeSend?.();
+    return await withCurrentResourceSecrets(secrets, send);
+  };
   if (provider.disableOuterRetry) {
-    return recorded(await withCurrentResourceSecrets(secrets, () => keeping.update(...revertArgs)));
+    return recorded(await attempt(() => keeping.update(...revertArgs)));
   }
   const maskedLogger = createMaskedRetryLogger(logger, mask);
   const shownId = safe(logicalId);
@@ -179,7 +188,7 @@ export async function updateWithRollbackRetry(
     () =>
       withRetry(
         // Bind secrets inside the retry arrow, once per attempt.
-        () => withCurrentResourceSecrets(secrets, () => keeping.update(...revertArgs)),
+        () => attempt(() => keeping.update(...revertArgs)),
         shownId,
         {
           logger: maskedLogger,
@@ -394,7 +403,8 @@ export function recordAfterRollbackUpdate(
           withLeftUnsettled([], result)
         ),
         leftUnsettledItemsOf(result)
-      )
+      ),
+      result?.wasReplaced === true
     )
   );
   const record = withRevertedVersions(recorded, result?.wasReplaced === true ? undefined : proof);
@@ -405,12 +415,18 @@ export function recordAfterRollbackUpdate(
 
 /**
  * A revert never sends the value `noEchoValueMacs` describe: drop them so the next deploy
- * re-sends.
+ * re-sends. Not for a key AWS takes only at create: it still holds that value.
  */
-function withoutNoEchoValueMacs(record: ResourceState): ResourceState {
+function withoutNoEchoValueMacs(record: ResourceState, replaced: boolean): ResourceState {
   if (record.noEchoValueMacs === undefined) return record;
-  const { noEchoValueMacs: _dropped, ...rest } = record;
-  return rest as ResourceState;
+  const { noEchoValueMacs, ...rest } = record;
+  const createOnly = replaced
+    ? []
+    : createOnlyByValueKeys(record.resourceType, record.properties ?? {});
+  const held = Object.entries(noEchoValueMacs).filter(([key]) => createOnly.includes(key));
+  return (
+    held.length > 0 ? { ...rest, noEchoValueMacs: Object.fromEntries(held) } : rest
+  ) as ResourceState;
 }
 
 function recordAfterRollbackUpdateUnsettled(

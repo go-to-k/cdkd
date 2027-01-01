@@ -99,7 +99,8 @@ export function findRevertUnbaselinedAwsKeys(
   drifts: readonly PropertyDrift[],
   desiredProperties: Record<string, unknown>,
   awsProperties: Record<string, unknown>,
-  verbatimKeys: readonly string[] = []
+  verbatimKeys: readonly string[] = [],
+  keepsListEntries = true
 ): string[] {
   const missing = new Set<string>();
   const driftedTopLevelKeys = new Set<string>();
@@ -116,7 +117,8 @@ export function findRevertUnbaselinedAwsKeys(
       desiredProperties[key],
       key,
       missing,
-      isTagListKey(key) ? isServiceManagedTagKey : undefined
+      isTagListKey(key) ? isServiceManagedTagKey : undefined,
+      keepsListEntries
     );
   }
 
@@ -130,8 +132,10 @@ function collectMissingPaths(
   desiredValue: unknown,
   path: string,
   out: Set<string>,
-  isPreservedKey?: (key: string) => boolean
+  isPreservedKey?: (key: string) => boolean,
+  keepsListEntries = true
 ): void {
+  if (!keepsListEntries && Array.isArray(desiredValue)) return;
   if (isKeyedList(awsValue)) {
     const desiredIsEmptyArray = Array.isArray(desiredValue) && desiredValue.length === 0;
     if (!isKeyedList(desiredValue) && !desiredIsEmptyArray) {
@@ -159,7 +163,7 @@ function collectMissingPaths(
       out.add(childPath);
       continue;
     }
-    collectMissingPaths(value, desiredValue[key], childPath, out);
+    collectMissingPaths(value, desiredValue[key], childPath, out, undefined, keepsListEntries);
   }
 }
 
@@ -210,7 +214,12 @@ export function withNestedVerbatim(
  * Merge into the SENT bag, only without `observedProperties`: wholesale-replace providers (`Put*`)
  * never read the previous side.
  */
-export function mergeUntemplatedValue(awsValue: unknown, desiredValue: unknown): unknown {
+export function mergeUntemplatedValue(
+  awsValue: unknown,
+  desiredValue: unknown,
+  keepsListEntries = true
+): unknown {
+  if (!keepsListEntries && Array.isArray(desiredValue)) return desiredValue;
   // `[]` must merge too: taking it wholesale would strip every tag, including `AmazonECSManaged`.
   const desiredIsEmptyArray = Array.isArray(desiredValue) && desiredValue.length === 0;
   if (isKeyedList(awsValue) && (isKeyedList(desiredValue) || desiredIsEmptyArray)) {
@@ -245,7 +254,7 @@ export function mergeUntemplatedValue(awsValue: unknown, desiredValue: unknown):
   // Own-key check: `in` would match `constructor` / `toString` via the prototype chain.
   for (const [key, value] of Object.entries(awsValue)) {
     merged[key] = hasOwnKey(desiredValue, key)
-      ? mergeUntemplatedValue(value, desiredValue[key])
+      ? mergeUntemplatedValue(value, desiredValue[key], keepsListEntries)
       : value;
   }
   for (const [key, value] of Object.entries(desiredValue)) {

@@ -321,7 +321,8 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
       const backend = install([older(), updateT]);
       expect(await run()).toBeUndefined();
       expect(deleted()).toContain('a-new');
-      expect(infoLines().some((line) => line.includes('REFUSED'))).toBe(false);
+      // L's listed copy reads T, so T's revert is the run's to decide; no refusal line, only worst cases.
+      expect(infoLines().some((line) => /^ +(REFUSED: |May be REFUSED at run time: )/.test(line))).toBe(false);
       const [first] = backend.popRollbackJournalSegment.mock.calls as unknown[][];
       expect(first!.at(-1)).toEqual({ T: expect.any(String) });
     });
@@ -557,10 +558,11 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     install([older(), skipT]);
     await runError();
     const lines = infoLines();
-    const refused = lines.findIndex((line) => line.includes(`REFUSED: ${REFUSED}`));
+    // L's listed copy reads T, which the newer segment reverts: the run decides that segment, so the
+    // older one's refusal is possible, not sure, and its rows show their worst case.
+    const refused = lines.findIndex((line) => line.includes(`May be REFUSED at run time: ${REFUSED}`));
     expect(refused).toBeGreaterThan(-1);
-    const planEnd = lines.findIndex((line, i) => i > refused && line === '');
-    expect(lines.slice(refused + 1, planEnd === -1 ? undefined : planEnd).join('\n')).not.toMatch(/\bA\b/);
+    expect(lines.slice(refused + 1).join('\n')).toMatch(/\(decided at run time\) A \(/);
   });
 
   for (const failed of ['create', 'update'] as const) {
