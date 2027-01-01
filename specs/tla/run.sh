@@ -38,7 +38,10 @@ traits/R-7632-prefix:RefusedReplacementKeepsOld traits/R-7723-prefix:ReaderOnLiv
 rollback-order/O3-6423-prefix:NoRefusal rollback-order/O3-7377-prefix:NoRefusal rollback-order/O3-7537-prefix:NoRefusal
 rollback-order/F1-prefix:NoRefusal rollback-order/F2-prefix:NoRefusal rollback-order/F3-prefix:NoRefusal rollback-order/F4-prefix:NoRefusal rollback-order/F5-prefix:NoRefusal
 rollback-order/O3-8001-prefix:NoRefusal rollback-order/O3-8632-prefix:NoRefusal rollback-order/O3-8674-prefix:NoRefusal rollback-order/O3-9401-prefix:NoDanglingWrite
-journal/P1:NoUntrackedOrphan dag/S7:NoLostResource rollback-order/I3:NoRefusal"
+journal/P1:NoUntrackedOrphan dag/S7:NoLostResource"
+# #9947: a role's policy is restored before what only reaches the role.
+CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9947"
+BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9947-prefix:NoRefusal"
 # #9465: a delete-first reversal over an in-place reader whose revert failed (O3-9401 holds the fix).
 CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9465-pdf"
 BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9465-prefix:NoStrandedReader rollback-order/O3-9465-order-prefix:NoStrandedReader"
