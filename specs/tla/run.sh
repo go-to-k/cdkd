@@ -731,7 +731,7 @@ mbt() {
 # checks the i-th model of CI_SPLIT_MODELS, and part n every other model, so
 # the parts cover CI_CONFIGS whatever is added to it. n must be one more than
 # the models listed, so a matrix that drops a part is refused, not left short.
-CI_SPLIT_MODELS="rollback-order lock repoint-plan"
+CI_SPLIT_MODELS="rollback-order lock repoint-plan finish-segment"
 
 ci_configs() {
   local sel=${1:-} split i n entry model m hit
