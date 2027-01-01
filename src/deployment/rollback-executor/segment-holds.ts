@@ -1,9 +1,7 @@
 import type { CompletedOperation, FailedOperation, RollbackExecutorContext } from './types.js';
 import type { ReplayMoves } from './plan/classify.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import type { RevisionMoves } from './revision-readers.js';
 import {
-  actingCompleted,
   newerReaderHits,
   type NewerReaderArgs,
   type NewerReaderHit,
@@ -74,6 +72,7 @@ export function segmentHolds(
     completedIds,
     laterFailed: args.laterFailed,
     depsOf: depsOfIn(stateResources),
+    recorded: (id) => Object.hasOwn(stateResources, id),
     acting,
     after,
   });
@@ -97,6 +96,7 @@ function closeHeld(
     completedIds: ReadonlySet<string>;
     laterFailed: readonly string[];
     depsOf: (id: string) => string[];
+    recorded: (id: string) => boolean;
     acting: ReadonlySet<string>;
     after: ReadonlyMap<string, ReadonlySet<string>>;
   }
@@ -112,8 +112,12 @@ function closeHeld(
   for (;;) {
     while (todo.length > 0) {
       const id = todo.pop()!;
-      // A held op stays on its new copy: what it reads stays too.
-      for (const dep of c.depsOf(id)) if (dep !== id && c.acting.has(dep)) hold(dep);
+      // A held op stays on its new copy: what it reads stays too. Every completed op with a record
+      // counts, as a step before its own may change the verdict it has now.
+      for (const dep of c.depsOf(id)) {
+        if (dep !== id && (c.acting.has(dep) || (c.completedIds.has(dep) && c.recorded(dep))))
+          hold(dep);
+      }
       for (const then of c.after.get(id) ?? []) hold(then);
     }
     if (![...held].some((id) => c.completedIds.has(id))) break;
@@ -126,8 +130,7 @@ function closeHeld(
 
 /**
  * Records the replay order's edges the run itself takes; `held()` closes the preflight's held set
- * over them and over the current records, as the preflight closes it, with the ops the run's own
- * verdicts send a call on acting too. The same set when none.
+ * over them and over the current records, as the preflight closes it. The same set when none.
  */
 export function heldOrder(
   held: ReadonlySet<string> | undefined,
@@ -138,8 +141,7 @@ export function heldOrder(
     orphans?: Set<string>,
     logger?: unknown,
     view?: ReplayMoves,
-  ] = [[], {}],
-  moves?: RevisionMoves
+  ] = [[], {}]
 ): {
   holding: boolean;
   onEdge: (first: string, then: string) => void;
@@ -156,19 +158,16 @@ export function heldOrder(
     },
     held: () => {
       if (!holding || held === undefined) return held;
-      const [operations, stateResources, orphans = new Set(), , view] = step;
+      const [operations, stateResources] = step;
       const completedIds = new Set(operations.map((op) => op.logicalId));
       const laterFailed = run.laterFailed ?? [];
-      const runActing =
-        view === undefined || moves === undefined
-          ? []
-          : actingCompleted(operations, stateResources, orphans, view, moves);
       const closed = closeHeld(held, {
         opIds: new Set([...completedIds, ...held, ...laterFailed]),
         completedIds,
         laterFailed,
         depsOf: depsOfIn(stateResources),
-        acting: new Set([...(run.acting ?? []), ...runActing]),
+        recorded: (id) => Object.hasOwn(stateResources, id),
+        acting: run.acting ?? new Set(),
         after,
       });
       return new Set([...held, ...closed]);
@@ -191,8 +190,12 @@ export function rollbackStarted(
 /** A held failed op's copy stays live unreplayed: it is seeded as the failed pass would seed it. */
 export function heldFailedSeeds(
   failedOperations: readonly FailedOperation[] | undefined,
-  held: ReadonlySet<string> | undefined
+  held: ReadonlySet<string> | undefined,
+  seededBefore?: ReadonlySet<string>
 ): { failed: FailedOperation[]; alongside: FailedOperation[] | undefined } {
-  const failed = (failedOperations ?? []).filter((op) => held?.has(op.logicalId) === true);
+  const failed = (failedOperations ?? []).filter(
+    (op) => held?.has(op.logicalId) === true && seededBefore?.has(op.logicalId) !== true
+  );
+  if (seededBefore !== undefined) return { failed, alongside: undefined };
   return { failed, alongside: failedOperations?.filter((op) => !failed.includes(op)) };
 }

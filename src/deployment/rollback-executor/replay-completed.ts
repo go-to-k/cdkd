@@ -251,12 +251,15 @@ export async function replayRollbackUnbound(
   const createdInSegment = new Set(createOps.map((o) => o.logicalId));
 
   const stepArgs = [operations, stateResources, orphanLogicalIds, ctx.logger, movedView] as const;
-  const order = heldOrder(options.heldForNewer, options.heldRun, stepArgs, revisionMoves);
+  const order = heldOrder(options.heldForNewer, options.heldRun, stepArgs);
   // Nothing held: the count comes before any warning the order gives, as with no holds.
   if (!sweepOnly && !order.holding) rollbackStarted(ctx, stackName, operations, undefined);
   const steps = replaySteps(...stepArgs, order.onEdge);
   const heldForNewer = order.held();
   if (heldForNewer !== undefined) result.heldForNewer = heldForNewer;
+  // A failed op only the run holds: its copy stays live, seeded as the failed pass seeds one.
+  const newlyHeld = heldFailedSeeds(options.failedOperations, heldForNewer, options.heldForNewer);
+  if (newlyHeld.failed.length > 0) seedMayBeLive(movedIdCleanups, stateResources, newlyHeld);
   if (!sweepOnly && order.holding) rollbackStarted(ctx, stackName, operations, heldForNewer);
   // Read before any op rewrites a record.
   const discardedProducers = discardedNoEchoProducers(operations, stateResources);

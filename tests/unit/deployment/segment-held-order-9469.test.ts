@@ -41,12 +41,12 @@ describe('heldOrder (#9469)', () => {
   it('holds an acting op a held op\'s current record reads, with no order edge between them', () => {
     const ops = ['A', 'B', 'C'].map((logicalId) => ({ logicalId }));
     const state = { A: rec('a', ['C', 'B'], 'after'), B: rec('b', [], 'after'), C: rec('c', [], 'after') };
-    // B sends no call, so A staying on its new copy asks nothing of it.
+    // B sends no call now, but a step before its own may change that: it is held as well.
     const order = heldOrder(new Set(['A']), { acting: new Set(['C']) }, [
       ops as unknown as CompletedOperation[],
       state,
     ]);
-    expect([...order.held()!].sort()).toEqual(['A', 'C']);
+    expect([...order.held()!].sort()).toEqual(['A', 'B', 'C']);
   });
 });
 
@@ -170,6 +170,48 @@ describe('replayRollback heldForNewer (#9469)', () => {
     expect([...(result.heldForNewer ?? [])].sort()).toEqual(['A', 'F']);
     expect(run).not.toHaveBeenCalled();
     expect(reverted).toEqual(['b']);
+  });
+  it("keeps a created resource a failed op's copy reads, when only the run's closure holds that op", async () => {
+    const deletes: string[] = [];
+    const ctx = runCtx([]);
+    (ctx as unknown as { providerRegistry: unknown }).providerRegistry = {
+      getProviderFor: () => ({
+        provider: {
+          update: vi.fn((_l: string, physicalId: string) => Promise.resolve({ physicalId, wasReplaced: false })),
+          delete: vi.fn((_l: string, physicalId: string) => {
+            deletes.push(physicalId);
+            return Promise.resolve();
+          }),
+          readCurrentState: vi.fn().mockResolvedValue({ DisplayName: 'after' }),
+        },
+        provisionedBy: 'sdk',
+      }),
+    };
+    const created: CompletedOperation = {
+      logicalId: 'B',
+      changeType: 'CREATE',
+      resourceType: TYPE,
+      provisionedBy: 'sdk',
+      physicalId: 'b',
+      properties: { DisplayName: 'after' },
+    };
+    // F's attempt made a copy no record names, which reads B: only the run's closure holds F.
+    const failed = {
+      logicalId: 'F',
+      changeType: 'CREATE',
+      resourceType: TYPE,
+      provisionedBy: 'sdk',
+      physicalId: 'f-new',
+      reads: ['B'],
+    } as never;
+    const state = { A: rec('a', [], 'after'), B: rec('b', [], 'after') };
+    const result = await replayRollback([update('A'), created], state, 'S', ctx, {
+      heldForNewer: new Set(['A']),
+      heldRun: { acting: new Set(), laterFailed: ['F'] },
+      failedOperations: [failed],
+    });
+    expect(result.heldForNewer?.has('F')).toBe(true);
+    expect(deletes).not.toContain('b');
   });
   it('with nothing held, counts the ops before the order warns of a dropped cycle edge', async () => {
     const ctx = runCtx([]);
