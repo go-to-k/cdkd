@@ -180,8 +180,8 @@ const collide = (a: readonly string[][], b: readonly string[][]): boolean =>
   );
 
 /**
- * Every readable string a record holds in its properties, however deep, case-folded: IAM names
- * ignore case. A value matches an id only whole, never as a substring of a longer string.
+ * Every readable string a record holds in its properties, however deep, case-folded for every id
+ * (IAM names ignore case; elsewhere it over-holds). A value matches an id only whole.
  */
 function literals(value: unknown, out: Set<string>, depth = 0): void {
   if (typeof value === 'string') {
@@ -201,14 +201,12 @@ function recordedEdge(
   return Array.isArray(record?.dependencies) && record.dependencies.includes(b);
 }
 
-/** The ids an op's resource answers to: its physical ids and recorded ARNs. */
+/** The ids an op's resource answers to: its physical ids and recorded ARNs, as recorded. */
 function idsOf(op: Op, current: ResourceState | undefined): string[] {
   return [op.physicalId, current, op.previousState].flatMap((v) => {
     const r = typeof v === 'object' && v !== null ? v : undefined;
     const ids = r === undefined ? [v] : [r.physicalId, r.attributes?.['Arn']];
-    return ids
-      .filter((id): id is string => typeof id === 'string' && readable(id) !== ANY)
-      .map((id) => id.toLowerCase());
+    return ids.filter((id): id is string => typeof id === 'string' && readable(id) !== ANY);
   });
 }
 
@@ -237,7 +235,9 @@ export function sharedNameNeighbours(
     const acts =
       op.changeType !== 'CREATE' || current !== undefined || op.attemptedProperties !== undefined;
     const own = idsOf(op, current);
-    if (acts) for (const id of own) byId.set(id, (byId.get(id) ?? new Set()).add(op.logicalId));
+    if (acts)
+      for (const id of own.map((i) => i.toLowerCase()))
+        byId.set(id, (byId.get(id) ?? new Set()).add(op.logicalId));
     const found = named.get(op.logicalId) ?? new Set<string>();
     for (const r of [current?.properties, op.previousState?.properties, op.attemptedProperties])
       literals(r, found);
@@ -246,6 +246,12 @@ export function sharedNameNeighbours(
     typeOf.set(op.logicalId, op.resourceType ?? current?.resourceType);
   }
   const out = new Map<string, Set<string>>();
+  // A record's own id names another record of its type only when both hold that exact id: a copy.
+  const sameRecordedName = (a: string, b: string, value: string): boolean =>
+    typeOf.get(a) === typeOf.get(b) &&
+    [...(ownIds.get(a) ?? [])].some(
+      (id) => id.toLowerCase() === value && (ownIds.get(b)?.has(id) ?? false)
+    );
   const link = (a: string, b: string): void => {
     if (a === b) return;
     out.set(a, (out.get(a) ?? new Set()).add(b));
@@ -256,7 +262,7 @@ export function sharedNameNeighbours(
     for (const value of found)
       for (const b of byId.get(value) ?? []) {
         // A record's own name names another record of its type only as a copy of the same name.
-        if (ownIds.get(a)?.has(value) === true && typeOf.get(a) === typeOf.get(b)) continue;
+        if (sameRecordedName(a, b, value)) continue;
         if (!recordedEdge(a, b, stateResources)) link(a, b);
       }
   return new Map([...out].map(([id, set]) => [id, [...set]]));

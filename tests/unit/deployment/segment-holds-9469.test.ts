@@ -460,6 +460,25 @@ describe('segmentHolds shared names (#9469)', () => {
     const member = record('AWS::IAM::UserToGroupAddition', { GroupName: 'g', Users: ['ALICE'] }, 'Alice');
     const user = record('AWS::IAM::User', {}, 'Alice');
     expect(heldWith(member, user, created('X', 'AWS::IAM::User', 'Alice'))).toEqual(['W', 'X']);
+    const other = record('AWS::IAM::UserToGroupAddition', { GroupName: 'g', Users: ['bob'] }, 'Alice');
+    expect(heldWith(other, user, created('X', 'AWS::IAM::User', 'Alice'))).toEqual(['W']);
+  });
+
+  it('links a queue to its dead-letter queue named only by case apart', () => {
+    const arn = (name: string) => `arn:aws:sqs:us-east-1:123456789012:${name}`;
+    const queue = (name: string, props: Record<string, unknown>) => ({
+      ...record('AWS::SQS::Queue', { QueueName: name, ...props }, `https://sqs.example/${name}`),
+      attributes: { Arn: arn(name) },
+    });
+    const w = queue('Orders', { RedrivePolicy: { deadLetterTargetArn: arn('orders') } });
+    const dlqOp: CompletedOperation = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SQS::Queue',
+      physicalId: 'https://sqs.example/orders',
+      previousState: queue('orders', { MessageRetentionPeriod: 60 }),
+    };
+    expect(heldWith(w, queue('orders', {}), dlqOp)).toEqual(['W', 'X']);
   });
 
   it('links a literal whose only recorded dependency is in the old record', () => {
