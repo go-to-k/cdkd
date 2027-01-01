@@ -66,6 +66,31 @@ the remedy, and it differs per type. This failure exits with code `2` instead of
 cdkd deploy MyStack --replace
 ```
 
+## "Cloud Control takes at most 262144 characters in one update"
+
+```
+Failed to update resource MyFlow: Cloud Control takes at most 262144 characters in one update, and this one has 300041. Most of it is Content, so cdkd did not send it.
+```
+
+AWS Cloud Control creates a resource with a longer definition than it takes in
+an update. cdkd first shortens the update to the members and list entries that
+changed. When that is not enough, it sends the property through the service's own
+API for these types:
+
+| Type | Property |
+| --- | --- |
+| `AWS::CloudWatch::Dashboard` | `DashboardBody` |
+| `AWS::NetworkFirewall::RuleGroup` | `RuleGroup`, for a stateful rule group |
+| `AWS::WAFv2::IPSet` | `Addresses` |
+
+The deploy fails with this message for any other type, and for another long
+property of these three. cdkd did not send the update. What to do depends on the
+property the message names:
+
+- **A list:** change a part of it in each of several deploys.
+- **A single text:** make it shorter, or move it to Amazon S3 if the type has a
+  property for a location there.
+
 ## Lambda Deployment Fails
 
 ```

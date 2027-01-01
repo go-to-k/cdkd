@@ -210,7 +210,7 @@ function matchesDeployedShape(
         continue;
       }
       const text = typeof r === 'string' ? r : typeof r === 'number' ? String(r) : undefined;
-      if (text === undefined || !partsPattern(parts).test(text)) differs = true;
+      if (text === undefined || !isSpelledBy(parts, text)) differs = true;
     } else if (r === null || typeof r !== 'object' || Array.isArray(r)) {
       differs = true;
     } else {
@@ -231,11 +231,18 @@ function isIntrinsic(node: object): boolean {
   return keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'));
 }
 
-function partsPattern(parts: Part[]): RegExp {
-  const body = parts
-    .map((p) => (p === ACCOUNT ? '[0-9]{12}' : p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
-    .join('');
-  return new RegExp(`^${body}$`);
+function isSpelledBy(parts: Part[], text: string): boolean {
+  let at = 0;
+  for (const part of parts) {
+    if (part === ACCOUNT) {
+      if (!/^[0-9]{12}$/.test(text.slice(at, at + 12))) return false;
+      at += 12;
+    } else {
+      if (!text.startsWith(part, at)) return false;
+      at += part.length;
+    }
+  }
+  return at === text.length;
 }
 
 function evaluate(node: unknown, stack: DeployedShapeContext): Evaluated {

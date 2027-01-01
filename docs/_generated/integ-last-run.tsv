@@ -91,6 +91,7 @@ cc-mrsc-global-table-destroy	2026-12-23T01:10:12Z	PASS	380	verify.sh	PR 8955 at 
 cc-nat-secondary-count	2026-12-31T06:28:24Z	PASS	456	verify.sh	PR 9892 at da8d061aa7; rc ok, orph clean
 cc-nested-create-only-update	2026-12-15T13:42:43Z	PASS	74	verify.sh	862a2ecf9 rc ok, orph clean
 cc-notification-rule-removals	2026-12-15T15:22:37Z	PASS	65	verify.sh	rc ok, orph clean, us-east-1
+cc-oversized-update	2027-01-01T18:26:25Z	PASS	391	verify.sh	us-east-1: #9970, #9973; rc=0, orph clean
 cc-patch-absent-key	2026-12-07T00:24:49Z	PASS	65	verify.sh	rc ok, orph clean, #7799 empty-key retry
 cc-patch-read-back-paths	2026-12-19T18:57:04Z	PASS	276	verify.sh	rc ok, 8 deleted 0 errors, orph clean (#8659 PR #8680, Phase 2b revert arms)
 cc-protection-flip	2026-12-17T16:23:39Z	PASS	684	verify.sh	PR #8560 a3d0262b8 us-east-1 rc ok, orph clean
@@ -658,7 +659,7 @@ remove-protection-compensation	2026-12-28T08:28:52Z	PASS	297	verify.sh	PR 9578 a
 remove-protection-journaled-orphan	2026-12-24T21:33:15Z	PASS	672	verify.sh	rc ok, orph clean, own prefix
 rename-refactor	2026-12-13T17:48:50Z	PASS	120	verify.sh	rc ok, orph clean, #8228 @8385ea4f4 with main 49a3472dc, verified merge 950be19a2
 renamed-named-table-create-advice	2026-11-30T10:30:07Z	PASS	70	verify.sh	rc ok, orph clean, own bucket
-rendered-definition-secrets	2026-12-30T09:42:14Z	PASS	1292	verify.sh	us-east-1: #9787; rc=0, orph clean
+rendered-definition-secrets	2027-01-01T18:49:38Z	PASS	1288	verify.sh	us-east-1: PR #9974; rc=0, orph clean (an earlier run failed once at phase 2f, cause unknown)
 replace-delete-first-failed-rollback	2026-12-31T17:33:22Z	PASS	662	verify.sh	#9906 at bdf069d4f6: rc ok, orph clean
 replace-predelete-snapshot-failed-rollback	2027-01-01T00:54:40Z	PASS	181	verify.sh	#9906 at 39de18f7a7: rc ok, orph clean
 replace-resource-flag	2026-12-24T16:24:22Z	PASS	110	verify.sh	PR #9168; rc ok, orph clean
@@ -755,10 +756,10 @@ sdk-ccapi-crossref	2026-12-28T03:05:09Z	PASS	147	verify.sh	rc ok, orph clean
 sdk-to-cc-autoroute	2026-12-16T20:47:27Z	PASS	301	verify.sh	rc ok, orph clean (PR #8478)
 sdk-to-cc-identifier	2026-11-29T12:56:28Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 sdk-unmodelled-nested-route	2026-12-31T05:27:29Z	PASS	611	verify.sh	rc ok, orph clean (#9891), us-east-1
-secret-derived-immutable-names	2026-12-29T16:36:41Z	PASS	1100	verify.sh	PR #9680 at 9598d6e4da; rc ok, orph clean
-secret-substring-literal	2026-12-30T00:35:06Z	PASS	446	verify.sh	PR 9731 at ecde9dcf05: rc ok, orph clean
+secret-derived-immutable-names	2027-01-01T18:11:45Z	PASS	1157	verify.sh	us-east-1: PR #9974; rc=0, orph clean
+secret-substring-literal	2027-01-01T17:59:59Z	PASS	451	verify.sh	us-east-1: PR #9974; rc=0, orph clean
 secrets-array-nested	2026-12-30T00:36:26Z	PASS	526	verify.sh	PR 9731 at ecde9dcf05: rc ok, orph clean
-secrets-dynamic-ref	2026-12-31T03:35:18Z	PASS	702	verify.sh	PR 9824 at cabe691b37: rc ok, orph clean
+secrets-dynamic-ref	2027-01-01T18:11:03Z	PASS	1112	verify.sh	us-east-1: PR #9974; rc=0, orph clean
 secrets-rotation-schedule	2026-12-31T03:24:41Z	PASS	65	verify.sh	PR 9824 at cabe691b37: rc ok, orph clean
 secretsmanager-replica-rekey	2026-12-31T03:25:11Z	PASS	95	verify.sh	PR 9824 at cabe691b37: rc ok, orph clean
 secretsmanager-update-value-source	2026-12-31T03:25:32Z	PASS	116	verify.sh	PR 9824 at cabe691b37: rc ok, orph clean

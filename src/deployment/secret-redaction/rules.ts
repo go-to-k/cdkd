@@ -119,12 +119,37 @@ export function maskMatchSpans(text: string, needles: readonly string[], mask: s
   return out + text.slice(cursor, start) + mask + text.slice(end);
 }
 
-export function buildNeedleRegex(values: Iterable<string>): RegExp | undefined {
+export type MatchSpan = { start: number; end: number };
+
+/** The first needle at or after `from`; of two at one place, the longer. */
+export type NeedleSearch = (text: string, from: number) => MatchSpan | undefined;
+
+/** A RegExp alternative of some 32,000 characters throws. */
+const MAX_REGEXP_NEEDLE_LENGTH = 10_000;
+
+export function buildNeedleSearch(values: Iterable<string>): NeedleSearch | undefined {
   const needles = Array.from(new Set(values))
     .filter((v) => v.length >= MIN_NEEDLE_LENGTH)
     .sort((a, b) => b.length - a.length);
   if (needles.length === 0) return undefined;
-  return new RegExp(needles.map(escapeRegExp).join('|'), 'g');
+  const long = needles.filter((v) => v.length > MAX_REGEXP_NEEDLE_LENGTH);
+  const short = needles.slice(long.length);
+  const pattern = short.length > 0 ? new RegExp(short.map(escapeRegExp).join('|'), 'g') : undefined;
+  return (text, from) => {
+    let first: MatchSpan | undefined;
+    for (const needle of long) {
+      const start = text.indexOf(needle, from);
+      if (start !== -1 && (!first || start < first.start))
+        first = { start, end: start + needle.length };
+    }
+    if (pattern) {
+      pattern.lastIndex = from;
+      const match = pattern.exec(text);
+      if (match && (!first || match.index < first.start))
+        first = { start: match.index, end: match.index + match[0].length };
+    }
+    return first;
+  };
 }
 
 /**
