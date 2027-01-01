@@ -516,25 +516,11 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
       );
     }
   }
-  const ownMarked: unknown = o['ownUpdateMarked'];
-  if (ownMarked !== undefined) {
-    if (ownMarked !== true) fail('ownUpdateMarked', ownMarked, 'true when present');
+  for (const flag of ['ownUpdateMarked', 'acceptedWrite', 'updatedViaSdk']) {
+    if (o[flag] === undefined) continue;
+    if (o[flag] !== true) fail(flag, o[flag], 'true when present');
     if (o['changeType'] !== 'UPDATE') {
-      refuseMalformed(shownStack, `${where}.ownUpdateMarked is only valid on an UPDATE.`);
-    }
-  }
-  const accepted: unknown = o['acceptedWrite'];
-  if (accepted !== undefined) {
-    if (accepted !== true) fail('acceptedWrite', accepted, 'true when present');
-    if (o['changeType'] !== 'UPDATE') {
-      refuseMalformed(shownStack, `${where}.acceptedWrite is only valid on an UPDATE.`);
-    }
-  }
-  const viaSdk: unknown = o['updatedViaSdk'];
-  if (viaSdk !== undefined) {
-    if (viaSdk !== true) fail('updatedViaSdk', viaSdk, 'true when present');
-    if (o['changeType'] !== 'UPDATE') {
-      refuseMalformed(shownStack, `${where}.updatedViaSdk is only valid on an UPDATE.`);
+      refuseMalformed(shownStack, `${where}.${flag} is only valid on an UPDATE.`);
     }
   }
   const changed: unknown = o['sentAsChanged'];
@@ -544,6 +530,15 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
     }
     if (o['changeType'] !== 'UPDATE') {
       refuseMalformed(shownStack, `${where}.sentAsChanged is only valid on an UPDATE.`);
+    }
+  }
+  const marks: unknown = o['cutOffMarks'];
+  if (marks !== undefined) {
+    if (typeof marks !== 'object' || marks === null || Array.isArray(marks)) {
+      fail('cutOffMarks', marks, 'an object when present');
+    }
+    if (o['changeType'] !== 'UPDATE') {
+      refuseMalformed(shownStack, `${where}.cutOffMarks is only valid on an UPDATE.`);
     }
   }
   if (heldBy !== undefined) {

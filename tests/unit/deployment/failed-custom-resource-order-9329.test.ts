@@ -86,7 +86,8 @@ describe('which completed operations a failed custom resource waits for (go-to-k
 
 /** Deploys a bucket, optionally a change of the handler or its policy, and a custom resource whose handler fails. */
 async function deploy(
-  changed: 'Fn' | 'Policy' | undefined
+  changed: 'Fn' | 'Policy' | undefined,
+  type = CR
 ): Promise<{ calls: string[]; kept: boolean; savedBefore: unknown }> {
   const segments: Array<{ reason?: string; failedOperations?: Array<{ logicalId: string }> }> = [];
   const valueOf = (id: string): string => (changed === id ? 'new' : 'old');
@@ -117,9 +118,13 @@ async function deploy(
     stackName: 's',
     region: 'us-east-1',
     resources: {
-      Policy: row('AWS::IAM::ManagedPolicy', 'policy', [], { Value: 'old' }),
-      Fn: row('AWS::Lambda::Function', 'handler', ['Policy'], { Value: 'old' }),
-      Cr: row(CR, 'thing', ['Fn'], { ServiceToken: FN, Value: 'old' }),
+      ...(type !== CR && { Role: row('AWS::IAM::Role', 'role') }),
+      Policy: row('AWS::IAM::ManagedPolicy', 'policy', [], {
+        Value: 'old',
+        ...(type !== CR && { Roles: ['role'] }),
+      }),
+      Fn: row('AWS::Lambda::Function', 'handler', type === CR ? ['Policy'] : [], { Value: 'old' }),
+      Cr: row(type, 'thing', type === CR ? ['Fn'] : ['Role'], { ServiceToken: FN, Value: 'old' }),
     },
     outputs: {},
     lastModified: 0,
@@ -127,10 +132,14 @@ async function deploy(
   const template = {
     Resources: {
       Bucket: { Type: 'AWS::S3::Bucket', Properties: {} },
-      Policy: { Type: 'AWS::IAM::ManagedPolicy', Properties: { Value: valueOf('Policy') } },
+      ...(type !== CR && { Role: { Type: 'AWS::IAM::Role', Properties: {} } }),
+      Policy: {
+        Type: 'AWS::IAM::ManagedPolicy',
+        Properties: { Value: valueOf('Policy'), ...(type !== CR && { Roles: ['role'] }) },
+      },
       Fn: { Type: 'AWS::Lambda::Function', Properties: { Value: valueOf('Fn') } },
       Cr: {
-        Type: CR,
+        Type: type,
         Properties: { ServiceToken: FN, Value: 'new', Bucket: { Ref: 'Bucket' } },
       },
     },
@@ -191,5 +200,11 @@ describe('the automatic rollback of a failed custom resource (go-to-k/cdkd#9329)
     ['nothing of its handler', undefined, ['update Cr old', 'delete Bucket']],
   ] as const)('restores %s, calls it, and only then deletes', async (_label, changed, calls) => {
     expect(await deploy(changed)).toEqual({ calls, kept: false, savedBefore: 'old' });
+  });
+
+  // go-to-k/cdkd#9947: the policy names the role, so no record leads the target to it.
+  it('restores the policy of a role a failed update reaches, then the update', async () => {
+    const { calls } = await deploy('Policy', 'AWS::BedrockAgentCore::GatewayTarget');
+    expect(calls).toEqual(['update Policy old', 'update Cr old', 'delete Bucket']);
   });
 });

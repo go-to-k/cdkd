@@ -4,7 +4,7 @@ import { unsettledItemsOf, unsettledPropertiesOf } from '../../state/unsettled-p
 import { attemptReader, depsOf, stringLeaves, type AttemptSource } from './moved-id-readers.js';
 import type { LeftLiveReader } from './replay-moved-id-cleanup.js';
 
-const isReadList = (value: unknown): value is readonly string[] =>
+export const isReadList = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every((id) => typeof id === 'string' && id !== '');
 
 /**

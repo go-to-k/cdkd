@@ -8,6 +8,7 @@ import {
   writeRollbackJournalSegment,
 } from '../rollback/journal-write.js';
 import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
+import { unsettledItemsOf, unsettledPropertiesOf } from '../../../state/unsettled-properties.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -18,6 +19,7 @@ import {
   NO_REPLACEMENT_ORPHAN_TYPES,
   type ReportedCreateToSettle,
   settleReportedCreates,
+  cutOffMarksOf,
 } from './helpers.js';
 
 export function inFlightOperationsAsFailed(
@@ -116,8 +118,16 @@ export function forceQuitFlusher(
     engine.interrupted = true;
     engine.interruptCause ??= 'user';
     const unrecorded = new Map<string, string>();
+    // One of these can fail before the second look below.
+    const caughtIds = new Set<string>();
     for (const op of inFlightOperationsAsFailed(run, live.executors())) {
+      caughtIds.add(op.logicalId);
       const physicalId = unrecordedPhysicalId(run, op);
+      if (physicalId !== undefined) unrecorded.set(op.logicalId, physicalId);
+    }
+    for (const op of run.failedOperations) {
+      const late = engine.replacementRun.recordedAfterDeadline.has(op.logicalId);
+      const physicalId = late ? unrecordedPhysicalId(run, op) : undefined;
       if (physicalId !== undefined) unrecorded.set(op.logicalId, physicalId);
     }
     let landed = false;
@@ -135,6 +145,7 @@ export function forceQuitFlusher(
     if (timer !== undefined) clearTimeout(timer);
     const saveLanded = landed;
     const inFlight = inFlightOperationsAsFailed(run, live.executors());
+    for (const op of inFlight) caughtIds.add(op.logicalId);
     const persisted = new Set<string>();
     if (saveLanded) {
       for (const op of inFlight) {
@@ -148,7 +159,7 @@ export function forceQuitFlusher(
     }
     const deps = engine.rollbackDeps();
     const startedAt = Date.now();
-    const failed = await journaledFailedOperations(run, inFlight, persisted);
+    const failed = await journaledFailedOperations(run, inFlight, persisted, caughtIds);
     const wrote = await writeRollbackJournalSegment(
       deps,
       stackName,
@@ -164,6 +175,7 @@ export function forceQuitFlusher(
           run,
           inFlight,
           persisted,
+          caughtIds,
           failed,
           (segment) =>
             segment.reason === 'interrupted' &&
@@ -195,7 +207,8 @@ export async function journaledFailedOperations(
     | 'reportedCreatesToSettle'
   >,
   inFlight: readonly FailedOperation[],
-  persisted: ReadonlySet<string>
+  persisted: ReadonlySet<string>,
+  caughtIds: ReadonlySet<string> = new Set(inFlight.map((op) => op.logicalId))
 ): Promise<FailedOperation[]> {
   const copies = new Map<FailedOperation, FailedOperation>();
   for (const op of run.failedOperations) copies.set(op, { ...op });
@@ -222,6 +235,17 @@ export async function journaledFailedOperations(
   await settleInFlightCreates(run, caught, persisted);
   const journaled = [...engineFailed, ...caught];
   stampOwnUpdateMarks(run.engine, journaled);
+  // Read here, not when the operation was caught: AWS can accept it during the journal write.
+  for (const op of journaled) {
+    if (op.changeType !== 'UPDATE') continue;
+    const { recordedAfterDeadline, sentIfCutOff } = run.engine.replacementRun;
+    const id = op.logicalId;
+    if (recordedAfterDeadline.has(id) || (caughtIds.has(id) && sentIfCutOff.has(id)))
+      op.acceptedWrite = true;
+    if (op.previousState === undefined) continue;
+    const marks = cutOffMarksOf(run.engine, id, op.previousState);
+    if (marks !== undefined) op.cutOffMarks = marks;
+  }
   return journaled;
 }
 
@@ -232,15 +256,16 @@ async function journalLateOutcomes(
   run: DeployRun,
   inFlight: readonly FailedOperation[],
   persisted: ReadonlySet<string>,
+  caughtIds: ReadonlySet<string>,
   written: readonly FailedOperation[],
   segmentMatch: (segment: RollbackJournalSegment) => boolean
 ): Promise<void> {
-  if (inFlight.length === 0) return;
+  if (caughtIds.size === 0) return;
   const { engine, stackName } = run;
   let journaled = written;
   for (let round = 0; round < MAX_LATE_OUTCOME_ROUNDS; round++) {
     const named = new Set(journaled.flatMap(resourceKeyOf));
-    const next = await journaledFailedOperations(run, inFlight, persisted);
+    const next = await journaledFailedOperations(run, inFlight, persisted, caughtIds);
     const gained = next.filter((op) => resourceKeyOf(op).some((key) => !named.has(key)));
     if (gained.length === 0) return;
     const ids = [...new Set(gained.map((op) => op.logicalId))].join(', ');
@@ -273,6 +298,12 @@ function resourceKeyOf(op: FailedOperation): string[] {
   if (typeof token === 'string' && token !== '') {
     keys.push(`${op.logicalId}\u0000token\u0000${token}`);
   }
+  if (op.acceptedWrite === true) keys.push(`${op.logicalId}\u0000accepted`);
+  const marked = [...unsettledPropertiesOf(op.cutOffMarks)].map((name) => [name]);
+  const items = [...unsettledItemsOf(op.cutOffMarks)].flatMap(([path, names]) =>
+    [...names].map((name) => [path, name])
+  );
+  for (const mark of [...marked, ...items]) keys.push(JSON.stringify([op.logicalId, ...mark]));
   return keys;
 }
 

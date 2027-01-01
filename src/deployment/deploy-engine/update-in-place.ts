@@ -477,6 +477,7 @@ export async function updateInPlace(
               changedProperties: changedForProvider,
               ...noEchoUpdateContext(engine, logicalId, noEchoOnlyForProvider, changedForProvider),
               ...sinks,
+              ...(accepted.noteRequest && { noteRequest: accepted.noteRequest }),
               ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
               ...recordObservedContext(unsettled, currentResource),
               recordSecretProperties: secretPropertiesOf(currentResource.properties),
@@ -509,7 +510,7 @@ export async function updateInPlace(
     engine.replacementRun.settleProviderOldDelete(logicalId, result);
     if (result.sentNothing === true) engine.replacementRun.updatesThatSentNothing.add(logicalId);
     engine.unsettledMarks.delete(logicalId);
-    engine.replacementRun.acceptedWrites.delete(logicalId);
+    engine.replacementRun.noteUpdateReturned(logicalId, result);
     attemptMarks = engine.unsettledItemMarks.get(logicalId);
     engine.unsettledItemMarks.delete(logicalId);
     // Only the provider's own partial replacement goes here; the deliberate Retain survivor is
@@ -832,6 +833,7 @@ export async function updateInPlace(
       observedBaselineRefusalReason: 'unverifiable-parameter' as const,
     }),
   };
+  engine.replacementRun.noteUpdateRecorded(logicalId, result);
   followPortMove(stateResources, logicalId, currentResource);
   engine.stackRecordsView?.ccCreateKeys?.record(logicalId, stateResources[logicalId]);
   clearCreatedReport();

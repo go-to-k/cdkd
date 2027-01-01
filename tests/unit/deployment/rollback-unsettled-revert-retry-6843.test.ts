@@ -131,6 +131,17 @@ describe('a revert Cloud Control abandoned on an unsettled resource is re-sent (
     }
   );
 
+  it('shares one count of waits for a running operation over its re-sends', async () => {
+    const { provider, update } = providerFailing([ccFailure('ResourceConflict')]);
+    await revert(provider);
+    const counts = (update.mock.calls as unknown as unknown[][]).map(
+      (args) => (args[5] as { runningOperationWaits?: object }).runningOperationWaits
+    );
+    expect(counts).toHaveLength(2);
+    expect(counts[0]).toEqual({ count: 0 });
+    expect(counts[1]).toBe(counts[0]);
+  });
+
   it('a resource that never settles: bounded, and the handler error surfaces unchanged', async () => {
     const stuck = ccFailure('NotStabilized');
     const { provider, update } = providerFailing(Array.from({ length: 50 }, () => stuck));

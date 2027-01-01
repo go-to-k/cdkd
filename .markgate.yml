@@ -383,6 +383,7 @@ gates:
       - "src/deployment/rollback-executor/plan/classify.ts"
       - "src/deployment/rollback-executor/plan/failed-ops.ts"
       - "src/deployment/rollback-executor/plan/replay-order.ts"
+      - "src/deployment/rollback-executor/plan/role-policy-order.ts"
       - "src/deployment/rollback-executor/delete-first-readers.ts"
       - "src/cli/commands/rollback/deferred-readers.ts"
       - "src/cli/commands/rollback/preview.ts"
@@ -615,6 +616,8 @@ gates:
       # ledger-entry/CdkdLedgerEntry.tla (#9145).
       - "src/provisioning/create-token-holders.ts"
       - "src/deployment/deploy-engine/deploy-flow/no-change.ts"
+      # force-quit-update/CdkdForceQuitUpdate.tla (#9940).
+      - "src/provisioning/cloud-control/running-operation.ts"
       # busy-call/CdkdBusyCall.tla (#9924, #9927).
       - "src/provisioning/cloud-control/update-conflict-resend.ts"
       - "src/provisioning/providers/firehose/encryption.ts"

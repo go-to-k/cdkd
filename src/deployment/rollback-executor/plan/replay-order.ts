@@ -4,6 +4,7 @@ import { type CompletedOperation } from '../types.js';
 import { classifyRollbackOp, type ReplayMoves } from './classify.js';
 import { isStandaloneInlinePolicyType } from '../../inline-policy-claims.js';
 import { nearestMemberDependencies } from '../../deploy-engine/dependencies.js';
+import { rolePoliciesBehind } from './role-policy-order.js';
 import { computeImplicitDeleteEdges } from '../../../analyzer/implicit-delete-deps.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { shownLogicalId } from '../messages.js';
@@ -370,6 +371,26 @@ export function orderReplaySteps(
       const from = leaveNewOf(reader);
       if (from !== undefined && from !== at) edge(from, at, false);
     }
+  });
+
+  flush();
+
+  // A policy of a role a write reaches. Last: the write may not need the grant, so a cycle must drop
+  // these and never an edge that keeps a copy its readers still name.
+  const oldRecord = (id: string): ResourceState | undefined => {
+    const op = firstNode.get(id)?.op;
+    if (op === undefined) return Object.hasOwn(stateResources, id) ? stateResources[id] : undefined;
+    return op.changeType === 'CREATE' ? undefined : op.previousState;
+  };
+  const grants = rolePoliciesBehind(
+    new Set(writers),
+    [...firstNode.keys()].filter(hasOldReady),
+    [...Object.keys(stateResources), ...firstNode.keys()],
+    oldRecord
+  );
+  nodes.forEach((node, at) => {
+    if (!node.write) return;
+    for (const policy of grants.get(node.op.logicalId) ?? []) edge(oldReadyOf(policy)!, at, false);
   });
 
   flush();

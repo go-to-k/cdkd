@@ -35,7 +35,14 @@ deploy did not change, and a step that deletes a resource (a replacement's new
 copy, a created resource) runs after whatever refers to it has moved off it. A
 Lambda event source mapping whose failure destination needs the function
 role's policy is restored after that policy; a created resource that refers
-to a replacement's new copy is deleted before that copy. When restoring a
+to a replacement's new copy is deleted before that copy. A policy that names a
+role (`AWS::IAM::Policy`, `AWS::IAM::ManagedPolicy`) is also restored before a
+resource whose previous configuration uses that role, directly or through
+another resource, even though neither refers to the other: an AgentCore gateway
+target gets its old function back once the gateway's role may invoke it. That
+order gives way when the policy itself has to wait for the resource: the policy
+is replaced, or needs something that is, and the resource still uses the new
+copy. When restoring a
 Secrets Manager secret makes AWS generate a new value (the deploy had changed
 its `GenerateSecretString`), the secret is restored before the resources that
 read it through a `{{resolve:secretsmanager:...}}` reference, and they get its
@@ -208,6 +215,12 @@ deleted after it. cdkd keeps no copy of a `NoEcho` value, so the handler may get
 `***` for one in `OldResourceProperties`. If the call fails too, cdkd warns and
 goes on, deleting the created resources as well, and
 `cdkd rollback <stack> --revert-failed` tries again.
+
+Any other resource whose own update failed also waits for the policies of the
+role its previous configuration uses, when the same deploy changed them. It goes
+first, as before, when it may already use the new copy of a resource that deploy
+replaced, directly or through a resource it created, or when the failed update
+removed it.
 
 When the failed update itself removed the resource (an API Gateway method's
 handler deletes the method before it applies the change), the rollback

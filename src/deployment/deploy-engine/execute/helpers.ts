@@ -44,17 +44,49 @@ export function recordUnsettledMarks(
   for (const [logicalId, marks] of engine.unsettledMarks) {
     if (only !== undefined && logicalId !== only) continue;
     if (marks.size === 0 || !Object.hasOwn(newResources, logicalId)) continue;
-    newResources[logicalId] = withUnsettledProperties(newResources[logicalId]!, marks);
-    const items = engine.unsettledItemMarks.get(logicalId);
-    // The latest pre-write read replaces an earlier one: a policy the template took over since is cdkd's.
-    for (const path of CLASSIC_ELB_EVIDENCE_PATHS) {
-      if (items?.has(path) === true)
-        newResources[logicalId] = withoutItemPath(newResources[logicalId]!, path);
-    }
-    if (items !== undefined && items.size > 0) {
-      newResources[logicalId] = withUnsettledItems(newResources[logicalId]!, items);
-    }
+    newResources[logicalId] = withRunMarks(engine, logicalId, newResources[logicalId]!);
   }
+}
+
+/**
+ * What this run's update of a resource marked, apart from its record. An evidence path the run read
+ * again is there even when empty: it replaces what the record holds.
+ */
+export function cutOffMarksOf(
+  engine: Pick<DeployEngine, 'unsettledMarks' | 'unsettledItemMarks'>,
+  logicalId: string,
+  record: ResourceState
+): FailedOperation['cutOffMarks'] {
+  const { unsettledProperties: _names, unsettledItems: _items, ...bare } = record;
+  const marked = withRunMarks(engine, logicalId, bare);
+  if (marked.unsettledProperties === undefined) return undefined;
+  const items = engine.unsettledItemMarks.get(logicalId);
+  const reread = CLASSIC_ELB_EVIDENCE_PATHS.filter((path) => items?.has(path) === true);
+  const unsettledItems = {
+    ...Object.fromEntries(reread.map((path) => [path, []])),
+    ...marked.unsettledItems,
+  };
+  return {
+    unsettledProperties: marked.unsettledProperties,
+    ...(Object.keys(unsettledItems).length > 0 && { unsettledItems }),
+  };
+}
+
+/** The record with what this run's update of it marked. */
+export function withRunMarks(
+  engine: Pick<DeployEngine, 'unsettledMarks' | 'unsettledItemMarks'>,
+  logicalId: string,
+  record: ResourceState
+): ResourceState {
+  const marks = engine.unsettledMarks.get(logicalId);
+  if (marks === undefined || marks.size === 0) return record;
+  let marked = withUnsettledProperties(record, marks);
+  const items = engine.unsettledItemMarks.get(logicalId);
+  // The latest pre-write read replaces an earlier one: a policy the template took over since is cdkd's.
+  for (const path of CLASSIC_ELB_EVIDENCE_PATHS) {
+    if (items?.has(path) === true) marked = withoutItemPath(marked, path);
+  }
+  return items === undefined || items.size === 0 ? marked : withUnsettledItems(marked, items);
 }
 
 export function dropUnsettledMarks(
@@ -92,6 +124,21 @@ export function forwardCopyLeft(
     return undefined;
   }
   return false;
+}
+
+/** Cloud Control answers a request within a second or two; the operation itself runs on. */
+export const REQUEST_ANSWER_WAIT_MS = 5_000;
+
+export async function settledWithin(work: Promise<void> | undefined, ms: number): Promise<void> {
+  if (work === undefined) return;
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    work,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms);
+    }),
+  ]);
+  clearTimeout(timer);
 }
 
 export function deadlineFiredFor(error: unknown, logicalId: string): boolean {

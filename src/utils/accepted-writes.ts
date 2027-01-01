@@ -5,8 +5,11 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-/** `error`: the SDK gave up on the call, which AWS may still have made. */
-type OnWrite = (commandName: string, error?: unknown) => void;
+/**
+ * `error`: the SDK gave up on the call, which AWS may still have made. `unanswered`: it is being
+ * sent, and its answer comes in a second note.
+ */
+type OnWrite = (commandName: string, error?: unknown, unanswered?: true) => void;
 
 const scope = new AsyncLocalStorage<OnWrite | undefined>();
 
@@ -36,6 +39,11 @@ export function noteAcceptedCall(entry: unknown): void {
   if (onWrite === undefined || entry === null || typeof entry !== 'object') return;
   const { clientName, commandName, error } = entry as Record<string, unknown>;
   if (isWriteCommand(clientName, commandName)) onWrite(String(commandName), error);
+}
+
+/** For a call AWS answers only when its work is done, such as a handler that runs for minutes. */
+export function noteUnansweredCall(commandName: string): void {
+  scope.getStore()?.(commandName, undefined, true);
 }
 
 export interface CallLogger {

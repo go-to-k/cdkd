@@ -11,6 +11,8 @@ import {
 import { createRestoresDeleted, deployStopCause } from '../deferred-readiness.js';
 import { handlerVerdict, waitUnlessInterrupted } from './handler-settle.js';
 import { mayHaveMadeResource } from './shared.js';
+import { markAppliedOnFailure } from './failed-update-marks.js';
+import { sendPastRunningOperation } from './running-operation.js';
 import { underReportedKeys } from '../readback-key-aliases.js';
 import { unsettledWithoutNeverApplied } from '../write-only-kept-immutable.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
@@ -143,8 +145,18 @@ export function updateWithConflictResend(
       ? previousProperties
       : { ...previousProperties, ...Object.fromEntries(dropped.map((k) => [k, properties[k]])) };
   const args = [logicalId, physicalId, resourceType, properties, previous, ctx] as const;
-  if (context?.markUnsettled === undefined) return this.updateOnce(...args);
+  const waits = context?.runningOperationWaits ?? { count: 0 };
+  const once = () =>
+    sendPastRunningOperation(
+      this,
+      () =>
+        ctx === undefined
+          ? this.updateOnce(...args)
+          : markAppliedOnFailure(this.updateOnce(...args), ctx),
+      { logicalId, resourceType, operation: 'UPDATE' },
+      waits
+    );
+  if (context?.markUnsettled === undefined) return once();
   const info = (message: string) => this.logger.info(message);
-  const once = () => this.updateOnce(...args);
   return resendOnConflict(once, { logicalId, sleep: (ms) => this.sleep(ms), info });
 }

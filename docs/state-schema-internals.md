@@ -357,7 +357,11 @@ accepted that its marks may not describe records `acceptedWrite: true`
 absent, it sends only what differs from the record or is recorded unsettled.
 Beside it, `sentAsChanged` lists the names of the properties the update sent as
 changed (additive, no bump; #9209): a value both the journal and the record hold
-as `***` is sent again only when it is listed, or when the list is absent. A create-first
+as `***` is sent again only when it is listed, or when the list is absent. An
+UPDATE that a force-quit cut off records `cutOffMarks` (additive, no bump;
+#9944): the `unsettledProperties` and `unsettledItems` its provider marked,
+which the state saved on the way out may lack. The next deploy puts them on the
+record. A create-first
 replacement of a resource with a create-only credential (an access key rotated
 by `Serial`) records `readersPresent` (whether anything in the template or
 state reads it), and its Outputs reading the credential as

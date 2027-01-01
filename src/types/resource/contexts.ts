@@ -163,6 +163,15 @@ export interface UpdateContext extends SecretMaskingContext {
   markUnsettled?: ((propertyName: string) => void) | undefined;
 
   /**
+   * A request of this update was sent to Cloud Control, and whether it was accepted; its marks
+   * follow only if the wait fails.
+   */
+  noteRequest?: ((accepted: Promise<boolean>) => void) | undefined;
+
+  /** Shared by every attempt of one update, so its retries do not start the count again. */
+  runningOperationWaits?: { count: number } | undefined;
+
+  /**
    * Call only after the add succeeds, naming items AWS lacked before: convergence may remove them.
    * Name removed items only if `readUnsettled` expects them. A `*.heldBefore` path instead names
    * what AWS held BEFORE the update that no record owned (Classic ELB): convergence keeps them.
