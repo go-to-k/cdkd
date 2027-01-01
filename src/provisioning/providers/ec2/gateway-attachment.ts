@@ -27,15 +27,18 @@ import { runSwap, throwIfDeadlineExpired } from '../../../deployment/resource-de
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { holderShown, survivingHolderOfPhysicalId } from '../../surviving-holders.js';
-import { isEc2NotFoundCode, isNamedError } from './common.js';
+import { isNamedError } from './common.js';
 import {
   EC2_VPC_GATEWAY_ATTACHMENT_ID_FORMAT,
   VPN_DETACH_IN_PROGRESS_ERRORS,
   VPN_GATEWAY_ATTACHMENT_WAIT_MS,
   vpcGatewayAttachmentAttributes,
 } from './network-support.js';
+import { isGoneAnswer } from './gone-answer.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { readsStatusAgain } from '../../status-read-again.js';
+
+const ATTACHMENT_TYPE = 'AWS::EC2::VPCGatewayAttachment';
 
 export function resolveVpcGatewayAttachmentTarget(
   this: EC2Provider,
@@ -178,7 +181,7 @@ export async function waitForVpnGatewayAttachment(
           .filter((a) => a.VpcId === vpcId)
           .map((a) => String(a.State));
       } catch (error) {
-        if (target === 'detached' && isEc2NotFoundCode(error)) return;
+        if (target === 'detached' && isGoneAnswer(error, ATTACHMENT_TYPE, vpnGatewayId)) return;
         if (!readsStatusAgain(error, this.logger, `VPCGatewayAttachment ${logicalId}`)) throw error;
         states = ['unreadable'];
       }
@@ -192,7 +195,10 @@ export async function waitForVpnGatewayAttachment(
         try {
           await redetach();
         } catch (error) {
-          if (!isNamedError(error, VPN_DETACH_IN_PROGRESS_ERRORS) && !isEc2NotFoundCode(error)) {
+          if (
+            !isNamedError(error, VPN_DETACH_IN_PROGRESS_ERRORS) &&
+            !isGoneAnswer(error, ATTACHMENT_TYPE, vpnGatewayId)
+          ) {
             throw error;
           }
         }
@@ -389,8 +395,7 @@ export async function detachVpcGateway(
         safeMsg`DetachVpnGateway ${logicalId}: attachment not detachable now, waiting`
       );
     } else {
-      const notFound = isVpnGateway ? isEc2NotFoundCode(error) : this.isNotFoundError(error);
-      if (!notFound) throw error;
+      if (!isGoneAnswer(error, resourceType, physicalId)) throw error;
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, expectedRegion, resourceType, logicalId, physicalId);
       this.logger.debug(`VPCGatewayAttachment ${physicalId} does not exist, skipping detach`);

@@ -66,6 +66,7 @@ import {
   staleSsmAssociationRemedy,
 } from './instance-support.js';
 import { waitForInstanceProfileAssociationSettled } from './instance-settle-wait.js';
+import { isGoneAnswer } from './gone-answer.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { waitReads } from '../../status-read-again.js';
 
@@ -476,7 +477,7 @@ export async function terminateInstance(
       return;
     } catch (error) {
       rethrowIfDeadlineStopped(error);
-      if (this.isNotFoundError(error)) {
+      if (isGoneAnswer(error, resourceType, physicalId)) {
         const clientRegion = await this.ec2Client.config.region();
         assertRegionMatch(
           clientRegion,
