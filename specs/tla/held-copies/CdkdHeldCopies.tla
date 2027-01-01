@@ -18,6 +18,7 @@
      src/types/rollback-journal.ts
      src/cli/commands/rollback/replay.ts
      src/cli/commands/rollback/preview.ts
+     src/cli/commands/rollback/preview-child.ts
      src/deployment/nested-child-journal.ts
      src/deployment/deploy-engine/execute/rollback-step-save.ts
      src/cli/commands/rollback/superseded-segments.ts

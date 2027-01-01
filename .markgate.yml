@@ -386,6 +386,7 @@ gates:
       - "src/deployment/rollback-executor/delete-first-readers.ts"
       - "src/cli/commands/rollback/deferred-readers.ts"
       - "src/cli/commands/rollback/preview.ts"
+      - "src/cli/commands/rollback/preview-child.ts"
       - "src/cli/commands/rollback/preview-holds.ts"
       - "src/cli/commands/rollback/preview-left-live.ts"
       - "src/cli/commands/rollback/preview-repoints.ts"
