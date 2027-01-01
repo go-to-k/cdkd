@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   enclosingDeadlineRemainingMs,
   throwIfDeadlineExpired,
@@ -15,6 +16,8 @@ import { markAppliedOnFailure } from './failed-update-marks.js';
 import { sendPastRunningOperation } from './running-operation.js';
 import { underReportedKeys } from '../readback-key-aliases.js';
 import { unsettledWithoutNeverApplied } from '../write-only-kept-immutable.js';
+import { createOnlyByValueKeys } from '../write-only-refused-on-update.js';
+import { holdsMaskLeaf } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 
@@ -112,6 +115,41 @@ export async function resendOnConflict<T>(
   }
 }
 
+/** A replay or a revert has no user to put back: AWS still holds what the create sent. */
+function putsBack(context: UpdateContext | undefined): boolean {
+  return context?.replayingState === true || context?.desiredFromAwsReadback === true;
+}
+
+/** Without the create-only keys a replay cannot change, as its bag may hold only a mask of them. */
+function sendable(
+  resourceType: string,
+  bag: Record<string, unknown>,
+  context: UpdateContext | undefined
+): Record<string, unknown> {
+  const unsent = putsBack(context) ? createOnlyByValueKeys(resourceType, bag) : [];
+  return unsent.some((key) => Object.hasOwn(bag, key))
+    ? Object.fromEntries(Object.entries(bag).filter(([key]) => !unsent.includes(key)))
+    : bag;
+}
+
+/** The keys AWS takes only at create that this update must leave out, as they did not change. */
+function unchangedCreateOnlyKeys(
+  resourceType: string,
+  desired: Readonly<Record<string, unknown>>,
+  previous: Readonly<Record<string, unknown>>,
+  context: UpdateContext | undefined
+): { keys: readonly string[]; masked: string[] } {
+  const createOnly = createOnlyByValueKeys(resourceType, desired);
+  if (putsBack(context)) return { keys: createOnly, masked: [] };
+  const recorded = context?.unsettledRecordedValues ?? {};
+  const before = (key: string): unknown =>
+    Object.hasOwn(recorded, key) ? recorded[key] : previous[key];
+  const changed = (key: string): boolean =>
+    context?.changedAsWritten?.has(key) !== false && !isDeepStrictEqual(desired[key], before(key));
+  const keys = createOnly.filter((key) => desired[key] !== undefined && !changed(key));
+  return { keys, masked: keys.filter((key) => holdsMaskLeaf(before(key))) };
+}
+
 export function updateWithConflictResend(
   this: CloudControlProvider,
   logicalId: string,
@@ -123,23 +161,52 @@ export function updateWithConflictResend(
 ): Promise<ResourceUpdateResult> {
   // A revert's bags come from the read, which spells a key as the record declares it.
   const reverting = context?.desiredFromAwsReadback === true;
-  const properties = reverting ? underReportedKeys(resourceType, requested) : requested;
-  const previousProperties = reverting ? underReportedKeys(resourceType, recorded) : recorded;
+  const spelled = (bag: Record<string, unknown>): Record<string, unknown> =>
+    sendable(resourceType, reverting ? underReportedKeys(resourceType, bag) : bag, context);
+  const properties = spelled(requested);
+  const previousProperties = spelled(recorded);
   const unsettled = context?.unsettledProperties;
-  const kept = unsettledWithoutNeverApplied(
+  const applicable = unsettledWithoutNeverApplied(
     resourceType,
     unsettled,
     properties,
     previousProperties,
     context?.unsettledRecordedValues
   );
-  const ctx =
-    kept === unsettled
+  const { keys: refused, masked } = unchangedCreateOnlyKeys(
+    resourceType,
+    properties,
+    previousProperties,
+    context
+  );
+  // An unsent value must not be recorded as the one AWS holds.
+  for (const key of masked) context?.keptNoEchoOnlyProperty?.(key);
+  if (masked.length > 0) {
+    this.logger.warn(
+      safeMsg`${logicalId} (${resourceType}): cdkd records a NoEcho value only as a mask, so it cannot tell whether ${masked.join(', ')} changed, and it did not send it: AWS takes it only when it creates this resource. If you changed it, replace the resource (for example by changing its logical id).`
+    );
+  }
+  const kept = refused.some((key) => applicable?.has(key) === true)
+    ? new Set([...applicable!].filter((key) => !refused.includes(key)))
+    : applicable;
+  const createOnly = createOnlyByValueKeys(resourceType, properties);
+  const mark = context?.markUnsettled;
+  const ctx: UpdateContext | undefined =
+    kept === unsettled && (mark === undefined || createOnly.length === 0)
       ? context
-      : { ...context, unsettledProperties: kept?.size ? kept : undefined };
+      : {
+          ...context,
+          unsettledProperties: kept?.size ? kept : undefined,
+          // No failed update changes what AWS holds for these.
+          ...(mark && {
+            markUnsettled: (key: string) => void (createOnly.includes(key) || mark(key)),
+          }),
+        };
   // A dropped mark's live-read previous side lacks write-only keys; mark them unchanged or they
   // are re-added as changed.
-  const dropped = [...(unsettled ?? [])].filter((key) => kept?.has(key) !== true);
+  const dropped = [
+    ...new Set([...[...(unsettled ?? [])].filter((key) => kept?.has(key) !== true), ...refused]),
+  ].filter((key) => Object.hasOwn(properties, key) || Object.hasOwn(previousProperties, key));
   const previous =
     dropped.length === 0
       ? previousProperties

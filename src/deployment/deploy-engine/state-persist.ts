@@ -537,7 +537,7 @@ export function sentWriteOnlySecretTokens(
   }
   const properties = scrubbed.properties ?? {};
   const tokens = new Set<string>();
-  for (const key of writeOnlyKeysKeptWhenOmittedCandidates(scrubbed.resourceType)) {
+  for (const key of writeOnlyKeysKeptWhenOmittedCandidates(scrubbed.resourceType, properties)) {
     if (Object.hasOwn(properties, key)) referenceTokensIn(properties[key], tokens);
   }
   return tokens.size === 0 ? undefined : tokens;

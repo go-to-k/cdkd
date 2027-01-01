@@ -16732,6 +16732,7 @@
       "resourceType": "AWS::SSM::Parameter",
       "integs": [
         "agentcore-gateway-role-propagation",
+        "amazonmq-rabbitmq-update",
         "apigw-deployment-stage-update",
         "appconfig",
         "batch-jobdefinition-ref",
@@ -16935,6 +16936,9 @@
       ],
       "signals": {
         "agentcore-gateway-role-propagation": [
+          "l1"
+        ],
+        "amazonmq-rabbitmq-update": [
           "l1"
         ],
         "apigw-deployment-stage-update": [
@@ -17655,6 +17659,7 @@
     {
       "resourceType": "AWS::SecretsManager::Secret",
       "integs": [
+        "amazonmq-rabbitmq-update",
         "apigw-stage-props",
         "cc-datasync-object-storage-subdirectory",
         "cc-final-snapshot-handlers",
@@ -17711,6 +17716,9 @@
         "servicediscovery"
       ],
       "signals": {
+        "amazonmq-rabbitmq-update": [
+          "l2"
+        ],
         "apigw-stage-props": [
           "l1",
           "literal"

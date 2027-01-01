@@ -103,6 +103,8 @@ interface Run {
   changed: Record<string, string[] | undefined>;
   /** `UpdateContext.noEchoOnlyChangedProperties` per updated logical id, sorted. */
   noEchoOnly: Record<string, string[] | undefined>;
+  /** `UpdateContext.changedAsWritten` per updated logical id, sorted. */
+  changedAsWritten: Record<string, string[]>;
   updated: string[];
   /** The previous side each update was handed. */
   previous: Record<string, Record<string, unknown>>;
@@ -125,6 +127,7 @@ async function deploy(opts: {
   const levels = opts.levels ?? [['R']];
   const changed: Record<string, string[] | undefined> = {};
   const noEchoOnly: Record<string, string[] | undefined> = {};
+  const changedAsWritten: Record<string, string[]> = {};
   const updated: string[] = [];
   const created: string[] = [];
   const reads: string[] = [];
@@ -151,6 +154,7 @@ async function deploy(opts: {
           context?.noEchoOnlyChangedProperties === undefined
             ? undefined
             : [...context.noEchoOnlyChangedProperties].sort();
+        changedAsWritten[id] = [...(context?.changedAsWritten ?? [])].sort();
         return opts.results?.[id] ?? { physicalId: pid, attributes: {} };
       }
     ),
@@ -198,7 +202,7 @@ async function deploy(opts: {
   await engine.deploy('s', opts.template).catch((e: unknown) => {
     thrown = e;
   });
-  return { thrown, changed, noEchoOnly, updated, previous, reads, created };
+  return { thrown, changed, noEchoOnly, changedAsWritten, updated, previous, reads, created };
 }
 
 function stateOf(resources: Record<string, ResourceState>): StackState {
@@ -584,6 +588,8 @@ describe('UpdateContext.changedProperties (go-to-k/cdkd#5112)', () => {
     expect(run.created).toEqual(['Q']);
     expect(run.updated).toEqual(['R']);
     expect(run.changed['R']).toEqual(['Tags', 'Value']);
+    // go-to-k/cdkd#9953: the template changed neither.
+    expect(run.changedAsWritten['R']).toEqual([]);
   });
 
   it('names an updatable key carrying a custom resource NoEcho value nobody read back (go-to-k/cdkd#3729 class)', async () => {

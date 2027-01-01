@@ -455,6 +455,11 @@
       "scenarios": []
     },
     {
+      "name": "amazonmq-rabbitmq-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "api-cognito",
       "annotated": true,
       "scenarios": []
@@ -5798,6 +5803,7 @@
     "acm-certificate",
     "agentcore-gateway-role-propagation",
     "alb-listener-rule-update",
+    "amazonmq-rabbitmq-update",
     "api-gateway-retained-references",
     "apigatewayv2-update-removal",
     "apigw-deployment-stage-update",
