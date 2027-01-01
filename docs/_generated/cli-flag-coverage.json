@@ -4129,6 +4129,7 @@
         "firehose-encryption-switch",
         "firehose-kms-refused-create",
         "firehose-throttled-create",
+        "fsx-lustre",
         "getatt-cache-kinesis-lambda-ec2",
         "globaltable-fix-forward-orphan",
         "globaltable-stream-view-type",

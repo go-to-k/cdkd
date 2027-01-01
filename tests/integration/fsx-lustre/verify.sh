@@ -77,7 +77,7 @@ delete_fs_until_gone() {
       fi
     else
       lifecycle="${out}"
-      if [ "${lifecycle}" != "DELETING" ]; then
+      if [ "${2:-}" != "wait-only" ] && [ "${lifecycle}" != "DELETING" ]; then
         aws fsx delete-file-system --file-system-id "${fs_id}" --region "${REGION}" >/dev/null 2>&1
       fi
     fi
@@ -647,11 +647,45 @@ env "${P2B_ENV[@]}" node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_gone "the fix-forward ${FF_FS_ID} still exists after the deploy that removed it" \
   aws fsx describe-file-systems --file-system-ids "${FF_FS_ID}" --region "${REGION}"
-rm -f "${FF_LOG}"
 echo "    OK: Phase 2c passed"
 
+echo "==> Phase 3: remove only the scratch file system out of band"
+TAGGED_IDS="$(tagged_fs_ids)"
+if [ "${FS_ID_P2}" = "${PFS_ID_P1}" ] || ! grep -Fxq "${FS_ID_P2}" <<<"${TAGGED_IDS}"; then
+  echo "FAIL: refusing to delete ${FS_ID_P2} without a separate, fixture-tagged scratch file system" >&2
+  exit 1
+fi
+if ! state_json | jq -e --arg id "${FS_ID_P2}" \
+  '[.state.resources[] | select(.physicalId == $id and .resourceType == "AWS::FSx::FileSystem" and .provisionedBy == "sdk")] | length == 1' >/dev/null; then
+  echo "FAIL: no unique SDK record for scratch file system ${FS_ID_P2}" >&2
+  exit 1
+fi
+aws fsx delete-file-system --file-system-id "${FS_ID_P2}" --region "${REGION}" >/dev/null
+delete_fs_until_gone "${FS_ID_P2}" wait-only
+assert_gone "expected ${FS_ID_P2} absent before destroy" \
+  aws fsx describe-file-systems --file-system-ids "${FS_ID_P2}" --region "${REGION}"
+PFS_BEFORE_DESTROY="$(fs_lifecycle "${PFS_ID_P1}")"
+if [ "${PFS_BEFORE_DESTROY}" != "AVAILABLE" ]; then
+  echo "FAIL: expected PersistentFs ${PFS_ID_P1} AVAILABLE before destroy, got ${PFS_BEFORE_DESTROY}" >&2
+  exit 1
+fi
 echo "==> Phase 3: destroy (FSx deletion takes a few minutes)"
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+if ! node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --force --verbose >"${FF_LOG}" 2>&1; then
+  tail -60 "${FF_LOG}" >&2
+  echo "FAIL: destroy failed" >&2
+  exit 1
+fi
+if ! grep -qF "DescribeFileSystems confirmed FSx FileSystem ${FS_ID_P2} is absent" "${FF_LOG}"; then
+  echo "FAIL: cdkd did not confirm the absence of ${FS_ID_P2} by id" >&2
+  exit 1
+fi
+if grep -qF "DescribeFileSystems confirmed FSx FileSystem ${PFS_ID_P1} is absent" "${FF_LOG}"; then
+  echo "FAIL: cdkd treated the live PersistentFs as already absent" >&2
+  exit 1
+fi
+rm -f "${FF_LOG}"
+echo "    OK: cdkd confirmed ${FS_ID_P2} absent by id"
 
 assert_gone "FSx file system ${FS_ID_P2} still exists after destroy" aws fsx describe-file-systems --file-system-ids "${FS_ID_P2}" --region "${REGION}"
 assert_gone "FSx file system ${PFS_ID_P1} (PersistentFs) still exists after destroy" aws fsx describe-file-systems --file-system-ids "${PFS_ID_P1}" --region "${REGION}"

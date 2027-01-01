@@ -249,7 +249,7 @@ describe('FSxFileSystemProvider.isSameResource (go-to-k/cdkd#4606)', () => {
 describe('FSxFileSystemProvider.delete of a journaled file system already gone (go-to-k/cdkd#4606)', () => {
   it('names it once at info, since the settle then exits 0', async () => {
     mockSend.mockImplementation(async (cmd: unknown) => {
-      if (cmd instanceof DeleteFileSystemCommand) throw notFound();
+      if (cmd instanceof DeleteFileSystemCommand || cmd instanceof DescribeFileSystemsCommand) throw notFound();
       throw new Error('unexpected command');
     });
     await provider.delete('Orphan', FS_A, TYPE, {}, {
