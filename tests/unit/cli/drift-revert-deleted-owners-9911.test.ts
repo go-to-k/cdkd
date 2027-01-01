@@ -146,15 +146,29 @@ it('keeps read-only revisions local across the registry except for software rele
     'FullEngineVersion', 'EngineVersion', 'DbVersion', 'DbServerVersion', 'StorageServerVersion',
     'ClusterVersion', 'EngineFullVersion', 'MlflowVersion', 'PendingSoftwareSetVersion',
   ]);
+  const minimum = { Revision: 9, VersionNumber: 11, Version: 92, VersionId: 14, RevisionId: 7, VersionToken: 1 };
+  const counts = new Map<string, number>();
+  const types = new Set<string>();
+  const sharedKeys = new Set<string>();
   for (const [resourceType, paths] of READ_ONLY_PATHS_SNAPSHOT) {
     for (const [key, ...rest] of paths) {
-      if (!key || rest.length || !/(Version|Revision)(Number|Id|Token)?$/.test(key)) continue;
+      if (!key || rest.length) continue;
+      const suffix = Object.keys(minimum).find((suffix) => key.endsWith(suffix));
+      if (!suffix) continue;
+      counts.set(suffix, (counts.get(suffix) ?? 0) + 1);
+      types.add(resourceType);
       const target = { resourceType, physicalId: 'first', properties: {}, attributes: { [key]: '1' } };
       const peer = { ...target, physicalId: 'second' };
       const source = report('S', { Target: target, Peer: peer }, [{ ...deleted, resourceType }]);
       const ids = deletedResourceIds([source])[0]!.ids;
+      if (!ids.includes('1')) sharedKeys.add(key);
       expect(ids.includes('1'), resourceType + '.' + key).toBe(!shared.has(key));
     }
+  }
+  expect(types.size).toBeGreaterThanOrEqual(121);
+  expect(sharedKeys).toEqual(shared);
+  for (const [suffix, floor] of Object.entries(minimum)) {
+    expect(counts.get(suffix) ?? 0, suffix).toBeGreaterThanOrEqual(floor);
   }
 });
 
