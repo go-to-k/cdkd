@@ -168,6 +168,30 @@ describe('createNatGateway', () => {
     expect(create!.input).toMatchObject({ AvailabilityMode: 'regional', VpcId: 'vpc-1' });
   });
 
+  it('treats an empty AvailabilityZoneAddresses as none, on create and update (#9986)', async () => {
+    mockSend.mockResolvedValue({ NatGateway: { NatGatewayId: NAT } });
+    const regional = { AvailabilityMode: 'regional', VpcId: 'vpc-1' };
+    const provider = new EC2Provider();
+    await provider.create('Nat', TYPE, { ...regional, AvailabilityZoneAddresses: [] });
+    expect(sent(CreateNatGatewayCommand)[0]!.input).not.toHaveProperty('AvailabilityZoneAddresses');
+
+    mockSend.mockClear();
+    const empty = { ...regional, AvailabilityZoneAddresses: [] };
+    await provider.update('Nat', NAT, TYPE, empty, regional);
+    await provider.update('Nat', NAT, TYPE, regional, empty);
+    expect(mockSend).not.toHaveBeenCalled();
+    const filled = {
+      ...regional,
+      AvailabilityZoneAddresses: [{ AvailabilityZone: 'us-east-1a', AllocationIds: ['eipalloc-1a'] }],
+    };
+    await expect(provider.update('Nat', NAT, TYPE, filled, empty)).rejects.toThrow(
+      /to a gateway created without it replaces/
+    );
+    await expect(provider.update('Nat', NAT, TYPE, empty, filled)).rejects.toThrow(
+      /cannot drop AvailabilityZoneAddresses/
+    );
+  });
+
   it('forwards VpcId on a zonal gateway too, as CloudFormation does (AWS refuses it there)', async () => {
     mockSend.mockResolvedValue({ NatGateway: { NatGatewayId: NAT } });
     await new EC2Provider().create('Nat', TYPE, { SubnetId: 'subnet-1', VpcId: 'vpc-1' });
@@ -187,7 +211,6 @@ describe('createNatGateway', () => {
 
   it.each([
     ['a non-list', { AvailabilityZone: 'us-east-1a', AllocationIds: ['eipalloc-1a'] }, /is not a list/],
-    ['an empty list', [], /is an empty list/],
     ['an entry naming no zone', [{ AllocationIds: ['eipalloc-1a'] }], /names neither/],
     ['an empty AllocationIds', [{ AvailabilityZone: 'us-east-1a', AllocationIds: [] }], /AllocationIds/],
   ])('refuses %s AvailabilityZoneAddresses before any call', async (_label, value, message) => {

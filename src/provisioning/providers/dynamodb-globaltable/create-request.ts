@@ -42,6 +42,7 @@ import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provid
 import { wrapReplicaSettingsError, type GlobalTableCreatePreflight } from './create-preflight.js';
 import { modeOfUnreadRecord, undeclaredBillingCapacityRefusal } from './undeclared-billing.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 
 export interface CreateRequestPlan {
   currentRegion: string;
@@ -240,10 +241,11 @@ export async function createRequestPlan(
   if (sdkIndexes.length > 0) {
     createParams.GlobalSecondaryIndexes = sdkIndexes;
   }
-  if (properties['LocalSecondaryIndexes']) {
-    createParams.LocalSecondaryIndexes = properties[
-      'LocalSecondaryIndexes'
-    ] as LocalSecondaryIndex[];
+  const sentLocalIndexes = withoutRefusedEmptyLists(resourceType, properties, 'create')[
+    'LocalSecondaryIndexes'
+  ];
+  if (sentLocalIndexes) {
+    createParams.LocalSecondaryIndexes = sentLocalIndexes as LocalSecondaryIndex[];
   }
   const createVectorIndexes = vectorIndexesForCreate(properties['VectorIndexes']);
   if (createVectorIndexes !== undefined) createParams.VectorIndexes = createVectorIndexes;

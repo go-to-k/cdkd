@@ -16,6 +16,7 @@ import {
 } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 import { acquireIdempotencyToken } from '../idempotency-token.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import type {
@@ -62,6 +63,7 @@ export function createNatGatewayPreflight(
   subnetId: string | undefined;
   zoneAddresses: Exclude<ReturnType<typeof readNatZoneAddresses>, { kind: 'unusable' }>;
 } {
+  properties = withoutRefusedEmptyLists(resourceType, properties, 'create');
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
   const regional = properties['AvailabilityMode'] === 'regional';
@@ -229,6 +231,9 @@ export async function updateNatGateway(
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(safeMsg`Updating NatGateway ${logicalId}: ${physicalId}`);
+  // An empty zone list is no zone list on either side; adding or removing a real one is refused below.
+  properties = withoutRefusedEmptyLists(resourceType, properties, 'create');
+  previousProperties = withoutRefusedEmptyLists(resourceType, previousProperties, 'create');
   const refuse = (property: string): never => {
     throw new ResourceUpdateNotSupportedError(
       resourceType,

@@ -719,6 +719,8 @@ describe('shapes deliberately NOT treated as seeding, and the premises behind th
       '../import-helpers.js',
       '../masked-retry-logger.js',
       '../not-gone.js',
+      // A constant table and pure functions: keeps no state, logs nothing.
+      '../refused-empty-lists.js',
       '../region-check.js',
       '../resource-absence.js',
       '../resource-name.js',

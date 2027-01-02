@@ -267,7 +267,9 @@ export function natZoneAddressesAddedToAutomaticGateway(
   oldValue: unknown,
   newValue: unknown
 ): boolean {
-  return oldValue == null && newValue != null;
+  const declares = (value: unknown): boolean =>
+    value != null && !(Array.isArray(value) && value.length === 0);
+  return !declares(oldValue) && declares(newValue);
 }
 
 export function ecsServiceLaunchTypeSetOrChanged(oldValue: unknown, newValue: unknown): boolean {
