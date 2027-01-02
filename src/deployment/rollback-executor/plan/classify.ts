@@ -312,6 +312,7 @@ export function recordNamesOldCopy(op: CompletedOperation, current: ResourceStat
   const old = oldCopyOf(op);
   // A replacement can change only the case of a name: the new copy's own spelling is not the old one.
   const isNewSpelling =
+    (current.resourceType ?? op.resourceType) === op.resourceType &&
     current.physicalId === op.physicalId &&
     current.physicalId !== old.physicalId &&
     !sameIdRecreated(op);

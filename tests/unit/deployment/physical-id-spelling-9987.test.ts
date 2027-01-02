@@ -444,6 +444,12 @@ describe('a replacement that changed the case of a name', () => {
     expect(orphanedReplacements([op], back, new Set(['R'])).size).toBe(0);
     expect(classifyRollbackOp(op, { R: record(TABLE, NEW) }, new Set())).not.toBe(DONE);
   });
+
+  it('finds it back too where the new copy of another type has that same name', () => {
+    const op = { ...renamed('AWS::Neptune::DBInstance', true), previousState: record(INSTANCE, OLD) };
+    expect(classifyRollbackOp(op, { R: record(INSTANCE, NEW) }, new Set())).toBe(DONE);
+    expect(classifyRollbackOp(op, { R: record(op.resourceType, NEW) }, new Set())).not.toBe(DONE);
+  });
 });
 
 describe('a rollback of a delete-first replacement recorded as MyThing, then mything', () => {

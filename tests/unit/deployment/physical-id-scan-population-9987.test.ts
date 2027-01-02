@@ -170,6 +170,7 @@ const EXACT: Record<string, string[]> = {
     'cli/commands/rollback/preview-repoints.ts#keptOps',
     'cli/commands/scrub/noecho.ts#positionFrom',
     'deployment/deploy-engine/execute.ts#executeDeploymentBody',
+    'deployment/deploy-engine/execute/expired-credentials-report.ts#unrecordedCreates',
     'deployment/rollback-executor/journaled-orphans.ts#isHandledOrphan',
     'deployment/rollback-executor/kept-until-cleanup.ts#keptUntilCleanup',
     'deployment/rollback-executor/listed-copy-readers.ts#position',
@@ -208,6 +209,7 @@ const EXACT: Record<string, string[]> = {
     'deployment/same-id-holder.ts#recordedDependencies',
   ],
   'text that may spell an id: a property or a masked value, not a record': [
+    'deployment/deploy-engine/execute/expired-credentials-report.ts#reportExpiredCredentials',
     'deployment/intrinsic-resolver/getatt-heal.ts#isMaskedOwnIdCopy',
     'deployment/rollback-executor/attempt-reads.ts#attemptReadsReader',
     'deployment/rollback-executor/attempt-reads.ts#attemptSpells',
