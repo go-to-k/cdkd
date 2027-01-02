@@ -48,7 +48,8 @@ The method has two parts:
 
 1. **Find the id.** `resolveExplicitPhysicalId` returns the `--resource`
    override when there is one, and otherwise the name the template gives in
-   the named property. Pass `null` as the second argument for a type that has
+   the named property, in lower case for the types in
+   `src/provisioning/stored-name.ts`, whose names AWS stores so. Pass `null` as the second argument for a type that has
    no name property.
 2. **Confirm the resource exists.** Make a describe call, and return `null`
    when AWS says the resource is not there. `cdkd import` reads `null` as "not

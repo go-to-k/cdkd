@@ -4,6 +4,7 @@
  */
 import { holds, isPlainObject, mapChanged, withOmitted } from './drift-aws-spellings/members.js';
 import { literalConfigurationId } from '../provisioning/positional-list-classification.js';
+import { LOWER_CASE_NAME_PROPERTIES } from '../provisioning/stored-name.js';
 import { sameFilledValue } from './drift-filled-value.js';
 import { parseJsonDocument } from './drift-json-document.js';
 import { LOG_GROUP_ARN_PATHS, sameLogGroupArn } from './drift-log-group-arns.js';
@@ -194,36 +195,48 @@ export type TextSpelling =
   | 'scalar-text'
   | 'cost-expression';
 
+interface TextSpellingRow {
+  readonly path: readonly string[];
+  readonly as: TextSpelling;
+}
+
 /**
  * Strings AWS stores in a normal form of its own. Add a row only from a measurement; a `*` covers
  * the members of a map, or pairs the elements of a list by position. `full-version` is a version
  * sent by its leading numbers, `cost-expression` a Cost Explorer filter whose tag keys come back with
  * their `user:` prefix.
  */
-export const TEXT_SPELLING_PATHS: Readonly<
-  Record<string, readonly { readonly path: readonly string[]; readonly as: TextSpelling }[]>
-> = {
-  'AWS::CE::AnomalyMonitor': [{ path: ['MonitorSpecification'], as: 'cost-expression' }],
-  'AWS::CloudFront::PublicKey': [
-    { path: ['PublicKeyConfig', 'EncodedKey'], as: 'trailing-newline' },
-  ],
-  'AWS::ElastiCache::CacheCluster': [
-    { path: ['CacheSubnetGroupName'], as: 'lower-case' },
-    { path: ['EngineVersion'], as: 'full-version' },
-  ],
-  'AWS::CodePipeline::Pipeline': [
-    { path: ['Stages', '*', 'Actions', '*', 'Configuration', '*'], as: 'scalar-text' },
-  ],
-  'AWS::ElastiCache::SubnetGroup': [{ path: ['CacheSubnetGroupName'], as: 'lower-case' }],
-  'AWS::Neptune::DBClusterParameterGroup': [{ path: ['Parameters', '*'], as: 'scalar-text' }],
-  'AWS::Neptune::DBParameterGroup': [{ path: ['Parameters', '*'], as: 'scalar-text' }],
-  'AWS::RDS::DBCluster': [{ path: ['EngineVersion'], as: 'full-version' }],
-  'AWS::RDS::DBInstance': [{ path: ['EngineVersion'], as: 'full-version' }],
-  'AWS::RDS::DBProxy': [{ path: ['DBProxyName'], as: 'lower-case' }],
-  'AWS::RDS::DBProxyEndpoint': [{ path: ['DBProxyName'], as: 'lower-case' }],
-  'AWS::Route53::HostedZone': [{ path: ['Name'], as: 'trailing-dot' }],
-  'AWS::Route53Resolver::ResolverRule': [{ path: ['DomainName'], as: 'trailing-dot' }],
-};
+export const TEXT_SPELLING_PATHS: Readonly<Record<string, readonly TextSpellingRow[]>> =
+  withLowerCaseNames({
+    'AWS::CE::AnomalyMonitor': [{ path: ['MonitorSpecification'], as: 'cost-expression' }],
+    'AWS::CloudFront::PublicKey': [
+      { path: ['PublicKeyConfig', 'EncodedKey'], as: 'trailing-newline' },
+    ],
+    'AWS::ElastiCache::CacheCluster': [
+      { path: ['CacheSubnetGroupName'], as: 'lower-case' },
+      { path: ['EngineVersion'], as: 'full-version' },
+    ],
+    'AWS::CodePipeline::Pipeline': [
+      { path: ['Stages', '*', 'Actions', '*', 'Configuration', '*'], as: 'scalar-text' },
+    ],
+    'AWS::Neptune::DBClusterParameterGroup': [{ path: ['Parameters', '*'], as: 'scalar-text' }],
+    'AWS::Neptune::DBParameterGroup': [{ path: ['Parameters', '*'], as: 'scalar-text' }],
+    'AWS::RDS::DBCluster': [{ path: ['EngineVersion'], as: 'full-version' }],
+    'AWS::RDS::DBInstance': [{ path: ['EngineVersion'], as: 'full-version' }],
+    'AWS::RDS::DBProxyEndpoint': [{ path: ['DBProxyName'], as: 'lower-case' }],
+    'AWS::Route53::HostedZone': [{ path: ['Name'], as: 'trailing-dot' }],
+    'AWS::Route53Resolver::ResolverRule': [{ path: ['DomainName'], as: 'trailing-dot' }],
+  });
+
+function withLowerCaseNames(
+  rows: Record<string, readonly TextSpellingRow[]>
+): Record<string, readonly TextSpellingRow[]> {
+  const out = { ...rows };
+  for (const [type, name] of Object.entries(LOWER_CASE_NAME_PROPERTIES)) {
+    out[type] = [...(out[type] ?? []), { path: [name], as: 'lower-case' }];
+  }
+  return out;
+}
 
 /** Types whose template takes `Tags` as a map and whose read returns a list of Key and Value. */
 export const TAG_MAP_TYPES: ReadonlySet<string> = new Set([

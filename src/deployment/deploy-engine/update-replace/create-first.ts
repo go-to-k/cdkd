@@ -1,3 +1,4 @@
+import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import {
   ccRoutedFinalSnapshotError,
@@ -432,7 +433,7 @@ export async function replaceCreateFirst(
   if (
     equalIdIsSameResource &&
     !deletedOldFirst &&
-    createResult.physicalId === currentResource.physicalId
+    samePhysicalId(resourceType, createResult.physicalId, currentResource.physicalId)
   ) {
     const idempotentNameOrigin = replacementNameOrigin(
       logicalId,

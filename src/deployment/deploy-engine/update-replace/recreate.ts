@@ -1,3 +1,4 @@
+import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import { leavingSharedIds } from '../../same-id-holder.js';
 import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import {
@@ -301,7 +302,7 @@ export async function recreateDestroyThenCreate(
   if (
     equalIdIsSameResource &&
     updateReplacePolicy === 'Retain' &&
-    createResult.physicalId === currentResource.physicalId
+    samePhysicalId(resourceType, createResult.physicalId, currentResource.physicalId)
   ) {
     throw new CdkdError(
       safeMsg`${logicalId} (${resourceType}) recreate returned the existing resource ` +

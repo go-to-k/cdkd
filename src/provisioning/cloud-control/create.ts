@@ -44,6 +44,7 @@ import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { createWithoutReadOnly } from './declared-read-only.js';
 import { captureRemnantCompanions, sweepRemnantCompanions } from './remnant-companions.js';
+import { storedName } from '../stored-name.js';
 import { unmeasuredProtectionPath } from '../unmeasured-protection.js';
 import { markUnnamedReplayCollides } from '../../deployment/retryable-errors/fresh-principal-provenance.js';
 import { markNonRetryable } from '../../deployment/retryable-errors/marks.js';
@@ -244,35 +245,41 @@ export async function createInIdLogScope(
       );
     }
 
+    const physicalId = storedName(resourceType, progressEvent.Identifier);
     idLog.addId(progressEvent.Identifier);
-    refuseHeldCreateKey(logicalId, resourceType, progressEvent.Identifier, 'success');
+    idLog.addId(physicalId);
+    refuseHeldCreateKey(logicalId, resourceType, physicalId, 'success');
 
     // A handler's SUCCESS can hide a failed service-managed stack; the FAILED thrown here makes
     // the catch below remove the resource.
     await confirmManagedStackAfterCreate({
       logicalId,
       resourceType,
-      physicalId: progressEvent.Identifier,
+      physicalId,
       region: () => regionOrUndefined(this.cloudControlClient),
       warn: (message) => idLog.warn(message),
       debug: (message) => this.logger.debug(message),
       sleep: (ms) => this.sleep(ms),
     });
-    this.logger.debug(`Created resource ${logicalId}, physical ID: ${progressEvent.Identifier}`);
+    this.logger.debug(`Created resource ${logicalId}, physical ID: ${physicalId}`);
 
     const result: ResourceCreateResult = {
-      physicalId: progressEvent.Identifier,
+      physicalId,
       ...(progressEvent.adopted !== true && { sentTopLevelKeys: Object.keys(ccProperties) }),
     };
 
     if (progressEvent.ResourceModel) {
-      result.attributes = this.parseResourceModel(progressEvent.ResourceModel);
+      result.attributes = withStoredName(
+        this.parseResourceModel(progressEvent.ResourceModel),
+        progressEvent.Identifier,
+        physicalId
+      );
     }
 
     // Must run before the per-type enrichment, whose `if (!enriched[...])` gating depends on it.
     result.attributes = await this.mergeSparseModelReadback(
       resourceType,
-      progressEvent.Identifier,
+      physicalId,
       result.attributes || {}
     );
 
@@ -281,7 +288,7 @@ export async function createInIdLogScope(
 
     result.attributes = await this.enrichResourceAttributes(
       resourceType,
-      progressEvent.Identifier,
+      physicalId,
       result.attributes
     );
 
@@ -289,7 +296,7 @@ export async function createInIdLogScope(
     await this.reconcileCopiedNestedTagsAfterCcCreate(
       logicalId,
       resourceType,
-      progressEvent.Identifier,
+      physicalId,
       result.attributes,
       properties,
       mask
@@ -299,7 +306,7 @@ export async function createInIdLogScope(
       result.attributes,
       modelKeys,
       resourceType,
-      progressEvent.Identifier,
+      physicalId,
       attributeNamesLookup,
       properties,
       mask
@@ -320,6 +327,18 @@ export async function createInIdLogScope(
     );
     this.handleError(error, 'CREATE', resourceType, logicalId);
   }
+}
+
+/** The event's model can echo the declared case, which `Fn::GetAtt` of the name would return. */
+function withStoredName(
+  model: Record<string, unknown>,
+  reported: string,
+  stored: string
+): Record<string, unknown> {
+  if (reported === stored) return model;
+  return Object.fromEntries(
+    Object.entries(model).map(([key, value]) => [key, value === reported ? stored : value])
+  );
 }
 
 /**

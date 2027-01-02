@@ -35,6 +35,7 @@ import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { generateResourceName } from '../resource-name.js';
+import { storedName } from '../stored-name.js';
 import { refuseMalformedDesiredTags } from '../tag-list.js';
 import type { RDSProvider } from './rds-provider.js';
 import {
@@ -143,8 +144,10 @@ export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
     const key = nameKey(type);
     const declared = requireConfigString(p[key], '', key);
     if (p[key] !== undefined && !declared.trim()) throw new Error(`Expected a non-empty ${key}.`);
-    const name =
-      declared || `rds-${generateResourceName(logicalId, { maxLength: 251, lowercase: true })}`;
+    const name = storedName(
+      type,
+      declared || `rds-${generateResourceName(logicalId, { maxLength: 251, lowercase: true })}`
+    );
     const Family = requireConfigString(p['Family'], '', 'Family');
     const Description = requireConfigString(p['Description'], '', 'Description');
     if (!Family.trim() || !Description.trim())

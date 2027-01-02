@@ -54,18 +54,21 @@ type StateRecord = {
  * --replace, hard-fail under UpdateReplacePolicy: Retain, and fall back to
  * delete-first + re-create under --replace.
  */
-describe('DeployEngine — same-name replacement with a name-idempotent Create API (issue #1238)', () => {
+const QUEUE_URL = 'https://sqs.us-east-1.amazonaws.com/111122223333/my-queue.fifo';
+
+describe.each([
+  // The type observed live (not in STATEFUL_TYPES).
+  ['the same id', 'AWS::SQS::Queue', QUEUE_URL, QUEUE_URL],
+  ['the spelling AWS stores of an older record', 'AWS::RDS::DBProxy', 'My-Proxy', 'my-proxy'],
+])('DeployEngine — same-name replacement with a name-idempotent Create API (issue #1238), %s', (_, TYPE, OLD_URL, ANSWERED) => {
   let callOrder: string[];
   let provider: ResourceProvider;
   /** physicalIds returned by successive create() calls (last one repeats). */
   let createIds: string[];
 
-  const TYPE = 'AWS::SQS::Queue'; // the type observed live (not in STATEFUL_TYPES)
-  const OLD_URL = 'https://sqs.us-east-1.amazonaws.com/111122223333/my-queue.fifo';
-
   beforeEach(() => {
     callOrder = [];
-    createIds = [OLD_URL];
+    createIds = [ANSWERED];
     provider = {
       create: vi.fn().mockImplementation(async () => {
         callOrder.push('create');
@@ -178,7 +181,7 @@ describe('DeployEngine — same-name replacement with a name-idempotent Create A
 
   it('fails loudly when the create-first attempt returns the OLD physicalId — no delete issued', async () => {
     // Name-idempotent Create: returns the old queue URL as the "new" id.
-    createIds = [OLD_URL];
+    createIds = [ANSWERED];
 
     const err = await invokeProvision(makeEngine()).then(
       () => null,
@@ -196,7 +199,7 @@ describe('DeployEngine — same-name replacement with a name-idempotent Create A
   });
 
   it('preserves the old state record verbatim when the guard fires', async () => {
-    createIds = [OLD_URL];
+    createIds = [ANSWERED];
     const engine = makeEngine();
 
     // Inline copy of invokeProvision so we can inspect the SAME map.
@@ -272,7 +275,7 @@ describe('DeployEngine — same-name replacement with a name-idempotent Create A
   });
 
   it('hard-fails the same-id outcome under UpdateReplacePolicy: Retain (even with --replace)', async () => {
-    createIds = [OLD_URL];
+    createIds = [ANSWERED];
 
     const err = await invokeProvision(makeEngine({ replace: true }), { retain: true }).then(
       () => null,
@@ -291,7 +294,7 @@ describe('DeployEngine — same-name replacement with a name-idempotent Create A
     // Both creates return the same URL (SQS: the URL is name-derived) —
     // the SECOND same-id result is legitimate because the old resource was
     // deleted in between.
-    createIds = [OLD_URL];
+    createIds = [ANSWERED];
 
     const stateResources = await invokeProvision(makeEngine({ replace: true }));
 
@@ -315,7 +318,7 @@ describe('DeployEngine — same-name replacement with a name-idempotent Create A
       }
     );
     // State reflects the re-created resource with the NEW properties.
-    expect(stateResources['Queue']!.physicalId).toBe(OLD_URL);
+    expect(stateResources['Queue']!.physicalId).toBe(ANSWERED);
     expect(stateResources['Queue']!.properties).toEqual({
       QueueName: 'my-queue.fifo',
       FifoQueue: true,
@@ -326,7 +329,7 @@ describe('DeployEngine — same-name replacement with a name-idempotent Create A
     // recreate-flagged + UpdateReplacePolicy: Retain skips the destroy, so a
     // name-idempotent Create silently returns the old resource — the guard
     // must fire before the state bookkeeping re-adopts it.
-    createIds = [OLD_URL];
+    createIds = [ANSWERED];
 
     const err = await invokeProvision(makeEngine({ recreateViaCcApi: true }), {
       retain: true,

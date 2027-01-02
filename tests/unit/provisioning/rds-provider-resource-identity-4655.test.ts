@@ -179,8 +179,8 @@ describe('the created-before-failure mark carries the create response\'s resourc
     DBInstanceClass: 'db.t4g.micro',
   };
   const CREATES = [
-    ['AWS::RDS::DBCluster', CLUSTER_PROPS, 'Orphan-Cluster', 'cluster-CREATED'],
-    ['AWS::RDS::DBInstance', INSTANCE_PROPS, 'Orphan-Db', 'db-CREATED'],
+    ['AWS::RDS::DBCluster', CLUSTER_PROPS, 'orphan-cluster', 'cluster-CREATED'],
+    ['AWS::RDS::DBInstance', INSTANCE_PROPS, 'orphan-db', 'db-CREATED'],
   ] as const;
 
   beforeEach(() => {
@@ -282,7 +282,7 @@ describe('the created-before-failure mark carries the create response\'s resourc
     const error = await failureOf(
       new RDSProvider().create('Orphan', 'AWS::RDS::DBInstance', INSTANCE_PROPS)
     );
-    expect(createdBeforeFailure(error, 'Orphan', 'AWS::RDS::DBInstance')).toBe('Orphan-Db');
+    expect(createdBeforeFailure(error, 'Orphan', 'AWS::RDS::DBInstance')).toBe('orphan-db');
     expect(
       createdResourceIdentityBeforeFailure(error, 'Orphan', 'AWS::RDS::DBInstance')
     ).toBeUndefined();

@@ -7,6 +7,7 @@ import {
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { storedName } from '../../stored-name.js';
 import { resolveExplicitPhysicalId } from '../../import-helpers.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type {
@@ -39,9 +40,11 @@ export async function createDBSubnetGroup(
   this.logger.debug(`Creating DBSubnetGroup ${logicalId}`);
   const { tags } = subnetGroupCreatePreflight(logicalId, resourceType, properties);
 
-  const dbSubnetGroupName =
+  const dbSubnetGroupName = storedName(
+    'AWS::RDS::DBSubnetGroup',
     (properties['DBSubnetGroupName'] as string | undefined) ||
-    generatedNameFor('AWS::RDS::DBSubnetGroup', logicalId);
+      generatedNameFor('AWS::RDS::DBSubnetGroup', logicalId)
+  );
 
   try {
     const created = await this.getCreateClient().send(

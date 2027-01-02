@@ -145,7 +145,9 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       stackName,
       region,
       properties,
-      ...(override !== undefined && { knownPhysicalId: override }),
+      ...(override !== undefined && {
+        knownPhysicalId: override,
+      }),
       ...(override !== undefined &&
         overrideFromCloudFormation === true && { knownPhysicalIdFromCloudFormation: true }),
       ...(deployedResolved !== undefined && { cloudFormationDeployedProperties: deployedResolved }),

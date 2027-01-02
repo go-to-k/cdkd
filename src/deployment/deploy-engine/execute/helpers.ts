@@ -4,6 +4,7 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { type ResourceState } from '../../../types/state.js';
 import { extractAllDependencies, extractTemplateAttributes } from '../record-shape.js';
 import { dropFailedUpdateMacs } from '../noecho-macs.js';
+import { sameStoredId } from '../../../provisioning/stored-name.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import { CreatedResourceSink } from '../../../provisioning/created-resource-sink.js';
 import { ResourceTimeoutError } from '../../../utils/error-handler.js';
@@ -112,10 +113,9 @@ export function dropUnsettledMarks(
 export function forwardCopyLeft(
   error: unknown,
   logicalId: string,
-  markedCreatedId: string | undefined,
-  oldPhysicalId: string
+  madeUnderOldId: boolean
 ): boolean | undefined {
-  if (markedCreatedId === oldPhysicalId) return true;
+  if (madeUnderOldId) return true;
   if (
     deadlineFiredFor(error, logicalId) ||
     hasReplayMayCollide(error) ||
@@ -190,7 +190,8 @@ export async function settleReportedCreates(
       );
       orphanOp = failedOp;
     } else {
-      if (report.physicalId === replaced.physicalId) {
+      const made = { resourceType: failedOp.resourceType, physicalId: report.physicalId };
+      if (sameStoredId(made, replaced)) {
         if (engine.replacementRun.oldDeletedBeforeCreate.has(failedOp.logicalId)) {
           failedOp.forwardCopyLeft = true;
         }

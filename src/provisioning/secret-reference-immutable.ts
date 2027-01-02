@@ -8,6 +8,7 @@ import { ReplacementRulesRegistry } from '../analyzer/replacement-rules.js';
 import { dynamicReferenceTokens } from '../deployment/secret-redaction.js';
 import { textsBetween } from '../utils/regexp.js';
 import { isSecretDerivedValue, maskerOrIdentity, type MaskerFn } from './masked-retry-logger.js';
+import { sameStoredName } from './stored-name.js';
 
 const IDENTITY: MaskerFn = maskerOrIdentity(undefined);
 
@@ -25,7 +26,11 @@ export async function unchangedBehindSecretReference(
 ): Promise<boolean> {
   const { resourceType, key, desired, previous, physicalName, maskSecrets } = evidence;
   if (physicalName !== undefined && physicalName !== '') {
-    return isSecretDerivedValue(previous, IDENTITY) && desired === physicalName;
+    return (
+      isSecretDerivedValue(previous, IDENTITY) &&
+      typeof desired === 'string' &&
+      sameStoredName(resourceType, desired, physicalName)
+    );
   }
   if (!onlySecretReferencesDiffer(desired, previous, maskSecrets)) return false;
   return await engineReplacesOnAnyChange(resourceType, key);

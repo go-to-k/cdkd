@@ -1,3 +1,4 @@
+import { sameStoredId } from '../../../provisioning/stored-name.js';
 import type { PendingCloudControlRequest } from '../../rollback-executor/types.js';
 import { forwardUnsettledField } from '../../../state/unsettled-properties.js';
 import { markReaderStarted } from '../../rollback-executor/started-credential-readers.js';
@@ -265,7 +266,10 @@ export async function provisionCreateUpdateNode(
     const orphanedBy =
       replaced !== undefined &&
       replacementCreatedId !== undefined &&
-      replacementCreatedId !== replaced.physicalId
+      !sameStoredId(
+        { resourceType: change.resourceType, physicalId: replacementCreatedId },
+        replaced
+      )
         ? { record: replaced, createdId: replacementCreatedId }
         : undefined;
     const abandoned =
@@ -377,22 +381,20 @@ export async function provisionCreateUpdateNode(
       engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) &&
       deadRecord !== undefined
     ) {
-      const madeIdentity =
-        markedCreatedId === deadRecord.physicalId
-          ? createdResourceIdentityBeforeFailure(provisionError, logicalId, change.resourceType)
-          : undefined;
+      const madeUnderOldId = sameStoredId(
+        { resourceType: change.resourceType, physicalId: markedCreatedId },
+        deadRecord
+      );
+      const madeIdentity = madeUnderOldId
+        ? createdResourceIdentityBeforeFailure(provisionError, logicalId, change.resourceType)
+        : undefined;
       const attributes = replaceDeadIdentity(
         deadRecord.resourceType,
         deadRecord.attributes,
         previousState?.attributes,
         madeIdentity
       );
-      const left = forwardCopyLeft(
-        provisionError,
-        logicalId,
-        markedCreatedId,
-        deadRecord.physicalId
-      );
+      const left = forwardCopyLeft(provisionError, logicalId, madeUnderOldId);
       if (left !== undefined) failedOp.forwardCopyLeft = left;
       if (attributes !== deadRecord.attributes) {
         newResources[logicalId] = { ...deadRecord, ...(attributes && { attributes }) };

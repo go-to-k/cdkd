@@ -25,6 +25,7 @@ import { expressConfigurationFlag } from './express-writer.js';
 import { clusterNetworkingCombinationRefusal, networkingFlag } from './cluster-networking.js';
 import { readClusterRestore } from './cluster-restore.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { storedName } from '../../stored-name.js';
 import { refuseRestoreFromItself } from '../../restore-source-guard.js';
 
 /**
@@ -195,9 +196,11 @@ export function clusterCreatePreflight(
       ? Object.fromEntries(Object.entries(properties).filter(([key]) => !skippedKeys.includes(key)))
       : undefined;
   const logExports = desiredLogExports(properties, resourceType, logicalId);
-  const dbClusterIdentifier =
+  const dbClusterIdentifier = storedName(
+    'AWS::RDS::DBCluster',
     (properties['DBClusterIdentifier'] as string | undefined) ||
-    generatedNameFor('AWS::RDS::DBCluster', logicalId, { properties });
+      generatedNameFor('AWS::RDS::DBCluster', logicalId, { properties })
+  );
   if (
     restore !== undefined &&
     !(

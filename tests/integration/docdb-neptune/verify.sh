@@ -19,9 +19,9 @@ echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET}"
 
 TIMEOUT_OVERRIDES=(
   --resource-timeout AWS::DocDB::DBCluster=20m
-  --resource-timeout AWS::DocDB::DBInstance=25m
+  --resource-timeout AWS::DocDB::DBInstance=40m
   --resource-timeout AWS::Neptune::DBCluster=20m
-  --resource-timeout AWS::Neptune::DBInstance=25m
+  --resource-timeout AWS::Neptune::DBInstance=40m
 )
 
 DOCDB_CLUSTER_ID=""
