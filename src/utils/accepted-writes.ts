@@ -28,6 +28,13 @@ export function withAcceptedWrites<T>(onWrite: OnWrite | undefined, fn: () => T)
   return scope.run(onWrite, fn);
 }
 
+const failedCalls = new AsyncLocalStorage<(error: unknown) => void>();
+
+/** Hands `onFailed` each call under `fn` the SDK gave up on, swallowed by its caller or not. */
+export function withFailedCallNotes<T>(onFailed: (error: unknown) => void, fn: () => T): T {
+  return failedCalls.run(onFailed, fn);
+}
+
 export function isWriteCommand(clientName: unknown, commandName: unknown): boolean {
   if (typeof commandName !== 'string' || READ_VERB.test(commandName)) return false;
   return typeof clientName !== 'string' || !NOT_THE_UPDATE.has(clientName);
@@ -36,6 +43,11 @@ export function isWriteCommand(clientName: unknown, commandName: unknown): boole
 /** The SDK logs an accepted call with `info` and a failed one with `error`. */
 export function noteAcceptedCall(entry: unknown): void {
   const onWrite = scope.getStore();
+  const onFailed = failedCalls.getStore();
+  if (onFailed !== undefined && entry !== null && typeof entry === 'object') {
+    const { error } = entry as Record<string, unknown>;
+    if (error !== undefined) onFailed(error);
+  }
   if (onWrite === undefined || entry === null || typeof entry !== 'object') return;
   const { clientName, commandName, error } = entry as Record<string, unknown>;
   if (isWriteCommand(clientName, commandName)) onWrite(String(commandName), error);

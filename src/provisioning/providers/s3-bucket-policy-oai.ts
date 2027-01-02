@@ -1,3 +1,4 @@
+import { isTransientReadFailure } from '../status-read-again.js';
 import { GetCloudFrontOriginAccessIdentityCommand } from '@aws-sdk/client-cloudfront';
 import type { ReadCurrentStateContext } from '../../types/resource.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
@@ -70,32 +71,35 @@ export function hasTemplateMatchedUniqueId(
   });
 }
 
-const oaiCanonicalUserIdCache = new Map<string, string | null>();
+const oaiCanonicalUserIdCache = new Map<string, Promise<string | null>>();
 
 export function clearOaiCanonicalUserIdCacheForTest(): void {
   oaiCanonicalUserIdCache.clear();
 }
 
-export async function resolveOaiCanonicalUserId(
+/** Two reads at once share one lookup; a passing failure is not remembered. */
+export function resolveOaiCanonicalUserId(
   oaiId: string,
   debug: (message: string) => void
 ): Promise<string | null> {
   const cached = oaiCanonicalUserIdCache.get(oaiId);
   if (cached !== undefined) return cached;
-  let canonical: string | null = null;
-  try {
-    const resp = await getAwsClients().cloudFront.send(
-      new GetCloudFrontOriginAccessIdentityCommand({ Id: oaiId })
-    );
-    canonical = resp.CloudFrontOriginAccessIdentity?.S3CanonicalUserId ?? null;
-  } catch (err) {
-    debug(
-      `Could not resolve CloudFront OAI ${oaiId} canonical user id for bucket-policy drift normalization: ${
-        describeAwsFailure(err).detail
-      } — leaving the principal unchanged.`
-    );
-    canonical = null;
-  }
-  oaiCanonicalUserIdCache.set(oaiId, canonical);
-  return canonical;
+  const lookup = (async (): Promise<string | null> => {
+    try {
+      const resp = await getAwsClients().cloudFront.send(
+        new GetCloudFrontOriginAccessIdentityCommand({ Id: oaiId })
+      );
+      return resp.CloudFrontOriginAccessIdentity?.S3CanonicalUserId ?? null;
+    } catch (err) {
+      if (isTransientReadFailure(err)) oaiCanonicalUserIdCache.delete(oaiId);
+      debug(
+        `Could not resolve CloudFront OAI ${oaiId} canonical user id for bucket-policy drift normalization: ${
+          describeAwsFailure(err).detail
+        } — leaving the principal unchanged.`
+      );
+      return null;
+    }
+  })();
+  oaiCanonicalUserIdCache.set(oaiId, lookup);
+  return lookup;
 }

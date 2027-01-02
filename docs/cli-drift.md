@@ -1095,6 +1095,11 @@ plan names every one before you confirm. The lists are in
 With no stack named and `--all` unset, the single stack in state is selected,
 with its nested stacks.
 
+cdkd reads up to 10 resources of a stack from AWS at once, and checks the
+selected stacks one after another. When a service throttles those reads, cdkd
+sends the throttled ones again and reads fewer of that service's resources at
+once.
+
 `--region <region>` picks the region, ahead of `AWS_REGION` and your AWS
 profile. See [Region resolution](cli-reference-region.md).
 
