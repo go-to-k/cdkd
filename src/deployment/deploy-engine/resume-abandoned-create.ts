@@ -57,24 +57,6 @@ export async function resumeAbandonedCreate(
     return undefined;
   }
   refuseHeldCreateKey(logicalId, resourceType, resumed.identifier, 'success');
-  const { createdWithin: ran } = resumed;
-  if (ran !== undefined) {
-    // Checked at the deploy's start; the name can have changed hands while dependencies deployed.
-    const proof = await reader.createdByRequest?.(
-      resourceType,
-      resumed.identifier,
-      ran.acceptedAt,
-      ran.completedAt
-    );
-    if (proof !== true) {
-      if (proof !== 'unanswered') resumed.gone = true;
-      engine.logger.warn(
-        safeMsg`${logicalId}: cdkd can no longer prove that the resource under this name is the one ` +
-          'the earlier CREATE made, so it does not take it over; creating it as usual.'
-      );
-      return undefined;
-    }
-  }
   let result: Awaited<ReturnType<ResourceProvider['create']>>;
   try {
     result = await engine.withRetry(
@@ -84,9 +66,8 @@ export async function resumeAbandonedCreate(
           resourceType,
           resumed.identifier,
           args.createProps,
-          {
-            maskSecrets: args.maskSecrets,
-          }
+          { maskSecrets: args.maskSecrets },
+          resumed.createdWithin
         ),
       logicalId,
       undefined,
@@ -94,10 +75,17 @@ export async function resumeAbandonedCreate(
       args.createProvider
     );
   } catch (error) {
-    if ((error as { resumedResourceGone?: unknown }).resumedResourceGone !== true) throw error;
+    const { resumedResourceGone: gone, resumedResourceUnproven: unproven } = error as {
+      resumedResourceGone?: unknown;
+      resumedResourceUnproven?: unknown;
+    };
+    if (gone !== true && unproven !== true) throw error;
     resumed.gone = true;
     engine.logger.warn(
-      safeMsg`${logicalId}: the resource the earlier CREATE made no longer exists; creating it as usual.`
+      unproven === true
+        ? safeMsg`${logicalId}: the resource under this name is no longer proven to be the one the ` +
+            'earlier CREATE made, so cdkd does not take it over; creating it as usual.'
+        : safeMsg`${logicalId}: the resource the earlier CREATE made no longer exists; creating it as usual.`
     );
     return undefined;
   }

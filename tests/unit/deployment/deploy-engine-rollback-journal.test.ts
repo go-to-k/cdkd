@@ -1787,14 +1787,17 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       );
 
     it.each([
-      ['is still the create’s', true, true],
-      ['has changed hands since the deploy started', false, false],
-    ])('takes a named resource over only when it %s', async (_when, later, taken) => {
+      ['is still the create’s', true],
+      ['has changed hands since the deploy started', false],
+    ])('takes a named resource over only when it %s', async (_when, taken) => {
       ccSchema.fields = ['Name'];
       try {
         const { engine, provider } = resumingEngine({});
-        const createdByRequest = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(later);
-        Object.assign(provider, { createdByRequest });
+        if (!taken) {
+          provider.resumeCreatedResource!.mockRejectedValue(
+            Object.assign(new Error('unproven'), { resumedResourceUnproven: true })
+          );
+        }
         const registry = (
           engine as unknown as {
             providerRegistry: { getCloudControlProvider: () => Record<string, unknown> };
@@ -1804,7 +1807,7 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
           resumeAbandonedRequest: vi
             .fn()
             .mockResolvedValue({ status: 'succeeded', identifier: 'bucket-made', completedAt: 2 }),
-          createdByRequest,
+          createdByRequest: vi.fn().mockResolvedValue(true),
         });
         const j = pendingJournal();
         Object.assign(j.segments[0]!.failedOperations[0]!.pendingCloudControlRequest, {
@@ -1812,8 +1815,16 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
         });
         journal.loadRollbackJournal.mockResolvedValue(j);
         await engine.deploy(stackName, template);
-        expect(createdByRequest).toHaveBeenCalledTimes(2);
-        expect(provider.resumeCreatedResource).toHaveBeenCalledTimes(taken ? 1 : 0);
+        expect(provider.resumeCreatedResource!.mock.calls.map((c) => c[5] as unknown)).toEqual([
+          { acceptedAt: 1, completedAt: 2 },
+        ]);
+        const op = j.segments[0]!.failedOperations[0]!;
+        const settled = rewrites()
+          .map((r) => r(op))
+          .find((r) => r !== op) as Record<string, unknown> | undefined;
+        // Someone else's resource must not stay journaled as this stack's.
+        expect(JSON.stringify(settled ?? {})).not.toMatch(/bucket-made|pendingCloudControlRequest/);
+        expect(settled !== undefined).toBe(true);
         expect(provider.create).toHaveBeenCalledTimes(taken ? 0 : 1);
       } finally {
         ccSchema.fields = ['Id'];
@@ -1848,6 +1859,8 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
           physicalIdRecoveredFromError: true,
         });
         expect(settled['createdIdentifierUnique']).toBe(unique ? true : undefined);
+        const warned = vi.mocked(getLogger().warn).mock.calls.map(String).join('\n');
+        expect(warned.includes('fails because the name is taken')).toBe(!unique);
       } finally {
         ccSchema.fields = ['Id'];
       }
@@ -1862,7 +1875,8 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
         'AWS::S3::Bucket',
         'bucket-made',
         expect.anything(),
-        expect.objectContaining({ maskSecrets: expect.any(Function) })
+        expect.objectContaining({ maskSecrets: expect.any(Function) }),
+        undefined
       );
       const saved = saveState.mock.calls.at(-1)![2] as StackState;
       expect(saved.resources['B']).toMatchObject({

@@ -1,3 +1,4 @@
+import type { RequestRun } from '../../deployment/cc-pending-requests.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { readCcResourceModelOutcome } from './read.js';
 import { getTopLevelReadOnlyProperties } from '../read-only-properties.js';
@@ -30,11 +31,21 @@ export async function createdByRequest(
   acceptedAt: number,
   completedAt: number
 ): Promise<boolean | 'unanswered'> {
-  const names = await creationTimeProperties(resourceType);
-  if (names.length === 0) return false;
-  const read = await readCcResourceModelOutcome.call(this, resourceType, identifier);
+  if ((await creationTimeProperties(resourceType)).length === 0) return false;
+  const read = await readCcResourceModelOutcome.call(this, resourceType, identifier, undefined, {
+    retryThrottles: true,
+  });
   if (!('model' in read)) return read.transient || read.unanswered === true ? 'unanswered' : false;
-  const times = names.map((name) => instantOf(read.model[name])).filter((t) => t !== undefined);
+  return createdWithinRun(resourceType, read.model, { acceptedAt, completedAt });
+}
+
+export async function createdWithinRun(
+  resourceType: string,
+  model: Record<string, unknown>,
+  { acceptedAt, completedAt }: RequestRun
+): Promise<boolean> {
+  const names = await creationTimeProperties(resourceType);
+  const times = names.map((name) => instantOf(model[name])).filter((t) => t !== undefined);
   // Some services cut their creation time to the second.
   const from = Math.floor(acceptedAt / 1000) * 1000;
   return times.length > 0 && times.every((t) => t >= from && t <= completedAt);

@@ -7,6 +7,7 @@ import { expect, it, vi } from 'vite-plus/test';
 import {
   isCheckpointSegment,
   segmentsToSupersede,
+  JournalCheckpoint,
   withoutOwnCheckpoint,
 } from '../../../src/deployment/deploy-engine/execute/journal-checkpoint.js';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
@@ -58,7 +59,7 @@ it('an earlier-attempt lookup leaves out this run’s checkpoint only', () => {
   const journal = { segments: [segment(1, 'earlier'), segment(1, 'mine'), segment(2, 'mine')] };
   const left = withoutOwnCheckpoint(
     journal as never,
-    { timestamps: new Set([1]) } as never,
+    Object.assign(new JournalCheckpoint(), { timestamps: new Set([1]) }),
     'mine'
   );
   expect(left!.segments).toEqual([segment(1, 'earlier'), segment(2, 'mine')]);
@@ -87,4 +88,11 @@ it('supersedes the checkpoint when the journal at the start could not be read', 
   expect(segmentsToSupersede(engine(), {})).toEqual([segment(5, 'mine')]);
   // A nested child's success leaves its segments to the root.
   expect(segmentsToSupersede(engine({}), {})).toBeUndefined();
+});
+
+it('a read sent before the replacement does not show the replaced checkpoint as an earlier attempt', () => {
+  const checkpoint = new JournalCheckpoint();
+  checkpoint.replaced.add(5);
+  const journal = { segments: [segment(4, 'mine'), segment(5, 'mine')] };
+  expect(withoutOwnCheckpoint(journal as never, checkpoint, 'mine')!.segments).toEqual([segment(4, 'mine')]);
 });

@@ -126,10 +126,13 @@ for stack in "${KNOWN}" "${UNKNOWN}" "${ROLE_STACK}"; do
   assert_gone "a state record of ${stack} exists: a prior run's leftover or a live peer" \
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${stack}/${REGION}/state.json"
 done
-assert_gone "DB instance ${DB_NAME} exists: a prior run's leftover or a live peer" \
-  aws rds describe-db-instances --db-instance-identifier "${DB_NAME}" --region "${REGION}"
-assert_gone "serverless cache ${CACHE_NAME} exists: a prior run's leftover or a live peer" \
-  aws elasticache describe-serverless-caches --serverless-cache-name "${CACHE_NAME}" --region "${REGION}"
+assert_slow_names_free() {
+  assert_gone "DB instance ${DB_NAME} exists: a prior run's leftover or a live peer" \
+    aws rds describe-db-instances --db-instance-identifier "${DB_NAME}" --region "${REGION}"
+  assert_gone "serverless cache ${CACHE_NAME} exists: a prior run's leftover or a live peer" \
+    aws elasticache describe-serverless-caches --serverless-cache-name "${CACHE_NAME}" --region "${REGION}"
+}
+assert_slow_names_free
 assert_gone "role ${ROLE_NAME} exists: a prior run's leftover or a live peer" \
   aws iam get-role --role-name "${ROLE_NAME}"
 
@@ -195,6 +198,8 @@ echo "==> Waiting ${WAIT} s, so that the session expires during the creates"
 sleep "${WAIT}"
 KNOWN_LOG="${LOG_DIR}/known.log"
 UNKNOWN_LOG="${LOG_DIR}/unknown.log"
+# Again after the wait: the cleanup deletes both names once the deploys start.
+assert_slow_names_free
 SLOW_STARTED=1
 deploy_under_session "${KNOWN}" "${KNOWN_LOG}" "AWS_CREDENTIAL_EXPIRATION=${EXPIRES_ISO}" &
 KNOWN_PID=$!
@@ -242,6 +247,7 @@ cache_ended() {
     --query 'ProgressEvent.EventTime' --output text
 }
 CACHE_ENDED="$(cache_ended)"
+[[ "${CACHE_ENDED}" == 20* ]] || fail "the finished request shows no EventTime: ${CACHE_ENDED}"
 sleep 5
 [ "$(cache_ended)" = "${CACHE_ENDED}" ] || fail "a finished request's EventTime moves, so it is not the time the request ended"
 FIXTURE_SLOW=true cdkd deploy "${KNOWN}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \

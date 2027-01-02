@@ -24,7 +24,8 @@
      Before    create-over-leftover.ts#deleteLeftoverFirst a custom
                resource's leftover, before its Create (DeleteFirst), and that of
                a type in FAILS_AFTER_ACCEPTING (LateFirst); a Delete that fails
-               does not stop the deploy
+               does not stop the deploy; once a sibling has failed, no Create
+               is sent after it
      Clear     create-over-leftover.ts#deleteOwnLeftover after a refusal: the
                leftover is deleted when no record holds it (Clears), and the
                create is sent again until AWS has released what it held

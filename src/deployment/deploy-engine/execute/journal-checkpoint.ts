@@ -5,6 +5,8 @@ import type { RollbackJournal, RollbackJournalSegment } from '../../../types/rol
 /** The checkpoint segments this deploy may have written; its final segment replaces them. */
 export class JournalCheckpoint {
   readonly timestamps = new Set<number>();
+  /** Replaced ones: a journal read sent before the replacement can still show them. */
+  readonly replaced = new Set<number>();
   /** `resourceKeyOf` every create in it that the next deploy takes back or clears by itself. */
   recorded: ReadonlySet<string> = new Set();
   /** Set while the deploy runs; no checkpoint is written once it resolves. */
@@ -17,10 +19,17 @@ export function isCheckpointSegment(
 ): ((segment: RollbackJournalSegment) => boolean) | undefined {
   if (checkpoint === undefined || checkpoint.timestamps.size === 0) return undefined;
   const timestamps = new Set(checkpoint.timestamps);
-  return (segment) =>
-    segment.reason === 'interrupted' &&
-    segment.runId === runId &&
-    timestamps.has(segment.timestamp);
+  return (segment) => isCheckpoint(segment, runId, timestamps);
+}
+
+function isCheckpoint(
+  segment: RollbackJournalSegment,
+  runId: string | undefined,
+  timestamps: ReadonlySet<number>
+): boolean {
+  return (
+    segment.reason === 'interrupted' && segment.runId === runId && timestamps.has(segment.timestamp)
+  );
 }
 
 /** What earlier attempts left: a deploy's own checkpoint is none of them. */
@@ -29,10 +38,11 @@ export function withoutOwnCheckpoint(
   checkpoint: JournalCheckpoint | undefined,
   runId: string | undefined
 ): RollbackJournal | null {
-  const own = isCheckpointSegment(checkpoint, runId);
-  return journal && own
-    ? { ...journal, segments: journal.segments.filter((segment) => !own(segment)) }
-    : journal;
+  if (journal === null || checkpoint === undefined) return journal;
+  const own = (segment: RollbackJournalSegment): boolean =>
+    isCheckpoint(segment, runId, checkpoint.timestamps) ||
+    isCheckpoint(segment, runId, checkpoint.replaced);
+  return { ...journal, segments: journal.segments.filter((segment) => !own(segment)) };
 }
 
 /** With the checkpoint: its drop after a success can fail once the session has expired. */

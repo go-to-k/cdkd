@@ -1,3 +1,5 @@
+import { markStoppedBySibling } from '../dag-executor.js';
+import { markRefusedBeforeApplying } from '../prior-attempt-scope.js';
 import { InterruptedError, type DeployEngine } from '../deploy-engine.js';
 import type { ResourceState, StackState } from '../../types/state.js';
 import {
@@ -157,7 +159,9 @@ async function deleteLeftoverFirst(
   // The delete stops too, so the create would meet the leftover. A re-create still goes: stopping
   // it would leave neither the old resource nor the new one.
   if (engine.interrupted && !engine.replacementRun.oldDeletedBeforeCreate.has(input.logicalId)) {
-    throw new InterruptedError(engine.interruptCause ?? 'user');
+    throw markStoppedBySibling(
+      markRefusedBeforeApplying(new InterruptedError(engine.interruptCause ?? 'user'))
+    );
   }
   throwIfDeadlineExpired();
 }

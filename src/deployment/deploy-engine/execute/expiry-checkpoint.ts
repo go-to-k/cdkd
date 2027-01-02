@@ -12,7 +12,7 @@ import {
   resourceKeyOf,
 } from './force-quit-flush.js';
 import { redactOperationsForJournal } from '../rollback/adopt-orphans.js';
-import { journalOrphanIdentity, settledWithin } from './helpers.js';
+import { journalOrphanIdentity } from './helpers.js';
 import type { DeployRun } from './run.js';
 
 /** Long enough for the journal's read and write before AWS refuses the session. */
@@ -32,19 +32,19 @@ interface Session {
   expiration?: unknown;
 }
 
+const IDENTITY_READS = 3;
+
 /**
  * Once the session expires neither the state nor the journal can be written, so the creates in
  * progress are journaled while it still works. A deploy that ends before then writes nothing.
  */
-const IDENTITY_READS = 3;
-const IDENTITY_WAIT_MS = 20_000;
-
 export class ExpiryCheckpointer {
   private timer: NodeJS.Timeout | undefined;
   private sending: Promise<boolean> | undefined;
   private stopped = false;
   private readonly startedAt = Date.now();
   private journaledOps = 0;
+  private journaledIdentities = 0;
   private journaledCreates: ReadonlySet<string> = new Set();
   private readonly identities = new Map<string, string>();
   private readonly identityReads = new Map<string, number>();
@@ -128,13 +128,9 @@ export class ExpiryCheckpointer {
       [...creates].some((key) => !this.journaledCreates.has(key)) ||
       (everyOperation && ops > 0 && completed.length !== this.journaledOps);
     if (this.stopped) return;
-    const known = this.identities.size;
-    // A read that hangs must not cost the write.
-    await settledWithin(
-      Promise.all(failed.map((op) => this.addIdentity(op))).then(() => undefined),
-      IDENTITY_WAIT_MS
-    );
-    if (this.stopped || (!gained && this.identities.size === known)) return;
+    await Promise.all(failed.map((op) => this.addIdentity(op)));
+    if (this.stopped || (!gained && this.identities.size === this.journaledIdentities)) return;
+    const identities = this.identities.size;
     // Only the report reads it, so its schema lookups must not hold the write back.
     const takesOver = Promise.all(
       // Masked as the journal is: a masked property stops the takeover.
@@ -166,6 +162,7 @@ export class ExpiryCheckpointer {
     if (!(await this.sending)) return;
     this.journaledCreates = creates;
     this.journaledOps = completed.length;
+    this.journaledIdentities = identities;
     const recorded = new Set(failed.filter(nextCreateClearsIt).flatMap(resourceKeyOf));
     engine.journalCheckpoint.recorded = recorded;
     void takesOver.then((takenOver) => {

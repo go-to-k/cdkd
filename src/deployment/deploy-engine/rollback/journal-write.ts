@@ -112,7 +112,11 @@ export async function writeRollbackJournalSegment(
       append,
       deps.options.parentStackInfo === undefined ? stackName : undefined
     );
-    for (const old of replaced) deps.journalCheckpoint?.().timestamps.delete(old);
+    const checkpoint = deps.journalCheckpoint?.();
+    for (const old of replaced) {
+      checkpoint?.replaced.add(old);
+      checkpoint?.timestamps.delete(old);
+    }
     deps.logger.debug(safeMsg`Rollback journal segment written (${reason})`);
     return true;
   } catch (journalError) {

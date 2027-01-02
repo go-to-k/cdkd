@@ -63,6 +63,7 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 const schema = vi.hoisted(() => ({
   fields: undefined as readonly string[] | undefined,
   readOnly: undefined as ReadonlySet<string> | undefined,
+  failing: false,
 }));
 vi.mock('../../../src/provisioning/cc-import-identifier.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/provisioning/cc-import-identifier.js')>()),
@@ -70,7 +71,8 @@ vi.mock('../../../src/provisioning/cc-import-identifier.js', async (importOrigin
 }));
 vi.mock('../../../src/provisioning/read-only-properties.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/provisioning/read-only-properties.js')>()),
-  getTopLevelReadOnlyProperties: () => Promise.resolve(schema.readOnly),
+  getTopLevelReadOnlyProperties: () =>
+    schema.failing ? Promise.reject(new Error('throttled')) : Promise.resolve(schema.readOnly),
 }));
 
 const TYPE = 'AWS::AppSync::Resolver';
@@ -114,6 +116,7 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
   let readSession: ReturnType<typeof vi.fn>;
   let identityRead: () => Promise<string | undefined>;
   let sessionDead: boolean;
+  let engine: DeployEngine;
   /** What AWS answers for the slow create's identity; without one the next deploy deletes nothing. */
   let identity: string | undefined;
   let provider: Record<'create' | 'update' | 'delete' | 'resourceIdentity', ReturnType<typeof vi.fn>>;
@@ -125,6 +128,7 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
     sessionDead = false;
     schema.fields = undefined;
     schema.readOnly = undefined;
+    schema.failing = false;
     identity = 'identity-1';
     identityRead = async () => identity;
     settleSlow = undefined;
@@ -190,7 +194,7 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
     saveState = vi.fn(() =>
       sessionDead ? Promise.reject(unsaved()) : Promise.resolve(`e${++etag}`)
     );
-    const deploying = new DeployEngine(
+    engine = new DeployEngine(
       {
         s3Client: { config: { credentials: readSession } },
         getState: vi.fn().mockResolvedValue({ state, etag: 'e0' }),
@@ -245,7 +249,8 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
       } as never,
       { concurrency: 4, noRollback: false, ...options },
       'us-east-1'
-    ).deploy(STACK, template);
+    );
+    const deploying = engine.deploy(STACK, template);
     deploying.catch(() => undefined);
     return deploying;
   }
@@ -400,6 +405,22 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
     await deploying;
   });
 
+  it('writes a learned identity at the next look when that write failed', async () => {
+    identity = undefined;
+    const deploying = deploy(in20Minutes());
+    await slowInFlight();
+    await vi.advanceTimersByTimeAsync(18.6 * MINUTE);
+    identity = 'identity-1';
+    append.mockRejectedValueOnce(new Error('timed out'));
+    await vi.advanceTimersByTimeAsync(1 * MINUTE);
+    expect(segmentOf(append.mock.calls.length - 1).failedOperations![0]).toMatchObject({
+      createdResourceIdentity: 'identity-1',
+    });
+    expect(append).toHaveBeenCalledTimes(3);
+    settleSlow!.resolve();
+    await deploying;
+  });
+
   it('stops asking for an identity AWS never gives', async () => {
     identity = undefined;
     const deploying = deploy(in20Minutes());
@@ -409,6 +430,39 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
     expect(append).toHaveBeenCalledOnce();
     settleSlow!.resolve();
     await deploying;
+  });
+
+  it.each([
+    [
+      'holds a secret, which the journal masks',
+      () => {
+        engine.attemptedResolvedProps.set(SLOW, { Name: 'hunter2-secret' });
+        engine.secretsRun.perResourceSecrets.set(
+          SLOW,
+          new Map([['hunter2-secret', '{{resolve:secretsmanager:s}}']])
+        );
+      },
+    ],
+    ['has a schema that cannot be read', () => (schema.failing = true)],
+  ])('promises no takeover of a create that %s', async (_what, arrange) => {
+    schema.fields = ['Id'];
+    schema.readOnly = new Set(['Id']);
+    const deploying = deploy(in20Minutes(), (id) => {
+      reportCreateRequest(id, TYPE, { requestToken: 'token-1', acceptedAt: Date.now() });
+      arrange();
+    });
+    await slowInFlight();
+    await vi.advanceTimersByTimeAsync(19 * MINUTE);
+    sessionDead = true;
+    settleSlow!.fail(
+      new CloudControlWaitAbandonedError(
+        'stopped waiting', TYPE, SLOW, 'token-1', 'CREATE', undefined, expired()
+      )
+    );
+    await expect(deploying).rejects.toThrow();
+    expect(append).toHaveBeenCalled();
+    expect(errors()).toContain('cannot pick them up by itself');
+    expect(errors()).not.toContain('hunter2-secret');
   });
 
   it('writes without the identity when its read hangs', async () => {

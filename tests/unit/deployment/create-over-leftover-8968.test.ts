@@ -11,6 +11,7 @@ vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
 });
 
 import { createOverOwnLeftover, deleteDroppedCustomLeftovers, LeftoverRun } from '../../../src/deployment/deploy-engine/create-over-leftover.js';
+import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 import { guardedReplacementCreate } from '../../../src/deployment/deploy-engine/create.js';
 import { writeRollbackJournalSegment } from '../../../src/deployment/deploy-engine/rollback/journal-write.js';
 import { ResourceDeadlineStoppedError, withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
@@ -346,7 +347,12 @@ describe('createOverOwnLeftover (go-to-k/cdkd#8968)', () => {
 
     it('sends no create over the leftover once a sibling has failed', async () => {
       const { engine } = natEngine([left], { interrupted: true });
-      await expect(createOverOwnLeftover(engine, nat, create)).rejects.toThrow(InterruptedError);
+      engine.interruptCause = 'sibling-failure';
+      const error: unknown = await createOverOwnLeftover(engine, nat, create).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(InterruptedError);
+      expect((error as Error).message).toContain('another resource failed');
+      // Nothing was sent, so no failed create is journaled for it.
+      expect(isRefusedBeforeApplying(error, nat.logicalId)).toBe(true);
       expect(calls).toEqual([]);
     });
 

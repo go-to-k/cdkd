@@ -19,6 +19,7 @@ import {
   dropJournalCheckpoint,
   writeRollbackJournalSegment,
 } from '../../../src/deployment/deploy-engine/rollback/journal-write.js';
+import { JournalCheckpoint } from '../../../src/deployment/deploy-engine/execute/journal-checkpoint.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import type { RollbackDeps } from '../../../src/deployment/deploy-engine/rollback/deps.js';
 import { classifyFailedOp } from '../../../src/deployment/rollback-executor/plan/failed-ops.js';
@@ -122,7 +123,7 @@ describe('withChildJournalProbe (go-to-k/cdkd#8256)', () => {
       noEchoRun: () => ({}),
       noEchoDeps: () => ({}),
     } as unknown as RollbackDeps;
-    const checkpoint = { timestamps: new Set<number>(), recorded: new Set<string>() };
+    const checkpoint = new JournalCheckpoint();
     const op = { logicalId: 'Q', changeType: 'UPDATE', resourceType: 'AWS::SQS::Queue' };
     const write = (reason: RollbackJournalSegment['reason']) =>
       writeRollbackJournalSegment(deps, CHILD, [op as never], [], reason, false);
@@ -145,6 +146,8 @@ describe('withChildJournalProbe (go-to-k/cdkd#8256)', () => {
       await write('no-rollback-failure');
     });
     expect(keptAfterPop).toMatchObject({ leftNothing: false });
+    expect(checkpoint.replaced.size).toBeGreaterThan(0);
+    expect([...checkpoint.timestamps].filter((t) => checkpoint.replaced.has(t))).toEqual([]);
     const afterDrop = await probed(async () => {
       await dropJournalCheckpoint(deps, CHILD);
       await write('auto-rollback-clean');
