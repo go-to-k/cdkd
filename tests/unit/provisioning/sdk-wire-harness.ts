@@ -1473,6 +1473,7 @@ export function describeWireCases(cases: TypeCase[]): void {
           }
         }
       }
+      // One bag can send what another bag makes cdkd refuse; the send is what the ledger judges.
       for (const key of sent) refused.delete(key);
       const verdicts = Object.entries(EMPTY_LIST_SENDS[t.resourceType] ?? {});
       const refusals = verdicts.filter(([, v]) => v.startsWith('cdkd-refuses')).map(([key]) => key);
@@ -1518,7 +1519,8 @@ export function describeWireCases(cases: TypeCase[]): void {
         const sends = await sendsWith(true);
         // The call still goes out, or the live list would stay.
         expect(sends.map(command)).toContain(command(carrier!));
-        expect(sends.join('\n')).not.toContain(`"${leaf}":[]`);
+        // Neither the empty list nor the recorded one.
+        expect(sends.join('\n')).not.toContain(`"${leaf}":[`);
     });
 
     it.each(t.targets)('removing $path sends $command naming only $names', async (target) => {

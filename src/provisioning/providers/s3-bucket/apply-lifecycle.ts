@@ -44,7 +44,6 @@ import {
   loggingLogsToItself,
 } from './logging-destination.js';
 import { parseCfnTimestamp } from '../../../utils/cfn-timestamp.js';
-import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 
 export async function applyLifecycleConfiguration(
   this: S3BucketProvider,
@@ -608,13 +607,9 @@ export function parseWebsiteConfiguration(
     };
   }
 
-  const sentRules = withoutRefusedEmptyLists(
-    'AWS::S3::Bucket',
-    { WebsiteConfiguration: { RoutingRules: websiteConfig['RoutingRules'] } },
-    'update'
-  )['WebsiteConfiguration'] as Record<string, unknown>;
-  const routingRules = sentRules['RoutingRules'] as Array<Record<string, unknown>> | undefined;
-  if (routingRules && Array.isArray(routingRules)) {
+  const routingRules = websiteConfig['RoutingRules'] as Array<Record<string, unknown>> | undefined;
+  // S3 refuses an empty list (`REFUSED_EMPTY_LISTS`).
+  if (Array.isArray(routingRules) && routingRules.length > 0) {
     sdkConfig['RoutingRules'] = routingRules.map((rule, index) => {
       const condition = rule['RoutingRuleCondition'] as Record<string, unknown> | undefined;
       const redirect = rule['RedirectRule'] as Record<string, unknown> | undefined;

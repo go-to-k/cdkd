@@ -245,6 +245,21 @@ describe('ServiceDiscoveryProvider read-update round-trip', () => {
     expect(inputs(UpdateServiceCommand)).toEqual([{ Id: 'srv-1', Service: { Description: 'two' } }]);
   });
 
+  it('Service — an empty DnsRecords list compares as none (#9986)', async () => {
+    mockSend.mockResolvedValue({ OperationId: 'op-1', Operation: { Status: 'SUCCESS' } });
+    const TYPE = 'AWS::ServiceDiscovery::Service';
+    const withRecords = (DnsRecords: unknown[]) => ({ Name: 's', DnsConfig: { DnsRecords } });
+    const update = (next: Record<string, unknown>, previous: Record<string, unknown>) =>
+      new ServiceDiscoveryProvider().update('Svc', 'srv-1', TYPE, next, previous);
+    await update({ Name: 's' }, withRecords([]));
+    await update(withRecords([]), { Name: 's' });
+    expect(mockSend.mock.calls.filter(([c]) => c instanceof UpdateServiceCommand)).toEqual([]);
+    await expect(update(withRecords([]), withRecords([{ Type: 'A', TTL: 60 }]))).rejects.toThrow(
+      /DnsConfig.DnsRecords\) was removed/
+    );
+    expect(mockSend.mock.calls.filter(([c]) => c instanceof UpdateServiceCommand)).toEqual([]);
+  });
+
   it('Service — a DnsRecords-only change does not invent a HealthCheckConfig the live service lacks', async () => {
     // The DnsRecords-only arm reads the live service to keep an undeclared
     // Description / HealthCheckConfig (#1160); this one has neither.

@@ -81,7 +81,7 @@ export const DECLARED_DEFAULTS: ReadonlyMap<string, DeclaredDefault> = new Map<
   ],
 ]);
 
-/** Create sends nothing for either side. CloudFormation kept a cache when `SnapshotArns: []` went. */
+/** Whether create sends the same request for both, because AWS refuses the empty list. */
 function bothSentAsOmitted(type: string, key: string, a: unknown, b: unknown): boolean {
   const sent = (value: unknown): unknown =>
     withoutRefusedEmptyLists(type, { [key]: value }, 'create')[key];

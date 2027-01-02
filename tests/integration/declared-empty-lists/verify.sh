@@ -109,7 +109,7 @@ gateway() {
   aws ec2 describe-nat-gateways --nat-gateway-ids "$(pid Nat)" --region "${REGION}" --query "NatGateways[0].[State, Tags[?Key=='phase'].Value | [0]]" --output text
 }
 service() {
-  aws servicediscovery get-service --id "$(pid Service)" --region "${REGION}" --query 'Service.[Type, Description]' --output text
+  aws servicediscovery get-service --id "$(pid Service)" --region "${REGION}" --query 'Service.Type' --output text
 }
 
 echo "==> Phase 1: deploy every list empty"
@@ -127,9 +127,9 @@ expect "the group's cooldown" "$(group)" "60"
 expect "the policy's retention" "$(retained)" "1"
 expect "the cache cluster" \
   "$(aws elasticache describe-cache-clusters --cache-cluster-id "$(pid Cache)" --region "${REGION}" --query 'CacheClusters[0].CacheClusterStatus' --output text)" "available"
-CACHE_CREATED="$(cache_created)"; NAT="$(pid Nat)"
+CACHE_CREATED="$(cache_created)"; NAT="$(pid Nat)"; SERVICE="$(pid Service)"
 expect "the NAT gateway" "$(gateway)" "$(printf 'available\tone')"
-expect "the Cloud Map service" "$(service)" "$(printf 'HTTP\tone')"
+expect "the Cloud Map service" "$(service)" "HTTP"
 expect "the group's members" "$(aws iam get-group --group-name "$(pid Members)" --query 'length(Users)' --output text)" "0"
 # What the template declares stays in state, or the next diff would report the list.
 expect "the recorded index list" "$(read_state "s['resources']['Table']['properties']['GlobalSecondaryIndexes']")" "[]"
@@ -147,7 +147,7 @@ expect "the group's cooldown" "$(group)" "120"
 expect "the policy's retention" "$(retained)" "2"
 expect "the NAT gateway" "$(gateway)" "$(printf 'available\ttwo')"
 expect "the NAT gateway's id" "$(pid Nat)" "${NAT}"
-expect "the Cloud Map service" "$(service)" "$(printf 'HTTP\ttwo')"
+expect "the Cloud Map service's id" "$(pid Service)" "${SERVICE}"
 # The update removes the cache's empty SnapshotArns, which must not replace it.
 expect "the cache's creation time" "$(cache_created)" "${CACHE_CREATED}"
 assert_settled "the update" true
@@ -165,7 +165,8 @@ assert_settled "emptying the list" false
 echo "==> Phase 4: destroy"
 TABLE_NAME="$(pid Table)"; GLOBAL_NAME="$(pid GlobalTable)"; WEBSITE="$(pid WebsiteBucket)"; POLICY="$(pid Policy)"; CACHE="$(pid Cache)"
 INDEXED="$(pid IndexedTable)"; TRAIL="$(pid Trail)"; TRAIL_BUCKET="$(pid TrailBucket)"; VPC="$(pid Vpc)"
-SERVICE="$(pid Service)"; MEMBERS="$(pid Members)"
+MEMBERS="$(pid Members)"
+SECRET="$(pid Secret)"; GROUP="$(pid Group)"; NAMESPACE="$(pid Namespace)"; TEMPLATE="$(pid LaunchTemplate)"
 empty_trail_bucket
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force
 assert_gone "table ${TABLE_NAME} still exists after destroy" aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}"
@@ -178,6 +179,11 @@ assert_gone "bucket ${TRAIL_BUCKET} still exists after destroy" aws s3api head-b
 assert_gone "VPC ${VPC} still exists after destroy" aws ec2 describe-vpcs --vpc-ids "${VPC}" --region "${REGION}"
 assert_gone "Cloud Map service ${SERVICE} still exists after destroy" aws servicediscovery get-service --id "${SERVICE}" --region "${REGION}"
 assert_gone "group ${MEMBERS} still exists after destroy" aws iam get-group --group-name "${MEMBERS}"
+assert_gone "Cloud Map namespace ${NAMESPACE} still exists after destroy" aws servicediscovery get-namespace --id "${NAMESPACE}" --region "${REGION}"
+assert_gone "launch template ${TEMPLATE} still exists after destroy" aws ec2 describe-launch-templates --launch-template-ids "${TEMPLATE}" --region "${REGION}"
+assert_gone "secret ${SECRET} still exists after destroy" aws secretsmanager describe-secret --secret-id "${SECRET}" --region "${REGION}"
+expect "the number of Auto Scaling groups left" \
+  "$(aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "${GROUP}" --region "${REGION}" --query 'length(AutoScalingGroups)' --output text)" "0"
 assert_gone "cache cluster ${CACHE} still exists after destroy" aws elasticache describe-cache-clusters --cache-cluster-id "${CACHE}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 

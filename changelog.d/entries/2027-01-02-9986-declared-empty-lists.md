@@ -14,8 +14,8 @@
   template declares, so a deploy without a change stays clean. Removing an empty
   `SnapshotArns` no longer plans to replace the cache cluster. An empty list that
   means something, such as Glue `CreateTableDefaultPermissions`, is still sent.
-  Lists of other types may still be refused; the test ledger names the ones not
-  yet measured.
+  Other lists, on these types too, may still be refused; the test ledger names the
+  ones not yet measured.
   Changed: `src/provisioning/refused-empty-lists.ts`, the create and update paths
   of these types, and the replacement plan for these lists.
   Tests: `tests/unit/provisioning/refused-empty-lists-9986.test.ts`, and the SDK

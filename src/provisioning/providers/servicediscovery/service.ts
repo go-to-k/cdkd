@@ -678,7 +678,10 @@ function withServiceChangeKeysKept(
       Object.hasOwn(previousProperties, key) &&
       !unsettledProperties?.has(key) &&
       live !== undefined &&
-      isDeepStrictEqual(live[key], previousProperties[key]);
+      (isDeepStrictEqual(live[key], previousProperties[key]) ||
+        (key === 'DnsConfig' &&
+          dnsRecordsOf(previousProperties) === undefined &&
+          dnsRecordsOf(live) === undefined));
     if (recordedIsLive) kept[key] = structuredClone(previousProperties[key]);
     else delete kept[key];
   }

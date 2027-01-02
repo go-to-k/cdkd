@@ -4,13 +4,14 @@ type Verdict =
   | 'cfn-schema-refuses'
   | 'unmeasured'
   | 'cdkd-refuses'
+  | 'cdkd-refuses-schema'
   | 'cdkd-refuses-unmeasured';
 
 /**
  * Every empty list a create sends, or that makes cdkd refuse. `accepted`: AWS took it. `cfn-refuses`:
  * CloudFormation refused the template. `cfn-schema-refuses`: its schema sets `minItems`, not deployed.
- * `cdkd-refuses`: cdkd and CloudFormation both refused it. `-unmeasured`: not deployed with
- * CloudFormation. A list CloudFormation deploys and AWS refuses belongs in `REFUSED_EMPTY_LISTS`.
+ * `cdkd-refuses`: cdkd and CloudFormation both refused it; `-schema`: only its schema says so.
+ * `unmeasured`: not deployed with CloudFormation. A list CloudFormation deploys and AWS refuses belongs in `REFUSED_EMPTY_LISTS`.
  */
 export const EMPTY_LIST_SENDS: Readonly<Record<string, Readonly<Record<string, Verdict>>>> = {
   'AWS::ApiGateway::Authorizer': {
@@ -250,7 +251,7 @@ export const EMPTY_LIST_SENDS: Readonly<Record<string, Readonly<Record<string, V
     KeySchema: 'unmeasured',
     'LocalSecondaryIndexes[].KeySchema': 'unmeasured',
     'LocalSecondaryIndexes[].Projection.NonKeyAttributes': 'cfn-refuses',
-    Replicas: 'cdkd-refuses-unmeasured',
+    Replicas: 'cdkd-refuses-schema',
     VectorIndexes: 'cfn-refuses',
     'VectorIndexes[].Projection.NonKeyAttributes': 'unmeasured',
     'VectorIndexes[].SearchSchema': 'unmeasured',
@@ -476,11 +477,11 @@ export const EMPTY_LIST_SENDS: Readonly<Record<string, Readonly<Record<string, V
   'AWS::FraudDetector::Detector': {
     'EventType.EntityTypes': 'cfn-schema-refuses',
     'EventType.EventVariables': 'cfn-schema-refuses',
-    Rules: 'cdkd-refuses-unmeasured',
-    'Rules[].Outcomes': 'cdkd-refuses-unmeasured',
+    Rules: 'cdkd-refuses-schema',
+    'Rules[].Outcomes': 'cdkd-refuses-schema',
   },
   'AWS::GameLift::GameServerGroup': {
-    InstanceDefinitions: 'cdkd-refuses-unmeasured',
+    InstanceDefinitions: 'cdkd-refuses-schema',
     VpcSubnets: 'cfn-schema-refuses',
   },
   'AWS::Glue::Connection': {
@@ -669,13 +670,13 @@ export const EMPTY_LIST_SENDS: Readonly<Record<string, Readonly<Record<string, V
     VPCSecurityGroups: 'accepted',
   },
   'AWS::RDS::DBProxy': {
-    Auth: 'cdkd-refuses-unmeasured',
+    Auth: 'cdkd-refuses-schema',
     VpcSecurityGroupIds: 'accepted',
-    VpcSubnetIds: 'cdkd-refuses-unmeasured',
+    VpcSubnetIds: 'cdkd-refuses-schema',
   },
   'AWS::RDS::DBProxyEndpoint': {
     VpcSecurityGroupIds: 'unmeasured',
-    VpcSubnetIds: 'cdkd-refuses-unmeasured',
+    VpcSubnetIds: 'cdkd-refuses-schema',
   },
   'AWS::RDS::DBProxyTargetGroup': {
     'ConnectionPoolConfigurationInfo.SessionPinningFilters': 'unmeasured',
@@ -705,7 +706,7 @@ export const EMPTY_LIST_SENDS: Readonly<Record<string, Readonly<Record<string, V
     'InventoryConfigurations[].OptionalFields': 'unmeasured',
   },
   'AWS::S3Tables::Namespace': {
-    Namespace: 'cdkd-refuses-unmeasured',
+    Namespace: 'cdkd-refuses-schema',
   },
   'AWS::S3Tables::Table': {
     'IcebergMetadata.IcebergPartitionSpec.Fields': 'unmeasured',

@@ -64,7 +64,7 @@ describe('lists AWS refuses empty and CloudFormation deploys', () => {
   });
 
   // CloudFormation kept the cache when `SnapshotArns: []` was removed.
-  it.each(ROWS.filter((row) => !/[[.]/.test(row.path)))(
+  it.each(ROWS.filter((row) => row.path.split('.')[0] === row.path))(
     '$type: $path moving between absent and empty replaces nothing',
     async ({ type, path }) => {
       for (const [before, after] of [[{ [path]: [] }, {}], [{}, { [path]: [] }]]) {
@@ -73,6 +73,20 @@ describe('lists AWS refuses empty and CloudFormation deploys', () => {
       }
     }
   );
+
+  it('keeps a table whose index gains or loses an empty NonKeyAttributes', async () => {
+    const indexes = (projection: Bag) => ({
+      LocalSecondaryIndexes: [{ IndexName: 'i', Projection: { ProjectionType: 'ALL', ...projection } }],
+    });
+    for (const [before, after] of [[{ NonKeyAttributes: [] }, {}], [{}, { NonKeyAttributes: [] }]]) {
+      const [change] = await new DiffCalculator().compareProperties(
+        'AWS::DynamoDB::Table',
+        indexes(before!),
+        indexes(after!)
+      );
+      expect(change).toMatchObject({ requiresReplacement: false });
+    }
+  });
 
   it('still replaces when a create-only list is filled or emptied', () => {
     const rules = new ReplacementRulesRegistry();

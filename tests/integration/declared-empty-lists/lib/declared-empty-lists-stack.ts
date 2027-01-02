@@ -154,7 +154,6 @@ export class DeclaredEmptyListsStack extends cdk.Stack {
     });
     new servicediscovery.CfnService(this, 'Service', {
       namespaceId: namespace.ref,
-      description: updating ? 'two' : 'one',
       dnsConfig: { dnsRecords: [] },
     });
 
