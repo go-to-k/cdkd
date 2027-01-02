@@ -78,6 +78,14 @@ export class ListenerCertVgwPropagationStack extends cdk.Stack {
       );
     }
 
+    // CloudFormation deploys an empty list too.
+    if (!last) {
+      new elbv2.CfnListenerCertificate(this, 'EmptyCertificates', {
+        listenerArn: listener.listenerArn,
+        certificates: [],
+      });
+    }
+
     if (last) this.addNetworkListeners(vpc, certDefault, caBucket, phase === 'v3');
 
     // CloudFormation rejects `Id` in GetAtt for this type, so this output must fail to resolve.

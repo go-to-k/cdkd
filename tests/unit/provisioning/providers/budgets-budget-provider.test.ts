@@ -343,6 +343,32 @@ describe('BudgetsBudgetProvider', () => {
       expect((input['NewBudget'] as Record<string, unknown>)['BudgetName']).toBe('team-budget');
     });
 
+    it('leaves an empty And / Or out of a create and an update, at any depth', async () => {
+      const region = { Dimensions: { Key: 'REGION', Values: ['us-east-1'] } };
+      const filtered = {
+        Budget: {
+          ...(budgetProps('team-budget')['Budget'] as Record<string, unknown>),
+          FilterExpression: {
+            ...region,
+            And: [],
+            Or: [{ ...region, And: [] }, { Not: { ...region, Or: [] } }],
+          },
+        },
+      };
+      const declared = structuredClone(filtered);
+      await provider.create('MyBudget', TYPE, filtered);
+      await provider.update('MyBudget', 'team-budget', TYPE, filtered, filtered);
+      const [created] = callsOf(CreateBudgetCommand) as [Record<string, unknown>];
+      const [updated] = callsOf(UpdateBudgetCommand) as [Record<string, unknown>];
+      for (const budget of [created['Budget'], updated['NewBudget']]) {
+        expect((budget as Record<string, unknown>)['FilterExpression']).toStrictEqual({
+          ...region,
+          Or: [region, { Not: region }],
+        });
+      }
+      expect(filtered).toEqual(declared);
+    });
+
     it('creates added notifications and deletes removed ones', async () => {
       await provider.update(
         'MyBudget',

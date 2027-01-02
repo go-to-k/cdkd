@@ -1,3 +1,4 @@
+import { emptyListsAsRead } from '../../../provisioning/refused-empty-lists.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import {
@@ -188,7 +189,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // EC2 renames some `IpProtocol` numbers and lower-cases names. Canonicalize both sides, on
   // security-group types only.
   const protocolNormalized = canonicalizeIpProtocols(
-    normalized.baseline,
+    emptyListsAsRead(resource.resourceType, normalized.baseline, normalized.aws),
     normalized.aws,
     resource.resourceType
   );

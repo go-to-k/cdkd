@@ -194,7 +194,7 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     this.assertType(resourceType, logicalId);
     const listenerArn = this.requireListenerArn(properties, logicalId);
     const certificates = this.desiredArns(properties, logicalId);
-    if (certificates.length === 0) {
+    if (properties['Certificates'] == null) {
       throw new ProvisioningError(
         `Certificates is required for ListenerCertificate ${logicalId}`,
         resourceType,
@@ -458,7 +458,7 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
         lookedUpBy: ['ListenerArn', 'Certificates'],
       });
     }
-    if (wanted.length === 0) return null;
+    if (input.properties['Certificates'] == null) return null;
     const live = await this.readListenerCertificates(listenerArn);
     if (live === undefined || !wanted.every((arn) => live.has(arn))) return null;
     return { physicalId: input.knownPhysicalId, attributes: {} };

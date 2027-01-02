@@ -42,6 +42,7 @@ export CDK_DEFAULT_REGION="${REGION}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_JSON=""
+ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 
 if [ -z "${STATE_BUCKET:-}" ]; then echo "FAIL: STATE_BUCKET required" >&2; exit 1; fi
 if [ ! -f "${LOCAL_DIST}" ]; then echo "FAIL: build dist first (vp run build)" >&2; exit 1; fi
@@ -91,6 +92,12 @@ CLEANED_UP=0
 expect() { # usage: expect "<what>" "<actual>" "<expected>"
   [ "$2" = "$3" ] || { echo "FAIL: $1 is '$2', expected '$3'" >&2; exit 1; }
 }
+assert_applied() { # usage: assert_applied <phase>
+  local id
+  for id in Budget Trail; do
+    expect "what AWS does not show of ${id} after $1" "$(read_state "(s['resources']['${id}'].get('sentUnshownKeys') or []) + (s['resources']['${id}'].get('unsettledProperties') or [])")" "[]"
+  done
+}
 assert_settled() { # usage: assert_settled <phase> <CDKD_TEST_UPDATE value>
   local out
   out="$(CDKD_TEST_UPDATE="$2" node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --fail 2>&1)" ||
@@ -109,6 +116,16 @@ group() {
 }
 retained() {
   aws dlm get-lifecycle-policy --policy-id "$(pid Policy)" --region "${REGION}" --query 'Policy.PolicyDetails.Schedules[0].RetainRule.Count' --output text
+}
+
+vector_indexes() {
+  aws dynamodb describe-table --table-name "$(pid IndexedTable)" --region "${REGION}" --query 'sort(Table.VectorIndexes[].IndexName) | join(`,`, @)' --output text
+}
+insights() {
+  aws cloudtrail get-insight-selectors --trail-name "$(pid Trail)" --region "${REGION}" --query 'sort(InsightSelectors[].InsightType) | join(`,`, @)' --output text
+}
+budget() { # usage: budget <query under Budget>
+  aws budgets describe-budget --account-id "${ACCOUNT}" --budget-name "$(pid Budget)" --show-filter-expression --region us-east-1 --query "Budget.$1" --output text
 }
 
 cache_created() {
@@ -136,6 +153,10 @@ expect "the group's cooldown" "$(group)" "60"
 expect "the policy's retention" "$(retained)" "1"
 expect "the cache cluster" \
   "$(aws elasticache describe-cache-clusters --cache-cluster-id "$(pid Cache)" --region "${REGION}" --query 'CacheClusters[0].CacheClusterStatus' --output text)" "available"
+expect "the vector indexes" "$(vector_indexes)" "by-vector"
+expect "the trail's insights" "$(insights)" "ApiCallRateInsight"
+expect "the budget's filter" "$(budget 'FilterExpression.Not.Dimensions.Values[0]')" "us-east-1"
+expect "the budget's limit" "$(budget 'to_number(BudgetLimit.Amount)')" "1000.0"
 CACHE_CREATED="$(cache_created)"; NAT="$(pid Nat)"; SERVICE="$(pid Service)"
 expect "the NAT gateway" "$(gateway)" "$(printf 'available\tone')"
 expect "the Cloud Map service" "$(service)" "HTTP"
@@ -155,13 +176,18 @@ expect "the website" "$(website)" "$(printf 'home.html\tNone')"
 expect "the group's cooldown" "$(group)" "120"
 expect "the policy's retention" "$(retained)" "2"
 expect "the NAT gateway" "$(gateway)" "$(printf 'available\ttwo')"
+expect "the vector indexes" "$(vector_indexes)" "by-vector,by-vector-two"
+expect "the trail's insights" "$(insights)" "ApiCallRateInsight,ApiErrorRateInsight"
+expect "the budget's limit" "$(budget 'to_number(BudgetLimit.Amount)')" "2000.0"
+expect "the budget's filter" "$(budget 'FilterExpression.Not.Dimensions.Values[0]')" "us-east-1"
 expect "the NAT gateway's id" "$(pid Nat)" "${NAT}"
 expect "the Cloud Map service's id" "$(pid Service)" "${SERVICE}"
 # The update removes the cache's empty SnapshotArns, which must not replace it.
 expect "the cache's creation time" "$(cache_created)" "${CACHE_CREATED}"
+assert_applied "the update"
 assert_settled "the update" true
 
-echo "==> Phase 3: empty the index list again"
+echo "==> Phase 3: empty the index list again, and declare omitted lists empty"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
 load_state
 expect "the table's index list" "$(table Table GlobalSecondaryIndexes)" "None"
@@ -169,12 +195,13 @@ expect "the global table's index list" "$(table GlobalTable GlobalSecondaryIndex
 expect "the table's creation time" "$(table Table CreationDateTime)" "${TABLE_CREATED}"
 expect "the global table's creation time" "$(table GlobalTable CreationDateTime)" "${GLOBAL_CREATED}"
 expect "the cache's creation time" "$(cache_created)" "${CACHE_CREATED}"
+assert_applied "emptying the list"
 assert_settled "emptying the list" false
 
 echo "==> Phase 4: destroy"
 TABLE_NAME="$(pid Table)"; GLOBAL_NAME="$(pid GlobalTable)"; WEBSITE="$(pid WebsiteBucket)"; POLICY="$(pid Policy)"; CACHE="$(pid Cache)"
 INDEXED="$(pid IndexedTable)"; TRAIL="$(pid Trail)"; TRAIL_BUCKET="$(pid TrailBucket)"; VPC="$(pid Vpc)"
-MEMBERS="$(pid Members)"
+MEMBERS="$(pid Members)"; BUDGET="$(pid Budget)"
 SECRET="$(pid Secret)"; GROUP="$(pid Group)"; NAMESPACE="$(pid Namespace)"; TEMPLATE="$(pid LaunchTemplate)"
 empty_trail_bucket
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force
@@ -183,6 +210,7 @@ assert_gone "global table ${GLOBAL_NAME} still exists after destroy" aws dynamod
 assert_gone "bucket ${WEBSITE} still exists after destroy" aws s3api head-bucket --bucket "${WEBSITE}" --region "${REGION}"
 assert_gone "lifecycle policy ${POLICY} still exists after destroy" aws dlm get-lifecycle-policy --policy-id "${POLICY}" --region "${REGION}"
 assert_gone "table ${INDEXED} still exists after destroy" aws dynamodb describe-table --table-name "${INDEXED}" --region "${REGION}"
+assert_gone "budget ${BUDGET} still exists after destroy" aws budgets describe-budget --account-id "${ACCOUNT}" --budget-name "${BUDGET}" --region us-east-1
 assert_gone "trail ${TRAIL} still exists after destroy" aws cloudtrail get-trail --name "${TRAIL}" --region "${REGION}"
 assert_gone "bucket ${TRAIL_BUCKET} still exists after destroy" aws s3api head-bucket --bucket "${TRAIL_BUCKET}" --region "${REGION}"
 assert_gone "VPC ${VPC} still exists after destroy" aws ec2 describe-vpcs --vpc-ids "${VPC}" --region "${REGION}"

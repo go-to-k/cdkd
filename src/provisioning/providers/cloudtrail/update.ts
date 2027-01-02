@@ -14,6 +14,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 import { clearOnUpdateRemoval, withRemovalDefaults } from '../../update-removal.js';
 import { type ResourceUpdateResult, type UpdateContext } from '../../../types/resource.js';
 import {
@@ -261,10 +262,12 @@ export async function update(
       appliedBeforeFailure.push('AggregationConfigurations was updated');
     }
 
-    const newInsightSelectors = properties['InsightSelectors'] as InsightSelector[] | undefined;
-    const oldInsightSelectors = previousProperties['InsightSelectors'] as
-      | InsightSelector[]
-      | undefined;
+    const insightSelectorsOf = (bag: Record<string, unknown>): InsightSelector[] | undefined =>
+      withoutRefusedEmptyLists(resourceType, bag, 'update')['InsightSelectors'] as
+        | InsightSelector[]
+        | undefined;
+    const newInsightSelectors = insightSelectorsOf(properties);
+    const oldInsightSelectors = insightSelectorsOf(previousProperties);
     if (JSON.stringify(newInsightSelectors) !== JSON.stringify(oldInsightSelectors)) {
       this.logger.debug(`Updating insight selectors for CloudTrail Trail ${logicalId}`);
       await this.getClient().send(

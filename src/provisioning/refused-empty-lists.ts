@@ -15,7 +15,10 @@ const GSI_NON_KEY = 'GlobalSecondaryIndexes[].Projection.NonKeyAttributes';
 export const REFUSED_EMPTY_LISTS: Readonly<Record<string, RefusedEmptyLists>> = {
   'AWS::AutoScaling::AutoScalingGroup': { createAndUpdate: ['AvailabilityZones'] },
   'AWS::CertificateManager::Certificate': { create: ['SubjectAlternativeNames'] },
-  'AWS::CloudTrail::Trail': { create: ['Tags'] },
+  'AWS::CloudTrail::Trail': {
+    create: ['Tags'],
+    createAndUpdate: ['InsightSelectors[].EventCategories'],
+  },
   'AWS::DynamoDB::GlobalTable': {
     create: ['LocalSecondaryIndexes'],
     createAndUpdate: [GSI_NON_KEY],
@@ -26,7 +29,7 @@ export const REFUSED_EMPTY_LISTS: Readonly<Record<string, RefusedEmptyLists>> = 
       'LocalSecondaryIndexes',
       'LocalSecondaryIndexes[].Projection.NonKeyAttributes',
     ],
-    createAndUpdate: [GSI_NON_KEY],
+    createAndUpdate: [GSI_NON_KEY, 'VectorIndexes[].Projection.NonKeyAttributes'],
   },
   'AWS::DLM::LifecyclePolicy': { createAndUpdate: ['PolicyDetails.Schedules[].ShareRules'] },
   'AWS::EC2::NatGateway': { create: ['AvailabilityZoneAddresses'] },
@@ -59,14 +62,74 @@ function dropEmptyAt(value: unknown, path: readonly string[]): unknown {
   return next.every((entry, i) => entry === member[i]) ? value : { ...value, [key]: next };
 }
 
+/** A budget's filter nests without limit, so no row can name its `And` / `Or`. */
+function withoutEmptyOperands(expression: unknown): unknown {
+  if (!isBag(expression)) return expression;
+  const out: Bag = {};
+  for (const [key, value] of Object.entries(expression)) {
+    if (key === 'Not') out[key] = withoutEmptyOperands(value);
+    else if ((key !== 'And' && key !== 'Or') || !Array.isArray(value)) out[key] = value;
+    else if (value.length > 0) out[key] = value.map(withoutEmptyOperands);
+  }
+  return out;
+}
+
 /** Returns the same object when nothing is dropped. What state records stays as declared. */
 export function withoutRefusedEmptyLists(
   resourceType: string,
   properties: Record<string, unknown>,
   operation: 'create' | 'update'
 ): Record<string, unknown> {
+  const budget = properties['Budget'];
+  if (
+    resourceType === 'AWS::Budgets::Budget' &&
+    isBag(budget) &&
+    isBag(budget['FilterExpression'])
+  ) {
+    const { FilterExpression, ...rest } = budget;
+    const filter = withoutEmptyOperands(FilterExpression) as Bag;
+    // A filter of empty operands alone is a budget without one.
+    const isGone =
+      Object.keys(filter).length === 0 && Object.keys(FilterExpression as Bag).length > 0;
+    return { ...properties, Budget: isGone ? rest : { ...budget, FilterExpression: filter } };
+  }
   if (!Object.hasOwn(REFUSED_EMPTY_LISTS, resourceType)) return properties;
   const { create = [], createAndUpdate = [] } = REFUSED_EMPTY_LISTS[resourceType]!;
   const rows = operation === 'create' ? [...create, ...createAndUpdate] : createAndUpdate;
   return rows.reduce<Bag>((bag, path) => dropEmptyAt(bag, path.split('.')) as Bag, properties);
+}
+
+/** AWS fills these in from another property, so what it reads back is no answer to the empty list. */
+const DERIVED_BY_AWS: ReadonlySet<string> = new Set(['AvailabilityZones']);
+
+function keptWhereRead(sent: unknown, stripped: unknown, read: unknown): unknown {
+  if (sent === stripped) return sent;
+  if (Array.isArray(sent) && Array.isArray(stripped)) {
+    const live = Array.isArray(read) ? (read as unknown[]) : [];
+    return sent.map((entry, i) => keptWhereRead(entry, stripped[i], live[i]));
+  }
+  if (!isBag(sent) || !isBag(stripped)) return stripped;
+  const live = isBag(read) ? read : {};
+  return Object.fromEntries(
+    Object.entries(sent)
+      .filter(
+        ([key]) => Object.hasOwn(stripped, key) || (live[key] != null && !DERIVED_BY_AWS.has(key))
+      )
+      .map(([key, value]) => [
+        key,
+        Object.hasOwn(stripped, key) ? keptWhereRead(value, stripped[key], live[key]) : value,
+      ])
+  );
+}
+
+/**
+ * For comparing only: `sent` without the empty lists a request leaves out, where `read` omits them
+ * too. One AWS still holds entries in stays, or a stale read or an edit would go unseen.
+ */
+export function emptyListsAsRead<T extends Readonly<Bag>>(
+  resourceType: string,
+  sent: T,
+  read: Readonly<Bag> | undefined
+): T {
+  return keptWhereRead(sent, withoutRefusedEmptyLists(resourceType, sent, 'create'), read) as T;
 }
