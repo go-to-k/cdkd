@@ -213,6 +213,7 @@ deletion-policy-retain	2026-12-31T10:29:53Z	PASS	43	verify.sh	PR 9903: rc ok, or
 deletion-policy-snapshot	2026-11-28T19:04:50Z	PASS	281	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 deletion-policy-snapshot-heavy	2027-01-01T18:25:27Z	PASS	987	verify.sh	PR 9976 at 2d3f2b940d; rc ok, orph clean
 depends-on-flip	2026-12-28T01:15:45Z	PASS	151	verify.sh	PR 9521 at 719d9c83c: rc ok, orph clean
+deploy-credential-expiry	2027-01-02T04:34:55Z	PASS	1883	verify.sh	PR #9988 at 8626e9cded: us-east-1, rc ok, orph clean; ROLE_HOUR=1 PASS in 5849 s at 5bf4b93f44
 deploy-first-force-quit	2027-01-02T03:28:22Z	PASS	154	verify.sh	PR #9988 at b07870f2f3: us-west-2, rc ok, orph clean
 deploy-force-quit-rollback	2027-01-02T03:20:54Z	PASS	274	verify.sh	PR #9988 at b07870f2f3: us-west-2, rc ok, orph clean
 deployment-events	2026-12-01T05:37:33Z	PASS	40	verify.sh	rc ok, orph clean (#7481)
