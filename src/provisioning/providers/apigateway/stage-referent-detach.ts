@@ -4,11 +4,13 @@ import {
   UpdateStageCommand,
 } from '@aws-sdk/client-api-gateway';
 import type { APIGatewayClient, GetStageCommandOutput } from '@aws-sdk/client-api-gateway';
+import type { ApiGatewayV2Client } from '@aws-sdk/client-apigatewayv2';
 import { getStackRecords } from '../../../deployment/stack-records-scope.js';
 import { KeyedLine } from '../../keyed-line.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { STAGE_REFERENTS } from './removal-restore.js';
 import { isPlainObjectBlock } from './shared.js';
+import { webSocketClient, webSocketStageCalls } from './websocket-stage-calls.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
@@ -59,9 +61,16 @@ export function stageReferenceRefusal(
   return match === null ? undefined : { stageName: match[1]! };
 }
 
-interface HoldingStage {
+/** The key naming a stage's API. Only a WebSocket API's stage takes a client certificate in V2. */
+const STAGE_API_KEYS = {
+  'AWS::ApiGateway::Stage': 'RestApiId',
+  'AWS::ApiGatewayV2::Stage': 'ApiId',
+} as const;
+
+export interface HoldingStage {
   readonly logicalId: string;
-  readonly restApiId: string;
+  readonly resourceType: keyof typeof STAGE_API_KEYS;
+  readonly apiId: string;
   readonly stageName: string;
 }
 
@@ -71,50 +80,76 @@ export function stackStagesNotDeclaring(referent: StageReferent): HoldingStage[]
   if (view === undefined) return [];
   const stages: HoldingStage[] = [];
   for (const [logicalId, record] of view.live()) {
-    if (record.resourceType !== 'AWS::ApiGateway::Stage') continue;
-    const restApiId = record.properties?.['RestApiId'];
-    if (typeof restApiId !== 'string') continue;
-    if (referent.kind !== 'certificate' && restApiId !== referent.restApiId) continue;
+    if (!Object.hasOwn(STAGE_API_KEYS, record.resourceType)) continue;
+    const resourceType = record.resourceType as HoldingStage['resourceType'];
+    const apiId = record.properties?.[STAGE_API_KEYS[resourceType]];
+    if (typeof apiId !== 'string') continue;
+    if (
+      referent.kind !== 'certificate' &&
+      (resourceType !== 'AWS::ApiGateway::Stage' || apiId !== referent.restApiId)
+    ) {
+      continue;
+    }
     if (record.properties[KINDS[referent.kind].key] !== undefined) continue;
-    // A Cloud Control record's id is `<restApiId>|<stageName>`, an SDK provider's the bare name.
+    // A Cloud Control record's id is `<apiId>|<stageName>`, an SDK provider's the bare name.
     const stageName = record.physicalId.slice(record.physicalId.lastIndexOf('|') + 1);
-    stages.push({ logicalId, restApiId, stageName });
+    stages.push({ logicalId, resourceType, apiId, stageName });
   }
   return stages;
 }
 
-async function detachStage(
+export interface StageCalls {
+  readonly held: () => Promise<string | undefined>;
+  readonly detach: () => Promise<void>;
+}
+
+function restStageCalls(
   client: APIGatewayClient,
+  referent: StageReferent,
+  stage: HoldingStage
+): StageCalls {
+  const address = { restApiId: stage.apiId, stageName: stage.stageName };
+  const { detach } = STAGE_REFERENTS[KINDS[referent.kind].key];
+  return {
+    held: async () => liveHeldId(referent.kind, await client.send(new GetStageCommand(address))),
+    detach: async () => {
+      await client.send(new UpdateStageCommand({ ...address, patchOperations: [{ ...detach }] }));
+    },
+  };
+}
+
+/** Each SDK package has its own class of this name. */
+const isNotFound = (error: unknown): boolean =>
+  error instanceof Error && error.name === 'NotFoundException';
+
+async function detachStage(
+  calls: StageCalls,
   referent: StageReferent,
   stage: HoldingStage,
   log: { warn(message: string): void }
 ): Promise<boolean> {
   const { key, referent: what } = KINDS[referent.kind];
-  const address = { restApiId: stage.restApiId, stageName: stage.stageName };
   try {
     // The record can be older than an edit made outside cdkd, so the live stage decides.
-    const live = await client.send(new GetStageCommand(address));
-    if (liveHeldId(referent.kind, live) !== referent.id) return false;
+    if ((await calls.held()) !== referent.id) return false;
   } catch (error) {
-    if (error instanceof NotFoundException) return true;
+    if (isNotFound(error)) return true;
     log.warn(
-      `${stage.logicalId} (AWS::ApiGateway::Stage): could not read its live ` +
+      `${stage.logicalId} (${stage.resourceType}): could not read its live ` +
         `${referent.kind === 'canary' ? 'canary' : what}, so cdkd does not detach it.`
     );
     return false;
   }
   throwIfDeadlineExpired();
   try {
-    await client.send(
-      new UpdateStageCommand({ ...address, patchOperations: [{ ...STAGE_REFERENTS[key].detach }] })
-    );
+    await calls.detach();
   } catch (error) {
-    if (!(error instanceof NotFoundException)) throw error;
+    if (!isNotFound(error)) throw error;
     return true;
   }
   getStackRecords()?.recordObservedDropped?.(stage.logicalId, key);
   log.warn(
-    `${stage.logicalId} (AWS::ApiGateway::Stage): detached its ${key} so the ${what} ` +
+    `${stage.logicalId} (${stage.resourceType}): detached its ${key} so the ${what} ` +
       `removed from the stack can be deleted (its template declares none).`
   );
   return true;
@@ -126,15 +161,25 @@ export async function detachStackStages(
   log: { warn(message: string): void }
 ): Promise<number> {
   let detached = 0;
-  for (const stage of stackStagesNotDeclaring(referent)) {
-    const turn = stageTurns.join(new Set([`${stage.restApiId}|${stage.stageName}`]));
-    try {
-      await turn.ahead;
-      throwIfDeadlineExpired();
-      if (await detachStage(client, referent, stage, log)) detached++;
-    } finally {
-      turn.leave();
+  let v2Client: ApiGatewayV2Client | undefined;
+  try {
+    for (const stage of stackStagesNotDeclaring(referent)) {
+      const turn = stageTurns.join(new Set([`${stage.apiId}|${stage.stageName}`]));
+      try {
+        await turn.ahead;
+        throwIfDeadlineExpired();
+        const calls =
+          stage.resourceType === 'AWS::ApiGateway::Stage'
+            ? restStageCalls(client, referent, stage)
+            : await webSocketStageCalls((v2Client ??= await webSocketClient(client)), stage);
+        throwIfDeadlineExpired();
+        if (await detachStage(calls, referent, stage, log)) detached++;
+      } finally {
+        turn.leave();
+      }
     }
+  } finally {
+    v2Client?.destroy();
   }
   // The caller sends the delete again on this answer.
   throwIfDeadlineExpired();
@@ -202,9 +247,12 @@ export function stageReferenceRemedy(
     `this stack whose template declares none).`;
   if (referent.kind === 'certificate') {
     return (
-      `${notDetached} Clear that stage's clientCertificateId (aws apigateway update-stage ` +
-      `--patch-operations op=replace,path=/clientCertificateId,value=), or declare the empty ` +
-      `value in its template, then re-run.`
+      `${notDetached} Clear that stage's clientCertificateId (REST API: aws apigateway ` +
+      `update-stage --rest-api-id API_ID --stage-name STAGE_NAME --patch-operations ` +
+      `op=replace,path=/clientCertificateId,value=; WebSocket API: aws apigatewayv2 ` +
+      `update-stage --api-id API_ID --stage-name STAGE_NAME --client-certificate-id ""; ` +
+      `with API_ID and STAGE_NAME replaced), or declare the empty value in its template, then ` +
+      `re-run.`
     );
   }
   // Never suggest an empty canary deployment id: API Gateway refuses it.
