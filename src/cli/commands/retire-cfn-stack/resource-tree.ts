@@ -97,12 +97,12 @@ export async function tryGetCloudFormationResourceMap(
     rows = read.rows;
     if (read.incomplete !== undefined) {
       logger.warn(
-        `Read only the first ${rows.length} resources of ${subjectOf(stackName)} ` +
-          `(${describeAwsFailure(read.incomplete).detail}).\n` +
+        safeMsg`Read only the first ${rows.length} resources of ${subjectOf(stackName)} ` +
+          safeMsg`(${describeAwsFailure(read.incomplete).detail}).\n` +
           `Falling back to per-resource lookup for the others; resources whose physical name ` +
           `CloudFormation generated may be reported as not found. Grant ` +
           `cloudformation:ListStackResources, ` +
-          `or pass --auto with --resource ${commandHole('LogicalId')}=${commandHole('physicalId')} for those resources.`
+          safeMsg`or pass --auto with --resource ${commandHole('LogicalId')}=${commandHole('physicalId')} for those resources.`
       );
     }
   } catch (err) {
