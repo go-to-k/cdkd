@@ -46,6 +46,7 @@ import {
 import { captureObservedForImportedResources } from './observed-capture.js';
 import { writeRecordedMapping } from './overrides.js';
 import { deployedSideOf } from './deployed-side.js';
+import { recordedSpelling } from './recorded-spelling.js';
 import { dispatchInRefOrder } from './sibling-refs.js';
 import { resolveImportedProperties } from './resolve-properties.js';
 import { recordImportedOutputs } from './outputs.js';
@@ -330,7 +331,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
           stackName: stackInfo.stackName,
           region: targetRegion,
           providerRegistry,
-          override: overrides.get(logicalId),
+          override: refValues.get(logicalId),
           overrides: refValues,
           imported,
           overrideFromCloudFormation: !userOverrideIds.has(logicalId),
@@ -353,7 +354,8 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         const removed = deployedOnlyResource.get(logicalId);
         return removed !== undefined ? withRemovedFromCodeNote(row, removed) : row;
       },
-      deployedSide
+      deployedSide,
+      recordedSpelling(existingState)
     );
   await refuseImportPropertyViolations(
     dispatchResources.filter((r) => !selectiveMode || overrides.has(r.logicalId)),

@@ -41,6 +41,8 @@ import {
 
 const TYPE = 'AWS::RDS::DBProxy';
 const PROXY_NAME = 'AuroraProxy';
+/** As AWS stores it, and so as the record holds it. */
+const PROXY_ID = PROXY_NAME.toLowerCase();
 const PROPS = {
   DBProxyName: PROXY_NAME,
   EngineFamily: 'MYSQL',
@@ -71,7 +73,7 @@ describe('RDSDBProxyProvider create marks a created-before-failure proxy (#4583)
     mockSend.mockResolvedValueOnce({}); // CreateDBProxy
     mockSend.mockResolvedValueOnce({ DBProxies: [{ Status: 'incompatible-network' }] });
     const error = await createError();
-    expect(createdBeforeFailure(error, 'Proxy', TYPE)).toBe(PROXY_NAME);
+    expect(createdBeforeFailure(error, 'Proxy', TYPE)).toBe(PROXY_ID);
   });
 
   it('marks the proxy name when the status poll throws', async () => {
@@ -82,7 +84,7 @@ describe('RDSDBProxyProvider create marks a created-before-failure proxy (#4583)
       })
     );
     const error = await createError();
-    expect(createdBeforeFailure(error, 'Proxy', TYPE)).toBe(PROXY_NAME);
+    expect(createdBeforeFailure(error, 'Proxy', TYPE)).toBe(PROXY_ID);
   });
 
   it('marks the proxy name when the wait for available times out', async () => {
@@ -92,7 +94,7 @@ describe('RDSDBProxyProvider create marks a created-before-failure proxy (#4583)
     mockSend.mockResolvedValueOnce({}); // CreateDBProxy
     const error = await createError();
     expect(String(error)).toContain('Timed out');
-    expect(createdBeforeFailure(error, 'Proxy', TYPE)).toBe(PROXY_NAME);
+    expect(createdBeforeFailure(error, 'Proxy', TYPE)).toBe(PROXY_ID);
   });
 
   it('leaves no mark when CreateDBProxy itself fails', async () => {
@@ -125,8 +127,8 @@ describe('RDSDBProxyProvider create marks a created-before-failure proxy (#4583)
     await expect(
       collectCreatedResources(sink, () => new RDSDBProxyProvider().create('Proxy', TYPE, PROPS))
     ).rejects.toThrow();
-    expect(reportAtPoll).toEqual({ physicalId: PROXY_NAME });
-    expect(sink.report).toEqual({ physicalId: PROXY_NAME });
+    expect(reportAtPoll).toEqual({ physicalId: PROXY_ID });
+    expect(sink.report).toEqual({ physicalId: PROXY_ID });
   });
 
   it('reports nothing when the create call itself fails (#5511)', async () => {

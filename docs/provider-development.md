@@ -196,9 +196,12 @@ async create(
     logicalId
   );
 
-  const dbSubnetGroupName =
+  // DocumentDB stores the name in lower case, and CloudFormation's Ref returns that.
+  const dbSubnetGroupName = storedName(
+    'AWS::DocDB::DBSubnetGroup',
     (properties['DBSubnetGroupName'] as string | undefined) ||
-    generatedNameFor('AWS::DocDB::DBSubnetGroup', logicalId);
+      generatedNameFor('AWS::DocDB::DBSubnetGroup', logicalId)
+  );
 
   try {
     await this.getCreateClient().send(

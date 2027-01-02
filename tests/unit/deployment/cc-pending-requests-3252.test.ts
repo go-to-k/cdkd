@@ -492,6 +492,50 @@ describe('resolvePendingCloudControlRequests (#3252)', () => {
     ).resolves.toBe(true);
   });
 
+  it.each([
+    ['MyPg', undefined, 'mypg'],
+    ['MyPg', 'MyPg', undefined],
+    ['MyPg', 'mypg', undefined],
+  ])('a database name reported as %s beside a record of %s orphans %s (#9987)', async (reported, held, orphaned) => {
+    const op = { ...pendingOp('Pg', 't1'), resourceType: 'AWS::RDS::DBParameterGroup' };
+    const journal = memoryJournal(journalOf(op));
+    await resolvePendingCloudControlRequests({
+      ...base,
+      journal,
+      loaded: structuredClone(journal.current()),
+      reader: () => readerOf({ t1: { status: 'succeeded', identifier: reported } }),
+      logger: logger(),
+      ...(held !== undefined && {
+        stateResources: { Pg: { resourceType: op.resourceType, physicalId: held } },
+      }),
+    });
+    const [settled] = journal.current()!.segments[0]!.failedOperations!;
+    expect(settled?.pendingCloudControlRequest).toBeUndefined();
+    expect(settled?.physicalId).toBe(orphaned);
+  });
+
+  it.each([
+    ['the recorded row', { stateResources: { R: { resourceType: 'AWS::Logs::LogGroup', physicalId: 's-MyRole' } } }, {}],
+    [
+      'the copy it was replacing',
+      {},
+      { pendingReplacementOf: { resourceType: 'AWS::Logs::LogGroup', physicalId: 's-MyRole' } },
+    ],
+  ])('a role is orphaned though %s is a log group of that name in another case (#9987)', async (_, row, field) => {
+    const op = { ...pendingOp('R', 't1'), resourceType: 'AWS::IAM::Role', ...field } as FailedOperation;
+    const journal = memoryJournal(journalOf(op));
+    await resolvePendingCloudControlRequests({
+      ...base,
+      ...row,
+      journal,
+      loaded: structuredClone(journal.current()),
+      reader: () => readerOf({ t1: { status: 'succeeded', identifier: 's-myrole' } }),
+      logger: logger(),
+    });
+    const ops = journal.current()!.segments[0]!.failedOperations!;
+    expect(ops.map(({ physicalId }) => physicalId)).toContain('s-myrole');
+  });
+
   it('a request whose resource state already records is dropped, never orphaned', async () => {
     const journal = memoryJournal(journalOf(pendingOp('Logs', 't1')));
     await resolvePendingCloudControlRequests({

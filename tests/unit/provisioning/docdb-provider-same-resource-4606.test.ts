@@ -404,8 +404,8 @@ describe("the created-before-failure mark carries the create response's resource
     DBClusterIdentifier: 'host-cluster',
   };
   const CREATES = [
-    ['AWS::DocDB::DBCluster', CLUSTER_PROPS, 'Orphan-Cluster', 'cluster-CREATED'],
-    ['AWS::DocDB::DBInstance', INSTANCE_PROPS, 'Orphan-Db', 'db-CREATED'],
+    ['AWS::DocDB::DBCluster', CLUSTER_PROPS, 'orphan-cluster', 'cluster-CREATED'],
+    ['AWS::DocDB::DBInstance', INSTANCE_PROPS, 'orphan-db', 'db-CREATED'],
   ] as const;
 
   beforeEach(() => {

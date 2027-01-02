@@ -1,7 +1,7 @@
 import type { FailedOperation } from './rollback-executor.js';
 import type { PendingCloudControlRequest } from './rollback-executor/types.js';
 import { type CcCreateHistory, CcCreateKeys } from './cc-create-keys.js';
-import { samePhysicalId } from './replacement-name-holder/name-keys.js';
+import { sameRecordedId } from './replacement-name-holder/name-keys.js';
 import type { RollbackJournal, RollbackJournalSegment } from '../types/rollback-journal.js';
 import type { AbandonedRequestOutcome } from '../provisioning/cloud-control-provider.js';
 import { logicalIdShown, resourceTypeShown } from '../provisioning/composite-id.js';
@@ -18,6 +18,7 @@ import {
 import { getPrimaryIdentifierFields } from '../provisioning/cc-import-identifier.js';
 import { creationTimeProperties } from '../provisioning/cloud-control/created-by-request.js';
 import { getTopLevelReadOnlyProperties } from '../provisioning/read-only-properties.js';
+import { storedName, type RecordedId } from '../provisioning/stored-name.js';
 import { isNameGeneration, looksLikeCdkdGeneratedName } from '../provisioning/resource-name.js';
 import type { Logger } from '../types/config.js';
 
@@ -211,8 +212,8 @@ async function settlePending(
       case 'succeeded':
       case 'failed':
       case 'cancelled': {
-        const made = outcome.status === 'succeeded' ? outcome.identifier : outcome.remnant;
-        if (made === undefined) {
+        const reported = outcome.status === 'succeeded' ? outcome.identifier : outcome.remnant;
+        if (reported === undefined) {
           logger.info(
             safeMsg`The CREATE of ${named} ${outcome.status === 'cancelled' ? 'was cancelled' : 'failed'} ` +
               'in AWS and made nothing.'
@@ -220,11 +221,14 @@ async function settlePending(
           settlements.set(token, { kind: 'drop' });
           break;
         }
+        const made = storedName(op.resourceType, reported);
         // Mask by the op's properties: an identifier can carry a `{{resolve:...}}` value.
         const madeShown =
-          displacedPhysicalIdShown({ ...op, physicalId: made }, logger, made) ?? 'a resource';
+          displacedPhysicalIdShown({ ...op, physicalId: reported }, logger, reported) ??
+          'a resource';
+        const madeCopy = { resourceType: op.resourceType, physicalId: made };
         const held = params.stateResources?.[op.logicalId];
-        if (held !== undefined && held.physicalId === made) {
+        if (held !== undefined && sameRecordedId(held as RecordedId, madeCopy)) {
           logger.info(
             safeMsg`The CREATE of ${named} made ${madeShown}, which state already records.`
           );
@@ -232,10 +236,7 @@ async function settlePending(
           break;
         }
         const replacing = op.pendingReplacementOf;
-        if (
-          replacing !== undefined &&
-          samePhysicalId(replacing.resourceType, replacing.physicalId, made)
-        ) {
+        if (replacing !== undefined && sameRecordedId(replacing, madeCopy)) {
           // A new copy with the replaced copy's id cannot be told apart, and the journal parser
           // refuses an orphan that names itself as replaced.
           logger.warn(

@@ -1,3 +1,4 @@
+import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import {
   oldCopyGoneCause,
@@ -114,7 +115,9 @@ export async function finishReverseReplacement(
   // A name-idempotent create can return the live NEW resource: never delete it, and don't
   // update() it (the property is immutable). Keep its record.
   const adoptedLiveNewResource =
-    equalIdIsSameResource && !deletedNewFirst && createResult.physicalId === current.physicalId;
+    equalIdIsSameResource &&
+    !deletedNewFirst &&
+    samePhysicalId(oldType, createResult.physicalId, current.physicalId);
   // Custom resources across a Type change really ran the old handler, so the rebuilt record is the
   // true one.
   const keepLiveRecord =

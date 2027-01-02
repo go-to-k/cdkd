@@ -580,6 +580,27 @@ describe('a target whose fixed name is its physical id keeps it (go-to-k/cdkd#43
     ).rejects.toMatchObject({ code: 'STATEFUL_REPLACE_BLOCKED' });
   });
 
+  // AWS stores the name in lower case. A record from before cdkd did so too holds the declared
+  // case, so its recreate moves the id (#9987).
+  it.each([
+    ['as AWS stores it', 'my-cache', []],
+    ['as an older cdkd spelled it', 'My-Cache', ['Param']],
+  ])('a cache cluster recorded %s', async (_, physicalId, readers) => {
+    const type = 'AWS::ElastiCache::CacheCluster';
+    const template: CloudFormationTemplate = {
+      Resources: {
+        Target: { Type: type, Properties: { ClusterName: 'My-Cache' } },
+        Param: reader,
+      },
+    };
+    const state = stateOf({ Target: { ...record(type), physicalId }, Param: readerRecord });
+    expect(
+      (await findReplacedReadersOfRecreateTargets({ template, state, targetIds: ['Target'] })).map(
+        (r) => r.logicalId
+      )
+    ).toEqual(readers);
+  });
+
   it('a type whose provider rewrites the sent name is not trusted to keep it', async () => {
     const template: CloudFormationTemplate = {
       Resources: {

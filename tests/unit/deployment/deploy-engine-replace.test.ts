@@ -769,13 +769,17 @@ describe('DeployEngine — --replace wire-through', () => {
       expect(err!.cause?.message).toMatch(/BillingMode is invalid/);
     });
 
-    it('refuses with NAMED_REPLACEMENT_IDEMPOTENT_CREATE when the create returns the retained resource', async () => {
-      rejectWith('Resource type AWS::DynamoDB::Table does not support UPDATE action');
+    it.each([
+      ['AWS::DynamoDB::Table', 'old-pid'],
+      // AWS folds the case of this name, so both spellings are the retained resource.
+      ['AWS::RDS::DBProxy', 'Old-Pid'],
+    ])('refuses with NAMED_REPLACEMENT_IDEMPOTENT_CREATE when the create returns the retained %s as %s', async (type, answered) => {
+      rejectWith(`Resource type ${type} does not support UPDATE action`);
       vi.mocked(provider.create).mockImplementation(async () => {
         callOrder.push('create');
-        return { physicalId: 'old-pid', attributes: {} };
+        return { physicalId: answered, attributes: {} };
       });
-      const err = await invokeProvision(makeEngine({}), 'AWS::DynamoDB::Table', 'Retain').then(
+      const err = await invokeProvision(makeEngine({}), type, 'Retain').then(
         () => null,
         (e) => e as Error & { cause?: { message?: string; code?: string } }
       );

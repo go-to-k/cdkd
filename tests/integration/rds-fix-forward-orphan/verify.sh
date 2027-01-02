@@ -389,12 +389,20 @@ sed 's/^/  /' "${LOG_DIR}/import.log" || true
 STATE_3A="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
 ADOPTED_PID="$(printf '%s' "${STATE_3A}" | jq -r '.resources.AdoptedCluster.physicalId // "<absent>"')"
 ADOPTED_RID="$(printf '%s' "${STATE_3A}" | jq -r '.resources.AdoptedCluster.attributes.DBClusterResourceId // "<absent>"')"
-if [ "${ADOPTED_PID}" != "${CLUSTER_HELD_ADOPTED}" ] || [ "${ADOPTED_PID}" = "${CLUSTER_HELD}" ]; then
-  echo "[verify] FAIL: state records AdoptedCluster as '${ADOPTED_PID}' (expected the mixed-case ${CLUSTER_HELD_ADOPTED})" >&2
+if [ "${ADOPTED_PID}" != "${CLUSTER_HELD}" ] || [ "${CLUSTER_HELD_ADOPTED}" = "${CLUSTER_HELD}" ]; then
+  echo "[verify] FAIL: state records AdoptedCluster as '${ADOPTED_PID}' (expected ${CLUSTER_HELD}, as RDS stores it)" >&2
   exit 1
 fi
 if [ "${ADOPTED_RID}" != "${CLUSTER_HELD_RID}" ]; then
   echo "[verify] FAIL: AdoptedCluster's DBClusterResourceId is '${ADOPTED_RID}', not ${CLUSTER_HELD}'s ${CLUSTER_HELD_RID}: the record does not hold the journaled cluster" >&2
+  exit 1
+fi
+# A record of an older version keeps the spelling the import was given (go-to-k/cdkd#9987).
+printf '%s' "${STATE_3A}" | jq --arg id "${CLUSTER_HELD_ADOPTED}" '.resources.AdoptedCluster.physicalId = $id' \
+  | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --content-type application/json --only-show-errors
+ADOPTED_PID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.AdoptedCluster.physicalId // "<absent>"')"
+if [ "${ADOPTED_PID}" != "${CLUSTER_HELD_ADOPTED}" ]; then
+  echo "[verify] FAIL: state records AdoptedCluster as '${ADOPTED_PID}' (expected the mixed-case ${CLUSTER_HELD_ADOPTED} just written)" >&2
   exit 1
 fi
 echo "[verify] step 3a ok: AdoptedCluster records ${ADOPTED_PID}, the cluster journaled as ${CLUSTER_HELD}"

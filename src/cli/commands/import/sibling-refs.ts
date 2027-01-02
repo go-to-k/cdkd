@@ -1,6 +1,8 @@
 import { cfnRefValueFromPhysicalId } from '../../../deployment/intrinsic-resolver/ref-values.js';
 import type { TemplateResource } from '../../../types/resource.js';
+import { storedName } from '../../../provisioning/stored-name.js';
 import type { DeployedLookup } from './deployed-side.js';
+import type { IdSpelling } from './recorded-spelling.js';
 import type { ImportRow } from './types.js';
 
 /** `{"Fn::GetAtt": ["X", "Attr"]}` or `{"Fn::GetAtt": "X.Attr"}`. */
@@ -104,6 +106,13 @@ export function adoptedRefValue(row: ImportRow): string | undefined {
   }
 }
 
+function spelledRow(row: ImportRow, spelling: IdSpelling): ImportRow {
+  if (row.outcome !== 'imported' || row.physicalId === undefined) return row;
+  const physicalId = spelling(row.resourceType, row.physicalId);
+  return physicalId === row.physicalId ? row : { ...row, physicalId };
+}
+
+/** `refValues` holds an override as the import records it; `spelling` decides that. */
 export async function dispatchInRefOrder<
   T extends { logicalId: string; resource: TemplateResource },
 >(
@@ -114,13 +123,18 @@ export async function dispatchInRefOrder<
     refValues: Map<string, string>,
     imported: ReadonlyMap<string, ImportRow>
   ) => Promise<ImportRow>,
-  deployedOf?: DeployedLookup
+  deployedOf?: DeployedLookup,
+  spelling: IdSpelling = storedName
 ): Promise<ImportRow[]> {
   const refValues = new Map(overrides);
+  for (const { logicalId, resource } of resources) {
+    const override = overrides.get(logicalId);
+    if (override !== undefined) refValues.set(logicalId, spelling(resource.Type, override));
+  }
   const imported = new Map<string, ImportRow>();
   const rows: ImportRow[] = [];
   for (const entry of inRefOrder(resources, deployedOf)) {
-    const row = await importRow(entry, refValues, imported);
+    const row = spelledRow(await importRow(entry, refValues, imported), spelling);
     rows.push(row);
     if (row.outcome === 'imported') imported.set(entry.logicalId, row);
     const refValue = overrides.has(entry.logicalId) ? undefined : adoptedRefValue(row);

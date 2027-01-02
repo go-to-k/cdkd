@@ -1,3 +1,4 @@
+import { withRecordedNameCase } from '../../provisioning/stored-name.js';
 import { isPublicParameter } from '../../deployment/recreate-target-readers.js';
 import { plannableNameParameter, visitComputedGetAtts } from '../getatt-attribute-names.js';
 import { getAttRefsForPromotion } from './in-place-promotion.js';
@@ -282,14 +283,17 @@ export async function calculateDiff(
             allowedUnsupportedProperties,
             forceCcApi: pinnedToCcApi?.has(logicalId) === true,
           });
-        const desiredPropsForCompare =
-          canonicalizeProperties && !staysOnCloudControl
-            ? canonicalizeProperties(desiredResource.Type, desiredAfterDrops)
-            : desiredAfterDrops;
         const currentPropsForCompare =
           canonicalizeProperties && sdkRouted
             ? canonicalizeProperties(desiredResource.Type, currentAfterDrops)
             : currentAfterDrops;
+        const desiredPropsForCompare = withRecordedNameCase(
+          desiredResource.Type,
+          currentPropsForCompare,
+          canonicalizeProperties && !staysOnCloudControl
+            ? canonicalizeProperties(desiredResource.Type, desiredAfterDrops)
+            : desiredAfterDrops
+        );
         const noEchoCompared = noEchoCompare?.({
           logicalId,
           resourceType: desiredResource.Type,

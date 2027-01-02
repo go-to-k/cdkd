@@ -71,6 +71,8 @@ import { withResourceDeadline } from '../../../src/deployment/resource-deadline.
 
 const PROXY_TYPE = 'AWS::RDS::DBProxy';
 const PROXY_NAME = 'AuroraProxy';
+/** As AWS stores it, and so as the record holds it. */
+const PROXY_ID = PROXY_NAME.toLowerCase();
 const PROXY_PROPS = {
   DBProxyName: PROXY_NAME,
   EngineFamily: 'MYSQL',
@@ -81,6 +83,8 @@ const PROXY_PROPS = {
 
 const EP_TYPE = 'AWS::RDS::DBProxyEndpoint';
 const EP_NAME = 'MyEndpoint';
+/** As AWS stores it, and so as the record holds it. */
+const EP_ID = EP_NAME.toLowerCase();
 const EP_PROPS = {
   DBProxyName: PROXY_NAME,
   DBProxyEndpointName: EP_NAME,
@@ -115,7 +119,7 @@ const sites: {
       mockSend.mockResolvedValueOnce({}); // CreateDBProxy
       return new RDSDBProxyProvider().create('Proxy', PROXY_TYPE, PROXY_PROPS);
     },
-    marked: () => ['Proxy', PROXY_TYPE, PROXY_NAME],
+    marked: () => ['Proxy', PROXY_TYPE, PROXY_ID],
   },
   {
     name: 'DBProxy wait after modify',
@@ -135,7 +139,7 @@ const sites: {
       mockSend.mockResolvedValueOnce({}); // CreateDBProxyEndpoint
       return new RDSDBProxyEndpointProvider().create('Endpoint', EP_TYPE, EP_PROPS);
     },
-    marked: () => ['Endpoint', EP_TYPE, EP_NAME],
+    marked: () => ['Endpoint', EP_TYPE, EP_ID],
   },
   {
     name: 'DBProxyEndpoint wait after modify',

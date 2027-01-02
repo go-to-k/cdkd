@@ -28,6 +28,7 @@ export async function deployOnce(input: {
   stackName?: string;
   template: Bag;
   resources?: StackState['resources'];
+  supersededResources?: StackState['supersededResources'];
   journalSegments?: Bag[];
   outputs?: Bag;
   options?: Bag;
@@ -39,6 +40,8 @@ export async function deployOnce(input: {
   readBack?: (id: string, sent: Bag | undefined) => Bag | undefined;
   /** A real provider, in place of the one that records what it is sent. */
   provider?: unknown;
+  /** The layer the resources are routed through. */
+  provisionedBy?: 'sdk' | 'cc-api';
 }) {
   const stackName = input.stackName ?? 's';
   const state = {
@@ -47,6 +50,9 @@ export async function deployOnce(input: {
     region: 'us-east-1',
     resources: structuredClone(input.resources ?? {}),
     outputs: structuredClone(input.outputs ?? {}),
+    ...(input.supersededResources !== undefined && {
+      supersededResources: structuredClone(input.supersededResources),
+    }),
     lastModified: 0,
   } as unknown as StackState;
   const sent: Array<{ op: string; id: string; props: Bag }> = [];
@@ -104,7 +110,9 @@ export async function deployOnce(input: {
     new DiffCalculator(),
     {
       getProvider: vi.fn().mockReturnValue(provider),
-      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' }),
+      getProviderFor: vi
+        .fn()
+        .mockReturnValue({ provider, provisionedBy: input.provisionedBy ?? 'sdk' }),
       getRegisteredTypes: vi.fn().mockReturnValue([]),
       validateResourceTypes: vi.fn(),
       validateResourceProperties: vi.fn(),

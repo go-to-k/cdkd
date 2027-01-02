@@ -25,6 +25,7 @@ import {
 import { recordedIdentityId } from '../provisioning/recorded-identity.js';
 import { stateOrphanRecordRemedy } from '../provisioning/state-orphan-remedy.js';
 import { RESOURCE_NOT_FOUND } from '../types/resource.js';
+import { physicalIdKey } from './replacement-name-holder/name-keys.js';
 import { withGuardReadRetry } from './guard-read-retry.js';
 
 export interface OrphanAdoptionOutcome {
@@ -35,6 +36,7 @@ export interface OrphanAdoptionOutcome {
   warnings: string[];
 }
 
+/** Each claimed id as recorded, and as `physicalIdKey` folds it for its type. */
 export type SiblingClaimReader = () => Promise<ReadonlySet<string>>;
 
 export function templateStillDeclares(
@@ -221,7 +223,11 @@ export async function planOrphanAdoption(params: {
       continue;
     }
 
-    if ((await claims()).has(state.physicalId)) {
+    const claimed = await claims();
+    if (
+      claimed.has(state.physicalId) ||
+      claimed.has(physicalIdKey(state.resourceType, state.physicalId))
+    ) {
       outcome.refusals.push(
         `${shownId}: ${shownPhysicalId} is already recorded by another cdkd stack. ` +
           `cdkd will not adopt a resource another stack manages.`
@@ -372,6 +378,7 @@ export function makeSiblingClaimReader(params: {
             : undefined;
           if (typeof physicalId === 'string' && physicalId !== '') {
             claimed.add(physicalId);
+            claimed.add(physicalIdKey(String((record as ResourceState).resourceType), physicalId));
           } else {
             unreadable.push(logicalId);
           }

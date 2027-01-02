@@ -4,6 +4,8 @@ import { maskedValueMoved } from './masked-value-moved.js';
 import { mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import type { ResourceState } from '../../../types/state.js';
+import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
+import { sameStoredId, type RecordedId } from '../../../provisioning/stored-name.js';
 import { equalIdNamesDifferentResources } from '../../type-change-guard.js';
 import { effectiveDeletionPolicy } from '../../../provisioning/final-snapshot.js';
 import { CdkdError } from '../../../utils/error-handler.js';
@@ -223,8 +225,8 @@ export function heldByAnother(
   return Object.entries(stateResources).some(
     ([id, other]) =>
       id !== logicalId &&
-      other?.physicalId === current.physicalId &&
-      other.resourceType === current.resourceType
+      other?.resourceType === current.resourceType &&
+      samePhysicalId(current.resourceType, other.physicalId, current.physicalId)
   );
 }
 
@@ -297,9 +299,26 @@ function recordIsOldType(op: CompletedOperation, current: ResourceState): boolea
   );
 }
 
+/** The replaced copy's id, under the type the journal gives it. */
+export function oldCopyOf(op: CompletedOperation): RecordedId {
+  const { stamped, recorded } = journaledOldTypes(op);
+  return {
+    resourceType: stamped ?? recorded ?? op.resourceType,
+    physicalId: op.previousState?.physicalId,
+  };
+}
+
 export function recordNamesOldCopy(op: CompletedOperation, current: ResourceState): boolean {
+  const old = oldCopyOf(op);
+  // A replacement can change only the case of a name: the new copy's own spelling is not the old one.
+  const isNewSpelling =
+    (current.resourceType ?? op.resourceType) === op.resourceType &&
+    current.physicalId === op.physicalId &&
+    current.physicalId !== old.physicalId &&
+    !sameIdRecreated(op);
   return (
-    current.physicalId === op.previousState?.physicalId &&
+    !isNewSpelling &&
+    sameStoredId(current, old) &&
     recordIsOldType(op, current) &&
     !equalIdNamesDifferentResources({
       resourceType: op.resourceType,
@@ -331,7 +350,7 @@ export function sameIdRecreated(op: CompletedOperation): boolean {
     op.oldDeletedBeforeCreate === true &&
     op.wasReplaced !== false &&
     op.physicalId !== undefined &&
-    op.previousState?.physicalId === op.physicalId
+    sameStoredId(oldCopyOf(op), op)
   );
 }
 
@@ -340,6 +359,8 @@ function sameIdReversalDone(
   op: CompletedOperation,
   current: ResourceState
 ): boolean | 'undecidable' {
+  const oldId = op.previousState!.physicalId;
+  if (oldId !== op.physicalId && current.physicalId === oldId) return true;
   const before = op.previousState!.properties ?? {};
   const forward = op.properties;
   const now = current.properties ?? {};

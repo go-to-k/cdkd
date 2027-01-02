@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { throwIfDeadlineExpired } from '../deployment/resource-deadline.js';
+import { physicalIdKey } from '../deployment/replacement-name-holder/name-keys.js';
 import { holdsMaskLeaf } from '../deployment/secret-redaction/recorded-secrecy.js';
 import {
   awaitInFlightSibling,
@@ -18,9 +19,9 @@ export function holderShown(holder: string): string {
   return holder.includes('/') ? holder : `${holder} of this stack`;
 }
 
-/** A route's id spells its destination as the template does; EC2 stores one spelling of a CIDR. */
+/** One key per resource: AWS stores one case of some names, and one spelling of a route's CIDR. */
 export function comparableId(resourceType: string, physicalId: string): string {
-  if (resourceType !== 'AWS::EC2::Route') return physicalId;
+  if (resourceType !== 'AWS::EC2::Route') return physicalIdKey(resourceType, physicalId);
   const [table, ...destination] = physicalId.split('|');
   return `${table}|${String(sgCidrKey(destination.join('|')))}`;
 }
@@ -176,8 +177,9 @@ export function sharedSlot(
   deletedProperties: Record<string, unknown> | undefined,
   sameSlot: (record: ResourceState) => boolean = () => true
 ): SharedSlot {
+  const id = comparableId(resourceType, physicalId);
   const holding = otherSurvivingRecordsOfType(resourceType, logicalId).filter(
-    ([, record]) => record.physicalId === physicalId && sameSlot(record)
+    ([, record]) => comparableId(resourceType, record.physicalId) === id && sameSlot(record)
   );
   return slotAmong(holding, deletedProperties);
 }

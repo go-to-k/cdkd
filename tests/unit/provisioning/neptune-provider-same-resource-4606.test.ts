@@ -397,8 +397,8 @@ describe('the created-before-failure mark carries the create response\'s resourc
     DBClusterIdentifier: 'base-cluster',
   };
   const CREATES = [
-    ['AWS::Neptune::DBCluster', CLUSTER_PROPS, 'Orphan-Cluster', 'cluster-CREATED'],
-    ['AWS::Neptune::DBInstance', INSTANCE_PROPS, 'Orphan-Db', 'db-CREATED'],
+    ['AWS::Neptune::DBCluster', CLUSTER_PROPS, 'orphan-cluster', 'cluster-CREATED'],
+    ['AWS::Neptune::DBInstance', INSTANCE_PROPS, 'orphan-db', 'db-CREATED'],
   ] as const;
 
   beforeEach(() => {

@@ -13,7 +13,7 @@ import {
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { CloudFormationTemplate, ResourceImportInput } from '../../../src/types/resource.js';
 import { STATE_SCHEMA_VERSION_CURRENT, type StackState } from '../../../src/types/state.js';
 import type { CfnStackResourceTree } from '../../../src/cli/commands/retire-cfn-stack.js';
 import { CdkToolkitBucketMissingError } from '../../../src/assets/cdk-toolkit-bucket.js';
@@ -278,6 +278,7 @@ vi.mock('@aws-sdk/client-elastic-load-balancing-v2', async () => {
   };
 });
 
+import { resolveExplicitPhysicalId } from '../../../src/provisioning/import-helpers.js';
 import { createImportCommand } from '../../../src/cli/commands/import.js';
 import {
   expectedNestedStackTags,
@@ -2611,6 +2612,59 @@ describe('cdkd import', () => {
         provisionedBy: 'sdk',
       })
     );
+  });
+
+  const dbRow = (physicalId: string) => ({
+    physicalId,
+    resourceType: 'AWS::RDS::DBInstance',
+    properties: { DBInstanceIdentifier: 'MyDb' },
+    attributes: {},
+    dependencies: [],
+    provisionedBy: 'sdk',
+  });
+  const listed = (physicalId: string) => [{ logicalId: 'Old', orphanedAt: 1, supersededAt: 1, state: dbRow(physicalId) }];
+  it.each([
+    ['as AWS stores it', 'mydb', {}],
+    ['as its own record spells it', 'MyDb', { resources: { Db: dbRow('MyDb') } }],
+    ['as the record of a renamed construct spells it', 'MyDb', { resources: { Old: dbRow('MyDb') } }],
+    ['as a superseded copy spells it', 'MyDb', { supersededResources: listed('MyDb') }],
+    ['as an orphan record spells it', 'MyDb', { orphans: listed('MyDb') }],
+    [
+      'as AWS stores it beside a record of another type',
+      'mydb',
+      { resources: { Old: { ...dbRow('MyDb'), resourceType: 'AWS::RDS::DBCluster' } } },
+    ],
+  ])('records a database name %s, in its row and in a Ref to it (#9987)', async (_, recorded, held) => {
+    const tmpl = template({
+      Alarm: { Type: 'AWS::CloudWatch::Alarm', Properties: { AlarmName: { Ref: 'Db' } } },
+      Db: { Type: 'AWS::RDS::DBInstance', Properties: { DBInstanceIdentifier: 'MyDb' } },
+    });
+    const prior = {
+      state: { version: 19, stackName: 'S', region: 'us-east-1', resources: {}, outputs: {}, lastModified: 0, ...held },
+      etag: '"existing-etag"',
+    };
+    mockHasProvider.mockReturnValue(true);
+    const provider = {
+      import: vi.fn(async (input: ResourceImportInput) => {
+        const physicalId = resolveExplicitPhysicalId(
+          input,
+          input.resourceType === 'AWS::CloudWatch::Alarm' ? 'AlarmName' : 'DBInstanceIdentifier'
+        );
+        return physicalId === undefined ? null : { physicalId, attributes: {} };
+      }),
+    };
+    mockGetProvider.mockReturnValue(provider);
+    mockGetProviderFor.mockImplementation(() => ({ provider, provisionedBy: 'sdk' }));
+
+    for (const typed of [['--resource', 'Db=MyDb'], ['--resource', 'Db=mydb'], []]) {
+      mockSaveState.mockClear();
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
+      mockGetState.mockResolvedValue(structuredClone(prior));
+      await runImport(['import', '--app', 'x', ...typed, '--auto', '--force', '--yes']);
+      const saved = mockSaveState.mock.calls[0]![2] as { resources: Record<string, { physicalId: string }> };
+      expect(saved.resources['Db']?.physicalId, String(typed)).toBe(recorded);
+      expect(saved.resources['Alarm']?.physicalId, String(typed)).toBe(recorded);
+    }
   });
 
   it('routes with the deploy opt-out under --prefer-sdk-route (go-to-k/cdkd#8468)', async () => {

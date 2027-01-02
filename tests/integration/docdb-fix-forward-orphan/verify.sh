@@ -357,7 +357,8 @@ FF_DB_STATUS="$(aws docdb describe-db-instances --db-instance-identifier "${DB_B
   --query 'DBInstances[0].DBInstanceStatus' --output text)"
 BASE_STATUS="$(aws docdb describe-db-clusters --db-cluster-identifier "${BASE_CLUSTER}" --region "${REGION}" \
   --query 'DBClusters[0].Status' --output text)"
-if [ "${FF_CLUSTER_STATUS}" != "available" ] || [ "${FF_DB_STATUS}" != "available" ] || [ "${BASE_STATUS}" != "available" ]; then
+# An automated backup can be running on a live one.
+if [ "${FF_CLUSTER_STATUS/#backing-up/available}" != "available" ] || [ "${FF_DB_STATUS/#backing-up/available}" != "available" ] || [ "${BASE_STATUS/#backing-up/available}" != "available" ]; then
   echo "[verify] FAIL: the fix-forward cluster ${CLUSTER_B} is '${FF_CLUSTER_STATUS}', instance ${DB_B} is '${FF_DB_STATUS}' and ${BASE_CLUSTER} is '${BASE_STATUS}' (expected all available -- the settle must not delete the records' resources)" >&2
   exit 1
 fi

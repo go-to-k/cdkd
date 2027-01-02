@@ -1,3 +1,4 @@
+import { samePhysicalId } from '../../deployment/replacement-name-holder/name-keys.js';
 import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import { confirmRecordedIdentity } from '../recorded-identity-read.js';
 import { RecordedIdentityError } from '../recorded-identity.js';
@@ -23,6 +24,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { ProvisioningError, ResourceUpdateNotSupportedError } from '../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { generatedNameFor } from '../resource-name.js';
+import { storedName } from '../stored-name.js';
 import { normalizeAwsTagsToCfn, resolveExplicitPhysicalId } from '../import-helpers.js';
 import {
   planTagDiff,
@@ -167,9 +169,11 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
         logicalId
       );
     }
-    const dbProxyEndpointName =
-      (properties['DBProxyEndpointName'] as string | undefined) ??
-      generatedNameFor('AWS::RDS::DBProxyEndpoint', logicalId);
+    const dbProxyEndpointName = storedName(
+      'AWS::RDS::DBProxyEndpoint',
+      (properties['DBProxyEndpointName'] as string | undefined) ||
+        generatedNameFor('AWS::RDS::DBProxyEndpoint', logicalId)
+    );
     const vpcSubnetIds = properties['VpcSubnetIds'] as string[] | undefined;
     if (!vpcSubnetIds || vpcSubnetIds.length === 0) {
       throw new ProvisioningError(
@@ -832,7 +836,13 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
             DBProxyEndpointName: physicalId,
           })
         );
-        return DBProxyEndpoints?.[0]?.DBProxyEndpointName === physicalId ? false : undefined;
+        return samePhysicalId(
+          'AWS::RDS::DBProxyEndpoint',
+          DBProxyEndpoints?.[0]?.DBProxyEndpointName,
+          physicalId
+        )
+          ? false
+          : undefined;
       },
       (error) => errorNamed(error, 'DBProxyEndpointNotFoundFault')
     );
