@@ -244,9 +244,7 @@ export async function applyIndexUpdates(
       physicalId,
       resourceType,
       logicalId,
-      withoutRefusedEmptyLists(resourceType, previousProperties, 'update')[
-        'GlobalSecondaryIndexes'
-      ] as GlobalSecondaryIndex[] | undefined,
+      previousProperties['GlobalSecondaryIndexes'] as GlobalSecondaryIndex[] | undefined,
       withoutRefusedEmptyLists(resourceType, properties, 'update')['GlobalSecondaryIndexes'] as
         | GlobalSecondaryIndex[]
         | undefined,

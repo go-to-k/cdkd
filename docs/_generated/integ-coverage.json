@@ -3386,6 +3386,7 @@
         "create-only-resolved-move",
         "creation-policy-cfn-init",
         "db-cluster-major-upgrade",
+        "declared-empty-lists",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
@@ -3583,6 +3584,10 @@
         ],
         "db-cluster-major-upgrade": [
           "l2"
+        ],
+        "declared-empty-lists": [
+          "l1",
+          "literal"
         ],
         "deletion-ordering-complex": [
           "l2"
@@ -5228,6 +5233,7 @@
         "context-lookups",
         "cross-stack-move-holder",
         "db-cluster-major-upgrade",
+        "declared-empty-lists",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diff-cross-stack-ssm",
@@ -5379,6 +5385,9 @@
         ],
         "db-cluster-major-upgrade": [
           "l2"
+        ],
+        "declared-empty-lists": [
+          "l1"
         ],
         "deletion-ordering-complex": [
           "l2"
@@ -10265,6 +10274,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
         "cross-stack-move-holder",
+        "declared-empty-lists",
         "drift-verbatim-readback",
         "held-key-rename",
         "iam-access-key",
@@ -10286,6 +10296,9 @@
           "literal"
         ],
         "cross-stack-move-holder": [
+          "l1"
+        ],
+        "declared-empty-lists": [
           "l1"
         ],
         "drift-verbatim-readback": [
@@ -11819,6 +11832,7 @@
       "resourceType": "AWS::IAM::UserToGroupAddition",
       "integs": [
         "cross-stack-move-holder",
+        "declared-empty-lists",
         "drift-verbatim-readback",
         "held-key-rename",
         "iam-managed-policy",
@@ -11832,6 +11846,10 @@
       "signals": {
         "cross-stack-move-holder": [
           "l1"
+        ],
+        "declared-empty-lists": [
+          "l1",
+          "literal"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -18139,6 +18157,7 @@
         "access-key-cloudmap-fix-forward-orphan",
         "cc-to-sdk-reroute-common-types-3",
         "cc-to-sdk-reroute-common-types-5",
+        "declared-empty-lists",
         "ecs-cluster-capacity-settings",
         "servicediscovery",
         "servicediscovery-http-namespace-update",
@@ -18153,6 +18172,9 @@
           "literal"
         ],
         "cc-to-sdk-reroute-common-types-5": [
+          "l1"
+        ],
+        "declared-empty-lists": [
           "l1"
         ],
         "ecs-cluster-capacity-settings": [
@@ -18227,6 +18249,7 @@
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
         "cc-to-sdk-reroute-common-types-5",
+        "declared-empty-lists",
         "drift-unapplied-update",
         "local-ecs-service-connect",
         "servicediscovery",
@@ -18237,6 +18260,10 @@
           "l1"
         ],
         "cc-to-sdk-reroute-common-types-5": [
+          "l1",
+          "literal"
+        ],
+        "declared-empty-lists": [
           "l1",
           "literal"
         ],

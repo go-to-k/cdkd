@@ -587,11 +587,6 @@ export function parseWebsiteConfiguration(
   websiteConfig: Record<string, unknown>,
   onUnusable?: (message: string) => void
 ): ParsedWebsiteConfiguration {
-  websiteConfig = withoutRefusedEmptyLists(
-    'AWS::S3::Bucket',
-    { WebsiteConfiguration: websiteConfig },
-    'create'
-  )['WebsiteConfiguration'] as Record<string, unknown>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const sdkConfig: any = {};
 
@@ -613,7 +608,12 @@ export function parseWebsiteConfiguration(
     };
   }
 
-  const routingRules = websiteConfig['RoutingRules'] as Array<Record<string, unknown>> | undefined;
+  const sentRules = withoutRefusedEmptyLists(
+    'AWS::S3::Bucket',
+    { WebsiteConfiguration: { RoutingRules: websiteConfig['RoutingRules'] } },
+    'update'
+  )['WebsiteConfiguration'] as Record<string, unknown>;
+  const routingRules = sentRules['RoutingRules'] as Array<Record<string, unknown>> | undefined;
   if (routingRules && Array.isArray(routingRules)) {
     sdkConfig['RoutingRules'] = routingRules.map((rule, index) => {
       const condition = rule['RoutingRuleCondition'] as Record<string, unknown> | undefined;

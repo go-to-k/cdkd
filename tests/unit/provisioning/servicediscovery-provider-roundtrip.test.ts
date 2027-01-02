@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
+  CreateServiceCommand,
   GetOperationCommand,
   UpdatePrivateDnsNamespaceCommand,
   UpdateServiceCommand,
@@ -229,6 +230,19 @@ describe('ServiceDiscoveryProvider read-update round-trip', () => {
     const call = mockSend.mock.calls.find((c) => c[0] instanceof UpdateServiceCommand);
     const input = call![0].input as { Service: { Description?: string } };
     expect(input.Service.Description).toBe('');
+  });
+
+  it('Service — an empty DnsRecords list sends no DnsConfig, on create and update (#9986)', async () => {
+    mockSend.mockResolvedValue({ Service: { Id: 'srv-1', Arn: 'arn:srv-1' }, OperationId: 'op-1', Operation: { Status: 'SUCCESS' } });
+    const provider = new ServiceDiscoveryProvider();
+    const TYPE = 'AWS::ServiceDiscovery::Service';
+    const properties = { Name: 's', DnsConfig: { NamespaceId: 'ns-1', DnsRecords: [] } };
+    await provider.create('Svc', TYPE, properties);
+    await provider.update('Svc', 'srv-1', TYPE, { ...properties, Description: 'two' }, properties);
+    const inputs = <T,>(ctor: new (...args: never[]) => T) =>
+      mockSend.mock.calls.map(([c]) => c as T & { input: unknown }).filter((c) => c instanceof ctor).map((c) => c.input);
+    expect(inputs(CreateServiceCommand)).toEqual([{ Name: 's', NamespaceId: 'ns-1' }]);
+    expect(inputs(UpdateServiceCommand)).toEqual([{ Id: 'srv-1', Service: { Description: 'two' } }]);
   });
 
   it('Service — a DnsRecords-only change does not invent a HealthCheckConfig the live service lacks', async () => {

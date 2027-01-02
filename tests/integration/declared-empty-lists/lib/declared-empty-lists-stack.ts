@@ -6,6 +6,7 @@ import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as elasticache from 'aws-cdk-lib/aws-elasticache';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import type { Construct } from 'constructs';
@@ -21,6 +22,9 @@ import type { Construct } from 'constructs';
  * covers: AWS::AutoScaling::AutoScalingGroup
  * covers: AWS::DLM::LifecyclePolicy
  * covers: AWS::ElastiCache::CacheCluster
+ * covers: AWS::EC2::NatGateway
+ * covers: AWS::IAM::UserToGroupAddition
+ * covers: AWS::ServiceDiscovery::Service
  */
 export class DeclaredEmptyListsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -89,8 +93,9 @@ export class DeclaredEmptyListsStack extends cdk.Stack {
     const trail = new cloudtrail.CfnTrail(this, 'Trail', {
       s3BucketName: trailBucket.ref,
       isLogging: false,
-      tags: [],
     });
+    // The L1 drops an empty `tags`.
+    trail.addPropertyOverride('Tags', []);
     trail.addDependency(trailPolicy);
 
     const website = new s3.CfnBucket(this, 'WebsiteBucket');
@@ -119,6 +124,10 @@ export class DeclaredEmptyListsStack extends cdk.Stack {
       },
     });
 
+    const cacheGroup = new ec2.CfnSecurityGroup(this, 'CacheGroup', {
+      groupDescription: 'cdkd declared empty lists',
+      vpcId: vpc.ref,
+    });
     const cacheSubnets = new elasticache.CfnSubnetGroup(this, 'CacheSubnets', {
       description: 'cdkd declared empty lists',
       subnetIds: [subnet.ref],
@@ -128,7 +137,25 @@ export class DeclaredEmptyListsStack extends cdk.Stack {
       cacheNodeType: 'cache.t3.micro',
       numCacheNodes: 1,
       cacheSubnetGroupName: cacheSubnets.ref,
-      snapshotArns: [],
+      vpcSecurityGroupIds: [cacheGroup.attrGroupId],
+      ...(!updating && { snapshotArns: [] }),
+    });
+
+    new ec2.CfnNatGateway(this, 'Nat', {
+      subnetId: subnet.ref,
+      connectivityType: 'private',
+      availabilityZoneAddresses: [],
+      tags: [{ key: 'phase', value: updating ? 'two' : 'one' }],
+    });
+    const members = new iam.CfnGroup(this, 'Members');
+    new iam.CfnUserToGroupAddition(this, 'Membership', { groupName: members.ref, users: [] });
+    const namespace = new servicediscovery.CfnHttpNamespace(this, 'Namespace', {
+      name: 'cdkd-declared-empty-lists',
+    });
+    new servicediscovery.CfnService(this, 'Service', {
+      namespaceId: namespace.ref,
+      description: updating ? 'two' : 'one',
+      dnsConfig: { dnsRecords: [] },
     });
 
     const role = new iam.Role(this, 'DlmRole', {

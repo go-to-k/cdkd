@@ -107,6 +107,7 @@ export async function create(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
+  const declared = properties;
   properties = withoutRefusedEmptyLists(resourceType, properties, 'create');
   this.logger.debug(`Creating CloudTrail Trail ${logicalId}`);
   const { desiredTags, s3BucketName, advancedEventSelectors, aggregationConfigurations } =
@@ -216,7 +217,7 @@ export async function create(
       physicalId: trailArn,
       attributes: trailAttributes(trailArn, result.SnsTopicARN),
       ...(skippedOnReplay.length > 0 && {
-        effectiveProperties: retainPreviousLists(properties, {}, skippedOnReplay),
+        effectiveProperties: retainPreviousLists(declared, {}, skippedOnReplay),
       }),
     };
   } catch (error) {

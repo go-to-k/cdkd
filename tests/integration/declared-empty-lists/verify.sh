@@ -102,6 +102,16 @@ retained() {
   aws dlm get-lifecycle-policy --policy-id "$(pid Policy)" --region "${REGION}" --query 'Policy.PolicyDetails.Schedules[0].RetainRule.Count' --output text
 }
 
+cache_created() {
+  aws elasticache describe-cache-clusters --cache-cluster-id "$(pid Cache)" --region "${REGION}" --query 'CacheClusters[0].CacheClusterCreateTime' --output text
+}
+gateway() {
+  aws ec2 describe-nat-gateways --nat-gateway-ids "$(pid Nat)" --region "${REGION}" --query "NatGateways[0].[State, Tags[?Key=='phase'].Value | [0]]" --output text
+}
+service() {
+  aws servicediscovery get-service --id "$(pid Service)" --region "${REGION}" --query 'Service.[Type, Description]' --output text
+}
+
 echo "==> Phase 1: deploy every list empty"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
 load_state
@@ -117,8 +127,14 @@ expect "the group's cooldown" "$(group)" "60"
 expect "the policy's retention" "$(retained)" "1"
 expect "the cache cluster" \
   "$(aws elasticache describe-cache-clusters --cache-cluster-id "$(pid Cache)" --region "${REGION}" --query 'CacheClusters[0].CacheClusterStatus' --output text)" "available"
+CACHE_CREATED="$(cache_created)"; NAT="$(pid Nat)"
+expect "the NAT gateway" "$(gateway)" "$(printf 'available\tone')"
+expect "the Cloud Map service" "$(service)" "$(printf 'HTTP\tone')"
+expect "the group's members" "$(aws iam get-group --group-name "$(pid Members)" --query 'length(Users)' --output text)" "0"
 # What the template declares stays in state, or the next diff would report the list.
 expect "the recorded index list" "$(read_state "s['resources']['Table']['properties']['GlobalSecondaryIndexes']")" "[]"
+expect "the recorded routing rules" "$(read_state "s['resources']['WebsiteBucket']['properties']['WebsiteConfiguration']['RoutingRules']")" "[]"
+expect "the recorded trail tags" "$(read_state "s['resources']['Trail']['properties']['Tags']")" "[]"
 assert_settled "the create" false
 
 echo "==> Phase 2: update beside the empty lists, and add an index with an empty NonKeyAttributes"
@@ -129,6 +145,11 @@ expect "the global table's index" "$(table GlobalTable 'GlobalSecondaryIndexes[0
 expect "the website" "$(website)" "$(printf 'home.html\tNone')"
 expect "the group's cooldown" "$(group)" "120"
 expect "the policy's retention" "$(retained)" "2"
+expect "the NAT gateway" "$(gateway)" "$(printf 'available\ttwo')"
+expect "the NAT gateway's id" "$(pid Nat)" "${NAT}"
+expect "the Cloud Map service" "$(service)" "$(printf 'HTTP\ttwo')"
+# The update removes the cache's empty SnapshotArns, which must not replace it.
+expect "the cache's creation time" "$(cache_created)" "${CACHE_CREATED}"
 assert_settled "the update" true
 
 echo "==> Phase 3: empty the index list again"
@@ -138,16 +159,25 @@ expect "the table's index list" "$(table Table GlobalSecondaryIndexes)" "None"
 expect "the global table's index list" "$(table GlobalTable GlobalSecondaryIndexes)" "None"
 expect "the table's creation time" "$(table Table CreationDateTime)" "${TABLE_CREATED}"
 expect "the global table's creation time" "$(table GlobalTable CreationDateTime)" "${GLOBAL_CREATED}"
+expect "the cache's creation time" "$(cache_created)" "${CACHE_CREATED}"
 assert_settled "emptying the list" false
 
 echo "==> Phase 4: destroy"
 TABLE_NAME="$(pid Table)"; GLOBAL_NAME="$(pid GlobalTable)"; WEBSITE="$(pid WebsiteBucket)"; POLICY="$(pid Policy)"; CACHE="$(pid Cache)"
+INDEXED="$(pid IndexedTable)"; TRAIL="$(pid Trail)"; TRAIL_BUCKET="$(pid TrailBucket)"; VPC="$(pid Vpc)"
+SERVICE="$(pid Service)"; MEMBERS="$(pid Members)"
 empty_trail_bucket
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force
 assert_gone "table ${TABLE_NAME} still exists after destroy" aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}"
 assert_gone "global table ${GLOBAL_NAME} still exists after destroy" aws dynamodb describe-table --table-name "${GLOBAL_NAME}" --region "${REGION}"
 assert_gone "bucket ${WEBSITE} still exists after destroy" aws s3api head-bucket --bucket "${WEBSITE}" --region "${REGION}"
 assert_gone "lifecycle policy ${POLICY} still exists after destroy" aws dlm get-lifecycle-policy --policy-id "${POLICY}" --region "${REGION}"
+assert_gone "table ${INDEXED} still exists after destroy" aws dynamodb describe-table --table-name "${INDEXED}" --region "${REGION}"
+assert_gone "trail ${TRAIL} still exists after destroy" aws cloudtrail get-trail --name "${TRAIL}" --region "${REGION}"
+assert_gone "bucket ${TRAIL_BUCKET} still exists after destroy" aws s3api head-bucket --bucket "${TRAIL_BUCKET}" --region "${REGION}"
+assert_gone "VPC ${VPC} still exists after destroy" aws ec2 describe-vpcs --vpc-ids "${VPC}" --region "${REGION}"
+assert_gone "Cloud Map service ${SERVICE} still exists after destroy" aws servicediscovery get-service --id "${SERVICE}" --region "${REGION}"
+assert_gone "group ${MEMBERS} still exists after destroy" aws iam get-group --group-name "${MEMBERS}"
 assert_gone "cache cluster ${CACHE} still exists after destroy" aws elasticache describe-cache-clusters --cache-cluster-id "${CACHE}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 

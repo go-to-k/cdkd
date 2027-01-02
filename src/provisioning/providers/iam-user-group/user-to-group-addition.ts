@@ -86,7 +86,7 @@ export function userToGroupAdditionPreflight(
   if (!groupName) {
     throw new ProvisioningError(`GroupName is required for ${logicalId}`, resourceType, logicalId);
   }
-  if (!users || users.length === 0) {
+  if (!users) {
     throw new ProvisioningError(`Users is required for ${logicalId}`, resourceType, logicalId);
   }
   return { groupName, users };

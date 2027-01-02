@@ -1,9 +1,9 @@
 type Bag = Record<string, unknown>;
 
 interface RefusedEmptyLists {
-  create: readonly string[];
+  create?: readonly string[];
   /** Only members an update sends whole. A list an update diffs must arrive, or its entries stay. */
-  update?: readonly string[];
+  createAndUpdate?: readonly string[];
 }
 
 const GSI_NON_KEY = 'GlobalSecondaryIndexes[].Projection.NonKeyAttributes';
@@ -13,35 +13,26 @@ const GSI_NON_KEY = 'GlobalSecondaryIndexes[].Projection.NonKeyAttributes';
  * list belongs here: an empty one can carry meaning (Glue `CreateTableDefaultPermissions`).
  */
 export const REFUSED_EMPTY_LISTS: Readonly<Record<string, RefusedEmptyLists>> = {
-  'AWS::AutoScaling::AutoScalingGroup': {
-    create: ['AvailabilityZones'],
-    update: ['AvailabilityZones'],
-  },
+  'AWS::AutoScaling::AutoScalingGroup': { createAndUpdate: ['AvailabilityZones'] },
   'AWS::CertificateManager::Certificate': { create: ['SubjectAlternativeNames'] },
   'AWS::CloudTrail::Trail': { create: ['Tags'] },
   'AWS::DynamoDB::GlobalTable': {
-    create: ['LocalSecondaryIndexes', GSI_NON_KEY],
-    update: [GSI_NON_KEY],
+    create: ['LocalSecondaryIndexes'],
+    createAndUpdate: [GSI_NON_KEY],
   },
   'AWS::DynamoDB::Table': {
     create: [
       'GlobalSecondaryIndexes',
       'LocalSecondaryIndexes',
-      GSI_NON_KEY,
       'LocalSecondaryIndexes[].Projection.NonKeyAttributes',
     ],
-    update: [GSI_NON_KEY],
+    createAndUpdate: [GSI_NON_KEY],
   },
-  'AWS::DLM::LifecyclePolicy': {
-    create: ['PolicyDetails.Schedules[].ShareRules'],
-    update: ['PolicyDetails.Schedules[].ShareRules'],
-  },
+  'AWS::DLM::LifecyclePolicy': { createAndUpdate: ['PolicyDetails.Schedules[].ShareRules'] },
+  'AWS::EC2::NatGateway': { create: ['AvailabilityZoneAddresses'] },
   'AWS::ElastiCache::CacheCluster': { create: ['SnapshotArns'] },
   'AWS::FSx::FileSystem': { create: ['Tags'] },
-  'AWS::S3::Bucket': {
-    create: ['WebsiteConfiguration.RoutingRules'],
-    update: ['WebsiteConfiguration.RoutingRules'],
-  },
+  'AWS::S3::Bucket': { createAndUpdate: ['WebsiteConfiguration.RoutingRules'] },
   'AWS::SecretsManager::Secret': { create: ['ReplicaRegions'] },
 };
 
@@ -72,8 +63,9 @@ function dropEmptyAt(value: unknown, path: readonly string[]): unknown {
 export function withoutRefusedEmptyLists(
   resourceType: string,
   properties: Record<string, unknown>,
-  operation: keyof RefusedEmptyLists
+  operation: 'create' | 'update'
 ): Record<string, unknown> {
-  const rows = REFUSED_EMPTY_LISTS[resourceType]?.[operation] ?? [];
+  const { create = [], createAndUpdate = [] } = REFUSED_EMPTY_LISTS[resourceType] ?? {};
+  const rows = operation === 'create' ? [...create, ...createAndUpdate] : createAndUpdate;
   return rows.reduce<Bag>((bag, path) => dropEmptyAt(bag, path.split('.')) as Bag, properties);
 }

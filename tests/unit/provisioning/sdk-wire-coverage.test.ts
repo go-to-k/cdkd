@@ -1,3 +1,5 @@
+import { EMPTY_LIST_SENDS } from './sdk-wire-empty-lists.js';
+import { REFUSED_EMPTY_LISTS } from '../../../src/provisioning/refused-empty-lists.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { SNSClient } from '@aws-sdk/client-sns';
@@ -1048,6 +1050,13 @@ describe('SDK wire coverage ledger', () => {
     expect(existsSync(url), file).toBe(true);
     // Anchored to a line start, so a commented-out call does not count.
     expect(readFileSync(url, 'utf8')).toMatch(new RegExp(`^\\s*${runner}\\(${name}\\);`, 'm'));
+  });
+
+  it('drives every type of the empty-list ledger and of the refused lists (#9986)', () => {
+    const driven = new Set(ALL_CASES.map((t) => t.resourceType));
+    const listed = [...Object.keys(EMPTY_LIST_SENDS), ...Object.keys(REFUSED_EMPTY_LISTS)];
+    expect(listed.length).toBeGreaterThan(80);
+    expect(listed.filter((type) => !driven.has(type))).toEqual([]);
   });
 
   it('names every registered provider class exactly once: covered by a case, or not yet', async () => {

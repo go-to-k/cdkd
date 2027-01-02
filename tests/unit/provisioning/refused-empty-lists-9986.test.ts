@@ -3,6 +3,8 @@ import {
   REFUSED_EMPTY_LISTS,
   withoutRefusedEmptyLists,
 } from '../../../src/provisioning/refused-empty-lists.js';
+import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { ReplacementRulesRegistry } from '../../../src/analyzer/replacement-rules.js';
 import { EMPTY_LIST_SENDS } from './sdk-wire-empty-lists.js';
 
 type Bag = Record<string, unknown>;
@@ -15,11 +17,14 @@ function bagFor(path: string, leaf: unknown): Bag {
   return { Sibling: 'kept', [key]: head!.endsWith('[]') ? [inner, { Other: [] }] : inner };
 }
 
-const ROWS = Object.entries(REFUSED_EMPTY_LISTS).flatMap(([type, operations]) =>
-  (['create', 'update'] as const).flatMap((operation) =>
-    (operations[operation] ?? []).map((path) => ({ type, operation, path }))
-  )
-);
+const ROWS = Object.entries(REFUSED_EMPTY_LISTS).flatMap(([type, lists]) => [
+  ...[...(lists.create ?? []), ...(lists.createAndUpdate ?? [])].map((path) => ({
+    type,
+    operation: 'create' as const,
+    path,
+  })),
+  ...(lists.createAndUpdate ?? []).map((path) => ({ type, operation: 'update' as const, path })),
+]);
 
 describe('lists AWS refuses empty and CloudFormation deploys', () => {
   it.each(ROWS)('$type $operation drops an empty $path and nothing else', (row) => {
@@ -56,5 +61,26 @@ describe('lists AWS refuses empty and CloudFormation deploys', () => {
       (row) => row.operation === 'create' && row.path in (EMPTY_LIST_SENDS[row.type] ?? {})
     );
     expect(stillSent).toEqual([]);
+  });
+
+  // CloudFormation kept the cache when `SnapshotArns: []` was removed.
+  it.each(ROWS.filter((row) => !/[[.]/.test(row.path)))(
+    '$type: $path moving between absent and empty replaces nothing',
+    async ({ type, path }) => {
+      for (const [before, after] of [[{ [path]: [] }, {}], [{}, { [path]: [] }]]) {
+        const [change] = await new DiffCalculator().compareProperties(type, before!, after!);
+        expect(change).toMatchObject({ path, requiresReplacement: false });
+      }
+    }
+  );
+
+  it('still replaces when a create-only list is filled or emptied', () => {
+    const rules = new ReplacementRulesRegistry();
+    const zones = [{ AvailabilityZone: 'us-east-1a', AllocationIds: ['eipalloc-1'] }];
+    const NAT = 'AWS::EC2::NatGateway';
+    expect(rules.requiresReplacement(NAT, 'AvailabilityZoneAddresses', [], zones)).toBe(true);
+    expect(rules.requiresReplacement(NAT, 'AvailabilityZoneAddresses', undefined, zones)).toBe(true);
+    const indexes = [{ IndexName: 'i' }];
+    expect(rules.requiresReplacement('AWS::DynamoDB::Table', 'LocalSecondaryIndexes', indexes, [])).toBe(true);
   });
 });

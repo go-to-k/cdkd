@@ -80,9 +80,12 @@ export async function createService(
   const name =
     (properties['Name'] as string | undefined) ||
     generatedNameFor('AWS::ServiceDiscovery::Service', logicalId);
-  const namespaceId = properties['NamespaceId'] as string | undefined;
+  const declaredDns = properties['DnsConfig'] as DnsConfig | undefined;
+  // CreateService refuses a DnsConfig without records.
+  const dnsConfig = declaresNoRecords(declaredDns) ? undefined : declaredDns;
+  const namespaceId = (properties['NamespaceId'] ??
+    (dnsConfig === undefined ? declaredDns?.NamespaceId : undefined)) as string | undefined;
   const description = properties['Description'] as string | undefined;
-  const dnsConfig = properties['DnsConfig'] as DnsConfig | undefined;
   const healthCheckCustomConfig = properties['HealthCheckCustomConfig'] as
     | HealthCheckCustomConfig
     | undefined;
@@ -446,6 +449,15 @@ export async function updateService(
   }
 }
 
+const declaresNoRecords = (dns: DnsConfig | undefined): boolean =>
+  Array.isArray(dns?.DnsRecords) && dns.DnsRecords.length === 0;
+
+/** An empty list counts as none, as on create. */
+function dnsRecordsOf(properties: Record<string, unknown>): DnsConfig['DnsRecords'] {
+  const dns = properties['DnsConfig'] as DnsConfig | undefined;
+  return declaresNoRecords(dns) ? undefined : dns?.DnsRecords;
+}
+
 /**
  * As CloudFormation: a change or removal of Description, HealthCheckConfig or DnsRecords sends the
  * declared model; else no UpdateService.
@@ -467,8 +479,8 @@ export function planServiceChange(
   if (properties['Description'] !== undefined) {
     change.Description = properties['Description'] as string;
   }
-  const desiredRecords = (properties['DnsConfig'] as DnsConfig | undefined)?.DnsRecords;
-  const previousRecords = (previousProperties['DnsConfig'] as DnsConfig | undefined)?.DnsRecords;
+  const desiredRecords = dnsRecordsOf(properties);
+  const previousRecords = dnsRecordsOf(previousProperties);
   if (desiredRecords !== undefined) {
     const dnsChange: DnsConfigChange = { DnsRecords: desiredRecords };
     change.DnsConfig = dnsChange;
@@ -493,8 +505,8 @@ export function removedDnsRecordsRefusal(
   changedProperties: ReadonlySet<string> | undefined
 ): string | undefined {
   if (changedProperties !== undefined && !changedProperties.has('DnsConfig')) return undefined;
-  const desiredRecords = (properties['DnsConfig'] as DnsConfig | undefined)?.DnsRecords;
-  const previousRecords = (previousProperties['DnsConfig'] as DnsConfig | undefined)?.DnsRecords;
+  const desiredRecords = dnsRecordsOf(properties);
+  const previousRecords = dnsRecordsOf(previousProperties);
   if (desiredRecords !== undefined || previousRecords === undefined) return undefined;
   return (
     'its DnsConfig (or DnsConfig.DnsRecords) was removed, but Cloud Map cannot take the DNS ' +
