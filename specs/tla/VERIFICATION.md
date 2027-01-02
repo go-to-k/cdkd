@@ -38,6 +38,7 @@ not a property-based test.)
 | `unfinished-nested-create/` | `tests/unit/deployment/unfinished-nested-create-table-9540.test.ts` (exhaustive) | `tests/unit/deployment/_nested-failure-world.ts` | — | — |
 | `in-run-consumer-order/` | `tests/unit/cli/deploy-in-run-consumer-ordering-9250.test.ts` (exhaustive), `tests/unit/cli/deploy-consumer-cleanup-hold-7012.test.ts` (the hold) | (in the test) | — | — |
 | `nested-cleanup-order/` | `tests/unit/deployment/nested-cleanup-order-9633.test.ts` (generated) | `tests/unit/deployment/_removal-cleanup-harness.ts` | — | — |
+| `lost-create-answer/` | `tests/unit/provisioning/appconfig-environment-own-replay-9992.test.ts` (exhaustive) | (in the test) | — | — |
 
 Notes on the map:
 - `journal-mbt.test.ts` also feeds trace validation: it records each replay's

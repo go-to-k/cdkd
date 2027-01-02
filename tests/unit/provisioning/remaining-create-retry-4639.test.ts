@@ -83,6 +83,10 @@ const h = vi.hoisted(() => {
   return { baseStrategy, sentVia, state, fakeClientClass };
 });
 
+vi.mock('@aws-sdk/client-appconfig', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  AppConfigClient: h.fakeClientClass(),
+}));
 vi.mock('@aws-sdk/client-cloudfront', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   CloudFrontClient: h.fakeClientClass(),
@@ -149,6 +153,7 @@ import {
   isAuxiliaryMarkOf,
   RETRY_AUXILIARY_OWNER,
 } from '../../../src/provisioning/auxiliary-failure.js';
+import { AppConfigEnvironmentProvider } from '../../../src/provisioning/providers/appconfig-environment-provider.js';
 import { CloudFrontOACProvider } from '../../../src/provisioning/providers/cloudfront-oac-provider.js';
 import { SSMParameterProvider } from '../../../src/provisioning/providers/ssm-parameter-provider.js';
 import { CodeBuildProvider } from '../../../src/provisioning/providers/codebuild-provider.js';
@@ -300,7 +305,22 @@ const WAF_PROPS = {
 };
 const MOUNT_TARGET_PROPS = { FileSystemId: 'fs-0123456789abcdef0', SubnetId: 'subnet-1' };
 
+const APPCONFIG_ENV_PROPS = { ApplicationId: 'app1', Name: 'prod' };
+
 const SITES: CreateSite[] = [
+  {
+    type: 'AWS::AppConfig::Environment',
+    command: 'CreateEnvironmentCommand',
+    props: APPCONFIG_ENV_PROPS,
+    provider: () => new AppConfigEnvironmentProvider(),
+    keyOf: (input) => `${String(input['ApplicationId'])}/${String(input['Name'])}`,
+    key: 'app1/prod',
+    collision: () => awsError('BadRequestException', 'Environment with name prod already exists'),
+    prose: true,
+    created: { Id: 'env1' },
+    other: read('app1|env1', 'AWS::AppConfig::Environment', APPCONFIG_ENV_PROPS),
+    sharedFromAwsClients: false,
+  },
   {
     type: 'AWS::CloudFront::OriginAccessControl',
     command: 'CreateOriginAccessControlCommand',

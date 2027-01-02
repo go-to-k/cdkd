@@ -1,9 +1,9 @@
 {
   "counts": {
-    "refuses": 81,
+    "refuses": 82,
     "adopts-same-id": 29,
     "upserts-other-id": 7,
-    "unique": 39
+    "unique": 38
   },
   "rows": [
     {
@@ -138,8 +138,8 @@
     },
     {
       "type": "AWS::AppConfig::Environment",
-      "verdict": "unique",
-      "create": "an AWS-minted id per create",
+      "verdict": "refuses",
+      "create": "CreateEnvironment: a name the application holds is refused (already-exists) (BadRequestException) (measured, #9992)",
       "guard": "",
       "outside": "",
       "sends": [

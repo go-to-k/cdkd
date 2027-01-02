@@ -1284,6 +1284,11 @@
       "scenarios": []
     },
     {
+      "name": "create-lost-answer",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "create-only-resolved-move",
       "annotated": false,
       "scenarios": []
@@ -5973,6 +5978,7 @@
     "connect-campaigns",
     "connect-instance",
     "context-lookups",
+    "create-lost-answer",
     "create-only-resolved-move",
     "create-only-tags",
     "created-before-failure-revert",

@@ -4,6 +4,7 @@ import { ambientRegion } from '../../utils/stack-aws-scope.js';
 import {
   hasReplayMayCollide,
   isAmbiguousOutcomeError,
+  isThrottlingError,
   isTransientServerError,
   markReplayMayCollide,
 } from '../../deployment/retryable-errors.js';
@@ -148,8 +149,8 @@ export class AmbiguousCreateLatch {
   }
 
   /**
-   * Call only from the create call's catch; `carried` (the taken window) is merged only if this
-   * attempt is also ambiguous.
+   * Call only from the create call's catch. `carried` (the taken window) is kept after an
+   * ambiguous attempt or a throttle, which says nothing about the earlier one; a refusal spends it.
    */
   noteFailure(
     logicalId: string,
@@ -159,19 +160,20 @@ export class AmbiguousCreateLatch {
   ): void {
     // The replay stamp covers an ambiguous attempt replayed in one `send` that then ends in a
     // definite error.
-    if (!isAmbiguousOutcomeError(error) && !hasReplayMayCollide(error)) return;
+    const ambiguous = isAmbiguousOutcomeError(error) || hasReplayMayCollide(error);
+    if (!ambiguous && (carried === undefined || !isThrottlingError(error))) return;
     const key = createAttemptKey(this.scope, logicalId);
     const now = Date.now();
-    let entry = mergeWindow(
-      this.entries.get(key),
-      {
+    let entry = this.entries.get(key);
+    if (ambiguous) {
+      const window = {
         floorMs: attemptStartMs - CREATION_DATE_SKEW_MARGIN_MS,
         ceilingMs: now + CREATION_DATE_SKEW_MARGIN_MS,
-      },
-      now
-    );
+      };
+      entry = mergeWindow(entry, window, now);
+    }
     if (carried !== undefined) entry = mergeWindow(entry, carried, now);
-    setBounded(this.entries, key, entry);
+    setBounded(this.entries, key, entry!);
   }
 
   take(logicalId: string): AmbiguousCreateWindow | undefined {

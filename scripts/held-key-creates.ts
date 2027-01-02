@@ -81,7 +81,7 @@ export const HELD_KEY_CREATES: Readonly<Record<string, HeldKeyRow>> = {
   'AWS::ApiGatewayV2::Integration': unique(MINTED),
   'AWS::ApiGatewayV2::Route': refuses(`CreateRoute: ${CHILD_TAKEN} (route key) (measured, #9709)`),
   'AWS::ApiGatewayV2::Stage': refuses(`CreateStage: ${CHILD_TAKEN} (measured, #9709)`),
-  'AWS::AppConfig::Environment': unique(MINTED),
+  'AWS::AppConfig::Environment': refuses('CreateEnvironment: a name the application holds is refused (already-exists) (BadRequestException) (measured, #9992)'),
   'AWS::AppSync::ApiKey': unique(MINTED),
   'AWS::AppSync::DataSource': refuses(`CreateDataSource: ${CHILD_TAKEN} (name) (measured, #9709)`),
   'AWS::AppSync::GraphQLApi': unique(MINTED),
