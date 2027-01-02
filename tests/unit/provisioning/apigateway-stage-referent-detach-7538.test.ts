@@ -251,9 +251,10 @@ describe('stage referent detach (go-to-k/cdkd#7538)', () => {
     });
 
     it.each([
-      ['the turn wait', []],
-      ['the live read', ['GetStageCommand']],
-    ])('sends nothing more once the deadline passed during %s', async (_, sent: string[]) => {
+      ['the turn wait', [], false],
+      ['the live read', ['GetStageCommand'], false],
+      ['a live read that finds no stage', ['GetStageCommand'], true],
+    ])('sends nothing more once the deadline passed during %s', async (_, sent: string[], gone) => {
       const { view } = bag({ Kept: stage('live', {}, {}) });
       const referent = { kind: 'documentation', id: 'v|1', restApiId: 'api-1' } as const;
       let release!: () => void;
@@ -265,6 +266,7 @@ describe('stage referent detach (go-to-k/cdkd#7538)', () => {
         send: async (command: { constructor: { name: string } }) => {
           own.push(command.constructor.name);
           if (sent.length > 0) await held;
+          if (gone) throw new NotFoundException({ message: 'gone', $metadata: {} });
           return holds;
         },
       } as unknown as APIGatewayClient;

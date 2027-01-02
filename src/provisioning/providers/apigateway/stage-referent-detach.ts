@@ -136,7 +136,37 @@ export async function detachStackStages(
       turn.leave();
     }
   }
+  // The caller sends the delete again on this answer.
+  throwIfDeadlineExpired();
   return detached;
+}
+
+/**
+ * The record can be older than an edit made outside cdkd: a setting the stage no longer holds as
+ * recorded, or that cannot be read, stays as it is, and a refused delete decides.
+ */
+export async function withMovedReferentsKept(
+  client: APIGatewayClient,
+  address: { restApiId: string; stageName: string },
+  desired: Record<string, unknown>,
+  previousProperties: Readonly<Record<string, unknown>>
+): Promise<Record<string, unknown>> {
+  const leaving = (Object.keys(KINDS) as Array<StageReferent['kind']>).filter(
+    (kind) =>
+      desired[KINDS[kind].key] === undefined && previousProperties[KINDS[kind].key] !== undefined
+  );
+  if (leaving.length === 0) return desired;
+  const live = await client.send(new GetStageCommand(address)).catch(() => undefined);
+  throwIfDeadlineExpired();
+  const kept = { ...desired };
+  for (const kind of leaving) {
+    const { key } = KINDS[kind];
+    const previous = previousProperties[key];
+    const recorded =
+      kind === 'canary' && isPlainObjectBlock(previous) ? previous['DeploymentId'] : previous;
+    if (live === undefined || liveHeldId(kind, live) !== recorded) kept[key] = previous;
+  }
+  return kept;
 }
 
 function stackDeclaresCanaryOn(referent: ApiScopedReferent): boolean {

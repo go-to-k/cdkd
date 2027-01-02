@@ -155,7 +155,7 @@ Detach(a) ==
   /\ UNCHANGED <<observed, declared, apps, policies, old, user, base, refused>>
 
 StayDelete(p) ==
-  /\ Removable(p)
+  /\ declared # Apps /\ ~refused /\ Removable(p)
   /\ Recover => \A a \in apps : live[a] # p
   /\ refused' = (\E a \in apps : live[a] = p)
   /\ policies' = IF refused' THEN policies ELSE policies \ {p}
@@ -169,10 +169,18 @@ Edit(a) ==
 
 StayNext ==
   \/ Drop
-  \/ /\ declared # Apps /\ ~refused
-     /\ (\E a \in Apps : Detach(a) \/ Edit(a)) \/ (\E p \in Policies : StayDelete(p))
+  \/ \E a \in Apps : Detach(a) \/ (~refused /\ Edit(a))
+  \/ \E p \in Policies : StayDelete(p)
 
-StaySpec == (Start(Apps) /\ old = {}) /\ [][StayNext]_vars
+StaySpec ==
+  /\ Start(Apps) /\ old = {}
+  /\ [][StayNext]_vars
+  /\ \A a \in Apps : SF_vars(Detach(a))
+  /\ \A p \in Policies : SF_vars(StayDelete(p))
+
+(* A detach that never lands leaves the delete waiting forever. *)
+RemovedGoes ==
+  \A p \in Policies : (declared # Apps /\ Removable(p)) ~> (p \notin policies)
 
 DeclaredKept == \A a \in declared : live[a] \in policies
 ===========================================================================
