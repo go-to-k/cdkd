@@ -149,13 +149,12 @@ function world(rows: readonly Row[]) {
           if (others > 0) throw throttle();
           return answer;
         case 'busyPartly':
-          // Partly read beside others, and refused when read again.
-          if (others > 0 || cutOnce.has(logicalId)) {
-            if (cutOnce.has(logicalId)) throw cut();
-            cutOnce.add(logicalId);
+          // Partly read beside others, refused in turn: the partial value must not count.
+          if (others > 0) {
             noteAcceptedCall({ clientName: 'X', commandName: 'DescribeX', error: throttle() });
+            return { Size: 1 };
           }
-          return answer;
+          throw cut();
         case 'busyPartlyThenThrottled':
           if (others > 0) {
             noteAcceptedCall({ clientName: 'X', commandName: 'DescribeX', error: throttle() });

@@ -146,10 +146,7 @@ export function createReadAhead<R>(
         const again = await readEarly(readNow);
         // A provider that warns once per cause said it in the first read.
         if (again.unsettled && again.warnings.length === 0) again.warnings.push(...answer.warnings);
-        // A throttle goes to the walk, which waits and reads again.
-        if ('value' in again.outcome || 'error' in answer.outcome || again.throttled) {
-          answer = again;
-        }
+        answer = again;
       }
       for (const warning of answer.warnings) getLogger().warn(warning);
       return settled(answer);
