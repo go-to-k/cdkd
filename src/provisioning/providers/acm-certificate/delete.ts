@@ -1,8 +1,9 @@
 import type { ACMCertificateProvider } from '../acm-certificate-provider.js';
-import { DeleteCertificateCommand, ResourceNotFoundException } from '@aws-sdk/client-acm';
+import { ResourceNotFoundException } from '@aws-sdk/client-acm';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { markNotGone } from '../../not-gone.js';
+import { sendCertificateDelete } from './shared.js';
 import type { ResourceDeleteResult } from '../../../types/resource.js';
 
 export async function deleteImpl(
@@ -17,7 +18,7 @@ export async function deleteImpl(
 
   try {
     try {
-      await this.acmClient.send(new DeleteCertificateCommand({ CertificateArn: physicalId }));
+      await sendCertificateDelete.call(this, physicalId, logicalId, context?.maskSecrets);
     } catch (error) {
       if (error instanceof ResourceNotFoundException) {
         const clientRegion = await this.acmClient.config.region();
