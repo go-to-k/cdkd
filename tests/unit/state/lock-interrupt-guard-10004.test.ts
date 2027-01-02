@@ -1,0 +1,191 @@
+/**
+ * go-to-k/cdkd#10004: one Ctrl-C at a command with no SIGINT listener of its own leaves no lock.
+ * The guard sits in LockManager, the only writer of lock.json, so every command that takes a lock
+ * is covered; the second half checks that no other module writes one. Twin of
+ * `specs/tla/held-interrupt/CdkdHeldInterrupt.tla`.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { LockManager } from '../../../src/state/lock-manager.js';
+import {
+  holdInterrupts,
+  interruptHeld,
+  lockInterruptGuardTestSeam,
+  throwIfInterruptHeld,
+} from '../../../src/state/lock-interrupt-guard.js';
+import { stackLockTaken } from '../../../src/utils/stack-lock-taken.js';
+import { FakeLockS3, s3Status } from './_fake-lock-s3.js';
+
+vi.mock('../../../src/utils/expected-bucket-owner.js', () => ({
+  expectedOwnerParam: async () => ({}),
+}));
+
+const key = (stack: string): string => `cdkd/${stack}/us-east-1/lock.json`;
+
+describe('an interrupt while a stack lock is held', () => {
+  let s3: FakeLockS3;
+  let locks: LockManager;
+  let delivered: string[];
+  let exits: number[];
+  let stderr: string;
+  let others: ReturnType<typeof process.listeners<'SIGINT'>>;
+
+  beforeEach(() => {
+    others = process.listeners('SIGINT');
+    process.removeAllListeners('SIGINT');
+    s3 = new FakeLockS3();
+    locks = new LockManager(s3.client(), { bucket: 'b', prefix: 'cdkd' }, { disableRenewal: true });
+    delivered = [];
+    exits = [];
+    stderr = '';
+    lockInterruptGuardTestSeam.deliver = (signal) => {
+      // What the lock file looks like when the signal reaches the process.
+      delivered.push(`${signal}:${[...s3.objects.keys()].join(',')}`);
+    };
+    lockInterruptGuardTestSeam.exit = (code) => exits.push(code);
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      stderr += String(chunk);
+      return true;
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete lockInterruptGuardTestSeam.deliver;
+    delete lockInterruptGuardTestSeam.exit;
+    process.removeAllListeners('SIGINT');
+    for (const listener of others) process.on('SIGINT', listener);
+  });
+
+  it.each(['SIGINT', 'SIGTERM'] as const)('%s waits for the release', async (signal) => {
+    await locks.acquireLock('A', 'us-east-1', 'me', 'drift-revert');
+    process.emit(signal, signal);
+    expect(interruptHeld()).toBe(true);
+    expect(() => throwIfInterruptHeld('Nothing was written.')).toThrow(/Interrupted\. Nothing/);
+    expect(delivered).toEqual([]);
+    expect(stderr).toContain('press Ctrl-C again to force-quit');
+    await locks.releaseLock('A', 'us-east-1');
+    expect(delivered).toEqual([`${signal}:`]);
+    expect(interruptHeld()).toBe(false);
+    expect(process.listenerCount('SIGINT')).toBe(0);
+  });
+
+  it('waits for the last of several locks', async () => {
+    await locks.acquireLock('A', 'us-east-1');
+    await locks.acquireLock('B', 'us-east-1');
+    process.emit('SIGINT', 'SIGINT');
+    await locks.releaseLock('B', 'us-east-1');
+    expect(delivered).toEqual([]);
+    await locks.releaseLock('A', 'us-east-1');
+    expect(delivered).toEqual(['SIGINT:']);
+  });
+
+  it('holds a signal that arrives while the lock is being written', async () => {
+    const open = s3.hold();
+    const acquiring = locks.acquireLock('A', 'us-east-1');
+    process.emit('SIGINT', 'SIGINT');
+    open();
+    expect(await acquiring).toBe(true);
+    expect(delivered).toEqual([]);
+    await locks.releaseLock('A', 'us-east-1');
+    expect(delivered).toEqual(['SIGINT:']);
+  });
+
+  it('notes that the run took a lock, for a reader that leaves the pipe (#10006)', async () => {
+    await locks.acquireLock('A', 'us-east-1');
+    await locks.releaseLock('A', 'us-east-1');
+    expect(stackLockTaken()).toBe(true);
+  });
+
+  it('ends the hold when the lock is not acquired', async () => {
+    const other = new LockManager(s3.client(), { bucket: 'b', prefix: 'cdkd' }, { disableRenewal: true });
+    s3.overwrite(key('A'), { owner: 'x', timestamp: 1, expiresAt: Date.now() + 60_000 });
+    expect(await other.acquireLock('A', 'us-east-1')).toBe(false);
+    expect(process.listenerCount('SIGINT')).toBe(0);
+    s3.failPuts.push(s3Status('AccessDenied', 403));
+    await expect(other.acquireLock('B', 'us-east-1')).rejects.toThrow();
+    expect(process.listenerCount('SIGINT')).toBe(0);
+  });
+
+  it('a second signal force-quits and names the unlock command', async () => {
+    await locks.acquireLock('A', 'us-east-1');
+    process.emit('SIGINT', 'SIGINT');
+    process.emit('SIGINT', 'SIGINT');
+    expect(exits).toEqual([130]);
+    expect(stderr).toContain('cdkd force-unlock A --stack-region us-east-1');
+    await locks.releaseLock('A', 'us-east-1');
+  });
+
+  it('names the unlock command when the release fails', async () => {
+    await locks.acquireLock('A', 'us-east-1');
+    process.emit('SIGINT', 'SIGINT');
+    vi.spyOn(locks, 'deleteLock').mockRejectedValue(new Error('no network'));
+    await expect(locks.releaseLock('A', 'us-east-1')).rejects.toThrow();
+    expect(stderr).toContain('cdkd force-unlock A --stack-region us-east-1');
+    expect(delivered).toHaveLength(1);
+  });
+
+  it('leaves a command that handles its own interrupts alone', async () => {
+    const own = vi.fn();
+    process.on('SIGINT', own);
+    await locks.acquireLock('A', 'us-east-1');
+    expect(process.listenerCount('SIGINT')).toBe(1);
+    process.emit('SIGINT', 'SIGINT');
+    expect(own).toHaveBeenCalledTimes(1);
+    await locks.releaseLock('A', 'us-east-1');
+    expect(delivered).toEqual([]);
+  });
+
+  it('keeps the signal although a provider listens during its wait', async () => {
+    await locks.acquireLock('A', 'us-east-1');
+    const wait = vi.fn();
+    process.on('SIGINT', wait);
+    process.emit('SIGINT', 'SIGINT');
+    process.removeListener('SIGINT', wait);
+    expect(wait).toHaveBeenCalledTimes(1);
+    expect(interruptHeld()).toBe(true);
+    await locks.releaseLock('A', 'us-east-1');
+    expect(delivered).toEqual(['SIGINT:']);
+  });
+
+  it('a lock taken again, or cleared by force, leaves no hold behind', async () => {
+    await locks.acquireLock('A', 'us-east-1');
+    s3.objects.clear();
+    await locks.acquireLock('A', 'us-east-1');
+    await locks.releaseLock('A', 'us-east-1');
+    expect(process.listenerCount('SIGINT')).toBe(0);
+
+    await locks.acquireLock('B', 'us-east-1');
+    await locks.forceReleaseLock('B', 'us-east-1');
+    await locks.releaseLock('B', 'us-east-1');
+    expect(process.listenerCount('SIGINT')).toBe(0);
+  });
+
+  it('a hold without a lock covers the gap between two locks', async () => {
+    const run = holdInterrupts();
+    await locks.acquireLock('A', 'us-east-1');
+    process.emit('SIGINT', 'SIGINT');
+    await locks.releaseLock('A', 'us-east-1');
+    expect(delivered).toEqual([]);
+    run.end();
+    run.end();
+    expect(delivered).toEqual(['SIGINT:']);
+  });
+});
+
+it('only the lock manager writes a lock object', () => {
+  const files = execFileSync('git', ['ls-files', 'src'], { encoding: 'utf8' })
+    .split('\n')
+    .filter((file) => file.endsWith('.ts'));
+  const writers = files.filter((file) => /\bputLockObject\b/.test(readFileSync(file, 'utf8')));
+  expect(writers.sort()).toEqual([
+    'src/state/lock-manager.ts',
+    'src/state/lock-manager/acquire.ts',
+    'src/state/lock-manager/renewal.ts',
+  ]);
+  const namesKey = files.filter((file) => /\blockKey\(/.test(readFileSync(file, 'utf8')));
+  for (const file of namesKey) {
+    if (file.startsWith('src/state/lock-manager')) continue;
+    expect(readFileSync(file, 'utf8'), file).not.toMatch(/Key: lockKey\([^)]*\),[^}]*Body:/);
+  }
+});

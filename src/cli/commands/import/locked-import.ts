@@ -18,6 +18,7 @@ import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import { logicalIdShown } from '../../../provisioning/composite-id.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
 import type { StackState } from '../../../types/state.js';
+import { throwIfInterruptHeld } from '../../../state/lock-interrupt-guard.js';
 import { CdkdError } from '../../../utils/error-handler/base-errors.js';
 import { refuseMalformedResourceEntriesForImportSave } from '../../../state/malformed-resources-bag.js';
 import {
@@ -282,11 +283,14 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
 
   const routeConditions = await parameterIndependentVerdicts(stateTemplate, targetRegion);
   const deployedSide = await deployedSideOf(deployedTemplate, dispatchResources, targetRegion);
+  let retainApplied = false;
   const collectRows = (): Promise<ImportRow[]> =>
     dispatchInRefOrder(
       dispatchResources,
       overrides,
       async ({ logicalId, resource }, refValues, imported) => {
+        // After the Retain update the rows must still be settled: the mapping file holds old ids.
+        if (!retainApplied) throwIfInterruptHeld('Nothing was imported.');
         if (selectiveMode && !overrides.has(logicalId)) {
           return {
             logicalId,
@@ -469,6 +473,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     });
   }
 
+  throwIfInterruptHeld('Nothing was imported.');
   if (!options.yes) {
     const importedCount = importedRows.length;
     const preservedCount =
@@ -504,6 +509,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     });
     // A declined retirement still writes the confirmed state and leaves the stack alone.
     retireCfnStack = preparation.outcome === 'ready';
+    retainApplied = true;
     if (preparation.outcome === 'ready' && preparation.templateUpdated && migrationTree) {
       let updatedTree: CfnStackResourceTree;
       try {
@@ -592,6 +598,9 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         }
       }
     }
+    throwIfInterruptHeld(
+      'cdkd state was not written and the CloudFormation stack was not deleted.'
+    );
   }
 
   // Read only when a declared parameter is named. Do not key this on auto mode's lookup: it

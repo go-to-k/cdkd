@@ -1,4 +1,9 @@
 import {
+  holdInterrupts,
+  interruptHeld,
+  type InterruptHold,
+} from '../../../state/lock-interrupt-guard.js';
+import {
   loadJournalRetryingThrottles,
   withJournaledBaselines,
 } from '../../../deployment/journaled-baseline-scope.js';
@@ -103,16 +108,27 @@ type RevertArgs = Parameters<typeof runRevert> extends [unknown, ...infer Rest] 
 export async function revertAndMarkParents(...args: RevertArgs): Promise<false | void> {
   const [, , stateBackend, stateConfig, awsClients] = args;
   const leftToDeploy: StackDriftReport[] = [];
+  const run: RevertRun = { leftToDeploy };
   try {
-    return await runRevert(leftToDeploy, ...args);
+    return await runRevert(run, ...args);
   } finally {
-    // A later stack's lock ends the run with an error; the earlier ones are saved.
-    await markRevertedChildren(leftToDeploy, stateBackend, stateConfig, awsClients);
+    try {
+      // A later stack's lock ends the run with an error; the earlier ones are saved.
+      await markRevertedChildren(leftToDeploy, stateBackend, stateConfig, awsClients);
+    } finally {
+      run.interrupts?.end();
+    }
   }
 }
 
+interface RevertRun {
+  leftToDeploy: StackDriftReport[];
+  /** From the first send to the last note in a parent: an interrupt between two locks waits too. */
+  interrupts?: InterruptHold;
+}
+
 async function runRevert(
-  leftToDeploy: StackDriftReport[],
+  run: RevertRun,
   reports: StackDriftReport[],
   // Writes must use the stack's own region: an upsert in the wrong region creates an untracked
   // twin.
@@ -129,6 +145,7 @@ async function runRevert(
   },
   redetect: RevertRedetect
 ): Promise<false | void> {
+  const { leftToDeploy } = run;
   const logger = getLogger();
   const savedByRun = new Map<StackDriftReport, StackState['resources']>();
   const out = humanTextSink(options.json);
@@ -417,6 +434,8 @@ async function runRevert(
     reverted: [],
   };
   const writeAheadFailedStacks: string[] = [];
+  let notStarted = 0;
+  run.interrupts = holdInterrupts();
 
   for (const report of reports) {
     const driftedOutcomes = report.outcomes.flatMap((o) =>
@@ -477,6 +496,10 @@ async function runRevert(
       if (keys.length > 0) promotedByLogicalId.set(o.logicalId, keys);
     }
     if (driftedOutcomes.length === 0 && promotedByLogicalId.size === 0) {
+      continue;
+    }
+    if (interruptHeld()) {
+      notStarted += driftedOutcomes.length;
       continue;
     }
     const scope = regionScope(report.region);
@@ -581,7 +604,11 @@ async function runRevert(
         await withJournaledBaselines(
           report.state,
           () => loadJournalRetryingThrottles(stateBackend, report.stackName, report.region),
-          () => runInDependencyOrder(tasks, dependenciesOf, concurrency)
+          async () => {
+            notStarted += (
+              await runInDependencyOrder(tasks, dependenciesOf, concurrency, interruptHeld)
+            ).length;
+          }
         );
 
         if (
@@ -794,6 +821,16 @@ async function runRevert(
 
   // After every report: a parent of this run is saved with the ETag it was loaded with.
   await markRevertedChildren(leftToDeploy, stateBackend, stateConfig, awsClients);
+
+  if (interruptHeld()) {
+    logger.warn(
+      `Interrupted: reverted ${tally.totalSucceeded} resource(s); ` +
+        `${notStarted} not started. Run ${proseQuoted(cdkdRemedy('cdkd drift'))} to see what still differs.`
+    );
+    return;
+  }
+  // The re-read below changes nothing in AWS, and a lock it takes holds the signal itself.
+  run.interrupts.end();
 
   let totalNotApplied = 0;
   let totalWithheld = 0;

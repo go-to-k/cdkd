@@ -114,6 +114,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'generated-name-order/CdkdGeneratedNameOrder.tla',
       'global-table-capacity/CdkdGlobalTableCapacity.tla',
       'held-copies/CdkdHeldCopies.tla',
+      'held-interrupt/CdkdHeldInterrupt.tla',
       'import-destroy-race/CdkdImportDestroyRace.tla',
       'in-run-consumer-order/CdkdInRunConsumerOrder.tla',
       'in-update-replace/CdkdInUpdateReplace.tla',
