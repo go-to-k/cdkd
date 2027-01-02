@@ -688,7 +688,7 @@ rollback-delete-first-failed-reader	2027-01-02T01:17:32Z	PASS	185	verify.sh	PR 9
 rollback-deletion-policy-snapshot	2027-01-01T00:04:33Z	PASS	406	verify.sh	#9906 at 39de18f7a7: rc ok, orph clean
 rollback-explicit-name-rewrite	2026-12-31T17:59:46Z	PASS	221	verify.sh	#9906 at bdf069d4f6: rc ok, orph clean
 rollback-failure-injection	2026-12-31T17:35:59Z	PASS	421	verify.sh	#9906 at bdf069d4f6: rc ok, orph clean
-rollback-inplace-revert-order	2027-01-02T01:22:54Z	FAIL	126	verify.sh	PR 9965 at ebc3c5f19f: post-rollback drift exit 2 on both runs (SQS read-back after create failed at baseline deploy); orph clean (ap-southeast-1)
+rollback-inplace-revert-order	2027-01-02T01:59:44Z	PASS	226	verify.sh	PR 9965 at 4fcd3e2bf7 (src = ebc3c5f19f): rc ok, orph clean (us-west-2)
 rollback-invalid-refusal	2027-01-01T00:09:01Z	PASS	722	verify.sh	#9906 at 39de18f7a7: rc ok, orph clean
 rollback-launch-template-version	2027-01-01T00:15:31Z	PASS	386	verify.sh	#9906 at 39de18f7a7: rc ok, orph clean
 rollback-leftover-settings	2026-12-31T23:56:58Z	PASS	861	verify.sh	#9906 at 39de18f7a7: rc ok, orph clean
