@@ -1,3 +1,5 @@
+import { warnOncePerRun } from '../../../utils/log-warning-sink.js';
+import { isTransientReadFailure } from '../../status-read-again.js';
 import { type SharedLookups, sharedLookup } from '../../shared-lookup.js';
 import { DescribeKeyCommand, KMSClient } from '@aws-sdk/client-kms';
 import {
@@ -77,9 +79,9 @@ function resolveKeyArn(owner: object, aliasArn: string): Promise<string | undefi
     aliasArn,
     () => describeKeyArn(aliasArn),
     (error) => {
-      getLogger().warn(
-        safeMsg`Could not resolve the KMS alias ${aliasArn} that a Lambda DurableConfig declares (kms:DescribeKey: ${describeAwsFailure(error).summary}); drift compares the alias itself, so it reports the key the function holds as different until the lookup succeeds.`
-      );
+      const message = safeMsg`Could not resolve the KMS alias ${aliasArn} that a Lambda DurableConfig declares (kms:DescribeKey: ${describeAwsFailure(error).summary}); drift compares the alias itself, so it reports the key the function holds as different until the lookup succeeds.`;
+      if (isTransientReadFailure(error)) getLogger().warn(message);
+      else warnOncePerRun(getLogger(), message);
       return undefined;
     }
   );

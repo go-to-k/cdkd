@@ -6,6 +6,7 @@ import { completeLegacyReadbackBaseline } from '../../../src/provisioning/provid
 import { canonicalizeMicrovmDriftPair } from '../../../src/provisioning/providers/lambda-microvm-image-read.js';
 import { type SharedLookups, sharedLookup } from '../../../src/provisioning/shared-lookup.js';
 import { withCallNotes } from '../../../src/utils/accepted-writes.js';
+import { type CollectedWarning, withWarningSink } from '../../../src/utils/log-warning-sink.js';
 
 const KEY = 'arn:aws:kms:us-east-1:123456789012:key/k';
 const ALIAS = 'arn:aws:kms:us-east-1:123456789012:alias/a';
@@ -60,6 +61,18 @@ describe('a lookup shared between reads (#10020)', () => {
       expect(send).toHaveBeenCalledTimes(passes ? 2 : 1);
       if (passes) expect(second).not.toEqual(first);
       else expect(second).toEqual(first);
+    });
+  }
+
+  for (const site of ['Lambda DurableConfig alias', 'MicroVM image alias']) {
+    it.each(failures)(`${site}: marks the warning about %s as said once unless it can pass`, async (_, error, passes) => {
+      vi.spyOn(KMSClient.prototype, 'send').mockRejectedValue(error as never);
+      const warnings: CollectedWarning[] = [];
+      await withWarningSink(
+        (warning) => warnings.push(warning),
+        () => sites[site]!({})
+      );
+      expect(warnings.map(({ oncePerRun }) => oncePerRun === true)).toEqual([!passes]);
     });
   }
 

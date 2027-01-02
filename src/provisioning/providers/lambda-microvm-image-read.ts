@@ -1,3 +1,5 @@
+import { warnOncePerRun } from '../../utils/log-warning-sink.js';
+import { isTransientReadFailure } from '../status-read-again.js';
 import { type SharedLookups, sharedLookup } from '../shared-lookup.js';
 import type { GetMicrovmImageVersionOutput } from '@aws-sdk/client-lambda-microvms';
 import { DescribeKeyCommand, KMSClient } from '@aws-sdk/client-kms';
@@ -274,9 +276,9 @@ function resolveAliasKeyArn(owner: object, aliasArn: string): Promise<string | u
     aliasArn,
     () => describeAliasKeyArn(aliasArn),
     (error) => {
-      getLogger().warn(
-        safeMsg`Could not resolve the KMS alias ${aliasArn} that a MicroVM image's KmsKeyIdentifier declares (kms:DescribeKey: ${describeAwsFailure(error).summary}); drift compares the alias itself, so it reports the key the image holds as different until the lookup succeeds.`
-      );
+      const message = safeMsg`Could not resolve the KMS alias ${aliasArn} that a MicroVM image's KmsKeyIdentifier declares (kms:DescribeKey: ${describeAwsFailure(error).summary}); drift compares the alias itself, so it reports the key the image holds as different until the lookup succeeds.`;
+      if (isTransientReadFailure(error)) getLogger().warn(message);
+      else warnOncePerRun(getLogger(), message);
       return undefined;
     }
   );
