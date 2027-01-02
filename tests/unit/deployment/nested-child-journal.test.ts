@@ -144,6 +144,7 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => l };
 });
 
+import { replayFailedOperations } from '../../../src/deployment/rollback-executor.js';
 import {
   dropNestedChildJournals,
   dropSettledNestedJournals,
@@ -1077,6 +1078,73 @@ describe('revertNestedChildFromJournal (#3754)', () => {
 
     expect(mayStore, 'premise: one save per operation').toEqual([]);
     expect(drop).toHaveBeenCalledTimes(drops);
+  });
+
+  it('hands a failed update to the completed replay when it waits for an in-place revert (#10010)', async () => {
+    const queue = 'AWS::SQS::Queue';
+    const record = (physicalId: string, Setting: string, dependencies: string[] = []) => ({
+      physicalId,
+      resourceType: queue,
+      properties: { Setting },
+      attributes: {},
+      dependencies,
+    });
+    const service = record('svc', 'old', ['Group']);
+    const failed = {
+      logicalId: 'Svc',
+      resourceType: queue,
+      changeType: 'UPDATE',
+      physicalId: 'svc',
+      previousState: service,
+      attemptedProperties: { Setting: 'new' },
+    };
+    const other = { ...failed, logicalId: 'Q', physicalId: 'q', previousState: record('q', 'old') };
+    const h = harness({
+      state: {
+        ...childState(),
+        resources: { Group: record('tg', 'new'), Svc: service, Q: record('q', 'old') },
+      } as never,
+      segments: [
+        seg('run-1', [], {
+          reason: 'no-rollback-failure',
+          operations: [
+            { logicalId: 'Group', resourceType: queue, changeType: 'UPDATE', physicalId: 'tg', previousState: record('tg', 'old') },
+          ],
+          failedOperations: [failed, other],
+        } as never),
+      ],
+    });
+    const drop = vi.fn().mockResolvedValue(1);
+    Object.assign(h.stateBackend, { dropRollbackJournalFailedOperations: drop });
+    vi.mocked(replayFailedOperations).mockClear();
+    const real = vi.mocked(replayRollback).getMockImplementation()!;
+    const seen: string[][] = [];
+    const passes = (): string[][] =>
+      vi.mocked(replayFailedOperations).mock.calls.map(([ops]) => ops.map((op) => op.logicalId));
+    vi.mocked(replayRollback).mockImplementationOnce((async (...args: Parameters<typeof real>) => {
+      const options = args[4] as unknown as {
+        heldReaders: Set<string>;
+        lateFailedOps: { ops: never[]; run: (ops: never[]) => Promise<unknown> };
+      };
+      const late = options.lateFailedOps;
+      // Else a moved id re-points it ahead of its own revert.
+      expect([...options.heldReaders]).toEqual(['Svc']);
+      seen.push(...passes());
+      vi.mocked(replayFailedOperations).mockResolvedValueOnce({
+        failures: 1,
+        warnings: 0,
+        remainingFailedOps: [],
+        movedUpstreams: [],
+      } as never);
+      await late.run(late.ops);
+      return real(...args);
+    }) as never);
+
+    await expect(h.run('run-1')).rejects.toThrow(/1 of its operation\(s\) failed to revert/);
+
+    expect(seen).toEqual([['Q']]);
+    expect(passes()).toEqual([['Q'], ['Svc']]);
+    expect(drop).toHaveBeenCalledTimes(2);
   });
 
   it('REFUSES when there is no child journal at all', async () => {

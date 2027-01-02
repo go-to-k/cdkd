@@ -73,7 +73,7 @@ describe('what may have to run between two steps of a wave', () => {
           ops: [late],
           run: async () => {
             order.push('Late');
-            return { interrupted: false, movedUpstreams: [] };
+            return { interrupted: false, movedUpstreams: [], reverted: [] };
           },
         },
       },

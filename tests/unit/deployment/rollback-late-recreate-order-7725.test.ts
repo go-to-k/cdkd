@@ -111,7 +111,7 @@ describe('late failed-op re-creates run inside the completed replay (#7725 revie
       // The failed-op replay's re-create, as it records and notes its move.
       state['C'] = rec('rtbassoc-c-re-000000099', { Ref: state['P']!.physicalId }, ['P']);
       moves.set('C', new Map([[C_OLD, 'rtbassoc-c-re-000000099']]));
-      return Promise.resolve({ interrupted: false, movedUpstreams: ['C'] });
+      return Promise.resolve({ interrupted: false, movedUpstreams: ['C'], reverted: [] });
     });
     const result = await replayRollback(ops, state, 'S', ctx, {
       revisionMoves: moves,
@@ -348,7 +348,7 @@ describe('a re-run after a Ctrl-C between a late re-create and its sweep (#7725 
         ops: [cOp],
         run: async (ops) => {
           const r = await replayFailedOperations(ops, state, 'S', ctx, { revisionMoves: moves });
-          return { interrupted: r.interrupted, movedUpstreams: r.movedUpstreams ?? [] };
+          return { interrupted: r.interrupted, movedUpstreams: r.movedUpstreams ?? [], reverted: [] };
         },
       },
     });

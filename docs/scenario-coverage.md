@@ -645,6 +645,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`rollback-command`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rollback-command/)
 - [`rollback-deferred-old-gone`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rollback-deferred-old-gone/)
 - [`rollback-delete-first-failed-reader`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rollback-delete-first-failed-reader/)
+- [`rollback-failed-update-order`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rollback-failed-update-order/)
 - [`rollback-inplace-revert-order`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rollback-inplace-revert-order/)
 - [`rollback-invalid-refusal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rollback-invalid-refusal/)
 - [`rollback-launch-template-version`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rollback-launch-template-version/)

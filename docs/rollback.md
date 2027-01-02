@@ -222,11 +222,15 @@ deleted after it. cdkd keeps no copy of a `NoEcho` value, so the handler may get
 goes on, deleting the created resources as well, and
 `cdkd rollback <stack> --revert-failed` tries again.
 
-Any other resource whose own update failed also waits for the policies of the
-role its previous configuration uses, when the same deploy changed them. It goes
-first, as before, when it may already use the new copy of a resource that deploy
-replaced, directly or through a resource it created, or when the failed update
-removed it.
+Any other resource whose own update failed is set back after the resources its
+previous configuration depends on that the same deploy updated in place, and the
+policies of the role it uses, as in CloudFormation: an ECS service needs its
+target group's old health check before its old tasks can become stable. When AWS
+says that one of those is still in use, cdkd tries it again right after the
+failed update's own revert; an ECS service, a parameter or a secret is not tried
+again. Resources the deploy
+replaced or created come after, since the failed update may use them, and so does
+an updated resource that has to wait for one of those.
 
 When the failed update itself removed the resource (an API Gateway method's
 handler deletes the method before it applies the change), the rollback
@@ -244,8 +248,8 @@ Only what the failed deploy itself left unsettled is reverted. Properties an
 earlier failed deploy left unsettled, for example one run with
 `--no-rollback`, stay as they are for the next deploy to converge.
 
-The wait holds up the rest of the rollback: the operations that completed
-are reverted after it. Press {kbd:ctrl+c} to stop waiting; the rollback
+The wait holds up the rest of the rollback: the other operations
+that completed are reverted after it. Press {kbd:ctrl+c} to stop waiting; the rollback
 journal keeps everything not yet reverted for `cdkd rollback`.
 
 When the properties are still changing after the wait, or setting them back

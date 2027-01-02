@@ -44,6 +44,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { ECSProvider } from '../../../src/provisioning/providers/ecs-provider.js';
+import { serviceInactiveWait } from '../../../src/provisioning/providers/ecs/shared.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { createSecretMasker, SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 
@@ -319,6 +320,131 @@ describe('ECSProvider', () => {
         );
 
         expect(mockSend).toHaveBeenCalledTimes(1);
+      });
+
+      describe('a cluster that still has tasks', () => {
+        const named = (name: string): Error => Object.assign(new Error(name), { name });
+        const holdsTasks = named('ClusterContainsTasksException');
+        /** Answers each DeleteCluster and ListTasks in turn; the last answer repeats. */
+        const answer = (
+          deletes: unknown[],
+          lists: unknown[],
+          groups: string[] = ['family:own'],
+          services: unknown = []
+        ): string[] => {
+          const sent: string[] = [];
+          mockSend.mockImplementation(async (command: { constructor: { name: string } }) => {
+            const name = command.constructor.name;
+            sent.push(name);
+            if (name === 'DescribeTasksCommand') return { tasks: groups.map((group) => ({ group })) };
+            if (name === 'DescribeServicesCommand') return { services };
+            const queue = name === 'DeleteClusterCommand' ? deletes : lists;
+            const next = queue.length > 1 ? queue.shift() : queue[0];
+            if (next instanceof Error) throw next;
+            return next;
+          });
+          return sent;
+        };
+        const remove = () => provider.delete('MyCluster', 'my-cluster', 'AWS::ECS::Cluster');
+        let now = 0;
+        beforeEach(() => {
+          now = 0;
+          vi.spyOn(serviceInactiveWait, 'now').mockImplementation(() => now);
+          vi.spyOn(serviceInactiveWait, 'sleep').mockImplementation(async (ms) => {
+            now += ms;
+          });
+        });
+        afterEach(() => {
+          vi.restoreAllMocks();
+          mockSend.mockReset();
+        });
+
+        it('waits while they are stopping, then deletes it', async () => {
+          const sent = answer([holdsTasks, holdsTasks, {}], [{ taskArns: [] }]);
+          await remove();
+          expect(sent.filter((name) => name === 'DeleteClusterCommand')).toHaveLength(3);
+          const list = mockSend.mock.calls.find(([c]) => c.constructor.name === 'ListTasksCommand')![0];
+          expect(list.input).toMatchObject({ cluster: 'my-cluster', desiredStatus: 'RUNNING' });
+        });
+
+        it.each([
+          ['the tasks cannot be listed', [named('AccessDeniedException')]],
+          ['the answer lists nothing', [{}]],
+        ])('reports the refusal at once when %s', async (_label, lists) => {
+          const sent = answer([holdsTasks], lists);
+          await expect(remove()).rejects.toThrow('ClusterContainsTasksException');
+          expect(sent).toEqual(['DeleteClusterCommand', 'ListTasksCommand']);
+        });
+
+        it('waits for the tasks of a deleted service that ECS still means to run', async () => {
+          const sent = answer(
+            [holdsTasks, holdsTasks, {}],
+            [{ taskArns: ['arn:task'] }],
+            ['service:web', 'service:gone'],
+            [{ serviceName: 'web', status: 'DRAINING' }]
+          );
+          await remove();
+          expect(sent.filter((name) => name === 'DeleteClusterCommand')).toHaveLength(3);
+          const described = mockSend.mock.calls.find(
+            ([c]) => c.constructor.name === 'DescribeServicesCommand'
+          )![0];
+          expect(described.input).toMatchObject({ cluster: 'my-cluster', services: ['web', 'gone'] });
+        });
+
+        it.each([
+          ['a task of no service', ['service:web', 'family:job'], []],
+          ['a task of a service that stays', ['service:web'], [{ status: 'ACTIVE' }]],
+          ['an answer without services', ['service:web'], null],
+        ])('reports the refusal at once over %s', async (_label, groups, services) => {
+          const sent = answer([holdsTasks], [{ taskArns: ['arn:task'] }], groups, services);
+          await expect(remove()).rejects.toThrow('ClusterContainsTasksException');
+          expect(sent.filter((name) => name === 'DeleteClusterCommand')).toHaveLength(1);
+        });
+
+        it('waits when AWS no longer describes the service at all', async () => {
+          const sent = answer([holdsTasks, {}], [{ taskArns: ['arn:task'] }], ['service:web'], []);
+          await remove();
+          expect(sent.filter((name) => name === 'DeleteClusterCommand')).toHaveLength(2);
+        });
+
+        it('reads every page of tasks before it waits', async () => {
+          const sent = answer([holdsTasks], [{ taskArns: ['arn:a'], nextToken: 'more' }, { taskArns: ['arn:b'] }]);
+          const first = mockSend.getMockImplementation()!;
+          let page = 0;
+          mockSend.mockImplementation(async (command: { constructor: { name: string } }) =>
+            command.constructor.name === 'DescribeTasksCommand'
+              ? { tasks: [{ group: page++ === 0 ? 'service:gone' : 'family:job' }] }
+              : first(command)
+          );
+          await expect(remove()).rejects.toThrow('ClusterContainsTasksException');
+          expect(page).toBe(2);
+          expect(sent.filter((name) => name === 'DeleteClusterCommand')).toHaveLength(1);
+        });
+
+        it('does not send the delete again when the last sleep ends past the limit', async () => {
+          vi.spyOn(serviceInactiveWait, 'sleep').mockImplementation(async (ms) => {
+            now += now >= 590_000 ? ms + 60_000 : ms;
+          });
+          const sent = answer([holdsTasks], [{ taskArns: [] }]);
+          await expect(remove()).rejects.toThrow('ClusterContainsTasksException');
+          expect(sent.filter((name) => name === 'DeleteClusterCommand')).toHaveLength(119);
+        });
+
+        it('stops waiting when a task starts meanwhile, and after ten minutes', async () => {
+          answer([holdsTasks], [{ taskArns: [] }, { taskArns: ['arn:task'] }]);
+          await expect(remove()).rejects.toThrow('ClusterContainsTasksException');
+          expect(now).toBe(5_000);
+          now = 0;
+          answer([holdsTasks], [{ taskArns: [] }]);
+          await expect(remove()).rejects.toThrow('ClusterContainsTasksException');
+          expect(now).toBe(600_000);
+        });
+
+        it('any other refusal is not waited for', async () => {
+          const sent = answer([named('ClusterContainsServicesException')], []);
+          await expect(remove()).rejects.toThrow('ClusterContainsServicesException');
+          expect(sent).toEqual(['DeleteClusterCommand']);
+        });
       });
     });
   });

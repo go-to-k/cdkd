@@ -4156,6 +4156,11 @@
       ]
     },
     {
+      "name": "rollback-failed-update-order",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-failure-injection",
       "annotated": true,
       "scenarios": [
@@ -6371,6 +6376,7 @@
     "rollback-command",
     "rollback-deferred-old-gone",
     "rollback-delete-first-failed-reader",
+    "rollback-failed-update-order",
     "rollback-inplace-revert-order",
     "rollback-invalid-refusal",
     "rollback-launch-template-version",

@@ -21,6 +21,10 @@ import {
 } from '../../../deployment/rollback-executor/regenerated-secrets.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { regeneratedSecretsSoFar } from '../../../deployment/rollback-executor/regenerated-scope.js';
+import {
+  type LateFailedOpsRun,
+  revertedIds,
+} from '../../../deployment/rollback-executor/replay-completed-settle.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import { backendErrorText } from './render.js';
 import {
@@ -196,6 +200,7 @@ export async function replayDeferredReaders(
   warnings: number;
   interrupted: boolean;
   movedUpstreams: string[];
+  reverted: string[];
 }> {
   const result = await withPrintingSecrets(scope.printing, () =>
     withPrintingSecrets(journaledOrphanPrintingBag([...deferred], scope.stateResources), () =>
@@ -220,6 +225,7 @@ export async function replayDeferredReaders(
     warnings: result.warnings,
     interrupted: result.interrupted,
     movedUpstreams: result.movedUpstreams ?? [],
+    reverted: revertedIds(deferred, result),
   };
 }
 
@@ -232,7 +238,7 @@ export function laterFailedOpPasses(
   late: (
     ops: FailedOperation[],
     unrestored: NonNullable<RollbackReplayResult['unrestoredReplacements']>
-  ) => Promise<{ interrupted: boolean; movedUpstreams: string[] }>;
+  ) => Promise<LateFailedOpsRun>;
   deferred: (ops: FailedOperation[], completed: RollbackReplayResult) => Promise<boolean>;
 } {
   return {

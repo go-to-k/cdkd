@@ -715,7 +715,6 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     now: failedToReplay,
                     deferred: deferredReaders,
                     late: lateRecreates,
-                    awaits,
                   } = start.passes;
                   const leftAlone = new Set([...orphanLogicalIds, ...start.holds.held]);
                   if (start.holds.held.size > 0) {
@@ -823,7 +822,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                           stateResources
                         ),
                         ...(lateRecreates.length > 0 && {
-                          lateFailedOps: { ops: lateRecreates, run: passes.late, awaits },
+                          lateFailedOps: { ...start.passes, ops: lateRecreates, run: passes.late },
                         }),
                       })
                   );
