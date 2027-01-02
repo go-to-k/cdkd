@@ -266,9 +266,11 @@ export function stageReferenceRemedy(
   if (referent.kind === 'certificate') {
     return (
       `${notDetached} Clear that stage's clientCertificateId (REST API: aws apigateway ` +
-      `update-stage --patch-operations op=replace,path=/clientCertificateId,value=; WebSocket ` +
-      `API: aws apigatewayv2 update-stage --client-certificate-id ""), or declare the empty ` +
-      `value in its template, then re-run.`
+      `update-stage --rest-api-id API_ID --stage-name STAGE_NAME --patch-operations ` +
+      `op=replace,path=/clientCertificateId,value=; WebSocket API: aws apigatewayv2 ` +
+      `update-stage --api-id API_ID --stage-name STAGE_NAME --client-certificate-id ""; ` +
+      `with API_ID and STAGE_NAME replaced), or declare the empty value in its template, then ` +
+      `re-run.`
     );
   }
   // Never suggest an empty canary deployment id: API Gateway refuses it.

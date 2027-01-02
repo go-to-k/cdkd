@@ -27,6 +27,12 @@ vi.mock('@aws-sdk/client-apigatewayv2', async (importOriginal) => ({
   },
 }));
 
+const credentials = vi.hoisted(() => ({ accessKeyId: 'a', secretAccessKey: 'b' }));
+vi.mock('../../../src/utils/ambient-client-defaults.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/utils/ambient-client-defaults.js')>()),
+  ambientClientDefaults: () => ({ credentials }),
+}));
+
 const V2_STAGE = 'AWS::ApiGatewayV2::Stage';
 const stage = (physicalId: string, properties: Record<string, unknown> = {}, resourceType = V2_STAGE) =>
   ({
@@ -58,7 +64,7 @@ describe('a WebSocket stage that keeps a removed client certificate (go-to-k/cdk
     v2Send.mockResolvedValue({ ClientCertificateId: 'cert-1' });
   });
 
-  it.each(['live', 'api-1|live'])('detaches the stage recorded as %s in the same region', async (physicalId) => {
+  it.each(['live', 'api-1|live'])('detaches the stage recorded as %s with the run\'s credentials and region', async (physicalId) => {
     const records = { Kept: stage(physicalId) };
     expect(await detach(records)).toBe(1);
     const address = { ApiId: 'api-1', StageName: 'live' };
@@ -66,7 +72,7 @@ describe('a WebSocket stage that keeps a removed client certificate (go-to-k/cdk
       ['GetStageCommand', address],
       ['UpdateStageCommand', { ...address, ClientCertificateId: '' }],
     ]);
-    expect(v2Config).toHaveBeenCalledWith(expect.objectContaining({ region: 'eu-west-1' }));
+    expect(v2Config).toHaveBeenCalledWith({ credentials, region: 'eu-west-1' });
     expect(v1Send).not.toHaveBeenCalled();
     expect(records.Kept.observedProperties).not.toHaveProperty('ClientCertificateId');
   });
@@ -101,8 +107,10 @@ describe('a WebSocket stage that keeps a removed client certificate (go-to-k/cdk
 
   it('the remedy names the command of each kind of API', () => {
     const remedy = stageReferenceRemedy({ kind: 'certificate', id: 'cert-1' }, { stageName: 'live' });
-    expect(remedy).toContain('aws apigateway update-stage');
-    expect(remedy).toContain('aws apigatewayv2 update-stage --client-certificate-id ""');
+    expect(remedy).toContain('aws apigateway update-stage --rest-api-id API_ID --stage-name STAGE_NAME ');
+    expect(remedy).toContain(
+      'aws apigatewayv2 update-stage --api-id API_ID --stage-name STAGE_NAME --client-certificate-id ""'
+    );
   });
 
   it('every kept V2 stage setting has a referent verdict', () => {

@@ -342,7 +342,7 @@ if [ "$(route_field "${WS_AID}" "${WS_DEFAULT_ID}" 'RouteResponseSelectionExpres
   exit 1
 fi
 WS_CERT="$(ws_cert_ids)"
-if [ -z "${WS_CERT}" ] || [ "$(ws_stage_field "${WS_AID}" 'ClientCertificateId')" != "${WS_CERT}" ]; then
+if [ -z "${WS_CERT}" ] || [ "${WS_CERT}" = "None" ] || [ "$(ws_stage_field "${WS_AID}" 'ClientCertificateId')" != "${WS_CERT}" ]; then
   echo "FAIL: Phase 1 WS Stage does not hold the stack's client certificate '${WS_CERT}' (issue #10013 baseline)" >&2
   exit 1
 fi

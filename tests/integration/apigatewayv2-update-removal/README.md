@@ -81,7 +81,6 @@ perfectly green deploy.
 
 **Not exercised live**, covered by unit tests instead:
 
-- `Stage.ClientCertificateId` — needs a WebSocket client certificate resource
 - `Stage.DeploymentId` — meaningful only with `AutoDeploy` off, and
   `AWS::ApiGatewayV2::Deployment` is not a registered cdkd type
 - `Route.RequestModels` — needs `AWS::ApiGatewayV2::Model`, also unregistered
