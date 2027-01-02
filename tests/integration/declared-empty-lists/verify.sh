@@ -92,6 +92,12 @@ CLEANED_UP=0
 expect() { # usage: expect "<what>" "<actual>" "<expected>"
   [ "$2" = "$3" ] || { echo "FAIL: $1 is '$2', expected '$3'" >&2; exit 1; }
 }
+assert_applied() { # usage: assert_applied <phase>
+  local id
+  for id in Budget Trail; do
+    expect "what AWS does not show of ${id} after $1" "$(read_state "(s['resources']['${id}'].get('sentUnshownKeys') or []) + (s['resources']['${id}'].get('unsettledProperties') or [])")" "[]"
+  done
+}
 assert_settled() { # usage: assert_settled <phase> <CDKD_TEST_UPDATE value>
   local out
   out="$(CDKD_TEST_UPDATE="$2" node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --fail 2>&1)" ||
@@ -178,21 +184,18 @@ expect "the NAT gateway's id" "$(pid Nat)" "${NAT}"
 expect "the Cloud Map service's id" "$(pid Service)" "${SERVICE}"
 # The update removes the cache's empty SnapshotArns, which must not replace it.
 expect "the cache's creation time" "$(cache_created)" "${CACHE_CREATED}"
+assert_applied "the update"
 assert_settled "the update" true
 
 echo "==> Phase 3: empty the index list again, and declare omitted lists empty"
-PHASE3="$(env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes 2>&1)" || {
-  echo "${PHASE3}"; echo "FAIL: phase 3: deploy failed" >&2; exit 1; }
-echo "${PHASE3}"
-if grep -E 'still shows the previous .*(Budget|InsightSelectors)' <<<"${PHASE3}"; then
-  echo "FAIL: phase 3: an empty list was reported as not applied" >&2; exit 1
-fi
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
 load_state
 expect "the table's index list" "$(table Table GlobalSecondaryIndexes)" "None"
 expect "the global table's index list" "$(table GlobalTable GlobalSecondaryIndexes)" "None"
 expect "the table's creation time" "$(table Table CreationDateTime)" "${TABLE_CREATED}"
 expect "the global table's creation time" "$(table GlobalTable CreationDateTime)" "${GLOBAL_CREATED}"
 expect "the cache's creation time" "$(cache_created)" "${CACHE_CREATED}"
+assert_applied "emptying the list"
 assert_settled "emptying the list" false
 
 echo "==> Phase 4: destroy"

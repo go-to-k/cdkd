@@ -86,14 +86,21 @@ export function withoutRefusedEmptyLists(
     isBag(budget) &&
     isBag(budget['FilterExpression'])
   ) {
-    const filter = withoutEmptyOperands(budget['FilterExpression']);
-    return { ...properties, Budget: { ...budget, FilterExpression: filter } };
+    const { FilterExpression, ...rest } = budget;
+    const filter = withoutEmptyOperands(FilterExpression) as Bag;
+    // A filter of empty operands alone is a budget without one.
+    const isGone =
+      Object.keys(filter).length === 0 && Object.keys(FilterExpression as Bag).length > 0;
+    return { ...properties, Budget: isGone ? rest : { ...budget, FilterExpression: filter } };
   }
   if (!Object.hasOwn(REFUSED_EMPTY_LISTS, resourceType)) return properties;
   const { create = [], createAndUpdate = [] } = REFUSED_EMPTY_LISTS[resourceType]!;
   const rows = operation === 'create' ? [...create, ...createAndUpdate] : createAndUpdate;
   return rows.reduce<Bag>((bag, path) => dropEmptyAt(bag, path.split('.')) as Bag, properties);
 }
+
+/** AWS fills these in from another property, so what it reads back is no answer to the empty list. */
+const DERIVED_BY_AWS: ReadonlySet<string> = new Set(['AvailabilityZones']);
 
 function keptWhereRead(sent: unknown, stripped: unknown, read: unknown): unknown {
   if (sent === stripped) return sent;
@@ -105,7 +112,9 @@ function keptWhereRead(sent: unknown, stripped: unknown, read: unknown): unknown
   const live = isBag(read) ? read : {};
   return Object.fromEntries(
     Object.entries(sent)
-      .filter(([key]) => Object.hasOwn(stripped, key) || live[key] != null)
+      .filter(
+        ([key]) => Object.hasOwn(stripped, key) || (live[key] != null && !DERIVED_BY_AWS.has(key))
+      )
       .map(([key, value]) => [
         key,
         Object.hasOwn(stripped, key) ? keptWhereRead(value, stripped[key], live[key]) : value,
@@ -114,7 +123,7 @@ function keptWhereRead(sent: unknown, stripped: unknown, read: unknown): unknown
 }
 
 /**
- * For comparing only: `sent` without the empty lists an update leaves out, where `read` omits them
+ * For comparing only: `sent` without the empty lists a request leaves out, where `read` omits them
  * too. One AWS still holds entries in stays, or a stale read or an edit would go unseen.
  */
 export function emptyListsAsRead<T extends Readonly<Bag>>(
@@ -122,5 +131,5 @@ export function emptyListsAsRead<T extends Readonly<Bag>>(
   sent: T,
   read: Readonly<Bag> | undefined
 ): T {
-  return keptWhereRead(sent, withoutRefusedEmptyLists(resourceType, sent, 'update'), read) as T;
+  return keptWhereRead(sent, withoutRefusedEmptyLists(resourceType, sent, 'create'), read) as T;
 }

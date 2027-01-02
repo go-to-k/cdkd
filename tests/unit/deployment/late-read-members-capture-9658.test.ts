@@ -103,6 +103,8 @@ const CASES: [string, string, string, unknown, unknown, unknown, boolean][] = [
   [TRAIL, 'InsightSelectors', 'the categories an empty list replaced', [insight(RATE, [])], [insight(RATE, ['Data'])], [insight(RATE, ['Data'])], false],
   [BUDGET, 'Budget', 'empty operands', budget({ ...REGION, And: [], Or: [] }), budget(REGION), budget(REGION), true],
   [BUDGET, 'Budget', 'nested empty operands', budget({ Not: { ...REGION, And: [] } }), budget({ Not: REGION }), budget(REGION), true],
+  [BUDGET, 'Budget', 'a filter of empty operands alone', budget({ And: [] }), { BudgetType: 'COST' }, { BudgetType: 'USAGE' }, true],
+  [BUDGET, 'Budget', 'a filter AWS still holds', budget({ And: [] }), budget(REGION), budget(REGION), false],
   [BUDGET, 'Budget', 'the operands an empty list replaced', budget({ And: [] }), budget({ And: [REGION, REGION] }), budget({ And: [REGION, REGION] }), false],
   [BUCKET, 'WebsiteConfiguration', 'the entries an empty list replaced', { IndexDocument: 'i', RoutingRules: [] }, { IndexDocument: 'i', RoutingRules: [{}] }, { IndexDocument: 'i', RoutingRules: [{}] }, false],
   [BUCKET, 'WebsiteConfiguration', 'an empty list', { IndexDocument: 'i', RoutingRules: [] }, { IndexDocument: 'i' }, { IndexDocument: 'h' }, true],
@@ -284,9 +286,24 @@ describe('a template baseline that declares a list empty', () => {
     [TRAIL, 'InsightSelectors', [insight(RATE, [])], [insight(RATE, ['Management'])], [insight(RATE, ['Data'])]],
     [BUDGET, 'Budget', budget({ Not: { ...REGION, And: [] }, Or: [] }), budget({ Not: REGION }), budget(REGION)],
     [BUCKET, 'WebsiteConfiguration', { IndexDocument: 'i', RoutingRules: [] }, { IndexDocument: 'i' }, { IndexDocument: 'h' }],
+    [BUDGET, 'Budget', budget({ And: [] }), { BudgetType: 'COST' }, budget(REGION)],
   ])('%s %s: drifts only where AWS holds another value', async (type, key, declared, held, edited) => {
     expect(await driftOf(type, { [key]: declared }, { [key]: held })).toEqual([]);
     expect(new Set(await driftOf(type, { [key]: declared }, { [key]: edited }))).toEqual(new Set([key]));
+  });
+
+  it('takes a list only a create leaves out as omitted', async () => {
+    const declared = { ConnectivityType: 'public', AvailabilityZoneAddresses: [] };
+    const held = { AvailabilityZoneAddresses: [{ AvailabilityZone: 'us-east-1a', AllocationIds: ['eipalloc-1'] }] };
+    const live = { ConnectivityType: 'public' };
+    expect(await driftOf('AWS::EC2::NatGateway', declared, live)).toEqual([]);
+    expect(await driftOf('AWS::EC2::NatGateway', declared, { ...live, ...held })).toEqual(['AvailabilityZoneAddresses']);
+  });
+
+  it('takes the zones AWS derives from the subnets of a group as its own', async () => {
+    const declared = { AvailabilityZones: [], VPCZoneIdentifier: ['subnet-1'] };
+    const live = { AvailabilityZones: ['us-east-1a'], VPCZoneIdentifier: ['subnet-1'] };
+    expect(await driftOf(GROUP, declared, live)).toEqual([]);
   });
 
   it('drifts where AWS holds entries in the list', async () => {
