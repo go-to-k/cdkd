@@ -1,5 +1,10 @@
+import { DeleteCertificateCommand } from '@aws-sdk/client-acm';
+import type { ACMCertificateProvider } from '../acm-certificate-provider.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { carriesDynamicReference } from '../../../deployment/intrinsic-resolver/context/log-twins.js';
+import { withRetry } from '../../../deployment/retry.js';
+import { startInterruptWatch } from '../../interrupt-watch.js';
+import { createMaskedRetryLogger, type MaskerFn } from '../../masked-retry-logger.js';
 
 /** Only the error name may decide oldResourceSurvivor; never read the message for it. */
 export function certificateInUseByName(error: unknown): boolean {
@@ -40,4 +45,39 @@ export function referencedValidationKeys(
   return ['ValidationMethod', 'DomainValidationOptions'].filter((key) =>
     carriesDynamicReference(properties?.[key])
   );
+}
+
+export const DELETE_CONFLICT_RETRY = {
+  initialDelayMs: 1_000,
+  maxDelayMs: 16_000,
+  maxRetries: 5,
+} as const;
+
+/**
+ * ACM's ConflictException only means another operation on the certificate is running; one in use
+ * is refused with ResourceInUseException.
+ */
+export async function sendCertificateDelete(
+  this: ACMCertificateProvider,
+  certificateArn: string,
+  logicalId: string,
+  maskSecrets: MaskerFn | undefined
+): Promise<void> {
+  const watch = startInterruptWatch(`ACM certificate ${logicalId} delete`);
+  try {
+    await withRetry(
+      () => this.acmClient.send(new DeleteCertificateCommand({ CertificateArn: certificateArn })),
+      logicalId,
+      {
+        ...DELETE_CONFLICT_RETRY,
+        stopAtResourceDeadline: true,
+        isRetryable: (_text, error) => error instanceof Error && error.name === 'ConflictException',
+        logger: createMaskedRetryLogger(this.logger, maskSecrets),
+        isInterrupted: watch.isInterrupted,
+        onInterrupted: watch.onInterrupted,
+      }
+    );
+  } finally {
+    watch.dispose();
+  }
 }

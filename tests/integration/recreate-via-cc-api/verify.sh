@@ -30,7 +30,7 @@ STACK="CdkdRecreateViaCcApi"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 FN_NAME="cdkd-recreate-via-cc-api-probe"
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-BUCKET_NAME="cdkd-recreate-via-cc-api-probe-${ACCOUNT_ID}"
+BUCKET_NAME="cdkdrecreateviaccapi-probe-${ACCOUNT_ID}"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
