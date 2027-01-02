@@ -43,18 +43,12 @@ describe('heldLine reasons (#9469)', () => {
       expect(line({ kind, from: 'Queue' }).split(HITS)[1]).not.toContain('; ');
   });
 
-  it("warns of the run's own widening with the rule that added each op", () => {
-    const warn: string[] = [];
-    const holds: SegmentHolds = { hits: [{ reader: 'Sub', target: 'Queue' }], held: new Set(['Queue']) };
-    const widened = widenedHolds(holds, new Set(['Queue', 'W', 'Z']), { warn: (m) => warn.push(m) }, new Map([
-      ['W', { kind: 'reads', from: 'Queue' }],
-      ['Z', { kind: 'after', from: 'W' }],
-    ]));
-    expect(warn).toEqual(["  Also HELD W, Z: Queue reads W. Z comes after W in this rollback's order"]);
-    expect([...(widened?.held ?? [])].sort()).toEqual(['Queue', 'W', 'Z']);
-    // With no rule recorded it keeps the order's reason.
+  it("keeps the order's reason for a widening no closure of the run recorded", () => {
+    // The run's own reasons come from `heldOrder`'s set (rollback-held-segment-9469: `A reads W`).
     const bare: string[] = [];
-    widenedHolds(holds, new Set(['Queue', 'W']), { warn: (m) => bare.push(m) });
+    const holds: SegmentHolds = { hits: [{ reader: 'Sub', target: 'Queue' }], held: new Set(['Queue']) };
+    const widened = widenedHolds(holds, new Set(['Queue', 'W']), { warn: (m) => bare.push(m) });
     expect(bare).toEqual(["  Also HELD W: the rollback's order puts them after an operation it holds"]);
+    expect([...(widened?.held ?? [])].sort()).toEqual(['Queue', 'W']);
   });
 });

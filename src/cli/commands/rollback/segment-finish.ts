@@ -9,6 +9,7 @@ import {
   type NewerReaderHit,
 } from '../../../deployment/rollback-executor/newer-readers-preflight.js';
 import {
+  closedHeldWhy,
   segmentHolds,
   type HeldWhy,
   type SegmentHolds,
@@ -187,10 +188,10 @@ export function ranPart<T extends { operations: readonly { logicalId: string }[]
 export function widenedHolds(
   holds: SegmentHolds | undefined,
   closed: ReadonlySet<string> | undefined,
-  logger: { warn(message: string): void },
-  why: ReadonlyMap<string, HeldWhy> = new Map()
+  logger: { warn(message: string): void }
 ): SegmentHolds | undefined {
   if (holds === undefined || closed === undefined) return holds;
+  const why = closedHeldWhy(closed);
   const added = [...closed].filter((id) => !holds.held.has(id)).sort();
   if (added.length === 0) return holds;
   const ids = added.map(shownLogicalId).join(', ');

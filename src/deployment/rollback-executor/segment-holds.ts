@@ -171,6 +171,13 @@ function closeHeld(
   return { held, why };
 }
 
+const CLOSED_WHY = new WeakMap<ReadonlySet<string>, ReadonlyMap<string, HeldWhy>>();
+
+/** Why the run's own closure held each op of a set `heldOrder` returned; none for any other set. */
+export function closedHeldWhy(set: ReadonlySet<string>): ReadonlyMap<string, HeldWhy> {
+  return CLOSED_WHY.get(set) ?? new Map();
+}
+
 /**
  * Records the replay order's edges the run itself takes; `held()` closes the preflight's held set
  * over them and over the current records, as the preflight closes it. The same set when none.
@@ -189,11 +196,9 @@ export function heldOrder(
   holding: boolean;
   onEdge: (first: string, then: string) => void;
   held: () => ReadonlySet<string> | undefined;
-  why: () => ReadonlyMap<string, HeldWhy>;
 } {
   const after = new Map<string, Set<string>>();
   const holding = held !== undefined && held.size > 0;
-  let why: ReadonlyMap<string, HeldWhy> = new Map();
   return {
     holding,
     onEdge: (first, then) => {
@@ -220,10 +225,10 @@ export function heldOrder(
           sharesName: run.sharesName,
         }
       );
-      why = closed.why;
-      return new Set([...held, ...closed.held]);
+      const out = new Set([...held, ...closed.held]);
+      CLOSED_WHY.set(out, closed.why);
+      return out;
     },
-    why: () => why,
   };
 }
 

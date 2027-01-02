@@ -256,10 +256,7 @@ export async function replayRollbackUnbound(
   if (!sweepOnly && !order.holding) rollbackStarted(ctx, stackName, operations, undefined);
   const steps = replaySteps(...stepArgs, order.onEdge);
   const heldForNewer = order.held();
-  if (heldForNewer !== undefined) {
-    result.heldForNewer = heldForNewer;
-    result.heldForNewerWhy = order.why();
-  }
+  if (heldForNewer !== undefined) result.heldForNewer = heldForNewer;
   // A failed op only the run holds: its copy stays live, seeded as the failed pass seeds one.
   const newlyHeld = heldFailedSeeds(options.failedOperations, heldForNewer, options.heldForNewer);
   if (newlyHeld.failed.length > 0) seedMayBeLive(movedIdCleanups, stateResources, newlyHeld);
