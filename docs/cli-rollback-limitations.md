@@ -356,6 +356,40 @@ resource the value comes from in one deploy.
   the nested stack. The operation fails and the journal is kept. Set the
   property yourself, or write the reference as a full ARN.
 
+## When the credentials expire during a deploy
+
+Temporary credentials that nothing renews can end before the deploy does:
+exported `AWS_*` variables, or the session of a GitHub Actions job (1 hour by
+default). cdkd can then neither save its state nor roll back, while AWS goes on
+with the creates it has accepted. The deploy stops waiting, says that the
+credentials expired, and prints the commands to run next. Release the lock it
+leaves with `cdkd force-unlock` first.
+
+cdkd writes the creates in progress to the rollback journal before the
+credentials expire:
+
+| What cdkd knows | When it writes the journal |
+| --- | --- |
+| When the credentials end, from the provider or `AWS_CREDENTIAL_EXPIRATION` | 90 seconds before that, and again when another create starts |
+| Only that they are temporary | After 10 minutes, and again when another create starts |
+
+A deploy that ends before that writes nothing extra. The next deploy reads the
+journal and finishes the stack: it takes back a create that Cloud Control ran,
+and deletes and creates again any other resource AWS still holds from that
+deploy.
+
+Some creates need you to import them. The deploy lists them with the
+`cdkd import` command that takes them over:
+
+- a create that started too late for the journal;
+- a resource whose `DeletionPolicy` is `Retain` or `Snapshot`, which cdkd does
+  not delete to create it again;
+- a resource cdkd could not prove to be the one that deploy created.
+
+Set `AWS_CREDENTIAL_EXPIRATION` to the session's expiration time, in ISO 8601,
+when you export credentials yourself. A session that ends within 10 minutes of
+the deploy's start is then covered too.
+
 ## A deploy that was killed
 
 A deploy records its rollback journal when it stops. A deploy you interrupt

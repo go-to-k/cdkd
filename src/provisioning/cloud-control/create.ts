@@ -1,3 +1,4 @@
+import { reportCreateRequest } from '../created-resource-sink.js';
 import { randomUUID } from 'node:crypto';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import {
@@ -192,6 +193,7 @@ export async function createInIdLogScope(
       `Create request submitted for ${logicalId}, token: ${createResponse.ProgressEvent.RequestToken}`
     );
     requestToken = createResponse.ProgressEvent.RequestToken;
+    reportCreateRequest(logicalId, resourceType, requestToken);
     acceptedAt = createResponse.ProgressEvent.EventTime;
 
     let progressEvent: {

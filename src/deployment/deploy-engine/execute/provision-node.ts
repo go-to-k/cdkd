@@ -132,7 +132,13 @@ export async function provisionCreateUpdateNode(
   });
   // Settle on every exit, or a twin waiting on this write hangs.
   let succeeded = false;
-  const createdSink = new CreatedResourceSink(logicalId, change.resourceType);
+  const createdSink = new CreatedResourceSink(
+    logicalId,
+    change.resourceType,
+    change.changeType === 'CREATE' && getCurrentStackInstanceId() !== undefined
+      ? (currentNameGeneration(logicalId) ?? 0)
+      : undefined
+  );
   const parentScope = currentDeferredReadinessScope();
   const readinessScope: DeferredReadinessScope = {
     logicalId,

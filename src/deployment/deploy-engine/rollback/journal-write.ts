@@ -9,6 +9,7 @@ import type { CompletedOperation, FailedOperation } from '../../rollback-executo
 import { maskOutputsByPosition } from '../noecho.js';
 import type { RollbackDeps } from './deps.js';
 import { redactOperationsForJournal } from './adopt-orphans.js';
+import { isCheckpointSegment } from '../execute/journal-checkpoint.js';
 import { trackJournalWrite } from '../../force-quit-journal.js';
 import { noteChildProgress } from '../../prior-attempt-scope.js';
 
@@ -40,11 +41,18 @@ export async function writeRollbackJournalSegment(
   /** The segment's key: the automatic rollback saves its evidence on it by this. */
   timestamp = Date.now(),
   /** What the run left live reading a custom resource's id, carried onto the new segment. */
-  leftLiveReads: readonly LeftLiveRead[] = []
+  leftLiveReads: readonly LeftLiveRead[] = [],
+  /** Runs before the write is sent: a write whose answer is lost can still have landed. */
+  onSend?: () => void
 ): Promise<boolean> {
+  const replaces = isCheckpointSegment(
+    deps.journalCheckpoint?.(),
+    deps.options.eventRecorder?.runId
+  );
   // An empty clean segment is written for a first deploy only: see `proveRolledBackFirstDeploy`.
   const proof = reason === 'auto-rollback-clean' && initialDeploy;
   if (!nestedPending && !proof && completedOperations.length + failedOperations.length === 0) {
+    if (replaces !== undefined) await dropJournalCheckpoint(deps, stackName);
     return false;
   }
   noteChildProgress(stackName, 'written');
@@ -92,12 +100,14 @@ export async function writeRollbackJournalSegment(
       }),
     };
     const cleared = deps.clearedLeftovers?.() ?? [];
+    onSend?.();
     const append = deps.stateBackend.appendRollbackJournalSegment(
       stackName,
       deps.stackRegion,
       segment,
       cleared.length === 0 ? undefined : (op, of) => isSettledWithOrphan(cleared, of, op),
-      () => deps.savedRecords?.(stackName) ?? {}
+      () => deps.savedRecords?.(stackName) ?? {},
+      ...(replaces === undefined ? [] : [replaces])
     );
     await trackJournalWrite(
       append,
@@ -111,6 +121,19 @@ export async function writeRollbackJournalSegment(
         safeMsg`'cdkd rollback' will NOT be able to revert this deploy — use ${proseQuoted(cdkdRemedy('cdkd deploy'))} to resume or ${proseQuoted(cdkdRemedy('cdkd destroy'))} to clean up.`
     );
     return false;
+  }
+}
+
+/** Best-effort: one left behind reads as the interrupted deploy it describes. */
+export async function dropJournalCheckpoint(deps: RollbackDeps, stackName: string): Promise<void> {
+  const drop = isCheckpointSegment(deps.journalCheckpoint?.(), deps.options.eventRecorder?.runId);
+  if (drop === undefined) return;
+  try {
+    await deps.stateBackend.dropRollbackJournalSegments(stackName, deps.stackRegion, drop);
+  } catch (error) {
+    deps.logger.debug(
+      safeMsg`Could not drop the journal entry written before the credentials expire: ${describeAwsFailure(error).summary}`
+    );
   }
 }
 

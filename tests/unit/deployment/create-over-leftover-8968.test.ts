@@ -281,6 +281,89 @@ describe('createOverOwnLeftover (go-to-k/cdkd#8968)', () => {
     expect(calls).toEqual(['create']);
   });
 
+  describe('of a type with a name for its id (go-to-k/cdkd#9977)', () => {
+    const DB = 'AWS::RDS::DBInstance';
+    const db = { ...input, resourceType: DB };
+    const left = (extra: Record<string, unknown> = {}) =>
+      failedCreate({ resourceType: DB, physicalId: 'my-db', createdResourceIdentity: 'db-A', ...extra });
+    const dbEngine = (failed: unknown[], live: string) => {
+      const { engine } = engineWith({ failed });
+      const provider = { delete: del, resourceIdentity: vi.fn(async () => live) };
+      const registry = engine.rollbackDeps().providerRegistry as unknown as Record<string, unknown>;
+      registry['getProviderFor'] = () => ({ provider, provisionedBy: 'sdk' });
+      registry['getProvider'] = () => provider;
+      return engine;
+    };
+
+    it('deletes the leftover when AWS still holds the journaled identity', async () => {
+      await expect(
+        createOverOwnLeftover(dbEngine([left()], 'db-A'), db, refusedOnce())
+      ).resolves.toBe('made');
+      expect(calls).toEqual(['create', 'journal', 'delete my-db', 'create']);
+    });
+
+    it.each<[string, unknown, string]>([
+      ['the name now holds another resource', left(), 'db-B'],
+      ['no identity was journaled', left({ createdResourceIdentity: undefined }), 'db-A'],
+      ['a snapshot policy applies', left({ deletionPolicy: 'Snapshot' }), 'db-A'],
+    ])('deletes nothing when %s', async (_why, op, live) => {
+      const error = refusal();
+      await expect(
+        createOverOwnLeftover(dbEngine([op], live), db, refusedOnce(error))
+      ).rejects.toBe(error);
+      expect(calls).toEqual(['create', 'journal']);
+    });
+  });
+
+  describe('of a NAT gateway, whose create AWS accepts and fails later (go-to-k/cdkd#9977)', () => {
+    const NAT = 'AWS::EC2::NatGateway';
+    const LEFT_NAT = 'nat-0aaaaaaaaaaaaaaaa';
+    const nat = { ...input, resourceType: NAT };
+    const left = failedCreate({ resourceType: NAT, physicalId: LEFT_NAT });
+    const natEngine = (atStart: unknown[] | undefined, opts: Parameters<typeof engineWith>[0] = {}) => {
+      const made = engineWith(opts);
+      Object.assign(made.engine, {
+        replacementRun: {
+          customNoEchoValues: new Map(),
+          ccCreateSegments:
+            atStart === undefined ? undefined : [{ operations: [], failedOperations: atStart }],
+        },
+      });
+      return made;
+    };
+    const create = async (): Promise<string> => {
+      calls.push('create');
+      return 'made';
+    };
+
+    it('deletes the leftover before the create, without reading the journal again', async () => {
+      const { engine } = natEngine([left]);
+      await expect(createOverOwnLeftover(engine, nat, create)).resolves.toBe('made');
+      expect(calls).toEqual([`delete ${LEFT_NAT}`, 'create']);
+      expect(engine.leftoverRun.cleared).toHaveLength(1);
+    });
+
+    it('reads nothing when the journal was absent at the start', async () => {
+      const { engine } = natEngine(undefined);
+      await createOverOwnLeftover(engine, nat, create);
+      expect(calls).toEqual(['create']);
+    });
+
+    it.each<[string, Record<string, unknown>, Parameters<typeof engineWith>[0]]>([
+      ['a policy keeps it', { deletionPolicy: 'Retain' }, {}],
+      [
+        'another stack records it',
+        {},
+        { other: { Theirs: { resourceType: NAT, physicalId: LEFT_NAT, properties: {} } } },
+      ],
+      ['it is another logical id’s', { logicalId: 'Twin' }, {}],
+    ])('still creates, deleting nothing, when %s', async (_why, extra, opts) => {
+      const { engine } = natEngine([{ ...left, ...extra }], opts);
+      await expect(createOverOwnLeftover(engine, nat, create)).resolves.toBe('made');
+      expect(calls).toEqual(['create']);
+    });
+  });
+
   describe('of a custom resource, whose handler refuses nothing', () => {
     const custom = { ...input, resourceType: 'Custom::Thing' };
     const failedCustom = (extra: Record<string, unknown> = {}) =>

@@ -1519,6 +1519,11 @@
       "scenarios": []
     },
     {
+      "name": "deploy-credential-expiry",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "deploy-first-force-quit",
       "annotated": false,
       "scenarios": []
@@ -5988,6 +5993,7 @@
     "db-cluster-major-upgrade",
     "declared-default-in-place",
     "depends-on-flip",
+    "deploy-credential-expiry",
     "deploy-first-force-quit",
     "deploy-force-quit-rollback",
     "destroy-cr-provider-log-group",

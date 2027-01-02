@@ -1,3 +1,4 @@
+import { JournalCheckpoint } from './deploy-engine/execute/journal-checkpoint.js';
 import { getLogger } from '../utils/logger.js';
 import { bucketKeyRecords, withStackAccessKeys } from './stack-access-keys.js';
 import type { GeneratedNameGuard } from './generated-name-guard.js';
@@ -315,6 +316,8 @@ export class DeployEngine {
   writeOnlySecretSkipAllowed = false;
   /** @internal */
   journalSegmentsAtStart: readonly RollbackJournalSegment[] | undefined = undefined;
+  /** @internal */
+  journalCheckpoint = new JournalCheckpoint();
   /** @internal */
   writeAheadRecord: ((logicalId: string, record: ResourceState) => Promise<void>) | undefined =
     undefined;

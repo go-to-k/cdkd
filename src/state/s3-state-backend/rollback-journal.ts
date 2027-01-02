@@ -139,6 +139,11 @@ export async function loadRollbackJournal(
   return journal;
 }
 
+export type AppendSegmentRest =
+  Parameters<typeof appendRollbackJournalSegment> extends [string, string, unknown, ...infer Rest]
+    ? Rest
+    : never;
+
 /** No optimistic locking needed: every writer holds the stack lock. */
 export async function appendRollbackJournalSegment(
   this: S3StateBackend,
@@ -147,7 +152,9 @@ export async function appendRollbackJournalSegment(
   segment: RollbackJournalSegment,
   settled?: (op: FailedOperation, segment: RollbackJournalSegment) => boolean,
   /** The stack's records as state saves them. */
-  saved?: () => Readonly<Record<string, ResourceState>>
+  saved?: () => Readonly<Record<string, ResourceState>>,
+  /** Earlier segments of the same run that `segment` covers. */
+  replaces?: (segment: RollbackJournalSegment) => boolean
 ): Promise<void> {
   const existing = await this.loadRollbackJournal(stackName, region);
   const held = keysBefore(existing);
@@ -158,6 +165,7 @@ export async function appendRollbackJournalSegment(
     region,
     segments: [],
   };
+  if (replaces) journal.segments = journal.segments.filter((s) => !replaces(s));
   dropVoidProofs(journal.segments, segment, saved);
   journal.segments.push(segment);
   await keepLeavingKeys(this, stackName, region, held, journal);

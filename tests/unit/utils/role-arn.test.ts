@@ -46,6 +46,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { applyRoleArnIfSet } from '../../../src/utils/role-arn.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import {
+  awsClientDefaults,
   getAssumedRoleCredentials,
   getPreAssumeEnvCredentials,
   resetAwsClientDefaults,
@@ -134,6 +135,70 @@ describe('applyRoleArnIfSet', () => {
     expect(process.env['AWS_ACCESS_KEY_ID']).toBe('ASIA-temp-key');
     expect(process.env['AWS_SECRET_ACCESS_KEY']).toBe('temp-secret');
     expect(process.env['AWS_SESSION_TOKEN']).toBe('temp-session');
+  });
+
+  describe('the session renews itself (go-to-k/cdkd#9977)', () => {
+    const MINUTE = 60_000;
+    const answer = (key: string, minutes: number): void => {
+      mockStsSend.mockResolvedValueOnce({
+        Credentials: {
+          AccessKeyId: key,
+          SecretAccessKey: 's',
+          SessionToken: 't',
+          Expiration: new Date(Date.now() + minutes * MINUTE),
+        },
+      });
+    };
+    const assume = (refresh?: boolean): Promise<void> =>
+      applyRoleArnIfSet({
+        roleArn: 'arn:aws:iam::123456789012:role/r',
+        region: 'us-east-1',
+        ...(refresh !== undefined && { refresh }),
+      });
+    const resolve = (): Promise<{ accessKeyId: string }> =>
+      (awsClientDefaults().credentials as () => Promise<{ accessKeyId: string }>)();
+
+    beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'] }));
+    afterEach(() => void vi.useRealTimers());
+
+    it('sends no second AssumeRole while the session has time left', async () => {
+      answer('ASIA-1', 60);
+      await assume();
+      vi.setSystemTime(Date.now() + 50 * MINUTE);
+      expect((await resolve()).accessKeyId).toBe('ASIA-1');
+      expect(mockStsSend).toHaveBeenCalledOnce();
+    });
+
+    it('assumes the role once for concurrent readers, and updates the environment', async () => {
+      answer('ASIA-1', 60);
+      await assume();
+      vi.setSystemTime(Date.now() + 55 * MINUTE);
+      answer('ASIA-2', 60);
+      const keys = await Promise.all([resolve(), resolve()]);
+      expect(keys.map((k) => k.accessKeyId)).toEqual(['ASIA-2', 'ASIA-2']);
+      expect(mockStsSend).toHaveBeenCalledTimes(2);
+      expect(process.env['AWS_ACCESS_KEY_ID']).toBe('ASIA-2');
+      expect(getAssumedRoleCredentials()?.accessKeyId).toBe('ASIA-2');
+    });
+
+    it('keeps the session when a renewal fails, and waits before the next try', async () => {
+      answer('ASIA-1', 60);
+      await assume();
+      vi.setSystemTime(Date.now() + 55 * MINUTE);
+      mockStsSend.mockRejectedValueOnce(new Error('denied'));
+      expect((await resolve()).accessKeyId).toBe('ASIA-1');
+      expect((await resolve()).accessKeyId).toBe('ASIA-1');
+      expect(mockStsSend).toHaveBeenCalledTimes(2);
+      vi.setSystemTime(Date.now() + MINUTE);
+      answer('ASIA-2', 60);
+      expect((await resolve()).accessKeyId).toBe('ASIA-2');
+    });
+
+    it('stays static when the caller opts out, as cdkd local does', async () => {
+      answer('ASIA-1', 60);
+      await assume(false);
+      expect(awsClientDefaults().credentials).toMatchObject({ accessKeyId: 'ASIA-1' });
+    });
   });
 
   it('falls back to CDKD_ROLE_ARN env var when --role-arn flag is not set', async () => {
@@ -487,7 +552,7 @@ describe('applyRoleArnIfSet', () => {
       );
       // Anchored at BOTH ends, and the end anchor is the function's OWN
       // closing brace rather than the next `export`. Slicing to EOF is correct
-      // only while `applyRoleArnIfSet` happens to be the last function in the
+      // only while `assumeDeployRole` happens to be the last function in the
       // file, and slicing to `'\nexport '` only extends that by one step: any
       // sibling appended below it that is not exported — a module-private
       // helper, which is the likelier thing to add — stays INSIDE the slice and
@@ -495,15 +560,15 @@ describe('applyRoleArnIfSet', () => {
       // check green over a deleted option. A column-0 `}` on its own line ends
       // exactly one top-level function and cannot be pushed further out by
       // anything written after it.
-      const start = source.indexOf('export async function applyRoleArnIfSet');
+      const start = source.indexOf('async function assumeDeployRole');
       expect(start).toBeGreaterThan(-1);
       const close = source.indexOf('\n}\n', start);
       expect(close).toBeGreaterThan(start);
-      const applyBody = source.slice(start, close);
+      const assumeBody = source.slice(start, close);
       // A floor on the slice: a mis-anchored end would silently shrink it to
       // nothing and the `toContain` below would be the failure, not the guard.
-      expect(applyBody).toContain('const sts = new STSClient({');
-      expect(applyBody).toContain('ignoreAssumedRole: true');
+      expect(assumeBody).toContain('const sts = new STSClient({');
+      expect(assumeBody).toContain('ignoreAssumedRole: true');
     });
   });
 

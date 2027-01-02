@@ -15,7 +15,12 @@ import {
 import { canonicalizeRegion } from './aws-partition.js';
 import { readEnvCredentials } from './caller-credentials.js';
 import { describeAwsFailure } from './aws-failure-text.js';
-import { displayAwsMessage, displayIdent, ROLE_ARN_MAX_CODE_POINTS } from './display-safe.js';
+import {
+  displayAwsMessage,
+  displayIdent,
+  ROLE_ARN_MAX_CODE_POINTS,
+  safeMsg,
+} from './display-safe.js';
 
 export interface AwsCredentials {
   accessKeyId: string;
@@ -255,36 +260,12 @@ async function resolveAssumeRoleRegion(
   return 'us-east-1';
 }
 
-/**
- * Publish both ways: SDK skips env creds when AWS_PROFILE is set; cdk-local and the app see only
- * env. Keep AWS_PROFILE: synth needs its region.
- */
-export async function applyRoleArnIfSet(opts: {
-  roleArn: string | undefined;
-  region: string | undefined;
-}): Promise<void> {
-  // An explicit `--role-arn ""` must refuse, not run as the caller; an empty CDKD_ROLE_ARN means
-  // unset.
-  const roleArn =
-    opts.roleArn !== undefined ? opts.roleArn : process.env['CDKD_ROLE_ARN'] || undefined;
-  if (roleArn === undefined) return;
-
-  // Must precede the AssumeRole hop: a second run would snapshot role A as the caller's identity
-  // and overwrite env before publish refuses.
-  if (getAssumedRoleCredentials() !== undefined) {
-    throw new Error(SECOND_ROLE_PUBLISH_REFUSAL);
-  }
-
-  const logger = getLogger().child('role-arn');
-  const displayRoleArn = displayIdent(roleArn, { maxCodePoints: ROLE_ARN_MAX_CODE_POINTS });
-  logger.debug(`Assuming role ${displayRoleArn}...`);
-
-  assertSendableRoleArn(roleArn);
-
-  const sts = new STSClient({
-    ...awsClientDefaults({ ignoreAssumedRole: true }),
-    region: await resolveAssumeRoleRegion(opts.region, roleArn, displayRoleArn),
-  });
+async function assumeDeployRole(
+  roleArn: string,
+  region: string,
+  displayRoleArn: string
+): Promise<AwsCredentials> {
+  const sts = new STSClient({ ...awsClientDefaults({ ignoreAssumedRole: true }), region });
   try {
     // Sanitize the STS error message: it is AWS's text and can echo the RoleArn. Keep `cause`
     // unmasked so retry classifiers can walk `$metadata`.
@@ -310,37 +291,94 @@ export async function applyRoleArnIfSet(opts: {
     if (!AccessKeyId || !SecretAccessKey || !SessionToken) {
       throw new Error(`AssumeRole response missing credentials fields for role ${displayRoleArn}`);
     }
-    // Snapshot BEFORE the overwrite: `cdkd local` containers must get the caller's own
-    // credentials, never the assumed role.
-    setPreAssumeEnvCredentials(readEnvCredentials());
-    process.env['AWS_ACCESS_KEY_ID'] = AccessKeyId;
-    process.env['AWS_SECRET_ACCESS_KEY'] = SecretAccessKey;
-    process.env['AWS_SESSION_TOKEN'] = SessionToken;
-    setAssumedRoleCredentials({
+    return {
       accessKeyId: AccessKeyId,
       secretAccessKey: SecretAccessKey,
       sessionToken: SessionToken,
       ...(Expiration && { expiration: Expiration }),
-    });
-    // cdkd-raw-beside-safe: the same verdict as its cross-account twin above --
-    // an STS-returned `Date` in a fixed ISO-8601 form, carrying no
-    // caller-controlled bytes, beside the sanitized ARN.
-    logger.info(
-      `Assumed role ${displayRoleArn} (session expires ${Expiration?.toISOString() ?? 'unknown'})`
-    );
-    const selectedProfile = process.env['AWS_PROFILE'];
-    if (selectedProfile !== undefined && selectedProfile !== '') {
-      // Do not interpolate the profile name: it is user-controlled text bound for a terminal.
-      logger.warn(
-        'AWS_PROFILE is set and a role has been assumed. The AWS calls cdkd makes to ' +
-          'deploy and read state run as the role. The profile still decides the region, ' +
-          'it is what your CDK app resolves during synthesis, and — when you passed ' +
-          '`--profile` rather than exporting it — it is the identity a `cdkd local` ' +
-          'emulated function or task is given. See ' +
-          'https://cdkd.dev/cli-reference/#profile-vs-role-arn'
-      );
-    }
+    };
   } finally {
     sts.destroy();
+  }
+}
+
+function exportRoleEnv(credentials: AwsCredentials): void {
+  process.env['AWS_ACCESS_KEY_ID'] = credentials.accessKeyId;
+  process.env['AWS_SECRET_ACCESS_KEY'] = credentials.secretAccessKey;
+  process.env['AWS_SESSION_TOKEN'] = credentials.sessionToken;
+}
+
+/**
+ * Publish both ways: SDK skips env creds when AWS_PROFILE is set; cdk-local and the app see only
+ * env. Keep AWS_PROFILE: synth needs its region.
+ */
+export async function applyRoleArnIfSet(opts: {
+  roleArn: string | undefined;
+  region: string | undefined;
+  refresh?: boolean;
+}): Promise<void> {
+  // An explicit `--role-arn ""` must refuse, not run as the caller; an empty CDKD_ROLE_ARN means
+  // unset.
+  const roleArn =
+    opts.roleArn !== undefined ? opts.roleArn : process.env['CDKD_ROLE_ARN'] || undefined;
+  if (roleArn === undefined) return;
+
+  // Must precede the AssumeRole hop: a second run would snapshot role A as the caller's identity
+  // and overwrite env before publish refuses.
+  if (getAssumedRoleCredentials() !== undefined) {
+    throw new Error(SECOND_ROLE_PUBLISH_REFUSAL);
+  }
+
+  const logger = getLogger().child('role-arn');
+  const displayRoleArn = displayIdent(roleArn, { maxCodePoints: ROLE_ARN_MAX_CODE_POINTS });
+  logger.debug(`Assuming role ${displayRoleArn}...`);
+
+  assertSendableRoleArn(roleArn);
+
+  const region = await resolveAssumeRoleRegion(opts.region, roleArn, displayRoleArn);
+  const credentials = await assumeDeployRole(roleArn, region, displayRoleArn);
+  // Snapshot BEFORE the overwrite: `cdkd local` containers must get the caller's own
+  // credentials, never the assumed role.
+  setPreAssumeEnvCredentials(readEnvCredentials());
+  exportRoleEnv(credentials);
+  setAssumedRoleCredentials(
+    credentials,
+    opts.refresh === false
+      ? undefined
+      : async () => {
+          try {
+            const next = await assumeDeployRole(roleArn, region, displayRoleArn);
+            exportRoleEnv(next);
+            logger.debug(
+              safeMsg`Renewed the session of role ${displayRoleArn} (expires ${next.expiration?.toISOString() ?? 'unknown'})`
+            );
+            return next;
+          } catch (error) {
+            logger.warn(
+              safeMsg`Could not renew the session of role ${displayRoleArn}, which ends at ` +
+                safeMsg`${getAssumedRoleCredentials()?.expiration?.toISOString() ?? 'an unknown time'}: ` +
+                displayAwsMessage(error instanceof Error ? error.message : String(error))
+            );
+            throw error;
+          }
+        }
+  );
+  // cdkd-raw-beside-safe: the same verdict as its cross-account twin above --
+  // an STS-returned `Date` in a fixed ISO-8601 form, carrying no
+  // caller-controlled bytes, beside the sanitized ARN.
+  logger.info(
+    `Assumed role ${displayRoleArn} (session expires ${credentials.expiration?.toISOString() ?? 'unknown'})`
+  );
+  const selectedProfile = process.env['AWS_PROFILE'];
+  if (selectedProfile !== undefined && selectedProfile !== '') {
+    // Do not interpolate the profile name: it is user-controlled text bound for a terminal.
+    logger.warn(
+      'AWS_PROFILE is set and a role has been assumed. The AWS calls cdkd makes to ' +
+        'deploy and read state run as the role. The profile still decides the region, ' +
+        'it is what your CDK app resolves during synthesis, and — when you passed ' +
+        '`--profile` rather than exporting it — it is the identity a `cdkd local` ' +
+        'emulated function or task is given. See ' +
+        'https://cdkd.dev/cli-reference/#profile-vs-role-arn'
+    );
   }
 }

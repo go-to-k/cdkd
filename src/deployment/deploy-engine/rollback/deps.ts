@@ -21,6 +21,8 @@ export interface RollbackDeps {
   clearedLeftovers?: () => HandledOrphans;
   /** The deploy's records as state saves them. */
   savedRecords?: (stackName: string) => Record<string, ResourceState>;
+  /** What this deploy journaled before its credentials expire; its final segment replaces it. */
+  journalCheckpoint?: () => DeployEngine['journalCheckpoint'];
   resumedCreates: () => DeployEngine['resumedCreates'];
   /** Assigns a new map; never clear it in place. */
   resetResumedCreates: () => void;

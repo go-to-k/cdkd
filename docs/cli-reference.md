@@ -164,9 +164,16 @@ that means for your CDK app.
 
 ### When the `--role-arn` session expires
 
-The session lasts 1 hour and cdkd does not refresh it. Credentials already in
-use stay valid until they expire. If a deploy outlasts the session, run the
-command again.
+The session lasts 1 hour. cdkd assumes the role again a few minutes before it
+ends, so a longer deploy goes on. This uses the credentials that made the first
+`AssumeRole` call, and those must still be valid. If they are not, cdkd warns
+and goes on until the session ends.
+
+`cdkd local` commands do not renew the session. Start the command again after
+an hour.
+
+Credentials you export yourself cannot be renewed. See
+[When the credentials expire during a deploy](cli-rollback-limitations.md#when-the-credentials-expire-during-a-deploy).
 
 ### `--profile` vs `--role-arn`
 

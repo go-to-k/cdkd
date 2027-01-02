@@ -12,9 +12,14 @@ import { unsettledItemsOf, unsettledPropertiesOf } from '../../../state/unsettle
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
+import type { CreatedResourceSink } from '../../../provisioning/created-resource-sink.js';
+import { isJournalRequestToken } from '../../../types/rollback-journal-pending-replacement.js';
+import { extractTemplateAttributes } from '../record-shape.js';
+import { pendingReplacementOpFor } from './provision-node.js';
 import type { DeployRun } from './run.js';
 import { stampOwnUpdateMarks } from './own-update-marks.js';
 import {
+  journaledOrphanPolicy,
   journaledReads,
   NO_REPLACEMENT_ORPHAN_TYPES,
   type ReportedCreateToSettle,
@@ -208,7 +213,9 @@ export async function journaledFailedOperations(
   >,
   inFlight: readonly FailedOperation[],
   persisted: ReadonlySet<string>,
-  caughtIds: ReadonlySet<string> = new Set(inFlight.map((op) => op.logicalId))
+  caughtIds: ReadonlySet<string> = new Set(inFlight.map((op) => op.logicalId)),
+  /** Off for a force-quit: the read can outlast its exit budget. */
+  readIdentity = false
 ): Promise<FailedOperation[]> {
   const copies = new Map<FailedOperation, FailedOperation>();
   for (const op of run.failedOperations) copies.set(op, { ...op });
@@ -227,12 +234,11 @@ export async function journaledFailedOperations(
     pending.push({ ...entry, failedOp: copy });
   }
   if (pending.length > 0) {
-    // No identity read: it can outlast the force-quit's exit budget.
-    await settleReportedCreates(run.engine, run.template, engineFailed, pending, false);
+    await settleReportedCreates(run.engine, run.template, engineFailed, pending, readIdentity);
   }
   const engineIds = new Set([...copies.keys()].map((op) => op.logicalId));
   const caught = inFlight.filter((op) => !engineIds.has(op.logicalId)).map((op) => ({ ...op }));
-  await settleInFlightCreates(run, caught, persisted);
+  await settleInFlightCreates(run, caught, persisted, readIdentity);
   const journaled = [...engineFailed, ...caught];
   stampOwnUpdateMarks(run.engine, journaled);
   // Read here, not when the operation was caught: AWS can accept it during the journal write.
@@ -289,7 +295,7 @@ async function journalLateOutcomes(
   }
 }
 
-function resourceKeyOf(op: FailedOperation): string[] {
+export function resourceKeyOf(op: FailedOperation): string[] {
   const keys: string[] = [];
   if (typeof op.physicalId === 'string' && op.physicalId !== '') {
     keys.push(`${op.logicalId}\u0000id\u0000${op.physicalId}`);
@@ -310,10 +316,12 @@ function resourceKeyOf(op: FailedOperation): string[] {
 export async function settleInFlightCreates(
   run: Pick<DeployRun, 'engine' | 'template' | 'newResources' | 'inFlightCreatedSinks'>,
   inFlight: FailedOperation[],
-  persisted: ReadonlySet<string> = new Set()
+  persisted: ReadonlySet<string> = new Set(),
+  readIdentity = false
 ): Promise<void> {
   const pending: ReportedCreateToSettle[] = [];
   const oldGone: Array<{ op: FailedOperation; replacedPhysicalId: string }> = [];
+  const running: FailedOperation[] = [];
   for (const op of inFlight) {
     if (op.changeType === 'DELETE') continue;
     const unrecorded = unrecordedPhysicalId(run, op);
@@ -352,7 +360,10 @@ export async function settleInFlightCreates(
       continue;
     }
     const sink = run.inFlightCreatedSinks.get(op.logicalId);
-    if (sink?.report === undefined) continue;
+    if (sink?.report === undefined) {
+      if (sink !== undefined) running.push(...runningRequestOps(run, op, sink));
+      continue;
+    }
     const held = run.newResources[op.logicalId] ?? op.previousState;
     const replaced =
       op.changeType === 'UPDATE' && held?.physicalId !== undefined && held.physicalId !== ''
@@ -361,9 +372,9 @@ export async function settleInFlightCreates(
     if (op.changeType === 'UPDATE' && replaced === undefined) continue;
     pending.push({ sink, failedOp: op, ...(replaced && { replaced }), refused: false });
   }
+  inFlight.push(...running);
   if (pending.length === 0) return;
-  // No identity read: it can outlast the force-quit's exit budget.
-  await settleReportedCreates(run.engine, run.template, inFlight, pending, false);
+  await settleReportedCreates(run.engine, run.template, inFlight, pending, readIdentity);
   for (const { op, replacedPhysicalId } of oldGone) {
     op.oldDeletedBeforeCreate = true;
     op.recreateToken ??= recreateTokenField().recreateToken;
@@ -378,6 +389,39 @@ export async function settleInFlightCreates(
       }
     }
   }
+}
+
+/** Notes the request on a create itself; answers the extra op a replacement's create needs. */
+function runningRequestOps(
+  run: Pick<DeployRun, 'engine' | 'template' | 'newResources'>,
+  op: FailedOperation,
+  sink: CreatedResourceSink
+): FailedOperation[] {
+  const { requestToken } = sink;
+  if (requestToken === undefined || !isJournalRequestToken(requestToken)) return [];
+  if (op.changeType === 'CREATE') {
+    op.provisionedBy = 'cc-api';
+    op.pendingCloudControlRequest = { requestToken, abandonedAt: Date.now() };
+    op.deletionPolicy = journaledOrphanPolicy(
+      extractTemplateAttributes(run.template, op.logicalId).deletionPolicy
+    );
+    if (sink.nameGeneration !== undefined) op.nameGeneration = sink.nameGeneration;
+    return [];
+  }
+  const replaced = run.newResources[op.logicalId] ?? op.previousState;
+  if (replaced?.physicalId === undefined || replaced.physicalId === '') return [];
+  return [
+    pendingReplacementOpFor(
+      run.engine,
+      run.template,
+      op.logicalId,
+      op.resourceType,
+      replaced,
+      requestToken,
+      false,
+      run.engine.replacementRun.attemptedNameGeneration.get(op.logicalId)
+    ),
+  ];
 }
 
 function replacedResourceGone(
