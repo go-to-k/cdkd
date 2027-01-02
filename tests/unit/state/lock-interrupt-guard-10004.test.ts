@@ -5,6 +5,7 @@
  * `specs/tla/held-interrupt/CdkdHeldInterrupt.tla`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import fc from 'fast-check';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { LockManager } from '../../../src/state/lock-manager.js';
@@ -89,6 +90,56 @@ describe('an interrupt while a stack lock is held', () => {
     expect(delivered).toEqual([]);
     await locks.releaseLock('A', 'us-east-1');
     expect(delivered).toEqual(['SIGINT:']);
+  });
+
+  it('property: a signal during any lock is delivered once, and only when none is left', async () => {
+    const step = fc.record({
+      op: fc.constantFrom('take', 'take', 'free', 'free', 'signal', 'refused'),
+      stack: fc.constantFrom('A', 'B', 'C'),
+    });
+    await fc.assert(
+      fc.asyncProperty(fc.array(step, { maxLength: 14 }), async (steps) => {
+        const fake = new FakeLockS3();
+        const manager = new LockManager(
+          fake.client(),
+          { bucket: 'b', prefix: 'cdkd' },
+          { disableRenewal: true }
+        );
+        const seen: number[] = [];
+        lockInterruptGuardTestSeam.deliver = () => void seen.push(fake.objects.size);
+        const held = new Set<string>();
+        let waiting = false;
+        let due = 0;
+        const free = async (stack: string): Promise<void> => {
+          if (!held.delete(stack)) return;
+          await manager.releaseLock(stack, 'us-east-1');
+          if (held.size === 0 && waiting) {
+            waiting = false;
+            due++;
+          }
+        };
+        for (const { op, stack } of steps) {
+          if (op === 'take' && !held.has(stack)) {
+            expect(await manager.acquireLock(stack, 'us-east-1')).toBe(true);
+            held.add(stack);
+          } else if (op === 'refused') {
+            fake.failPuts.push(s3Status('AccessDenied', 403));
+            await expect(manager.acquireLock('D', 'us-east-1')).rejects.toThrow();
+          } else if (op === 'free') await free(stack);
+          // A second signal force-quits, which the run does not survive.
+          else if (op === 'signal' && held.size > 0 && !waiting) {
+            process.emit('SIGINT', 'SIGINT');
+            waiting = true;
+          }
+          expect(interruptHeld()).toBe(waiting);
+          expect(process.listenerCount('SIGINT')).toBe(held.size > 0 ? 1 : 0);
+          expect(seen).toHaveLength(due);
+        }
+        for (const stack of [...held]) await free(stack);
+        expect(seen).toEqual(Array.from({ length: due }, () => 0));
+        expect(process.listenerCount('SIGINT')).toBe(0);
+      })
+    );
   });
 
   it('notes that the run took a lock, for a reader that leaves the pipe (#10006)', async () => {
