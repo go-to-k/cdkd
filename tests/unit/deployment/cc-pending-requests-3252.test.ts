@@ -524,7 +524,7 @@ describe('resolvePendingCloudControlRequests (#3252)', () => {
         }),
       logger: logger(),
     });
-    expect(resume).toHaveBeenCalledWith(expect.objectContaining({ logicalId: 'Taken' }), 'taken-id');
+    expect(resume).toHaveBeenCalledWith(expect.objectContaining({ logicalId: 'Taken' }), 'taken-id', undefined);
     const ops = journal.current()!.segments[0]!.failedOperations!;
     expect(ops.find((o) => o.logicalId === 'Taken')!.pendingCloudControlRequest).toEqual({
       requestToken: 't1',
@@ -985,5 +985,73 @@ describe('resolvePendingCloudControlRequests: what it prints and settles (#3252)
     const [op] = journal.current()!.segments[0]!.failedOperations!;
     expect(op!.physicalId).toBe('my-group');
     expect(op!.createdIdentifierUnique).toBeUndefined();
+  });
+
+  const named = async (
+    answer: boolean | 'unanswered',
+    over: { acceptedAt?: number; completedAt?: number; secret?: boolean } = {}
+  ) => {
+    const { acceptedAt = 100, completedAt = 200, secret = false } = over;
+    const op = pendingOp('Logs', 't1');
+    op.pendingCloudControlRequest = {
+      requestToken: 't1',
+      abandonedAt: 1,
+      ...(acceptedAt > 0 && { acceptedAt }),
+    };
+    if (secret) op.attemptedProperties = { Name: '{{resolve:secretsmanager:s}}' };
+    const journal = memoryJournal(journalOf(op));
+    const resume = vi.fn(() => true);
+    const createdByRequest = vi.fn(async () => answer);
+    const error = await resolvePendingCloudControlRequests({
+      ...base,
+      identifierUnique: () => Promise.resolve(false),
+      journal,
+      loaded: structuredClone(journal.current()),
+      stateResources: {},
+      resume,
+      reader: () => ({
+        ...readerOf({
+          t1: {
+            status: 'succeeded',
+            identifier: 'my-group',
+            ...(completedAt > 0 && { completedAt }),
+          },
+        }),
+        createdByRequest,
+      }),
+      logger: logger(),
+    }).then(
+      () => undefined,
+      (e: unknown) => e as Error
+    );
+    return { resume, createdByRequest, error, journal };
+  };
+
+  it('resumes a named create whose creation time proves it is the request’s (#9977)', async () => {
+    const { resume, createdByRequest } = await named(true);
+    expect(createdByRequest).toHaveBeenCalledExactlyOnceWith('AWS::Logs::LogGroup', 'my-group', 100, 200);
+    expect(resume).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'my-group', {
+      acceptedAt: 100,
+      completedAt: 200,
+    });
+  });
+
+  it('keeps the request and refuses when AWS does not answer the read of a named create (#9977)', async () => {
+    const { resume, error, journal } = await named('unanswered');
+    expect(resume).not.toHaveBeenCalled();
+    expect(error).toMatchObject({ code: 'CC_PENDING_REQUEST_UNRESOLVED' });
+    expect(journal.writes).toBe(0);
+    expect(
+      journal.current()!.segments[0]!.failedOperations![0]!.pendingCloudControlRequest
+    ).toMatchObject({ requestToken: 't1', acceptedAt: 100 });
+  });
+
+  it('never resumes a named create without that proof (#9977)', async () => {
+    expect((await named(false)).resume).not.toHaveBeenCalled();
+    for (const over of [{ acceptedAt: 0 }, { completedAt: 0 }, { secret: true }]) {
+      const { resume, createdByRequest } = await named(true, over);
+      expect(createdByRequest).not.toHaveBeenCalled();
+      expect(resume).not.toHaveBeenCalled();
+    }
   });
 });

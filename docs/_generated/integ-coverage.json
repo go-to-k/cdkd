@@ -2609,6 +2609,7 @@
       "resourceType": "AWS::EC2::EIP",
       "integs": [
         "cc-removal-read-back-groups",
+        "deploy-credential-expiry",
         "ec2-association-replace",
         "ec2-eip-instance-association",
         "ec2-vpc",
@@ -2621,6 +2622,9 @@
       ],
       "signals": {
         "cc-removal-read-back-groups": [
+          "l1"
+        ],
+        "deploy-credential-expiry": [
           "l1"
         ],
         "ec2-association-replace": [
@@ -2777,6 +2781,7 @@
         "creation-policy-cfn-init",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -2985,6 +2990,9 @@
           "l2"
         ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -3388,6 +3396,7 @@
         "db-cluster-major-upgrade",
         "declared-empty-lists",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -3590,6 +3599,10 @@
           "literal"
         ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
+          "l1",
           "l2"
         ],
         "destroy-interrupt": [
@@ -4061,6 +4074,7 @@
         "creation-policy-cfn-init",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -4256,6 +4270,9 @@
           "l2"
         ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -4639,6 +4656,7 @@
         "cross-stack-move-holder",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -4845,6 +4863,9 @@
           "l2"
         ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -5235,6 +5256,7 @@
         "db-cluster-major-upgrade",
         "declared-empty-lists",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "diff-cross-stack-ssm",
         "docdb-neptune",
@@ -5390,6 +5412,9 @@
           "l1"
         ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -5781,6 +5806,7 @@
         "db-cluster-major-upgrade",
         "declared-empty-lists",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
@@ -6044,6 +6070,9 @@
           "l1"
         ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -6554,6 +6583,7 @@
         "cross-stack-move-holder",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -6750,6 +6780,9 @@
           "l2"
         ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -7153,6 +7186,7 @@
         "declared-default-in-place",
         "declared-empty-lists",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
@@ -7453,6 +7487,9 @@
           "l1"
         ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -8052,6 +8089,7 @@
         "creation-policy-cfn-init",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
@@ -8255,6 +8293,9 @@
           "l2"
         ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -9209,6 +9250,7 @@
       "resourceType": "AWS::EFS::FileSystem",
       "integs": [
         "cc-to-sdk-reroute-mount-target",
+        "deploy-credential-expiry",
         "drift-revert-vpc",
         "drift-unread-properties",
         "drift-verbatim-readback",
@@ -9225,6 +9267,9 @@
       ],
       "signals": {
         "cc-to-sdk-reroute-mount-target": [
+          "l1"
+        ],
+        "deploy-credential-expiry": [
           "l1"
         ],
         "drift-revert-vpc": [
@@ -9278,6 +9323,7 @@
       "resourceType": "AWS::EFS::MountTarget",
       "integs": [
         "cc-to-sdk-reroute-mount-target",
+        "deploy-credential-expiry",
         "drift-revert-vpc",
         "ecs-fargate",
         "efs-lambda",
@@ -9287,6 +9333,9 @@
         "cc-to-sdk-reroute-mount-target": [
           "l1",
           "literal"
+        ],
+        "deploy-credential-expiry": [
+          "l1"
         ],
         "drift-revert-vpc": [
           "l1"
@@ -12473,6 +12522,7 @@
         "custom-resource-url-expiry",
         "data-pipeline",
         "deep-getatt-chains",
+        "deploy-credential-expiry",
         "deploy-first-force-quit",
         "deploy-force-quit-rollback",
         "destroy-cr-provider-log-group",
@@ -12782,6 +12832,9 @@
         ],
         "deep-getatt-chains": [
           "l1"
+        ],
+        "deploy-credential-expiry": [
+          "l2"
         ],
         "deploy-first-force-quit": [
           "l2"
@@ -14192,6 +14245,7 @@
       "integs": [
         "cc-rds-instance-updates",
         "cc-rds-omissions",
+        "deploy-credential-expiry",
         "final-snapshot-delete-parameters",
         "getatt-rds-docdb-attributes",
         "global-cluster-and-force-options",
@@ -14219,6 +14273,9 @@
         ],
         "cc-rds-omissions": [
           "literal"
+        ],
+        "deploy-credential-expiry": [
+          "l1"
         ],
         "final-snapshot-delete-parameters": [
           "l1",
@@ -14330,6 +14387,7 @@
         "cc-final-snapshot-handlers",
         "cc-rds-instance-updates",
         "cc-rds-omissions",
+        "deploy-credential-expiry",
         "getatt-rds-docdb-attributes",
         "import-attribute-readback-final",
         "list-parameters",
@@ -14362,6 +14420,9 @@
         ],
         "cc-rds-omissions": [
           "literal"
+        ],
+        "deploy-credential-expiry": [
+          "l1"
         ],
         "getatt-rds-docdb-attributes": [
           "l1"

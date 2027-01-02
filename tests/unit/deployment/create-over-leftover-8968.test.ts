@@ -11,6 +11,7 @@ vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
 });
 
 import { createOverOwnLeftover, deleteDroppedCustomLeftovers, LeftoverRun } from '../../../src/deployment/deploy-engine/create-over-leftover.js';
+import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 import { guardedReplacementCreate } from '../../../src/deployment/deploy-engine/create.js';
 import { writeRollbackJournalSegment } from '../../../src/deployment/deploy-engine/rollback/journal-write.js';
 import { ResourceDeadlineStoppedError, withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
@@ -279,6 +280,107 @@ describe('createOverOwnLeftover (go-to-k/cdkd#8968)', () => {
     const { engine } = engineWith();
     await expect(createOverOwnLeftover(engine, input, refusedOnce(error))).rejects.toBe(error);
     expect(calls).toEqual(['create']);
+  });
+
+  describe('of a type with a name for its id (go-to-k/cdkd#9977)', () => {
+    const DB = 'AWS::RDS::DBInstance';
+    const db = { ...input, resourceType: DB };
+    const left = (extra: Record<string, unknown> = {}) =>
+      failedCreate({ resourceType: DB, physicalId: 'my-db', createdResourceIdentity: 'db-A', ...extra });
+    const dbEngine = (failed: unknown[], live: string) => {
+      const { engine } = engineWith({ failed });
+      const provider = { delete: del, resourceIdentity: vi.fn(async () => live) };
+      const registry = engine.rollbackDeps().providerRegistry as unknown as Record<string, unknown>;
+      registry['getProviderFor'] = () => ({ provider, provisionedBy: 'sdk' });
+      registry['getProvider'] = () => provider;
+      return engine;
+    };
+
+    it('deletes the leftover when AWS still holds the journaled identity', async () => {
+      await expect(
+        createOverOwnLeftover(dbEngine([left()], 'db-A'), db, refusedOnce())
+      ).resolves.toBe('made');
+      expect(calls).toEqual(['create', 'journal', 'delete my-db', 'create']);
+    });
+
+    it.each<[string, unknown, string]>([
+      ['the name now holds another resource', left(), 'db-B'],
+      ['no identity was journaled', left({ createdResourceIdentity: undefined }), 'db-A'],
+      ['a snapshot policy applies', left({ deletionPolicy: 'Snapshot' }), 'db-A'],
+    ])('deletes nothing when %s', async (_why, op, live) => {
+      const error = refusal();
+      await expect(
+        createOverOwnLeftover(dbEngine([op], live), db, refusedOnce(error))
+      ).rejects.toBe(error);
+      expect(calls).toEqual(['create', 'journal']);
+    });
+  });
+
+  describe('of a NAT gateway, whose create AWS accepts and fails later (go-to-k/cdkd#9977)', () => {
+    const NAT = 'AWS::EC2::NatGateway';
+    const LEFT_NAT = 'nat-0aaaaaaaaaaaaaaaa';
+    const nat = { ...input, resourceType: NAT };
+    const left = failedCreate({ resourceType: NAT, physicalId: LEFT_NAT });
+    const natEngine = (atStart: unknown[] | undefined, opts: Parameters<typeof engineWith>[0] = {}) => {
+      const made = engineWith(opts);
+      Object.assign(made.engine, {
+        replacementRun: {
+          customNoEchoValues: new Map(),
+          oldDeletedBeforeCreate: new Set(),
+          ccCreateSegments:
+            atStart === undefined ? undefined : [{ operations: [], failedOperations: atStart }],
+        },
+      });
+      return made;
+    };
+    const create = async (): Promise<string> => {
+      calls.push('create');
+      return 'made';
+    };
+
+    it('deletes the leftover before the create, without reading the journal again', async () => {
+      const { engine } = natEngine([left]);
+      await expect(createOverOwnLeftover(engine, nat, create)).resolves.toBe('made');
+      expect(calls).toEqual([`delete ${LEFT_NAT}`, 'create']);
+      expect(engine.leftoverRun.cleared).toHaveLength(1);
+    });
+
+    it('sends no create over the leftover once a sibling has failed', async () => {
+      const { engine } = natEngine([left], { interrupted: true });
+      engine.interruptCause = 'sibling-failure';
+      const error: unknown = await createOverOwnLeftover(engine, nat, create).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(InterruptedError);
+      expect((error as Error).message).toContain('another resource failed');
+      // Nothing was sent, so no failed create is journaled for it.
+      expect(isRefusedBeforeApplying(error, nat.logicalId)).toBe(true);
+      expect(calls).toEqual([]);
+    });
+
+    it('still re-creates a resource whose old copy is already deleted', async () => {
+      const { engine } = natEngine([left], { interrupted: true });
+      engine.replacementRun.oldDeletedBeforeCreate.add('Vpce');
+      await expect(createOverOwnLeftover(engine, nat, create)).resolves.toBe('made');
+    });
+
+    it('reads nothing when the journal was absent at the start', async () => {
+      const { engine } = natEngine(undefined);
+      await createOverOwnLeftover(engine, nat, create);
+      expect(calls).toEqual(['create']);
+    });
+
+    it.each<[string, Record<string, unknown>, Parameters<typeof engineWith>[0]]>([
+      ['a policy keeps it', { deletionPolicy: 'Retain' }, {}],
+      [
+        'another stack records it',
+        {},
+        { other: { Theirs: { resourceType: NAT, physicalId: LEFT_NAT, properties: {} } } },
+      ],
+      ['it is another logical id’s', { logicalId: 'Twin' }, {}],
+    ])('still creates, deleting nothing, when %s', async (_why, extra, opts) => {
+      const { engine } = natEngine([{ ...left, ...extra }], opts);
+      await expect(createOverOwnLeftover(engine, nat, create)).resolves.toBe('made');
+      expect(calls).toEqual(['create']);
+    });
   });
 
   describe('of a custom resource, whose handler refuses nothing', () => {

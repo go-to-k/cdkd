@@ -16,6 +16,22 @@ export interface DagExecuteOptions {
   continueAfterFailure?: boolean;
 }
 
+const STOPPED_BY_SIBLING = Symbol.for('cdkd.stoppedBySibling');
+
+/** For a node that stops because another one failed: its error is never reported as the cause. */
+export function markStoppedBySibling<E extends Error>(error: E): E {
+  return Object.defineProperty(error, STOPPED_BY_SIBLING, { value: true });
+}
+
+function isStoppedBySibling(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 10 && current instanceof Error; depth++) {
+    if (STOPPED_BY_SIBLING in current) return true;
+    current = current.cause;
+  }
+  return false;
+}
+
 export class DagExecutor<T = unknown> {
   private nodes = new Map<string, DagNode<T>>();
   private logger = getLogger().child('DagExecutor');
@@ -240,7 +256,7 @@ export class DagExecutor<T = unknown> {
           // state save and rollback.
           if (errors.length > 0) {
             this.redispatch = undefined;
-            reject(errors[0]!.error);
+            reject((errors.find((e) => !isStoppedBySibling(e.error)) ?? errors[0]!).error);
             return;
           }
           const stillPending = [...this.nodes.values()].some((n) => n.state === 'pending');

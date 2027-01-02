@@ -26,6 +26,7 @@ const REFS_ON_AWAIT = ['provisioning/describe-type.ts'];
  */
 const NOT_AWAITED = {
   'deployment/deploy-engine/deploy-flow/used-assets-check.ts': 1,
+  'deployment/deploy-engine/execute/expiry-checkpoint.ts': 1,
   'deployment/noecho-mac-key-notice.ts': 2,
   'deployment/noecho-value-macs.ts': 1,
   'provisioning/cloud-control/create-slot.ts': 1,

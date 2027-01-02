@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { deferInterrupts, startInterruptWatch } from '../provisioning/interrupt-watch.js';
 import { markNotGone } from '../provisioning/not-gone.js';
 import { markNonRetryable } from './retryable-errors/marks.js';
+import { isExpiredCredentialsError } from '../utils/expired-credentials.js';
 
 /**
  * Not a true abort: the provider call keeps running after timeout, so loops must check the
@@ -388,13 +389,25 @@ export function deadlineWaiterConfig<
   // `get` throw.
   const send = client.send.bind(client) as (...args: never[]) => unknown;
   const guarded = Object.create(client) as C;
+  // A waiter reads any unknown error as "poll again", so only an abort ends it early.
+  const expired = new AbortController();
   Object.defineProperty(guarded, 'send', {
-    value: (...args: never[]): unknown => {
-      if (enclosingDeadlineExpired()) return Promise.reject(new ResourceDeadlineStoppedError());
-      return send(...args);
+    value: async (...args: never[]): Promise<unknown> => {
+      if (enclosingDeadlineExpired()) throw new ResourceDeadlineStoppedError();
+      try {
+        return await send(...args);
+      } catch (error) {
+        if (isExpiredCredentialsError(error)) expired.abort();
+        throw error;
+      }
     },
   });
-  return { ...config, client: guarded, ...deadlineAbortOption(signal) };
+  const outer = withEnclosingDeadlineSignal(signal);
+  return {
+    ...config,
+    client: guarded,
+    abortSignal: outer === undefined ? expired.signal : AbortSignal.any([outer, expired.signal]),
+  };
 }
 
 export function enclosingDeadlineSignal(): AbortSignal | undefined {

@@ -45,7 +45,7 @@ import {
   unaddressableFailedCreateMessage,
 } from './applied-nothing.js';
 import { rollbackExecutorContext } from './context.js';
-import { writeRollbackJournalSegment } from './journal-write.js';
+import { dropJournalCheckpoint, writeRollbackJournalSegment } from './journal-write.js';
 import {
   deletedOutsideCdkdMessage,
   partitionDeletedOutsideCdkd,
@@ -117,6 +117,7 @@ export async function settleJournalAfterSuccess(
     );
     return 0;
   }
+  await dropJournalCheckpoint(deps, stackName);
   let nestedLeft = 0;
   const foreignHolderFor = foreignHolderResolver(deps);
   const deployRunId = deps.options.eventRecorder?.runId;
@@ -439,7 +440,8 @@ async function orphanUntakenResumes(
           provisionedBy: 'cc-api',
           physicalId: resumed.identifier,
           physicalIdRecoveredFromError: true,
-          createdIdentifierUnique: true,
+          // A name can go to another owner later, so it must not license a delete by itself.
+          ...(resumed.createdWithin === undefined && { createdIdentifierUnique: true }),
         };
       }
     );

@@ -15,7 +15,12 @@ import {
   withChildJournalProbe,
 } from '../../../src/deployment/prior-attempt-scope.js';
 import { settleJournalAfterCleanRollback } from '../../../src/deployment/deploy-engine/rollback/settle.js';
-import { writeRollbackJournalSegment } from '../../../src/deployment/deploy-engine/rollback/journal-write.js';
+import {
+  dropJournalCheckpoint,
+  writeRollbackJournalSegment,
+} from '../../../src/deployment/deploy-engine/rollback/journal-write.js';
+import { JournalCheckpoint } from '../../../src/deployment/deploy-engine/execute/journal-checkpoint.js';
+import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import type { RollbackDeps } from '../../../src/deployment/deploy-engine/rollback/deps.js';
 import { classifyFailedOp } from '../../../src/deployment/rollback-executor/plan/failed-ops.js';
 import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
@@ -44,6 +49,8 @@ describe('withChildJournalProbe (go-to-k/cdkd#8256)', () => {
     ['wrote a segment it kept (--no-rollback, a partial rollback)', ['recorded', 'written'], false],
     ['rolled itself back cleanly and popped its segment', ['recorded', 'written', 'popped'], true],
     ['popped its segment and kept a failed-only one', ['recorded', 'written', 'popped', 'written'], false],
+    ['replaced its checkpoint and popped the last segment', ['recorded', 'written', 'written', 'replaced', 'popped'], true],
+    ['replaced its checkpoint with a segment it kept', ['recorded', 'written', 'written', 'replaced'], false],
     ['wrote two segments and popped one', ['recorded', 'written', 'written', 'popped'], false],
   ])('a child that %s: leftNothing is %s', async (_name, steps, leftNothing) => {
     expect(await run(steps)).toMatchObject({ leftNothing });
@@ -93,11 +100,61 @@ describe('withChildJournalProbe (go-to-k/cdkd#8256)', () => {
     const empty = await withChildJournalProbe(CHILD, async () => {
       noteChildProgress(CHILD, 'recorded');
       await write();
-      await writeRollbackJournalSegment(deps, CHILD, [], [], 'no-rollback-failure', false);
+      await writeRollbackJournalSegment({} as RollbackDeps, CHILD, [], [], 'no-rollback-failure', false);
       await settleJournalAfterCleanRollback(popping, CHILD, [], false);
       throw thrown();
     });
     expect(empty).toMatchObject({ leftNothing: true });
+  });
+
+  it('a checkpoint the last segment replaces, or a drop removes, is not counted beside it', async () => {
+    const drop = vi.fn(async () => 1);
+    const deps = {
+      stateBackend: {
+        appendRollbackJournalSegment: vi.fn(async () => undefined),
+        dropRollbackJournalSegments: drop,
+        popRollbackJournalSegment: vi.fn(async () => undefined),
+      },
+      stackRegion: 'us-east-1',
+      options: { parentStackInfo: {} },
+      journalCheckpoint: () => checkpoint,
+      logger: { debug: vi.fn(), warn: vi.fn(), info: vi.fn() },
+      secretsRun: () => ({ perResourceSecrets: new Map(), perResourceTemplateProps: new Map() }),
+      noEchoRun: () => ({}),
+      noEchoDeps: () => ({}),
+    } as unknown as RollbackDeps;
+    const checkpoint = new JournalCheckpoint();
+    const op = { logicalId: 'Q', changeType: 'UPDATE', resourceType: 'AWS::SQS::Queue' };
+    const write = (reason: RollbackJournalSegment['reason']) =>
+      writeRollbackJournalSegment(deps, CHILD, [op as never], [], reason, false);
+    const probed = (end: () => Promise<unknown>) =>
+      withChildJournalProbe(CHILD, async () => {
+        checkpoint.timestamps.clear();
+        await write('interrupted');
+        checkpoint.timestamps.add(1);
+        await end();
+        throw thrown();
+      });
+    const replaced = await probed(async () => {
+      await write('auto-rollback-clean');
+      await settleJournalAfterCleanRollback(deps, CHILD, [], false);
+    });
+    expect(replaced).toMatchObject({ leftNothing: true });
+    const keptAfterPop = await probed(async () => {
+      await write('auto-rollback-clean');
+      await settleJournalAfterCleanRollback(deps, CHILD, [], false);
+      await write('no-rollback-failure');
+    });
+    expect(keptAfterPop).toMatchObject({ leftNothing: false });
+    expect(checkpoint.replaced.size).toBeGreaterThan(0);
+    expect([...checkpoint.timestamps].filter((t) => checkpoint.replaced.has(t))).toEqual([]);
+    const afterDrop = await probed(async () => {
+      await dropJournalCheckpoint(deps, CHILD);
+      await write('auto-rollback-clean');
+      await settleJournalAfterCleanRollback(deps, CHILD, [], false);
+    });
+    expect(drop).toHaveBeenCalledOnce();
+    expect(afterDrop).toMatchObject({ leftNothing: true });
   });
 
   it("a clean rollback's settle notes the segment it popped, and not one it failed to pop", async () => {
