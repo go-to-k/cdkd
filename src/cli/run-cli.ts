@@ -7,6 +7,7 @@ import { pasteableCommand } from '../utils/pasteable-command.js';
 import { inspect } from 'node:util';
 import { terminalSafe } from '../utils/display-safe.js';
 import { writeStderr } from '../utils/terminal-write.js';
+import { exitAfterOutput } from '../utils/exit-after-output.js';
 
 export const UNSETTLED_COMMAND_EXIT_CODE = 70;
 
@@ -40,7 +41,7 @@ export function runCli(main: () => Promise<void>): void {
     () => {
       settled = true;
     },
-    (error: unknown) => {
+    async (error: unknown) => {
       settled = true;
       // Match by code: importing the class would load commander before `index.ts` answers a bare
       // `--version`.
@@ -51,7 +52,8 @@ export function runCli(main: () => Promise<void>): void {
         typeof usage.exitCode === 'number'
       ) {
         writeStderr(`${usage.message}\n`);
-        process.exit(usage.exitCode);
+        await exitAfterOutput(usage.exitCode);
+        return;
       }
       console.error(
         'Fatal error:',
@@ -61,7 +63,7 @@ export function runCli(main: () => Promise<void>): void {
             : inspect(error, { colors: process.stderr.hasColors?.() === true })
         )
       );
-      process.exit(1);
+      await exitAfterOutput(1);
     }
   );
 }
