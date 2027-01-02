@@ -1,4 +1,5 @@
 import type { CloudControlProvider } from '../cloud-control-provider.js';
+import { readCcResourceModelOutcome } from './read.js';
 import { getTopLevelReadOnlyProperties } from '../read-only-properties.js';
 
 const CREATION_TIME = /^(Create|Created|Creation)(Time|Date|DateTime|TimeStamp|Timestamp|At|On)$/;
@@ -20,7 +21,7 @@ export async function creationTimeProperties(resourceType: string): Promise<stri
 
 /**
  * One resource holds a name at a time, so the one created while the request ran is the request's;
- * any doubt answers false.
+ * any doubt answers false. `unanswered`: AWS could not be read for now, so ask again later.
  */
 export async function createdByRequest(
   this: CloudControlProvider,
@@ -28,11 +29,12 @@ export async function createdByRequest(
   identifier: string,
   acceptedAt: number,
   completedAt: number
-): Promise<boolean> {
+): Promise<boolean | 'unanswered'> {
   const names = await creationTimeProperties(resourceType);
   if (names.length === 0) return false;
-  const model = await this.readCcResourceModel(resourceType, identifier);
-  const times = names.map((name) => instantOf(model?.[name])).filter((t) => t !== undefined);
+  const read = await readCcResourceModelOutcome.call(this, resourceType, identifier);
+  if (!('model' in read)) return read.transient || read.unanswered === true ? 'unanswered' : false;
+  const times = names.map((name) => instantOf(read.model[name])).filter((t) => t !== undefined);
   // Some services cut their creation time to the second.
   const from = Math.floor(acceptedAt / 1000) * 1000;
   return times.length > 0 && times.every((t) => t >= from && t <= completedAt);

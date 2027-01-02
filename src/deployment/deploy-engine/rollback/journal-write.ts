@@ -97,6 +97,7 @@ export async function writeRollbackJournalSegment(
     };
     const cleared = deps.clearedLeftovers?.() ?? [];
     const replaces = ownCheckpoint(deps);
+    const replaced = [...(deps.journalCheckpoint?.().timestamps ?? [])];
     if (replaces !== undefined) noteChildProgress(stackName, 'replaced');
     onSend?.();
     const append = deps.stateBackend.appendRollbackJournalSegment(
@@ -111,6 +112,7 @@ export async function writeRollbackJournalSegment(
       append,
       deps.options.parentStackInfo === undefined ? stackName : undefined
     );
+    for (const old of replaced) deps.journalCheckpoint?.().timestamps.delete(old);
     deps.logger.debug(safeMsg`Rollback journal segment written (${reason})`);
     return true;
   } catch (journalError) {

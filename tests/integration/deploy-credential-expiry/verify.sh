@@ -94,10 +94,12 @@ cleanup() {
       aws iam delete-role --role-name "${ROLE_NAME}" && break
       sleep 5
     done
-    local role_gone=0
+    local role_gone=0 role_read
     # IAM can still show a role for some seconds after its delete.
     for _ in 1 2 3 4 5 6; do
-      aws iam get-role --role-name "${ROLE_NAME}" 2>&1 >/dev/null | grep -qiE 'NoSuchEntity|cannot be found' && role_gone=1 && break
+      # Not piped: under pipefail the refusal itself would fail the pipe.
+      role_read="$(aws iam get-role --role-name "${ROLE_NAME}" 2>&1)"
+      grep -qiE 'NoSuchEntity|cannot be found' <<<"${role_read}" && role_gone=1 && break
       sleep 5
     done
     if [ "${role_gone}" -ne 1 ]; then
@@ -232,6 +234,16 @@ cache_created() {
     --query 'ServerlessCaches[0].CreateTime' --output text
 }
 CACHE_CREATED="$(cache_created)"
+# A takeover trusts a finished request's EventTime as the time it ended, so it must not move.
+CACHE_TOKEN="$(jq -r '.segments[-1].failedOperations[] | select(.logicalId == "Cache") | .pendingCloudControlRequest.requestToken' <<<"${JOURNAL}")"
+aws cloudcontrol wait resource-request-success --request-token "${CACHE_TOKEN}" --region "${REGION}"
+cache_ended() {
+  aws cloudcontrol get-resource-request-status --request-token "${CACHE_TOKEN}" --region "${REGION}" \
+    --query 'ProgressEvent.EventTime' --output text
+}
+CACHE_ENDED="$(cache_ended)"
+sleep 5
+[ "$(cache_ended)" = "${CACHE_ENDED}" ] || fail "a finished request's EventTime moves, so it is not the time the request ended"
 FIXTURE_SLOW=true cdkd deploy "${KNOWN}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
   >"${AGAIN_LOG}" 2>&1 || fail "known: the second deploy failed" "${AGAIN_LOG}"
 cat "${AGAIN_LOG}"

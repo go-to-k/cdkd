@@ -325,6 +325,7 @@ describe('createOverOwnLeftover (go-to-k/cdkd#8968)', () => {
       Object.assign(made.engine, {
         replacementRun: {
           customNoEchoValues: new Map(),
+          oldDeletedBeforeCreate: new Set(),
           ccCreateSegments:
             atStart === undefined ? undefined : [{ operations: [], failedOperations: atStart }],
         },
@@ -341,6 +342,18 @@ describe('createOverOwnLeftover (go-to-k/cdkd#8968)', () => {
       await expect(createOverOwnLeftover(engine, nat, create)).resolves.toBe('made');
       expect(calls).toEqual([`delete ${LEFT_NAT}`, 'create']);
       expect(engine.leftoverRun.cleared).toHaveLength(1);
+    });
+
+    it('sends no create over the leftover once a sibling has failed', async () => {
+      const { engine } = natEngine([left], { interrupted: true });
+      await expect(createOverOwnLeftover(engine, nat, create)).rejects.toThrow(InterruptedError);
+      expect(calls).toEqual([]);
+    });
+
+    it('still re-creates a resource whose old copy is already deleted', async () => {
+      const { engine } = natEngine([left], { interrupted: true });
+      engine.replacementRun.oldDeletedBeforeCreate.add('Vpce');
+      await expect(createOverOwnLeftover(engine, nat, create)).resolves.toBe('made');
     });
 
     it('reads nothing when the journal was absent at the start', async () => {

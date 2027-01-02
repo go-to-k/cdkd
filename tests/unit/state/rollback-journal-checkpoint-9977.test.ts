@@ -70,7 +70,21 @@ it('supersedes the checkpoint when the journal at the start could not be read', 
     journalCheckpoint: { timestamps: new Set([5]) } as never,
     options: { eventRecorder: { runId: 'mine' }, parentStackInfo },
   });
-  expect(segmentsToSupersede(engine())).toEqual([segment(5, 'mine')]);
+  const { runId: _mine, ...unnamed } = segment(3, '');
+  const state = {
+    supersededJournalSegments: [
+      { timestamp: 2, runId: 'earlier' },
+      { timestamp: 3 },
+      { timestamp: 5, runId: 'mine' },
+    ],
+  };
+  // What an earlier success stamped stays stamped, and its own entry is named once.
+  expect(segmentsToSupersede(engine(), state)).toEqual([
+    segment(2, 'earlier'),
+    unnamed,
+    segment(5, 'mine'),
+  ]);
+  expect(segmentsToSupersede(engine(), {})).toEqual([segment(5, 'mine')]);
   // A nested child's success leaves its segments to the root.
-  expect(segmentsToSupersede(engine({}))).toBeUndefined();
+  expect(segmentsToSupersede(engine({}), {})).toBeUndefined();
 });

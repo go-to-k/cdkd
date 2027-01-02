@@ -762,7 +762,7 @@ export async function doDeployWithPrefetch(
       }
     }
     recordNestedStackTags(newState, expectedChildTags);
-    stampSupersededJournalSegments(newState, segmentsToSupersede(engine));
+    stampSupersededJournalSegments(newState, segmentsToSupersede(engine, newState));
 
     // A secret recorded late may miss newState.outputs: every consumer after the drain must redact
     // it again.

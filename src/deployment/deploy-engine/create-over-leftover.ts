@@ -154,6 +154,11 @@ async function deleteLeftoverFirst(
     );
   }
   if (engine.userInterrupted) throw new InterruptedError('user');
+  // The delete stops too, so the create would meet the leftover. A re-create still goes: stopping
+  // it would leave neither the old resource nor the new one.
+  if (engine.interrupted && !engine.replacementRun.oldDeletedBeforeCreate.has(input.logicalId)) {
+    throw new InterruptedError(engine.interruptCause ?? 'user');
+  }
   throwIfDeadlineExpired();
 }
 

@@ -11,7 +11,8 @@ import {
   journaledFailedOperations,
   resourceKeyOf,
 } from './force-quit-flush.js';
-import { journalOrphanIdentity } from './helpers.js';
+import { redactOperationsForJournal } from '../rollback/adopt-orphans.js';
+import { journalOrphanIdentity, settledWithin } from './helpers.js';
 import type { DeployRun } from './run.js';
 
 /** Long enough for the journal's read and write before AWS refuses the session. */
@@ -35,6 +36,9 @@ interface Session {
  * Once the session expires neither the state nor the journal can be written, so the creates in
  * progress are journaled while it still works. A deploy that ends before then writes nothing.
  */
+const IDENTITY_READS = 3;
+const IDENTITY_WAIT_MS = 20_000;
+
 export class ExpiryCheckpointer {
   private timer: NodeJS.Timeout | undefined;
   private sending: Promise<boolean> | undefined;
@@ -43,6 +47,7 @@ export class ExpiryCheckpointer {
   private journaledOps = 0;
   private journaledCreates: ReadonlySet<string> = new Set();
   private readonly identities = new Map<string, string>();
+  private readonly identityReads = new Map<string, number>();
 
   private readonly run: DeployRun;
   private readonly live: LiveDeploy;
@@ -122,11 +127,21 @@ export class ExpiryCheckpointer {
     const gained =
       [...creates].some((key) => !this.journaledCreates.has(key)) ||
       (everyOperation && ops > 0 && completed.length !== this.journaledOps);
-    if (!gained || this.stopped) return;
-    await Promise.all(failed.map((op) => this.addIdentity(op)));
     if (this.stopped) return;
+    const known = this.identities.size;
+    // A read that hangs must not cost the write.
+    await settledWithin(
+      Promise.all(failed.map((op) => this.addIdentity(op))).then(() => undefined),
+      IDENTITY_WAIT_MS
+    );
+    if (this.stopped || (!gained && this.identities.size === known)) return;
     // Only the report reads it, so its schema lookups must not hold the write back.
-    const takesOver = Promise.all(failed.map((op) => nextDeployTakesOver(op).catch(() => false)));
+    const takesOver = Promise.all(
+      // Masked as the journal is: a masked property stops the takeover.
+      redactOperationsForJournal(engine.rollbackDeps(), failed).map((op) =>
+        nextDeployTakesOver(op).catch(() => false)
+      )
+    );
     const timestamp = Date.now();
     const { logger } = engine;
     this.sending = writeRollbackJournalSegment(
@@ -151,20 +166,22 @@ export class ExpiryCheckpointer {
     if (!(await this.sending)) return;
     this.journaledCreates = creates;
     this.journaledOps = completed.length;
-    const takenOver = await takesOver;
-    engine.journalCheckpoint.recorded = new Set(
-      failed
-        .filter((op, i) => takenOver[i] === true || nextCreateClearsIt(op))
-        .flatMap(resourceKeyOf)
-    );
+    const recorded = new Set(failed.filter(nextCreateClearsIt).flatMap(resourceKeyOf));
+    engine.journalCheckpoint.recorded = recorded;
+    void takesOver.then((takenOver) => {
+      for (const key of failed.filter((_, i) => takenOver[i]).flatMap(resourceKeyOf))
+        recorded.add(key);
+    });
   }
 
-  /** Read once per resource: a rewrite must neither ask AWS again nor lose what it answered. */
+  /** An answer is kept for every later write; a read without one is tried again, a few times. */
   private async addIdentity(op: FailedOperation): Promise<void> {
     if (op.physicalIdRecoveredFromError !== true) return;
     const key = JSON.stringify([op.resourceType, op.physicalId]);
     const known = op.createdResourceIdentity ?? this.identities.get(key);
-    await journalOrphanIdentity(this.run.engine, op, known);
+    const reads = this.identityReads.get(key) ?? 0;
+    if (known === undefined) this.identityReads.set(key, reads + 1);
+    await journalOrphanIdentity(this.run.engine, op, known, reads < IDENTITY_READS);
     if (op.createdResourceIdentity !== undefined)
       this.identities.set(key, op.createdResourceIdentity);
   }

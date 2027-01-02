@@ -33,7 +33,13 @@ export interface AbandonedRequestReader {
     identifier: string,
     acceptedAt: number,
     completedAt: number
-  ): Promise<boolean>;
+  ): Promise<boolean | 'unanswered'>;
+}
+
+/** The proof for an identifier that is a name: check it again before relying on it later. */
+export interface RequestRun {
+  readonly acceptedAt: number;
+  readonly completedAt: number;
 }
 
 export interface PendingRequestJournal {
@@ -89,7 +95,7 @@ export async function resolvePendingCloudControlRequests(params: {
    * `resume` returning true keeps the request journaled for the deploy's CREATE to take over;
    * false makes it a proven orphan.
    */
-  resume?: (op: FailedOperation, identifier: string) => boolean;
+  resume?: (op: FailedOperation, identifier: string, createdWithin?: RequestRun) => boolean;
   onRewritten?: (segments: RollbackJournalSegment[]) => void;
   ownRun?: boolean;
   onlyTokens?: ReadonlySet<string>;
@@ -171,7 +177,7 @@ async function settlePending(
         >
       | undefined;
     stackInstanceId: StackInstanceIdSource;
-    resume?: (op: FailedOperation, identifier: string) => boolean;
+    resume?: (op: FailedOperation, identifier: string, createdWithin?: RequestRun) => boolean;
     identifierUnique?: IdentifierUniqueness;
     onRewritten?: (segments: RollbackJournalSegment[]) => void;
     ownRun?: boolean;
@@ -267,13 +273,21 @@ async function settlePending(
             : outcome.status === 'cancelled'
               ? 'was cancelled'
               : 'failed';
-        if (
-          outcome.status === 'succeeded' &&
-          held === undefined &&
-          params.resume !== undefined &&
-          (unique || (await madeByRequest(reader, op, made, outcome.completedAt))) &&
-          params.resume(op, made)
-        ) {
+        const resumable =
+          outcome.status === 'succeeded' && held === undefined && params.resume !== undefined;
+        const ran =
+          resumable && !unique ? requestRunOf(reader, op, outcome.completedAt) : undefined;
+        const proof =
+          ran &&
+          (await reader.createdByRequest!(op.resourceType, made, ran.acceptedAt, ran.completedAt));
+        if (proof === 'unanswered') {
+          settlements.set(token, { kind: 'keep' });
+          unresolved.push(
+            safeMsg`  - ${named} (its create made ${madeShown}, which AWS did not let cdkd read just now)`
+          );
+          break;
+        }
+        if (resumable && (unique || proof === true) && params.resume!(op, made, ran)) {
           logger.info(
             safeMsg`The CREATE of ${named} completed in AWS after cdkd stopped waiting, and made ` +
               safeMsg`${madeShown}; this deploy's CREATE of it takes that resource over when it sends ` +
@@ -426,24 +440,22 @@ async function settlePending(
 }
 
 /** A name proves nothing by itself; a creation time inside the request's run does. */
-async function madeByRequest(
+function requestRunOf(
   reader: AbandonedRequestReader,
   op: PendingOp,
-  identifier: string,
   completedAt: number | undefined
-): Promise<boolean> {
+): RequestRun | undefined {
   const { acceptedAt } = op.pendingCloudControlRequest;
   if (
+    reader.createdByRequest === undefined ||
     typeof acceptedAt !== 'number' ||
     completedAt === undefined ||
     op.attemptedProperties === undefined ||
     holdsSecretReference(op.attemptedProperties)
   ) {
-    return false;
+    return undefined;
   }
-  return (
-    (await reader.createdByRequest?.(op.resourceType, identifier, acceptedAt, completedAt)) ?? false
-  );
+  return { acceptedAt, completedAt };
 }
 
 /** Whether the next deploy can take over what this running create makes, without an import. */

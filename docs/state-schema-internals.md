@@ -420,7 +420,8 @@ locking is needed.
 
 A deploy on temporary credentials also writes it mid-run, shortly before they
 expire (see [the limits](cli-rollback-limitations.md#when-the-credentials-expire-during-a-deploy)).
-A success removes that segment, and a failure replaces it.
+A success removes that segment, and a failure before the expiry replaces it. A
+failure after the expiry leaves it for the next command.
 
 **Deleting the journal purges its noncurrent versions too**, on every one of
 those paths. The bucket is

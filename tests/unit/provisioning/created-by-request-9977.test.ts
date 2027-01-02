@@ -5,6 +5,10 @@
 import { beforeEach, expect, it, vi } from 'vite-plus/test';
 import { createdByRequest } from '../../../src/provisioning/cloud-control/created-by-request.js';
 
+const read = vi.hoisted(() => vi.fn());
+vi.mock('../../../src/provisioning/cloud-control/read.js', () => ({
+  readCcResourceModelOutcome: read,
+}));
 const schema = vi.hoisted(() => ({ readOnly: undefined as ReadonlySet<string> | undefined }));
 vi.mock('../../../src/provisioning/read-only-properties.js', () => ({
   getTopLevelReadOnlyProperties: () => Promise.resolve(schema.readOnly),
@@ -12,11 +16,13 @@ vi.mock('../../../src/provisioning/read-only-properties.js', () => ({
 
 const ACCEPTED = Date.parse('2027-01-02T00:36:47.500Z');
 const COMPLETED = Date.parse('2027-01-02T00:38:10Z');
-const read = vi.fn();
-const ask = (model: Record<string, unknown> | undefined): Promise<boolean> => {
-  read.mockResolvedValue(model);
+const ask = (
+  model: Record<string, unknown> | undefined,
+  failure = { failure: 'AccessDenied', transient: false }
+): Promise<boolean | 'unanswered'> => {
+  read.mockResolvedValue(model === undefined ? failure : { model });
   return createdByRequest.call(
-    { readCcResourceModel: read } as never,
+    {} as never,
     'AWS::ElastiCache::ServerlessCache',
     'my-cache',
     ACCEPTED,
@@ -33,6 +39,8 @@ it.each<[string, unknown, boolean]>([
   ['during the request', '2027-01-02T00:36:50.369Z', true],
   ['in the second it was accepted, cut to the second', '2027-01-02T00:36:47Z', true],
   ['as epoch seconds', ACCEPTED / 1000 + 5, true],
+  ['as epoch milliseconds', ACCEPTED + 5, true],
+  ['during it, in another offset', '2027-01-02T09:36:50+09:00', true],
   ['before the request', '2027-01-02T00:36:46Z', false],
   ['after it ended', '2027-01-02T00:38:11Z', false],
   ['without an offset', '2027-01-02T00:36:50', false],
@@ -58,3 +66,10 @@ it.each([undefined, new Set(['ARN', 'LastModifiedTime', 'CreatedBy'])])(
     expect(read).not.toHaveBeenCalled();
   }
 );
+
+it.each([
+  { failure: 'ThrottlingException', transient: true },
+  { failure: 'ServiceUnavailable', transient: false, unanswered: true },
+])('asks again later when AWS does not answer for now ($failure)', async (failure) => {
+  expect(await ask(undefined, failure)).toBe('unanswered');
+});

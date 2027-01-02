@@ -713,7 +713,7 @@ async function executeDeploymentBody(
       try {
         try {
           if (stampsJournalBeforeCleanup(engine, currentState)) {
-            stampSupersededJournalSegments(currentState, segmentsToSupersede(engine));
+            stampSupersededJournalSegments(currentState, segmentsToSupersede(engine, currentState));
             const stamp = saveChain.then(() =>
               savePartialState('the superseded journal', { ownWriteRetry: true })
             );

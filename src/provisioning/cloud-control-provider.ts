@@ -755,7 +755,9 @@ export class CloudControlProvider implements ResourceProvider {
     return resumeAbandonedRequest.call(this, requestToken, logicalId, resourceType);
   }
 
-  createdByRequest(...args: Parameters<typeof createdByRequest>): Promise<boolean> {
+  createdByRequest(
+    ...args: Parameters<typeof createdByRequest>
+  ): ReturnType<typeof createdByRequest> {
     return createdByRequest.call(this, ...args);
   }
 

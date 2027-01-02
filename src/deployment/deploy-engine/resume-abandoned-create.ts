@@ -48,11 +48,32 @@ export async function resumeAbandonedCreate(
     engine.logger.warn(
       safeMsg`${logicalId}: the template changed since the CREATE cdkd stopped waiting for, so ` +
         'this deploy creates the resource again; the one that CREATE made is kept in the rollback ' +
-        'journal as a resource the failed deploy created.'
+        'journal as a resource the failed deploy created.' +
+        (resumed.createdWithin === undefined
+          ? ''
+          : ' If this create fails because the name is taken, import that resource with cdkd import or delete it in AWS, and run it again.')
     );
     return undefined;
   }
   refuseHeldCreateKey(logicalId, resourceType, resumed.identifier, 'success');
+  const { createdWithin: ran } = resumed;
+  if (ran !== undefined) {
+    // Checked at the deploy's start; the name can have changed hands while dependencies deployed.
+    const proof = await reader.createdByRequest?.(
+      resourceType,
+      resumed.identifier,
+      ran.acceptedAt,
+      ran.completedAt
+    );
+    if (proof !== true) {
+      if (proof !== 'unanswered') resumed.gone = true;
+      engine.logger.warn(
+        safeMsg`${logicalId}: cdkd can no longer prove that the resource under this name is the one ` +
+          'the earlier CREATE made, so it does not take it over; creating it as usual.'
+      );
+      return undefined;
+    }
+  }
   let result: Awaited<ReturnType<ResourceProvider['create']>>;
   try {
     result = await engine.withRetry(

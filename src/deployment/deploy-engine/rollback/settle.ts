@@ -440,7 +440,8 @@ async function orphanUntakenResumes(
           provisionedBy: 'cc-api',
           physicalId: resumed.identifier,
           physicalIdRecoveredFromError: true,
-          createdIdentifierUnique: true,
+          // A name can go to another owner later, so it must not license a delete by itself.
+          ...(resumed.createdWithin === undefined && { createdIdentifierUnique: true }),
         };
       }
     );

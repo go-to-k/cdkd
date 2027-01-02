@@ -1,3 +1,5 @@
+import type { StackState } from '../../../types/state.js';
+import { supersededJournalSegmentsOf } from '../../../types/state/superseded-journal-segments.js';
 import type { RollbackJournal, RollbackJournalSegment } from '../../../types/rollback-journal.js';
 
 /** The checkpoint segments this deploy may have written; its final segment replaces them. */
@@ -34,14 +36,17 @@ export function withoutOwnCheckpoint(
 }
 
 /** With the checkpoint: its drop after a success can fail once the session has expired. */
-export function segmentsToSupersede(engine: {
-  journalSegmentsAtStart: readonly RollbackJournalSegment[] | undefined;
-  journalCheckpoint: JournalCheckpoint;
-  options: {
-    eventRecorder?: { runId?: string | undefined } | undefined;
-    parentStackInfo?: unknown;
-  };
-}): readonly RollbackJournalSegment[] | undefined {
+export function segmentsToSupersede(
+  engine: {
+    journalSegmentsAtStart: readonly RollbackJournalSegment[] | undefined;
+    journalCheckpoint: JournalCheckpoint;
+    options: {
+      eventRecorder?: { runId?: string | undefined } | undefined;
+      parentStackInfo?: unknown;
+    };
+  },
+  state: Pick<StackState, 'supersededJournalSegments'>
+): readonly RollbackJournalSegment[] | undefined {
   const { journalSegmentsAtStart: atStart, journalCheckpoint } = engine;
   const runId = engine.options.eventRecorder?.runId;
   if (engine.options.parentStackInfo !== undefined || journalCheckpoint.timestamps.size === 0)
@@ -53,5 +58,15 @@ export function segmentsToSupersede(engine: {
     initialDeploy: false,
     operations: [],
   }));
-  return [...(atStart ?? []), ...own];
+  if (atStart !== undefined) return [...atStart, ...own];
+  // The journal was not read, so the stamp already saved may still name segments in it.
+  const stamped = supersededJournalSegmentsOf(state)
+    .filter((s) => !(s.runId === runId && journalCheckpoint.timestamps.has(s.timestamp)))
+    .map((s): RollbackJournalSegment => ({
+      reason: 'interrupted',
+      initialDeploy: false,
+      operations: [],
+      ...s,
+    }));
+  return [...stamped, ...own];
 }

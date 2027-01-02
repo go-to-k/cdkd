@@ -363,7 +363,8 @@ exported `AWS_*` variables, or the session of a GitHub Actions job (1 hour by
 default). cdkd can then neither save its state nor roll back, while AWS goes on
 with the creates it has accepted. The deploy stops waiting, says that the
 credentials expired, and prints the commands to run next. The first one is
-`cdkd force-unlock`, because the deploy could not release its lock.
+`cdkd force-unlock`, because the deploy could not release its lock, nor those of
+its nested stacks.
 
 cdkd writes the creates in progress to the rollback journal before the
 credentials expire:
@@ -384,15 +385,16 @@ deploy.
 
 It takes over a Cloud Control create only with proof that the resource is the
 one that deploy made: an id AWS generated, or a creation time that falls inside
-the request's run.
+the request's run. cdkd finds a creation time by its property name, such as
+`CreateTime` or `CreatedAt`.
 
 Some creates need you to import them. The deploy lists them, with the filled-in
 `cdkd import` command where it knows the physical id. In a nested stack there is
 no import command: delete the listed resource in AWS.
 
 - a create that started too late for the journal;
-- a resource whose `DeletionPolicy` is `Retain` or `Snapshot`, which cdkd does
-  not delete to create it again;
+- a resource made without Cloud Control whose `DeletionPolicy` is `Retain` or
+  `Snapshot`, which cdkd does not delete to create it again;
 - a Cloud Control create without that proof, such as one whose properties hold a
   secret;
 - a resource cdkd could not prove to be the one that deploy created.

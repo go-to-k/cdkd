@@ -1786,6 +1786,73 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
         (c) => c[2] as (op: unknown) => unknown
       );
 
+    it.each([
+      ['is still the create’s', true, true],
+      ['has changed hands since the deploy started', false, false],
+    ])('takes a named resource over only when it %s', async (_when, later, taken) => {
+      ccSchema.fields = ['Name'];
+      try {
+        const { engine, provider } = resumingEngine({});
+        const createdByRequest = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(later);
+        Object.assign(provider, { createdByRequest });
+        const registry = (
+          engine as unknown as {
+            providerRegistry: { getCloudControlProvider: () => Record<string, unknown> };
+          }
+        ).providerRegistry;
+        Object.assign(registry.getCloudControlProvider(), {
+          resumeAbandonedRequest: vi
+            .fn()
+            .mockResolvedValue({ status: 'succeeded', identifier: 'bucket-made', completedAt: 2 }),
+          createdByRequest,
+        });
+        const j = pendingJournal();
+        Object.assign(j.segments[0]!.failedOperations[0]!.pendingCloudControlRequest, {
+          acceptedAt: 1,
+        });
+        journal.loadRollbackJournal.mockResolvedValue(j);
+        await engine.deploy(stackName, template);
+        expect(createdByRequest).toHaveBeenCalledTimes(2);
+        expect(provider.resumeCreatedResource).toHaveBeenCalledTimes(taken ? 1 : 0);
+        expect(provider.create).toHaveBeenCalledTimes(taken ? 0 : 1);
+      } finally {
+        ccSchema.fields = ['Id'];
+      }
+    });
+
+    it.each([true, false])('a changed template’s untaken resume is unique only by its id (unique: %s)', async (unique) => {
+      if (!unique) ccSchema.fields = ['Name'];
+      try {
+        const { engine, provider } = resumingEngine({ Name: 'before' });
+        const registry = (
+          engine as unknown as {
+            providerRegistry: { getCloudControlProvider: () => Record<string, unknown> };
+          }
+        ).providerRegistry;
+        Object.assign(registry.getCloudControlProvider(), {
+          resumeAbandonedRequest: vi
+            .fn()
+            .mockResolvedValue({ status: 'succeeded', identifier: 'bucket-made', completedAt: 2 }),
+          createdByRequest: vi.fn().mockResolvedValue(true),
+        });
+        const j = pendingJournal();
+        const op = j.segments[0]!.failedOperations[0]!;
+        Object.assign(op, { attemptedProperties: { Name: 'before' } });
+        Object.assign(op.pendingCloudControlRequest, { acceptedAt: 1 });
+        journal.loadRollbackJournal.mockResolvedValue(j);
+        await engine.deploy(stackName, template);
+        expect(provider.create).toHaveBeenCalled();
+        const settled = rewrites().at(-1)!(op) as Record<string, unknown>;
+        expect(settled).toMatchObject({
+          physicalId: 'bucket-made',
+          physicalIdRecoveredFromError: true,
+        });
+        expect(settled['createdIdentifierUnique']).toBe(unique ? true : undefined);
+      } finally {
+        ccSchema.fields = ['Id'];
+      }
+    });
+
     it('takes over the resource the abandoned CREATE made, recording it, and drops the token', async () => {
       const { engine, provider, saveState } = resumingEngine({});
       await engine.deploy(stackName, template);

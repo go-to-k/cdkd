@@ -404,7 +404,7 @@ running:
 | It made the resource, its id is a name (one you or cdkd chose, or an ARN built from one), and the row above does not apply | Records it the same way, but cdkd cannot prove the resource under that name is still the one the create made, so every command names it in a warning instead of deleting or taking it over. A deploy that creates the resource again asks for the same name: [`cdkd import`](import.md) it (`--resource <LogicalId>=<id>`) or delete it in AWS, then re-run |
 | It made nothing | Forgets the request; the deploy creates the resource again |
 | Cloud Control no longer has the request | Warns and forgets it. Requests expire after seven days, and a request is not visible from another account or region. Look for the resource in the console, then import or delete it |
-| Still running, or its status cannot be read | Refuses the command and prints the status command. Re-run once the request has finished |
+| Still running, or its status or the named resource cannot be read for now | Refuses the command, and prints the status command for a request. Re-run once the request has finished |
 
 A replacement's new copy is a create too: when cdkd stopped waiting for it, the
 request is recorded beside the resource it was replacing, whose state record

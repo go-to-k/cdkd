@@ -26,7 +26,9 @@ export function reportExpiredCredentials(
     'The AWS credentials expired during this deploy, so it could not save its last state or roll back.',
   ];
   if (recorded) {
-    lines.push('The next deploy picks up the creates the rollback journal recorded before that.');
+    lines.push(
+      'The rollback journal recorded creates before that. The next deploy picks them up, or says what to do about one it cannot.'
+    );
   }
   const importable = unrecorded.filter((r) => r.physicalId !== undefined && !r.replacement);
   const copies = unrecorded.filter((r) => r.replacement);
@@ -43,10 +45,10 @@ export function reportExpiredCredentials(
   lines.push('Sign in to AWS again, then run:');
   const nested = engine.options.parentStackInfo !== undefined;
   const root = (engine.options.parentStackInfo?.parentStack ?? stackName).split('~')[0]!;
-  // The run could not release its lock either.
-  lines.push(
-    `  ${pasteableCommand('cdkd force-unlock', [{ value: root, hole: 'stack' }]).command}`
-  );
+  // Each level of a nested tree holds its own lock, and the run could release none of them.
+  const levels = nested ? stackName.split('~') : [stackName];
+  const locked = levels.map((_, i) => ({ value: levels.slice(0, i + 1).join('~'), hole: 'stack' }));
+  lines.push(`  ${pasteableCommand('cdkd force-unlock', locked).command}`);
   if (importable.length > 0 && !nested) {
     const args: CommandArg[] = [{ value: stackName, hole: 'stack' }];
     for (const r of importable) {
@@ -84,6 +86,14 @@ function shownId(run: DeployRun, r: Unrecorded): string | undefined {
   return maskForResource(run.engine.secretsRun, r.logicalId, id);
 }
 
+function isSaved(saved: Readonly<Record<string, ResourceState>>, op: Unrecorded): boolean {
+  return (
+    op.physicalId !== undefined &&
+    Object.hasOwn(saved, op.logicalId) &&
+    saved[op.logicalId]?.physicalId === op.physicalId
+  );
+}
+
 function unrecordedCreates(
   run: DeployRun,
   saved: Readonly<Record<string, ResourceState>>
@@ -94,15 +104,18 @@ function unrecordedCreates(
     if (op.changeType !== 'CREATE') continue;
     const keys = resourceKeyOf(op);
     if (keys.length === 0 || keys.some((key) => known.has(key))) continue;
+    if (isSaved(saved, op)) continue;
     found.set(op.logicalId, { ...op, replacement: Object.hasOwn(saved, op.logicalId) });
   }
   for (const op of run.completedOperations) {
     const made =
       op.changeType === 'CREATE' ||
-      (op.changeType === 'UPDATE' && op.physicalId !== op.previousState?.physicalId);
+      (op.changeType === 'UPDATE' &&
+        // `false`: the same resource under another spelling of its id.
+        op.wasReplaced !== false &&
+        op.physicalId !== op.previousState?.physicalId);
     if (!made || op.physicalId === undefined) continue;
-    if (Object.hasOwn(saved, op.logicalId) && saved[op.logicalId]?.physicalId === op.physicalId)
-      continue;
+    if (isSaved(saved, op)) continue;
     if (resourceKeyOf(op).some((key) => known.has(key))) continue;
     found.set(op.logicalId, { ...op, replacement: Object.hasOwn(saved, op.logicalId) });
   }
