@@ -16,7 +16,13 @@ import {
 import { isAmbiguousSocketError } from '../retryable-errors/transient.js';
 import { RETRYABLE_ERROR_MESSAGE_PATTERNS } from '../retryable-errors/patterns.js';
 import { DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS } from '../retryable-errors/dependent-release.js';
-import type { CompletedOperation, RollbackExecutorContext, RollbackReplayResult } from './types.js';
+import type {
+  CompletedOperation,
+  FailedOperation,
+  FailedOpReplayResult,
+  RollbackExecutorContext,
+  RollbackReplayResult,
+} from './types.js';
 
 /** In-place arms whose landed step a re-run's stamp may need (#9807, #9445). */
 export const IN_PLACE_ACTIONS: ReadonlySet<string> = new Set(['revert', 'restore-policies']);
@@ -46,6 +52,17 @@ export function settlesMismatchSkip(
 export interface LateFailedOpsRun {
   interrupted: boolean;
   movedUpstreams: readonly string[];
+  /** The logical ids whose revert landed. */
+  reverted: readonly string[];
+}
+
+export function revertedIds(
+  ops: readonly FailedOperation[],
+  { remainingFailedOps, skippedOps = [] }: FailedOpReplayResult
+): string[] {
+  return ops
+    .filter((op) => !remainingFailedOps.includes(op) && !skippedOps.includes(op))
+    .map((op) => op.logicalId);
 }
 
 export function stringDependencies(deps: unknown): string[] {

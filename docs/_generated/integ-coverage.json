@@ -2812,6 +2812,7 @@
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "deploy-credential-expiry",
+        "destroy-busy-eks-cluster",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -2914,6 +2915,7 @@
         "remove-protection",
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
+        "rollback-failed-update-order",
         "rollback-failure-injection",
         "rollback-launch-template-version",
         "rollback-minted-id-survivor",
@@ -3027,6 +3029,9 @@
           "l2"
         ],
         "deploy-credential-expiry": [
+          "l2"
+        ],
+        "destroy-busy-eks-cluster": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -3341,6 +3346,9 @@
         "resource-timeout-stops-retries": [
           "l2"
         ],
+        "rollback-failed-update-order": [
+          "l2"
+        ],
         "rollback-failure-injection": [
           "l2"
         ],
@@ -3435,6 +3443,7 @@
         "declared-empty-lists",
         "deletion-ordering-complex",
         "deploy-credential-expiry",
+        "destroy-busy-eks-cluster",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -3528,6 +3537,7 @@
         "remove-protection",
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
+        "rollback-failed-update-order",
         "rollback-failure-injection",
         "rollback-launch-template-version",
         "rollback-minted-id-survivor",
@@ -3645,6 +3655,9 @@
         ],
         "deploy-credential-expiry": [
           "l1",
+          "l2"
+        ],
+        "destroy-busy-eks-cluster": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -3927,6 +3940,9 @@
         "resource-timeout-stops-retries": [
           "l2"
         ],
+        "rollback-failed-update-order": [
+          "l2"
+        ],
         "rollback-failure-injection": [
           "l2"
         ],
@@ -4121,6 +4137,7 @@
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "deploy-credential-expiry",
+        "destroy-busy-eks-cluster",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -4218,6 +4235,7 @@
         "remove-protection",
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
+        "rollback-failed-update-order",
         "rollback-failure-injection",
         "rollback-launch-template-version",
         "rollback-minted-id-survivor",
@@ -4323,6 +4341,9 @@
           "l2"
         ],
         "deploy-credential-expiry": [
+          "l2"
+        ],
+        "destroy-busy-eks-cluster": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -4621,6 +4642,9 @@
         "resource-timeout-stops-retries": [
           "l2"
         ],
+        "rollback-failed-update-order": [
+          "l2"
+        ],
         "rollback-failure-injection": [
           "l2"
         ],
@@ -4711,6 +4735,7 @@
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "deploy-credential-expiry",
+        "destroy-busy-eks-cluster",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -4811,6 +4836,7 @@
         "remove-protection",
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
+        "rollback-failed-update-order",
         "rollback-failure-injection",
         "rollback-launch-template-version",
         "rollback-minted-id-survivor",
@@ -4924,6 +4950,9 @@
           "l2"
         ],
         "deploy-credential-expiry": [
+          "l2"
+        ],
+        "destroy-busy-eks-cluster": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -5228,6 +5257,9 @@
           "l2"
         ],
         "resource-timeout-stops-retries": [
+          "l2"
+        ],
+        "rollback-failed-update-order": [
           "l2"
         ],
         "rollback-failure-injection": [
@@ -5873,6 +5905,7 @@
         "declared-empty-lists",
         "deletion-ordering-complex",
         "deploy-credential-expiry",
+        "destroy-busy-eks-cluster",
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
@@ -5993,6 +6026,7 @@
         "replace-snapshot-failed-rollback",
         "replacement-rename-onto-holder",
         "resource-timeout-stops-retries",
+        "rollback-failed-update-order",
         "rollback-failure-injection",
         "rollback-launch-template-version",
         "rollback-leftover-settings",
@@ -6143,6 +6177,9 @@
           "l2"
         ],
         "deploy-credential-expiry": [
+          "l2"
+        ],
+        "destroy-busy-eks-cluster": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -6524,6 +6561,9 @@
           "l2",
           "literal"
         ],
+        "rollback-failed-update-order": [
+          "l2"
+        ],
         "rollback-failure-injection": [
           "l2"
         ],
@@ -6658,6 +6698,7 @@
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "deploy-credential-expiry",
+        "destroy-busy-eks-cluster",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -6754,6 +6795,7 @@
         "remove-protection",
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
+        "rollback-failed-update-order",
         "rollback-failure-injection",
         "rollback-launch-template-version",
         "rollback-minted-id-survivor",
@@ -6861,6 +6903,9 @@
           "l2"
         ],
         "deploy-credential-expiry": [
+          "l2"
+        ],
+        "destroy-busy-eks-cluster": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -7155,6 +7200,9 @@
         "resource-timeout-stops-retries": [
           "l2"
         ],
+        "rollback-failed-update-order": [
+          "l2"
+        ],
         "rollback-failure-injection": [
           "l2"
         ],
@@ -7269,6 +7317,7 @@
         "declared-empty-lists",
         "deletion-ordering-complex",
         "deploy-credential-expiry",
+        "destroy-busy-eks-cluster",
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
@@ -7407,6 +7456,7 @@
         "replacement-rename-onto-holder",
         "require-approval-broadening",
         "resource-timeout-stops-retries",
+        "rollback-failed-update-order",
         "rollback-failure-injection",
         "rollback-launch-template-version",
         "rollback-leftover-settings",
@@ -7576,6 +7626,9 @@
           "l2"
         ],
         "deploy-credential-expiry": [
+          "l2"
+        ],
+        "destroy-busy-eks-cluster": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -8026,6 +8079,9 @@
           "l2",
           "literal"
         ],
+        "rollback-failed-update-order": [
+          "l2"
+        ],
         "rollback-failure-injection": [
           "l2"
         ],
@@ -8180,6 +8236,7 @@
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "deploy-credential-expiry",
+        "destroy-busy-eks-cluster",
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
@@ -8282,6 +8339,7 @@
         "remove-protection",
         "replace-snapshot-failed-rollback",
         "resource-timeout-stops-retries",
+        "rollback-failed-update-order",
         "rollback-failure-injection",
         "rollback-launch-template-version",
         "rollback-minted-id-survivor",
@@ -8390,6 +8448,9 @@
           "l2"
         ],
         "deploy-credential-expiry": [
+          "l2"
+        ],
+        "destroy-busy-eks-cluster": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -8707,6 +8768,9 @@
         "resource-timeout-stops-retries": [
           "l2"
         ],
+        "rollback-failed-update-order": [
+          "l2"
+        ],
         "rollback-failure-injection": [
           "l2"
         ],
@@ -8911,6 +8975,7 @@
         "local-start-service-watch-fast",
         "perf-cross-backend-check",
         "replacement-rename-onto-holder",
+        "rollback-failed-update-order",
         "secret-derived-immutable-names"
       ],
       "signals": {
@@ -9020,6 +9085,9 @@
           "l1",
           "literal"
         ],
+        "rollback-failed-update-order": [
+          "l2"
+        ],
         "secret-derived-immutable-names": [
           "l1",
           "literal"
@@ -9054,6 +9122,7 @@
         "local-start-alb-from-state",
         "local-start-service",
         "local-start-service-watch-fast",
+        "rollback-failed-update-order",
         "secret-derived-immutable-names"
       ],
       "signals": {
@@ -9146,6 +9215,9 @@
           "l1",
           "literal"
         ],
+        "rollback-failed-update-order": [
+          "l2"
+        ],
         "secret-derived-immutable-names": [
           "l1",
           "literal"
@@ -9188,6 +9260,7 @@
         "local-start-alb-from-state",
         "local-start-service",
         "local-start-service-watch-fast",
+        "rollback-failed-update-order",
         "rollback-minted-id-survivor",
         "rollback-respelled-values",
         "secret-derived-immutable-names",
@@ -9297,6 +9370,9 @@
           "l1"
         ],
         "local-start-service-watch-fast": [
+          "l2"
+        ],
+        "rollback-failed-update-order": [
           "l2"
         ],
         "rollback-minted-id-survivor": [
@@ -9600,7 +9676,8 @@
         "local-start-alb",
         "local-start-alb-cognito-from-state",
         "local-start-alb-from-state",
-        "nlb-quic-server-id"
+        "nlb-quic-server-id",
+        "rollback-failed-update-order"
       ],
       "signals": {
         "alb": [
@@ -9652,6 +9729,9 @@
         "nlb-quic-server-id": [
           "l1",
           "literal"
+        ],
+        "rollback-failed-update-order": [
+          "l2"
         ]
       }
     },
@@ -9699,6 +9779,7 @@
         "remove-protection",
         "remove-protection-journaled-orphan",
         "replacement-rename-onto-holder",
+        "rollback-failed-update-order",
         "rollback-skip-delete-first"
       ],
       "signals": {
@@ -9807,6 +9888,9 @@
           "l1",
           "literal"
         ],
+        "rollback-failed-update-order": [
+          "l2"
+        ],
         "rollback-skip-delete-first": [
           "l1",
           "literal"
@@ -9836,6 +9920,7 @@
         "partial-create-handback",
         "perf-cross-backend-check",
         "replacement-rename-onto-holder",
+        "rollback-failed-update-order",
         "rollback-leftover-settings"
       ],
       "signals": {
@@ -9908,6 +9993,9 @@
         "replacement-rename-onto-holder": [
           "l1",
           "literal"
+        ],
+        "rollback-failed-update-order": [
+          "l2"
         ],
         "rollback-leftover-settings": [
           "l1"
@@ -10932,6 +11020,7 @@
         "declared-default-in-place",
         "declared-empty-lists",
         "deep-getatt-chains",
+        "destroy-busy-eks-cluster",
         "destroy-force-quit-inflight",
         "destroy-interrupt",
         "diff-fail-on-destructive",
@@ -11300,6 +11389,9 @@
         ],
         "deep-getatt-chains": [
           "l1"
+        ],
+        "destroy-busy-eks-cluster": [
+          "l2"
         ],
         "destroy-force-quit-inflight": [
           "l1",
@@ -13890,6 +13982,7 @@
         "ref-shape-compound-cc-ids",
         "refresh-observed-declared-drift",
         "remove-protection",
+        "rollback-failed-update-order",
         "rollback-observed-baseline-refresh",
         "rollback-replacement-retain",
         "rollback-same-id-recreate",
@@ -14123,6 +14216,9 @@
         ],
         "remove-protection": [
           "l1"
+        ],
+        "rollback-failed-update-order": [
+          "l2"
         ],
         "rollback-observed-baseline-refresh": [
           "l1"

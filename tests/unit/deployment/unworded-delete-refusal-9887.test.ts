@@ -29,9 +29,13 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
 }));
 
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
-import { resetLetGoForTests } from '../../../src/deployment/dependent-release-wait.js';
+import {
+  DELETE_CONFLICT_RESEND_DELAYS_MS,
+  endingReleaseWaits,
+  resetLetGoForTests,
+} from '../../../src/deployment/dependent-release-wait.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
-import { isRetryableDeleteFailure } from '../../../src/deployment/retryable-errors.js';
+import { isRetryableDeleteFailure, markNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import {
   replayRollback,
   type CompletedOperation,
@@ -59,6 +63,10 @@ import {
   SETTLING_HANDLER_ERROR_CODES,
 } from '../../../src/provisioning/cloud-control/handler-settle.js';
 import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
+import {
+  withDeferredReadinessScope,
+  type DeferredReadinessScope,
+} from '../../../src/provisioning/deferred-readiness.js';
 import { markNotGone } from '../../../src/provisioning/not-gone.js';
 import { carriedSupersededRetrier } from '../../../src/deployment/deploy-engine/superseded-retry.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
@@ -217,12 +225,9 @@ const wording = fc
     maxLength: 8,
   })
   .map((words) => words.join(' '));
+const busy = fc.constant(viaHandler('ResourceConflict'));
 const kind = fc.oneof(
-  fc
-    .constantFrom(
-      'InvalidRequest', 'ResourceConflict', 'GeneralServiceException'
-    )
-    .map(viaHandler),
+  fc.constantFrom('InvalidRequest', 'GeneralServiceException').map(viaHandler),
   fc
     .record({
       name: fc.constantFrom('InvalidOperationException', 'ConflictException', 'BadRequest'),
@@ -234,14 +239,14 @@ const kind = fc.oneof(
 describe('a refused delete in a wording cdkd does not know', () => {
   it.each(Object.entries(LETS_GO))('is sent again after %s', async (_name, letGo) => {
     await fc.assert(
-      fc.asyncProperty(wording, kind, fc.integer({ min: 1, max: 25 }), async (text, make, after) => {
+      fc.asyncProperty(wording, fc.oneof(kind, busy), fc.integer({ min: 1, max: 25 }), async (text, make, after) => {
         reset(make, text, after);
         const { seconds, error } = await timed(async () => {
           await letGo();
           await removeIt();
         });
         expect(error).toBeUndefined();
-        expect(seconds).toBeLessThan(after + 16);
+        expect(seconds).toBeLessThan(after + 18);
       }),
       { numRuns: 40 }
     );
@@ -480,6 +485,98 @@ describe('a refused delete in a wording cdkd does not know', () => {
   );
 });
 
+/** go-to-k/cdkd#10014: CloudFormation sends such a delete again, whoever changes the resource. */
+describe('a Cloud Control delete refused with a conflict', () => {
+  const TOTAL = DELETE_CONFLICT_RESEND_DELAYS_MS.reduce((sum, ms) => sum + ms, 0) / 1000;
+  const SENDS = DELETE_CONFLICT_RESEND_DELAYS_MS.length + 1;
+  const BUSY =
+    'Cannot delete because cluster c currently has update u in progress (Service: Eks, Status Code: 409)';
+  const conflict = viaHandler('ResourceConflict');
+
+  // Property twin of specs/tla/busy-call/CdkdBusyCall.tla (B-create, B-create-long).
+  it.each(Object.entries({ ...KEEPS, ...LETS_GO }))(
+    'passes once AWS is done within the waits, after %s',
+    async (_name, before) => {
+      await fc.assert(
+        fc.asyncProperty(fc.integer({ min: 1, max: TOTAL * 2 }), async (after) => {
+          reset(conflict, BUSY, after);
+          const { seconds, error } = await timed(async () => {
+            await before();
+            await removeIt();
+          });
+          expect(error === undefined).toBe(after <= TOTAL);
+          if (error !== undefined) expect((error as Error).message).toContain(BUSY);
+          expect(sends).toBeLessThanOrEqual(SENDS);
+          expect(seconds).toBeLessThan(TOTAL + 3);
+        }),
+        { numRuns: 20 }
+      );
+    }
+  );
+
+  it.each([
+    'There is an operation running on the Cluster',
+    'An update is in progress for resource: c',
+    'A conflicting operation is currently in progress against this resource',
+  ])('waits as long for a wording the loops around it know: %s', async (text) => {
+    reset(conflict, text, TOTAL - 1);
+    expect((await timed(() => removeIt())).error).toBeUndefined();
+
+    reset(conflict, text, Infinity);
+    const { error } = await timed(() => removeIt());
+    expect(error).toBeDefined();
+    expect(sends).toBe(SENDS);
+  });
+
+  it('is not waited for again after a wait of its own', async () => {
+    reset((text) => markNonRetryable(conflict(text)), 'Namespace has associated services', Infinity);
+    await timed(() => removeIt());
+    expect(sends).toBe(1);
+  });
+
+  it('stops once the deploy has failed', async () => {
+    reset(conflict, BUSY, Infinity);
+    let failed = false;
+    setTimeout(() => (failed = true), 20_000);
+    const scope = {
+      logicalId: 'Two',
+      resourceType: GROUP,
+      stoppedBy: () => (failed ? 'sibling-failure' : undefined),
+    } as unknown as DeferredReadinessScope;
+    await timed(() =>
+      withDeferredReadinessScope(scope, () =>
+        leavingSharedIds(provider, record(GROUP, GROUP_ARN)).delete('Two', GROUP_ARN, GROUP, {})
+      )
+    );
+    expect(sends).toBe(3);
+  });
+
+  it.each([
+    ['a protected resource', conflict, 'Deletion protection is enabled'],
+    ['a resource that holds others', conflict, 'The repository is not empty'],
+    ['a conflict of an update', (text: string) =>
+      new CloudControlOperationFailedError(text, GROUP, 'Two', GROUP_ARN, 'ResourceConflict', 'UPDATE'), BUSY],
+  ] as [string, Make, string][])('is sent once for %s', async (_name, make, text) => {
+    reset(make, text, Infinity);
+    await timed(() => removeIt());
+    expect(sends).toBe(1);
+  });
+
+  it('stops waiting when the run is stopped', async () => {
+    reset(conflict, BUSY, Infinity);
+    let stop = false;
+    setTimeout(() => (stop = true), 20_000);
+    const { seconds } = await timed(() =>
+      endingReleaseWaits(
+        () => stop,
+        () => leavingSharedIds(provider, record(GROUP, GROUP_ARN)).delete('Two', GROUP_ARN, GROUP, {})
+      )
+    );
+    expect(sends).toBe(3);
+    expect(seconds).toBeLessThan(22);
+  });
+});
+
 describe('the other commands that delete', () => {
   const state = (): Record<string, ResourceState> => ({
     Two: record(GROUP, GROUP_ARN),
@@ -602,5 +699,11 @@ describe('the other commands that delete', () => {
     const { error } = await timed(run);
     expect(error).toBeUndefined();
     expect(sends).toBe(times);
+
+    reset(viaHandler('ResourceConflict'), 'object Q7', 60);
+    const conflicted = await timed(run);
+    // The next deploy sends the delete of a carried copy again.
+    expect(conflicted.error === undefined).toBe(run !== carried);
+    if (run !== carried) expect(sends).toBe(times + 2);
   });
 });

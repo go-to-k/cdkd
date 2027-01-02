@@ -281,7 +281,7 @@ describe.each(ROWS.filter((r) => r.failure !== 'create'))(
       });
       const wrote = world.writes.length;
       await revertFailed();
-      expect(world.writes.slice(wrote)).toEqual(['/x=one', '/a=one', '-/x']);
+      expect(world.writes.slice(wrote)).toEqual(['/a=one', '/x=one', '-/x']);
     });
 
     it('leaves the rollback of the nested stack itself nothing to send', async () => {

@@ -1,3 +1,4 @@
+import type { RevertsAhead } from './reverts-ahead.js';
 import type { RolledBackCreate } from '../../state/name-generation.js';
 import type {
   ResourceState,
@@ -54,5 +55,7 @@ export interface ReplayRollbackOptions {
     run: (ops: FailedOperation[], unrestored: UnrestoredReplacements) => Promise<LateFailedOpsRun>;
     /** The completed operations an op waits for, where its dependencies do not say it. */
     awaits?: ReadonlyMap<FailedOperation, ReadonlySet<string>>;
+    /** The in-place reverts that run first, and whose end alone an op here waits for. */
+    ahead?: ReadonlyMap<FailedOperation, RevertsAhead> | undefined;
   };
 }

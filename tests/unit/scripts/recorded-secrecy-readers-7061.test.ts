@@ -165,7 +165,12 @@ const GROUPS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** Keyed `<file>#<enclosing function>#<source text>`. */
-const NOT_A_READER: Readonly<Record<string, { count: number; why: string }>> = {};
+const NOT_A_READER: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/rollback-executor/reverts-ahead.ts#takesFrom#/[a-z0-9][.:][a-z0-9]/': {
+    count: 1,
+    why: 'Asks whether a text two services both hold looks like an address or an ARN. A reference matches too, which only keeps the older order.',
+  },
+};
 
 const SEARCHES = new Set([
   'includes',

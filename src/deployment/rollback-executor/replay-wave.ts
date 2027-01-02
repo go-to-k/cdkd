@@ -93,6 +93,12 @@ const mayShareAnObject = (type: string): boolean =>
     ADOPTED_ACROSS_STACKS_TYPES.has(type) ||
     REPLACED_IN_UPDATE_TYPES.has(type));
 
+/** Either type of the op is a setting of the whole account or Region. */
+export const isAccountWide = (op: CompletedOperation): boolean =>
+  [op.resourceType, op.previousState?.resourceType].some(
+    (type) => type !== undefined && ACCOUNT_WIDE_TYPES.has(type)
+  );
+
 type Records = Readonly<Record<string, ResourceState>>;
 
 const recordOf = (records: Records, id: string): ResourceState | undefined =>
@@ -129,7 +135,7 @@ export interface WaveScope {
  * Whether the step only writes or deletes its own resource: it re-creates, moves and re-points
  * nothing that another step of the run reads from memory.
  */
-function runsInAWave({ op, part }: ReplayStep, scope: WaveScope): boolean {
+export function runsInAWave({ op, part }: ReplayStep, scope: WaveScope): boolean {
   if (part !== 'all' || scope.heldForNewer?.has(op.logicalId) === true) return false;
   for (const type of [op.resourceType, op.previousState?.resourceType]) {
     if (
@@ -190,7 +196,10 @@ function stringsIn(value: unknown): string[] {
 }
 
 /** The values a revert gives up and takes back: a name or a number only one resource may hold. */
-function slotsOf(op: CompletedOperation, records: Records): { left: string[]; taken: string[] } {
+export function slotsOf(
+  op: CompletedOperation,
+  records: Records
+): { left: string[]; taken: string[] } {
   const now = new Map<string, string>();
   const then = new Map<string, string>();
   leavesOf(op.resourceType, [], recordOf(records, op.logicalId)?.properties, now);
@@ -226,7 +235,10 @@ function amountsOf(
  * The amounts a revert lowers and raises. A limit of the account or of a parent may hold several
  * resources: what one takes back, another may have to give up first.
  */
-function shiftOf(op: CompletedOperation, records: Records): { lowers: string[]; raises: string[] } {
+export function shiftOf(
+  op: CompletedOperation,
+  records: Records
+): { lowers: string[]; raises: string[] } {
   const amounts = (bag: Record<string, unknown> | undefined): Map<string, number> => {
     const of = amountsOf(bag);
     // IAM caps the total size of a principal's policies and the count of its attachments.
@@ -308,7 +320,7 @@ function grantTargets(op: CompletedOperation, records: Records): Set<string> {
   return targets;
 }
 
-const serviceOf = (type: string): string => type.split('::').slice(0, 2).join('::');
+export const serviceOf = (type: string): string => type.split('::').slice(0, 2).join('::');
 
 /**
  * For each step of a wave, the earlier steps it waits for. Every pair that is ordered at all keeps
@@ -546,12 +558,13 @@ export async function runWave(
 /** Steps that run together each count on their own, or one would read another's failure as its own. */
 export async function withOwnCounts(
   result: RollbackReplayResult,
-  run: (counts: RollbackReplayResult) => Promise<void>
+  run: (counts: RollbackReplayResult) => Promise<void | 'not-sent'>
 ): Promise<WaveStepEnd> {
   const own = { ...result, failures: 0, warnings: 0, skipped: 0, interrupted: false };
   try {
-    await run(own);
-    return own.failures === 0 && own.skipped === 0 ? 'done' : 'incomplete';
+    const end = await run(own);
+    // One not sent left no secret value in the cache for the steps that read it too.
+    return end !== 'not-sent' && own.failures === 0 && own.skipped === 0 ? 'done' : 'incomplete';
   } finally {
     result.failures += own.failures;
     result.warnings += own.warnings;
@@ -572,6 +585,16 @@ function timedOut(error: unknown): boolean {
   return false;
 }
 
+/** AWS refused the step and applied nothing, so sending it again applies it once. */
+export function refusedOutright(error: unknown): boolean {
+  return !(
+    timedOut(error) ||
+    isAmbiguousOutcomeError(error) ||
+    isWaitAbandonedError(error) ||
+    isExpiredCredentialsError(error)
+  );
+}
+
 /**
  * Takes a failure the step is to run again for: it is then neither told nor counted. Should it not
  * run again after all, `tell` reports the failure and `failed` notes the step as failed.
@@ -586,7 +609,11 @@ export async function runWaveSteps(
   result: RollbackReplayResult,
   options: { concurrency?: number | undefined; isInterrupted?: (() => boolean) | undefined },
   { logger, region }: { logger: Logger; region: string },
-  step: (op: CompletedOperation, counts: RollbackReplayResult, again: RunAgain) => Promise<void>
+  step: (
+    op: CompletedOperation,
+    counts: RollbackReplayResult,
+    again: RunAgain
+  ) => Promise<void | 'not-sent'>
 ): Promise<boolean> {
   const interrupted = (): boolean => result.interrupted || options.isInterrupted?.() === true;
   const untold = new Map<number, () => void>();
@@ -602,10 +629,7 @@ export async function runWaveSteps(
         const before = recordOf(records, op.logicalId);
         const end = await withOwnCounts(result, (counts) =>
           step(op, counts, (error, tell, failed) => {
-            if (ranBefore || !beside() || interrupted() || timedOut(error)) return false;
-            // AWS may have applied it, and sending some updates twice applies them twice.
-            if (isAmbiguousOutcomeError(error) || isWaitAbandonedError(error)) return false;
-            if (isExpiredCredentialsError(error)) return false;
+            if (ranBefore || !beside() || interrupted() || !refusedOutright(error)) return false;
             // The failure changed the record: a second run would compare against that and do nothing.
             if (recordOf(records, op.logicalId) !== before) return false;
             untold.set(at, () => {

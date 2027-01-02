@@ -91,6 +91,12 @@ export function namesSecretOf(
   );
 }
 
+/** `...:SecretString:<key>:<stage>:<version id>`, or `SecretBinary`: a new value of the secret changes nothing for it. */
+function namesVersionId(token: string): boolean {
+  const tail = dynamicReferenceBody(token, 'secretsmanager')?.split(/:Secret(?:String|Binary):/)[1];
+  return (tail?.split(':')[2] ?? '') !== '';
+}
+
 export function recordReadsSecret(
   record: ResourceState,
   addresses: ReadonlySet<string>,
@@ -99,7 +105,9 @@ export function recordReadsSecret(
   const provenance = referenceProvenanceOf(record);
   return dynamicReferenceTokens(JSON.stringify(record.properties ?? {})).some(
     (token) =>
-      leafReadsSecret(token, addresses) && namesSecretOf(token, provenance?.[token]?.region, region)
+      leafReadsSecret(token, addresses) &&
+      !namesVersionId(token) &&
+      namesSecretOf(token, provenance?.[token]?.region, region)
   );
 }
 

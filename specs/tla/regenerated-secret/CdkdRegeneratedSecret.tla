@@ -9,7 +9,8 @@
    the secret, its reader, or both.  The rollback reverts them newest first,
    the secret before the reader, and can be interrupted between any two steps;
    the re-run starts from the journal.  A reader whose own update failed is
-   reverted before the completed resources.  It waits for a secret of its own
+   reverted before the completed resources, or right after the in-place ones it
+   depends on (#10010).  It waits for a secret of its own
    stack, but not for a nested stack, so there the rollback must name it (#9124).
 
    Right after a write, a read of the secret's current version can still
