@@ -464,7 +464,7 @@ export const EMPTY_LIST_SENDS: Readonly<Record<string, Readonly<Record<string, V
     'OpenZFSConfiguration.RouteTableIds': 'accepted',
     SecurityGroupIds: 'accepted',
     SubnetIds: 'cfn-refuses',
-    'WindowsConfiguration.Aliases': 'unmeasured',
+    'WindowsConfiguration.Aliases': 'accepted',
     'WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.DnsIps': 'cfn-refuses',
   },
   'AWS::FraudDetector::Detector': {
