@@ -24,7 +24,7 @@ import { nextDeployTakesOver } from '../../../src/deployment/cc-pending-requests
 import { settleInFlightCreates } from '../../../src/deployment/deploy-engine/execute/force-quit-flush.js';
 import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
 import { startedCredentialReaders } from '../../../src/deployment/credential-rotation-marks.js';
-import { ProvisioningError, StateError } from '../../../src/utils/error-handler.js';
+import { ProvisioningError, ResourceTimeoutError, StateError } from '../../../src/utils/error-handler.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
@@ -436,6 +436,23 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
     expect(of(SLOW).createdResourceIdentity).toBe('identity-of-a-stranger');
     expect(of(FAST).physicalId).toBe('phys-fast');
     expect(of(FAST).createdResourceIdentity).toBeUndefined();
+    settleSlow!.resolve();
+    await expect(deploying).rejects.toThrow();
+  });
+
+  it('asks the identity of a create that only outlived its deadline: AWS may still run it', async () => {
+    const deploying = deploy(in20Minutes());
+    provider.create.mockImplementationOnce(async () => {
+      reportCreatedResource(FAST, TYPE, 'phys-fast');
+      throw new ResourceTimeoutError(FAST, TYPE, 'us-east-1', 61_000, 'CREATE', 60_000);
+    });
+    await slowInFlight();
+    await vi.advanceTimersByTimeAsync(19 * MINUTE);
+    const ops = segmentOf(append.mock.calls.length - 1).failedOperations!;
+    expect(ops.find((o) => o.logicalId === FAST)).toMatchObject({
+      physicalId: 'phys-fast',
+      createdResourceIdentity: 'identity-1',
+    });
     settleSlow!.resolve();
     await expect(deploying).rejects.toThrow();
   });

@@ -178,9 +178,12 @@ export class ExpiryCheckpointer {
     const known = op.createdResourceIdentity ?? this.identities.get(key);
     const reads = this.identityReads.get(key) ?? 0;
     if (known === undefined) this.identityReads.set(key, reads + 1);
-    // A create that has failed may have left the name to someone else since.
-    const inProgress = !this.run.failedOperations.some((f) => f.logicalId === op.logicalId);
-    await journalOrphanIdentity(this.run.engine, op, known, inProgress && reads < IDENTITY_READS);
+    // A failed create may have left the name to someone else; one cdkd stopped waiting for has not.
+    const { failedOperations, reportedCreatesToSettle } = this.run;
+    const ended =
+      failedOperations.some((f) => f.logicalId === op.logicalId) &&
+      !reportedCreatesToSettle.some((r) => r.failedOp.logicalId === op.logicalId);
+    await journalOrphanIdentity(this.run.engine, op, known, !ended && reads < IDENTITY_READS);
     if (op.createdResourceIdentity !== undefined)
       this.identities.set(key, op.createdResourceIdentity);
   }
