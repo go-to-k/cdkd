@@ -849,3 +849,8 @@ wait-condition-handle	2026-11-29T12:51:34Z	PASS	57	verify.sh	rc ok, orph clean; 
 wide-independent	2026-12-11T14:52:55Z	PASS	1094	verify.sh	rc ok, orph clean; #8061 SSM::Document SDK provider
 wide-web-functions	2026-12-23T01:10:12Z	PASS	406	verify.sh	PR 8955 at 496e3071a: rc ok, orph clean
 xray-unapplied-nested	2026-12-01T11:35:55Z	PASS	66	verify.sh	rc ok, orph clean; fails on pre-fix code (negative control)
+destroy-interrupt	2027-01-02T09:54:32Z	PASS	1514	verify.sh	PR 10011 at 1b00201a41, us-east-1: rc ok, orph clean
+cross-stack-references	2027-01-02T09:30:30Z	PASS	52	standard	PR 10011 at 1b00201a41, us-east-1: rc ok, orph clean
+orphan-resource	2027-01-02T09:31:00Z	PASS	86	standard	PR 10011 at 1b00201a41, us-east-1: rc ok, orph clean
+stack-lock-renewal	2027-01-02T09:38:50Z	PASS	280	verify.sh	PR 10011 at 2ba1d5a458, us-east-1: rc ok, orph clean
+drift-revert	2027-01-02T10:00:00Z	PASS	1268	verify.sh	PR 10011 at 2ba1d5a458, us-east-1: rc ok, orph clean
