@@ -356,7 +356,9 @@ changing the resource is sent again after the same waits, in every mode and in a
 destroy or a rollback. For example, EKS refuses to delete a cluster while an
 update of it is in progress. A refusal that no wait ends, such as deletion
 protection or a resource that is not empty, fails at once. So does a delete
-under `--remove-protection` of a type that option covers.
+under `--remove-protection` of a type that option covers. An old copy left by an
+earlier deploy is tried once when the deploy changed nothing that used it, and
+the next deploy tries again.
 
 Firehose refuses to update or delete a delivery stream while its server-side
 encryption switches, or while the stream is being created. cdkd waits in every
