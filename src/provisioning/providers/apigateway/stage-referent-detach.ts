@@ -156,7 +156,13 @@ export async function withMovedReferentsKept(
       desired[KINDS[kind].key] === undefined && previousProperties[KINDS[kind].key] !== undefined
   );
   if (leaving.length === 0) return desired;
-  const live = await client.send(new GetStageCommand(address)).catch(() => undefined);
+  let live: GetStageCommandOutput | undefined;
+  try {
+    live = await client.send(new GetStageCommand(address));
+  } catch (error) {
+    // Unchanged, the update is sent and reports the missing stage.
+    if (error instanceof NotFoundException) return desired;
+  }
   throwIfDeadlineExpired();
   const kept = { ...desired };
   for (const kind of leaving) {

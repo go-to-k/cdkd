@@ -47,6 +47,7 @@ vi.mock('../../../src/utils/logger.js', () => {
   };
 });
 
+import { NotFoundException } from '@aws-sdk/client-api-gateway';
 import { ApiGatewayProvider } from '../../../src/provisioning/providers/apigateway-provider.js';
 
 const AUTHORIZER = 'AWS::ApiGateway::Authorizer';
@@ -254,6 +255,16 @@ describe('API Gateway removal keep (go-to-k/cdkd#7538)', () => {
       await update();
       expect(patches('GetStageCommand')).toHaveLength(2);
       expect(patches('UpdateStageCommand')).toEqual([]);
+    });
+
+    it('a stage deleted outside cdkd still fails the update that lets its setting go (#10009)', async () => {
+      mockSend.mockRejectedValue(new NotFoundException({ message: 'Invalid stage identifier specified', $metadata: {} }));
+      await expect(
+        provider.update('Stage', 'live', STAGE, { ...STAGE_BASE }, { ...STAGE_BASE, DocumentationVersion: 'v1' },
+          removing([DOC_VERSION, 'v1|api-1', { RestApiId: 'api-1' }])
+        )
+      ).rejects.toThrow();
+      expect(patches('UpdateStageCommand')).toEqual([[detachDoc]]);
     });
 
     it('detaches a kept client certificate and canary whose referents this deploy deletes', async () => {
