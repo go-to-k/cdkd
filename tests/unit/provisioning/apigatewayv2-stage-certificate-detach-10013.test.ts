@@ -12,6 +12,7 @@ import {
   stageReferenceRemedy,
 } from '../../../src/provisioning/providers/apigateway/stage-referent-detach.js';
 import { deployStackRecordsView, withStackRecords } from '../../../src/deployment/stack-records-scope.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const v2Send = vi.hoisted(() => vi.fn());
@@ -92,6 +93,23 @@ describe('a WebSocket stage that keeps a removed client certificate (go-to-k/cdk
     v2Send.mockRejectedValueOnce(new Error('denied'));
     expect(await detach({ Kept: stage('live') })).toBe(0);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(V2_STAGE));
+  });
+
+  it('sends no update once the deadline passed during the live read', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    v2Send.mockImplementation(() => held.then(() => ({ ClientCertificateId: 'cert-1' })));
+    let inner!: Promise<number>;
+    await expect(
+      withResourceDeadline(() => (inner = detach({ Kept: stage('live') })), {
+        warnAfterMs: 50,
+        timeoutMs: 200,
+        onTimeout: () => new Error('timed out'),
+      })
+    ).rejects.toThrow('timed out');
+    release();
+    await expect(inner).rejects.toThrow();
+    expect(sent().map(([name]) => name)).toEqual(['GetStageCommand']);
   });
 
   it('detaches a REST stage and a WebSocket stage holding the same certificate', async () => {

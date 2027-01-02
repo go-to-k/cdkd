@@ -100,7 +100,7 @@ export function stackStagesNotDeclaring(referent: StageReferent): HoldingStage[]
 
 interface StageCalls {
   readonly held: () => Promise<string | undefined>;
-  readonly detach: () => Promise<unknown>;
+  readonly detach: () => Promise<void>;
 }
 
 function restStageCalls(
@@ -112,8 +112,9 @@ function restStageCalls(
   const { detach } = STAGE_REFERENTS[KINDS[referent.kind].key];
   return {
     held: async () => liveHeldId(referent.kind, await client.send(new GetStageCommand(address))),
-    detach: () =>
-      client.send(new UpdateStageCommand({ ...address, patchOperations: [{ ...detach }] })),
+    detach: async () => {
+      await client.send(new UpdateStageCommand({ ...address, patchOperations: [{ ...detach }] }));
+    },
   };
 }
 
@@ -121,11 +122,14 @@ async function webSocketStageCalls(
   client: ApiGatewayV2Client,
   stage: HoldingStage
 ): Promise<StageCalls> {
-  const v2 = await import('@aws-sdk/client-apigatewayv2');
+  const { GetStageCommand: GetV2StageCommand, UpdateStageCommand: UpdateV2StageCommand } =
+    await import('@aws-sdk/client-apigatewayv2');
   const address = { ApiId: stage.apiId, StageName: stage.stageName };
   return {
-    held: async () => (await client.send(new v2.GetStageCommand(address))).ClientCertificateId,
-    detach: () => client.send(new v2.UpdateStageCommand({ ...address, ClientCertificateId: '' })),
+    held: async () => (await client.send(new GetV2StageCommand(address))).ClientCertificateId,
+    detach: async () => {
+      await client.send(new UpdateV2StageCommand({ ...address, ClientCertificateId: '' }));
+    },
   };
 }
 
@@ -191,6 +195,7 @@ export async function detachStackStages(
           stage.resourceType === 'AWS::ApiGateway::Stage'
             ? restStageCalls(client, referent, stage)
             : await webSocketStageCalls((v2Client ??= await webSocketClient(client)), stage);
+        throwIfDeadlineExpired();
         if (await detachStage(calls, referent, stage, log)) detached++;
       } finally {
         turn.leave();
