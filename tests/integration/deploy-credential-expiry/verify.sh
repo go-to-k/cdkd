@@ -74,6 +74,11 @@ cleanup() {
     for nat in $(live_nats "${vpc}"); do
       aws ec2 delete-nat-gateway --nat-gateway-id "${nat}" --region "${REGION}" >/dev/null
     done
+    # One no record names holds its subnet and security group.
+    for target in $(aws ec2 describe-network-interfaces --region "${REGION}" --filters "Name=vpc-id,Values=${vpc}" \
+      --query 'NetworkInterfaces[].Description' --output text | grep -oE 'fsmt-[0-9a-f]+'); do
+      aws efs delete-mount-target --mount-target-id "${target}" --region "${REGION}"
+    done
   done
   for stack in "${KNOWN}" "${UNKNOWN}" "${ROLE_STACK}"; do
     [[ " ${DEPLOYED} " == *" ${stack} "* ]] || continue
