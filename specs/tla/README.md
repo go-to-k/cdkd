@@ -552,7 +552,7 @@ the model changed so that an invariant that held on main no longer does.
 | `retained-reference/ApiGateway-prefix` | Dropping Target or DeploymentId removes the last template edge while AWS keeps the reference | NoDeleteInUse | **violated: #8328**, pre-fix witness |
 | `retained-reference/Connect` | Match campaigns to onboarding by literal instance ID | NoDeleteInUse | holds (CI) — #8313 |
 | `retained-reference/Connect-prefix` | No template dependency or recovered edge before offboarding | NoDeleteInUse | **violated: #8313**, pre-fix witness |
-| `retained-reference/Stay` | The holder stays in the stack: a stage lets go of a removed referent before its delete | NoDeleteInUse, DetachOnlyRemoved | holds (CI) — #10009 |
+| `retained-reference/Stay` | The holder stays in the stack: a stage lets go of a removed referent before its delete | NoDeleteInUse, DeclaredKept | holds (CI) — #10009 |
 | `retained-reference/Stay-prefix` | The stage keeps the removed reference and the referent's delete is refused | NoDeleteInUse | **violated: #10009**, pre-fix witness |
 | `retained-reference/R` | `Recover = Project = TRUE`. A policy waits for every app still naming it, including across superseded copies | NoDeleteInUse | holds (CI) — #8260 fixed |
 | `retained-reference/R-prefix` | `Recover = FALSE`. The scheduler misses the reference dropped from the template | NoDeleteInUse | **violated: #8260**, pre-fix witness |

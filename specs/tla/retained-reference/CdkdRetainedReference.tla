@@ -142,21 +142,37 @@ ExactApiEdges ==
 (* #10009, recurrence of #7538: a Stage (App) that STAYS in the stack keeps a
    removed DocumentationVersion, ClientCertificateId or CanarySetting, and the
    same or a later deploy removes the resource it names (Policy). No order
-   helps, as the holder is never deleted. Recover = the stage lets go first, in
-   its own update (removal-restore.ts#keptReferentDetachOps) or when the delete
-   is refused (stage-referent-detach.ts#detachStackStages). *)
-StayDelete(p) ==
-  /\ \A a \in declared : live[a] # p
-  /\ refused' = (~Recover /\ \E a \in apps : live[a] = p)
-  /\ live' = IF Recover THEN [a \in Apps |-> IF live[a] = p THEN "none" ELSE live[a]] ELSE live
-  /\ policies' = IF refused' THEN policies ELSE policies \ {p}
-  /\ UNCHANGED <<observed, declared, apps, old, user, base>>
+   helps, as the holder is never deleted. With Recover the stage lets go first,
+   in its own update (removal-restore.ts#withKeptRemovals) or when the delete
+   is refused (stage-referent-detach.ts#detachStackStages); a refused delete is
+   sent again only after that. live moves with an edit made outside cdkd too, so
+   the live value decides, never observed. *)
+Removable(p) == p \in policies /\ \A a \in declared : live[a] # p
 
-StayNext == Drop \/ (declared # Apps /\ ~refused /\ \E p \in policies : StayDelete(p))
+Detach(a) ==
+  /\ Recover /\ a \notin declared /\ live[a] \in Policies /\ Removable(live[a])
+  /\ live' = [live EXCEPT ![a] = "none"]
+  /\ UNCHANGED <<observed, declared, apps, policies, old, user, base, refused>>
+
+StayDelete(p) ==
+  /\ Removable(p)
+  /\ Recover => \A a \in apps : live[a] # p
+  /\ refused' = (\E a \in apps : live[a] = p)
+  /\ policies' = IF refused' THEN policies ELSE policies \ {p}
+  /\ UNCHANGED <<live, observed, declared, apps, old, user, base>>
+
+(* A hand edit moves a stage that keeps a value to another policy still there. *)
+Edit(a) ==
+  /\ a \notin declared /\ live[a] \in Policies
+  /\ \E p \in policies : live' = [live EXCEPT ![a] = p]
+  /\ UNCHANGED <<observed, declared, apps, policies, old, user, base, refused>>
+
+StayNext ==
+  \/ Drop
+  \/ /\ declared # Apps /\ ~refused
+     /\ (\E a \in Apps : Detach(a) \/ Edit(a)) \/ (\E p \in Policies : StayDelete(p))
 
 StaySpec == (Start(Apps) /\ old = {}) /\ [][StayNext]_vars
 
-DetachOnlyRemoved ==
-  \A a \in Apps : live[a] # observed.holders[a] =>
-    a \notin declared /\ observed.holders[a] \notin policies
+DeclaredKept == \A a \in declared : live[a] \in policies
 ===========================================================================

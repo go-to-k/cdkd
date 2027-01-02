@@ -16,7 +16,6 @@ export type KeepMode =
   | {
       readonly kind: 'template';
       readonly removedInThisDeploy?: UpdateContext['removedInThisDeploy'];
-      readonly recordObservedProperties?: UpdateContext['recordObservedProperties'];
     }
   | { readonly kind: 'readback' }
   | {
@@ -34,11 +33,7 @@ export function keepModeOf(
   }
   if (context?.desiredFromAwsReadback === true) return { kind: 'readback' };
   return context?.removedInThisDeploy !== undefined
-    ? {
-        kind: 'template',
-        removedInThisDeploy: context.removedInThisDeploy,
-        recordObservedProperties: context.recordObservedProperties,
-      }
+    ? { kind: 'template', removedInThisDeploy: context.removedInThisDeploy }
     : { kind: 'template' };
 }
 
@@ -128,28 +123,6 @@ export const STAGE_REFERENTS = {
   },
   TracingEnabled: null,
 } satisfies Readonly<Record<keyof typeof STAGE_KEPT_ON_REMOVAL, ReferentRule | null>>;
-
-/**
- * Detach here: the diffs never see a key neither side declares, and the referent's delete runs
- * after every update.
- */
-export function keptReferentDetachOps(
-  desired: Readonly<Record<string, unknown>>,
-  previousProperties: Readonly<Record<string, unknown>>,
-  mode: KeepMode
-): StagePatch[] {
-  if (mode.kind !== 'template') return [];
-  const { removedInThisDeploy: removed, recordObservedProperties: observed } = mode;
-  if (removed === undefined || observed === undefined) return [];
-  const ops: StagePatch[] = [];
-  for (const [key, referent] of Object.entries(STAGE_REFERENTS)) {
-    if (referent === null) continue;
-    if (desired[key] !== undefined || previousProperties[key] !== undefined) continue;
-    if (!referent.leaves(observed[key], previousProperties, removed)) continue;
-    ops.push({ ...referent.detach });
-  }
-  return ops;
-}
 
 export function withKeptRemovals(
   kept: Readonly<Record<string, SnapshotCheck>>,

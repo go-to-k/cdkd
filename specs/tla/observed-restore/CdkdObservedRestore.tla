@@ -96,7 +96,7 @@
             only under replayingState, appconfig-environment-provider.ts#update
             -- P diffs as unchanged; a reference whose referent this deploy
             deletes, apigateway/removal-restore.ts#withKeptRemovals (or one kept by
-            an earlier deploy, #keptReferentDetachOps, and on the
+            an earlier deploy, on the
             referent's refused delete, stage-referent-detach.ts, which also
             drops P from a capture still pending, dropPendingObservedKey in
             stack-records-scope.ts, #7784), is detached instead: the model

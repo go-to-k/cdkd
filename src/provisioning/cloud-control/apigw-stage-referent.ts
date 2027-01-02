@@ -28,14 +28,15 @@ export async function stageReferentRefusal(
   physicalId: string,
   ccClient: { config: { region: () => Promise<string> } },
   retried: boolean,
-  log: { warn(message: string): void }
+  log: { warn(message: string): void },
+  options?: Parameters<typeof stageReferenceRemedy>[2]
 ): Promise<'retry' | { remedy: string } | undefined> {
   if (!(error instanceof CloudControlOperationFailedError)) return undefined;
   const referent = referentOf(resourceType, physicalId);
   if (referent === undefined) return undefined;
   const refusal = stageReferenceRefusal(error, referent.kind);
   if (refusal === undefined) return undefined;
-  const remedy = { remedy: stageReferenceRemedy(referent, refusal) };
+  const remedy = { remedy: stageReferenceRemedy(referent, refusal, options) };
   if (retried) return remedy;
   const apiGateway = getAwsClients().apiGateway;
   const regionOf = async (client: { config: { region: () => Promise<string> } }) => {

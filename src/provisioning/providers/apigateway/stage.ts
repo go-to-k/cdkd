@@ -21,7 +21,6 @@ import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import {
   STAGE_KEPT_ON_REMOVAL,
   STAGE_REFERENTS,
-  keptReferentDetachOps,
   warnKeptMethodSettingFields,
   accessLogFormatClears,
   withKeptAccessLogMembers,
@@ -316,7 +315,6 @@ export async function updateStage(
     `${logicalId} (${resourceType})`,
     STAGE_REFERENTS
   );
-  patchOperations.push(...keptReferentDetachOps(desired, previousProperties, keep));
 
   // Must precede `/canarySettings/*` ops: a canary added without DeploymentId takes the stage's
   // deployment when they apply.

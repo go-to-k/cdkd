@@ -213,7 +213,7 @@ describe('API Gateway removal keep (go-to-k/cdkd#7538)', () => {
     const DOC_VERSION = 'AWS::ApiGateway::DocumentationVersion';
     const detachDoc = { op: 'replace', path: '/documentationVersion', value: '' };
 
-    it('detaches a documentation version removed with its setting, or kept since an earlier deploy (#10009)', async () => {
+    it('detaches a documentation version removed with its setting; one kept since an earlier deploy is left to its delete (#10009)', async () => {
       const removal = removing([DOC_VERSION, 'v1|api-1', { RestApiId: 'api-1' }]);
       await provider.update('Stage', 'live', STAGE, { ...STAGE_BASE }, { ...STAGE_BASE, DocumentationVersion: 'v1' }, {
         ...removal,
@@ -225,7 +225,7 @@ describe('API Gateway removal keep (go-to-k/cdkd#7538)', () => {
       });
       expect(patches('UpdateStageCommand')).toEqual([
         [detachDoc],
-        [detachDoc, { op: 'replace', path: '/deploymentId', value: 'dep-9' }],
+        [{ op: 'replace', path: '/deploymentId', value: 'dep-9' }],
       ]);
     });
 
@@ -279,7 +279,7 @@ describe('API Gateway removal keep (go-to-k/cdkd#7538)', () => {
       expect(patches('UpdateStageCommand')).toEqual([]);
     });
 
-    it('an update in the deploy deleting a referent kept since an EARLIER deploy detaches it', async () => {
+    it('an update never detaches a referent kept since an EARLIER deploy: a rollback could not restore it (#10009)', async () => {
       await provider.update(
         'Stage',
         'live',
@@ -299,8 +299,6 @@ describe('API Gateway removal keep (go-to-k/cdkd#7538)', () => {
       );
       expect(patches('UpdateStageCommand')).toEqual([
         [
-          { op: 'replace', path: '/clientCertificateId', value: '' },
-          { op: 'remove', path: '/canarySettings' },
           { op: 'replace', path: '/deploymentId', value: 'dep-9' },
         ],
       ]);

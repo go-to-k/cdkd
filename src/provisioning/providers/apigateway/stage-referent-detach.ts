@@ -3,16 +3,17 @@ import {
   NotFoundException,
   UpdateStageCommand,
 } from '@aws-sdk/client-api-gateway';
-import type { APIGatewayClient } from '@aws-sdk/client-api-gateway';
+import type { APIGatewayClient, GetStageCommandOutput } from '@aws-sdk/client-api-gateway';
 import { getStackRecords } from '../../../deployment/stack-records-scope.js';
+import { KeyedLine } from '../../keyed-line.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { STAGE_REFERENTS } from './removal-restore.js';
 import { isPlainObjectBlock } from './shared.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
- * Detach a kept reference only from this stack's stages that record it as observed and
- * whose template declares none.
+ * Detach a kept reference only from this stack's stages that hold it live and whose
+ * template declares none.
  */
 
 export type StageReferent =
@@ -31,11 +32,13 @@ const KINDS = {
   documentation: { key: 'DocumentationVersion', referent: 'documentation version' },
 } as const;
 
-function heldId(kind: StageReferent['kind'], bag: Readonly<Record<string, unknown>>): unknown {
-  const value = bag[KINDS[kind].key];
-  if (kind !== 'canary') return value;
-  return isPlainObjectBlock(value) ? value['DeploymentId'] : undefined;
+function liveHeldId(kind: StageReferent['kind'], live: GetStageCommandOutput): string | undefined {
+  if (kind === 'certificate') return live.clientCertificateId;
+  return kind === 'canary' ? live.canarySettings?.deploymentId : live.documentationVersion;
 }
+
+/** Two patches of one stage at once make API Gateway refuse one of them. */
+const stageTurns = new KeyedLine();
 
 const CERT_REFUSAL =
   /Cannot delete client certificate\. Certificate ID '[^']+', is referenced in stage ([A-Za-z0-9_-]+)\./;
@@ -62,37 +65,59 @@ interface HoldingStage {
   readonly stageName: string;
 }
 
-export function stackStagesHolding(referent: StageReferent): HoldingStage[] {
+/** This stack's stages that could keep the reference: their template declares none. */
+export function stackStagesNotDeclaring(referent: StageReferent): HoldingStage[] {
   const view = getStackRecords();
   if (view === undefined) return [];
-  const holding: HoldingStage[] = [];
+  const stages: HoldingStage[] = [];
   for (const [logicalId, record] of view.live()) {
     if (record.resourceType !== 'AWS::ApiGateway::Stage') continue;
     const restApiId = record.properties?.['RestApiId'];
-    const observed = record.observedProperties;
-    if (typeof restApiId !== 'string' || observed === undefined) continue;
-    const holds =
-      record.properties[KINDS[referent.kind].key] === undefined &&
-      (referent.kind === 'certificate' || restApiId === referent.restApiId) &&
-      heldId(referent.kind, observed) === referent.id;
-    if (holds) holding.push({ logicalId, restApiId, stageName: record.physicalId });
+    if (typeof restApiId !== 'string') continue;
+    if (referent.kind !== 'certificate' && restApiId !== referent.restApiId) continue;
+    if (record.properties[KINDS[referent.kind].key] !== undefined) continue;
+    // A Cloud Control record's id is `<restApiId>|<stageName>`, an SDK provider's the bare name.
+    const stageName = record.physicalId.slice(record.physicalId.lastIndexOf('|') + 1);
+    stages.push({ logicalId, restApiId, stageName });
   }
-  return holding;
+  return stages;
 }
 
-function liveCandidates(referent: ApiScopedReferent): HoldingStage[] {
-  const view = getStackRecords();
-  if (view === undefined) return [];
-  const candidates: HoldingStage[] = [];
-  for (const [logicalId, record] of view.live()) {
-    if (record.resourceType !== 'AWS::ApiGateway::Stage') continue;
-    const restApiId = record.properties?.['RestApiId'];
-    if (restApiId !== referent.restApiId) continue;
-    if (record.properties[KINDS[referent.kind].key] !== undefined) continue;
-    if (typeof heldId(referent.kind, record.observedProperties ?? {}) === 'string') continue;
-    candidates.push({ logicalId, restApiId, stageName: record.physicalId });
+async function detachStage(
+  client: APIGatewayClient,
+  referent: StageReferent,
+  stage: HoldingStage,
+  log: { warn(message: string): void }
+): Promise<boolean> {
+  const { key, referent: what } = KINDS[referent.kind];
+  const address = { restApiId: stage.restApiId, stageName: stage.stageName };
+  try {
+    // The record can be older than an edit made outside cdkd, so the live stage decides.
+    const live = await client.send(new GetStageCommand(address));
+    if (liveHeldId(referent.kind, live) !== referent.id) return false;
+  } catch (error) {
+    if (error instanceof NotFoundException) return true;
+    log.warn(
+      `${stage.logicalId} (AWS::ApiGateway::Stage): could not read its live ` +
+        `${referent.kind === 'canary' ? 'canary' : what}, so cdkd does not detach it.`
+    );
+    return false;
   }
-  return candidates;
+  throwIfDeadlineExpired();
+  try {
+    await client.send(
+      new UpdateStageCommand({ ...address, patchOperations: [{ ...STAGE_REFERENTS[key].detach }] })
+    );
+  } catch (error) {
+    if (!(error instanceof NotFoundException)) throw error;
+    return true;
+  }
+  getStackRecords()?.recordObservedDropped?.(stage.logicalId, key);
+  log.warn(
+    `${stage.logicalId} (AWS::ApiGateway::Stage): detached its ${key} so the ${what} ` +
+      `removed from the stack can be deleted (its template declares none).`
+  );
+  return true;
 }
 
 export async function detachStackStages(
@@ -100,53 +125,18 @@ export async function detachStackStages(
   referent: StageReferent,
   log: { warn(message: string): void }
 ): Promise<number> {
-  const stages = stackStagesHolding(referent);
-  const { key, referent: what } = KINDS[referent.kind];
-  if (referent.kind !== 'certificate') {
-    for (const candidate of liveCandidates(referent)) {
-      let liveId: string | undefined;
-      try {
-        const live = await client.send(
-          new GetStageCommand({ restApiId: candidate.restApiId, stageName: candidate.stageName })
-        );
-        liveId =
-          referent.kind === 'canary'
-            ? live.canarySettings?.deploymentId
-            : live.documentationVersion;
-      } catch (error) {
-        if (!(error instanceof NotFoundException)) {
-          log.warn(
-            `${candidate.logicalId} (AWS::ApiGateway::Stage): could not read its live ` +
-              `${referent.kind === 'canary' ? 'canary' : what}, ` +
-              `so cdkd does not detach it.`
-          );
-        }
-        continue;
-      }
-      if (liveId === referent.id) stages.push(candidate);
-    }
-  }
-  for (const stage of stages) {
-    throwIfDeadlineExpired();
+  let detached = 0;
+  for (const stage of stackStagesNotDeclaring(referent)) {
+    const turn = stageTurns.join(new Set([`${stage.restApiId}|${stage.stageName}`]));
     try {
-      await client.send(
-        new UpdateStageCommand({
-          restApiId: stage.restApiId,
-          stageName: stage.stageName,
-          patchOperations: [{ ...STAGE_REFERENTS[key].detach }],
-        })
-      );
-    } catch (error) {
-      if (!(error instanceof NotFoundException)) throw error;
-      continue;
+      await turn.ahead;
+      throwIfDeadlineExpired();
+      if (await detachStage(client, referent, stage, log)) detached++;
+    } finally {
+      turn.leave();
     }
-    getStackRecords()?.recordObservedDropped?.(stage.logicalId, key);
-    log.warn(
-      `${stage.logicalId} (AWS::ApiGateway::Stage): detached its ${key} so the ${what} ` +
-        `removed from the stack can be deleted (its template declares none).`
-    );
   }
-  return stages.length;
+  return detached;
 }
 
 function stackDeclaresCanaryOn(referent: ApiScopedReferent): boolean {
@@ -188,8 +178,11 @@ export function stageReferenceRemedy(
     const detach = aws`aws apigateway update-stage --rest-api-id ${referent.restApiId} --stage-name STAGE_NAME --patch-operations op=replace,path=/documentationVersion,value=`;
     return (
       `${notDetached} Find the stage whose documentationVersion is this version ` +
-      `(${find.render()}) and clear it (${detach.render()}, with STAGE_NAME replaced), or remove ` +
-      `DocumentationVersion from that stage's template, then re-run.`
+      `(${find.render()}) and clear it (${detach.render()}, with STAGE_NAME replaced)` +
+      (options.stackDestroy === true
+        ? ', then re-run.'
+        : `, or remove DocumentationVersion from its template if it is a stage of this stack ` +
+          `(cdkd then detaches it), then re-run.`)
     );
   }
   const clear = aws`aws apigateway update-stage --rest-api-id ${referent.restApiId} --stage-name STAGE_NAME --patch-operations op=remove,path=/canarySettings`;

@@ -839,7 +839,11 @@ export async function deleteThroughCloudControl(
         physicalId,
         this.cloudControlClient,
         stageDetached,
-        this.logger
+        this.logger,
+        {
+          stackDestroy: context?.stackDestroy === true,
+          maskSecrets: maskerOrIdentity(context?.maskSecrets),
+        }
       );
       if (stageRefusal === 'retry') {
         stageDetached = true;

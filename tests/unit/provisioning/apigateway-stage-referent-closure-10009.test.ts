@@ -1,8 +1,8 @@
 /**
  * go-to-k/cdkd#10009 (recurrence of #7538): every stage setting CloudFormation
  * keeps on removal has a verdict on the resource it names, and every one that
- * blocks a delete is let go in all three places: the update of the deploy that
- * drops it, a later update, and the refused delete.
+ * blocks a delete is let go in both places: the update of the deploy that drops
+ * it, and the refused delete.
  */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { APIGatewayClient } from '@aws-sdk/client-api-gateway';
@@ -10,7 +10,6 @@ import { CC_TOP_LEVEL_REMOVALS, keepsRemovedValue } from '../../../src/provision
 import {
   STAGE_KEPT_ON_REMOVAL,
   STAGE_REFERENTS,
-  keptReferentDetachOps,
   withKeptRemovals,
 } from '../../../src/provisioning/providers/apigateway/removal-restore.js';
 import {
@@ -22,24 +21,27 @@ import type { ResourceState } from '../../../src/types/state.js';
 
 const STAGE = 'AWS::ApiGateway::Stage';
 /** What each blocking setting holds, and the record of the resource it names. */
-const HELD: Record<string, { value: unknown; type: string; id: string; referent: StageReferent }> = {
+const HELD: Record<string, { value: unknown; type: string; id: string; referent: StageReferent; live: object }> = {
   ClientCertificateId: {
     value: 'cert-1',
     type: 'AWS::ApiGateway::ClientCertificate',
     id: 'cert-1',
     referent: { kind: 'certificate', id: 'cert-1' },
+    live: { clientCertificateId: 'cert-1' },
   },
   CanarySetting: {
     value: { DeploymentId: 'dep-2' },
     type: 'AWS::ApiGateway::Deployment',
     id: 'dep-2',
     referent: { kind: 'canary', id: 'dep-2', restApiId: 'api-1' },
+    live: { canarySettings: { deploymentId: 'dep-2' } },
   },
   DocumentationVersion: {
     value: 'v1',
     type: 'AWS::ApiGateway::DocumentationVersion',
     id: 'v1|api-1',
     referent: { kind: 'documentation', id: 'v1', restApiId: 'api-1' },
+    live: { documentationVersion: 'v1' },
   },
 };
 /** Names a resource AWS deletes while the stage uses it, or names none. */
@@ -64,7 +66,7 @@ describe('every kept stage setting has a referent verdict (go-to-k/cdkd#10009)',
     expect(ledger.filter((key) => !known.includes(key))).toEqual([]);
   });
 
-  it.each(blocking)('$key: the deploy that drops it, and a later one, let it go only for its own referent', ({ key, rule }) => {
+  it.each(blocking)('$key: the deploy that drops it lets it go only for its own referent', ({ key }) => {
     const { value, type, id } = HELD[key]!;
     const previous = { RestApiId: 'api-1', [key]: value };
     for (const gone of [true, false]) {
@@ -72,19 +74,17 @@ describe('every kept stage setting has a referent verdict (go-to-k/cdkd#10009)',
         kind: 'template' as const,
         removedInThisDeploy: (t: string, physicalId: string) =>
           t === type && physicalId === (gone ? id : `${id}-other`) ? { RestApiId: 'api-1' } : undefined,
-        recordObservedProperties: { [key]: value },
       };
       const desired = withKeptRemovals(
         STAGE_KEPT_ON_REMOVAL, { RestApiId: 'api-1' }, previous, mode, 'Stage', STAGE_REFERENTS
       );
       expect(desired[key]).toEqual(gone ? undefined : value);
-      const later = keptReferentDetachOps({ RestApiId: 'api-1' }, { RestApiId: 'api-1' }, mode);
-      expect(later).toEqual(gone ? [rule.detach] : []);
     }
   });
 
   it.each(blocking)('$key: a refused delete detaches the stage that keeps it, never one that declares it', async ({ key, rule }) => {
-    const { value, referent } = HELD[key]!;
+    const { value, referent, live } = HELD[key]!;
+    send.mockResolvedValue(live);
     const stage = (name: string, declared: Record<string, unknown>): ResourceState =>
       ({
         resourceType: STAGE,
@@ -98,6 +98,7 @@ describe('every kept stage setting has a referent verdict (go-to-k/cdkd#10009)',
     );
     expect(detached).toBe(1);
     expect(send.mock.calls.map(([command]) => (command as { input: unknown }).input)).toEqual([
+      { restApiId: 'api-1', stageName: 'keeps' },
       { restApiId: 'api-1', stageName: 'keeps', patchOperations: [rule.detach] },
     ]);
     expect(records.Keeps.observedProperties).not.toHaveProperty(key);
