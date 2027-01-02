@@ -142,6 +142,7 @@ const DYNAMODB_OFF = {
 export const OFF_OMITTED: Readonly<
   Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>
 > = {
+  // Left out by the provider's own read.
   'AWS::DynamoDB::GlobalTable': DYNAMODB_OFF,
   'AWS::DynamoDB::Table': DYNAMODB_OFF,
   'AWS::EFS::FileSystem': { BackupPolicy: { Status: 'DISABLED' } },
@@ -174,5 +175,5 @@ export const DEFAULT_WHEN_BLANK: Readonly<Record<string, Readonly<Record<string,
           typeof value === 'string' && /^arn:[^:]+:kms:[^:]+:\d+:alias\/aws\/s3$/.test(value),
       },
     },
-    'AWS::SSM::Parameter': { Policies: { sent: ['', []], reads: isEmptyList } },
+    'AWS::SSM::Parameter': { Policies: { sent: [''], reads: isEmptyList } },
   };

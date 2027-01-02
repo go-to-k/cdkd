@@ -6,7 +6,7 @@ import {
   matchesPathPrefix,
   orderSignificantIdArrayPaths,
 } from './drift-normalize.js';
-import { hasPlainPrototype } from '../utils/own-keys.js';
+import { defineOwnKey, hasPlainPrototype } from '../utils/own-keys.js';
 import { isCapturedEmpty } from '../provisioning/undeclared-unset-recapture.js';
 import { registryDriftUnorderedPaths } from '../provisioning/registry-unordered-paths.js';
 import { stripArrayElementMembers } from './drift-array-element-members.js';
@@ -113,28 +113,27 @@ export function calculateResourceDrift(
     awsProperties = alignPolicySpellings(options.resourceType, stateProperties, awsProperties);
   }
   const schemaTypes = options?.schemaTypes ?? options?.sentScalarTypes;
-  stateProperties = Object.fromEntries(
-    Object.entries(stateProperties).map(([key, sent]) => [
-      key,
-      withoutEmptiesLeftOut(sent, [awsProperties[key]], childNode(schemaTypes, key), false),
-    ])
-  );
-  stateProperties = canonicalizeUnorderedArraysAtPaths(
-    canonicalizeIdArraysDeep(
-      canonicalizeTagListsDeep(stateProperties, orderedIdPaths),
-      orderedIdPaths
-    ),
-    unordered,
-    options?.sentScalarTypes
-  ) as Record<string, unknown>;
-  awsProperties = canonicalizeUnorderedArraysAtPaths(
-    canonicalizeIdArraysDeep(
-      canonicalizeTagListsDeep(awsProperties, orderedIdPaths),
-      orderedIdPaths
-    ),
-    unordered,
-    options?.sentScalarTypes
-  ) as Record<string, unknown>;
+  const sorted = (side: Record<string, unknown>): Record<string, unknown> =>
+    canonicalizeUnorderedArraysAtPaths(
+      canonicalizeIdArraysDeep(canonicalizeTagListsDeep(side, orderedIdPaths), orderedIdPaths),
+      unordered,
+      options?.sentScalarTypes
+    ) as Record<string, unknown>;
+  const declared = stateProperties;
+  for (const key of Object.keys(declared)) {
+    const kept = withoutEmptiesLeftOut(
+      declared[key],
+      new ReadPool([awsProperties[key]]),
+      childNode(schemaTypes, key),
+      false
+    );
+    if (kept === declared[key]) continue;
+    if (stateProperties === declared) stateProperties = { ...declared };
+    defineOwnKey(stateProperties, key, kept);
+  }
+  const reported = stateProperties === declared ? undefined : sorted(declared);
+  stateProperties = sorted(stateProperties);
+  awsProperties = sorted(awsProperties);
   awsProperties = alignMaskedElements(stateProperties, awsProperties, {
     unordered,
     orderedIds: orderedIdPaths,
@@ -159,7 +158,16 @@ export function calculateResourceDrift(
       LITERAL_STRING_TYPES.has(options?.resourceType ?? '') ? Object.is : undefined
     );
   }
-  return drifts;
+  if (reported === undefined) return drifts;
+  return drifts.map((drift) =>
+    Array.isArray(drift.stateValue)
+      ? { ...drift, stateValue: memberAt(reported, drift.keys ?? drift.path.split('.')) }
+      : drift
+  );
+}
+
+function memberAt(value: unknown, keys: readonly string[]): unknown {
+  return keys.reduce<unknown>((at, key) => (isPlainObject(at) ? at[key] : undefined), value);
 }
 
 /**
@@ -288,44 +296,73 @@ function isSchemaMember(node: ScalarNode, key: string): boolean {
   return typeof node === 'object' && namedMember(node, key) !== undefined;
 }
 
+/** What the read holds at one place of every element of a list, worked out once per place. */
+class ReadPool {
+  private readonly members = new Map<string, ReadPool>();
+  private listed: ReadPool | undefined;
+  private empty: boolean | undefined;
+
+  private readonly values: readonly unknown[];
+
+  constructor(values: readonly unknown[]) {
+    this.values = values;
+  }
+
+  at(key: string): ReadPool {
+    let pool = this.members.get(key);
+    if (pool === undefined) {
+      pool = new ReadPool(this.values.filter(isPlainObject).map((value) => value[key]));
+      this.members.set(key, pool);
+    }
+    return pool;
+  }
+
+  elements(): ReadPool {
+    return (this.listed ??= new ReadPool(this.values.filter(Array.isArray).flat()));
+  }
+
+  holdsNothing(): boolean {
+    return this.values.length === 0;
+  }
+
+  holdsEmpty(): boolean {
+    return (this.empty ??= this.values.some(isEmptyValue));
+  }
+}
+
 /**
- * A list element's empty members that no element of the read holds empty. Runs before the sorts, so
- * both sides of an unordered list sort on the same members.
+ * Without a list element's empty members that no element of the read holds empty. Returns `sent`
+ * itself when there is none.
  */
 function withoutEmptiesLeftOut(
   sent: unknown,
-  reads: readonly unknown[],
+  read: ReadPool,
   node: ScalarNode,
   inList: boolean
 ): unknown {
   if (Array.isArray(sent)) {
-    const items = reads.filter(Array.isArray).flat() as unknown[];
+    const pool = read.elements();
+    if (pool.holdsNothing()) return sent;
     const itemNode = scalarItemNode(node);
-    return items.length === 0
-      ? sent
-      : sent.map((item) => withoutEmptiesLeftOut(item, items, itemNode, true));
+    const items = sent.map((item) => withoutEmptiesLeftOut(item, pool, itemNode, true));
+    return items.some((item, i) => item !== sent[i]) ? items : sent;
   }
   if (!isPlainObject(sent) || !hasPlainPrototype(sent)) return sent;
-  const held = reads.filter(isPlainObject);
-  return Object.fromEntries(
-    Object.entries(sent)
-      .filter(
-        ([key, member]) =>
-          !inList ||
-          !isEmptyValue(member) ||
-          !isSchemaMember(node, key) ||
-          held.some((read) => isEmptyValue(read[key]))
-      )
-      .map(([key, member]) => [
-        key,
-        withoutEmptiesLeftOut(
-          member,
-          held.map((read) => read[key]),
-          childNode(node, key),
-          inList
-        ),
-      ])
-  );
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [key, member] of Object.entries(sent)) {
+    if (inList && isEmptyValue(member) && isSchemaMember(node, key) && !read.at(key).holdsEmpty()) {
+      changed = true;
+      continue;
+    }
+    const kept =
+      typeof member === 'object' && member !== null
+        ? withoutEmptiesLeftOut(member, read.at(key), childNode(node, key), inList)
+        : member;
+    changed ||= kept !== member;
+    defineOwnKey(out, key, kept);
+  }
+  return changed ? out : sent;
 }
 
 function withoutEmptyLists(value: unknown): unknown {

@@ -99,6 +99,32 @@ describe('a declared empty value the read leaves out', () => {
     expect(await paths(type, declared, read)).toEqual([[], []]);
   });
 
+  it('reports the list as it was sent, its empty member included', async () => {
+    const resourceType = 'AWS::IAM::User';
+    const sent = { Tags: [{ Key: 'a', Value: '' }] };
+    const [drift] = calculateResourceDrift(sent, { Tags: [{ Key: 'a', Value: 'x' }] }, {
+      resourceType,
+      unionWalkObjects: true,
+      sentScalarTypes: await scalarTypeTreeFor(resourceType),
+    });
+    expect(drift?.stateValue).toEqual(sent.Tags);
+  });
+
+  it('reads the list of the read once, not once for each element sent', async () => {
+    const resourceType = 'AWS::EC2::SecurityGroup';
+    let reads = 0;
+    const rule = (FromPort: number, extra: Bag) => ({ IpProtocol: 'tcp', FromPort, CidrIp: '10.0.0.0/8', ...extra });
+    const aws = Array.from({ length: 200 }, (_, i) =>
+      Object.defineProperty(rule(i, {}), 'Description', { enumerable: false, get: () => void reads++ })
+    );
+    const declared = Array.from({ length: 200 }, (_, i) => rule(i, { Description: '' }));
+    calculateResourceDrift({ SecurityGroupIngress: declared }, { SecurityGroupIngress: aws }, {
+      resourceType,
+      sentScalarTypes: await scalarTypeTreeFor(resourceType),
+    });
+    expect(reads).toBeLessThan(2000);
+  });
+
   it('reports an empty text only AWS holds in a list element, and a map key gone from one', async () => {
     const action = (RedirectConfig: Bag) => ({ DefaultActions: [{ Type: 'redirect', RedirectConfig }] });
     const listener = 'AWS::ElasticLoadBalancingV2::Listener';
@@ -143,7 +169,6 @@ const MEASURED: [type: string, declared: Bag, read: Bag][] = [
   ['AWS::ECS::Cluster', { Configuration: {} }, {}],
   ['AWS::ECS::TaskDefinition', { Family: 'f', RuntimePlatform: {} }, { Family: 'f' }],
   ['AWS::SNS::Subscription', { Protocol: 'sqs', FilterPolicy: {} }, { Protocol: 'sqs' }],
-  ['AWS::SSM::Parameter', { Name: 'p', Policies: [] }, { Name: 'p', Policies: [] }],
 ];
 
 it.each(MEASURED)('%s: what AWS was measured to leave out is no drift', async (type, declared, read) => {
@@ -172,6 +197,20 @@ describe('cdkd drift against a snapshot an older cdkd seeded', () => {
     const read = { Environment: { Variables: { KEPT: 'x' } } };
     expect(await compare('AWS::Lambda::Function', declared, read)).toEqual(['Environment.Variables.BLANK']);
   });
+});
+
+it('without a snapshot, reports a variable gone whose secret reference resolves to an empty text', async () => {
+  const properties = { Environment: { Variables: { S: '{{resolve:secretsmanager:s:SecretString:k}}', KEPT: 'x' } } };
+  const changes = await computeDriftChanges({
+    resource: { physicalId: 'id', resourceType: 'AWS::Lambda::Function', properties, attributes: {}, dependencies: [] },
+    logicalId: 'R',
+    provider: { readCurrentState: async () => undefined } as unknown as ResourceProvider,
+    recordedBaseline: properties,
+    comparisonBaseline: { Environment: { Variables: { S: '', KEPT: 'x' } } },
+    aws: { Environment: { Variables: { KEPT: 'x' } } },
+    resolvePrincipalUniqueId: async () => undefined,
+  } as Parameters<typeof computeDriftChanges>[0]);
+  expect(changes.map(({ path }) => path)).toEqual(['Environment.Variables.S']);
 });
 
 describe('a property sent blank that AWS fills with its default', () => {
@@ -226,6 +265,15 @@ describe('the snapshot taken after a failed deploy is fixed forward', () => {
     const read = { FunctionName: 'f', KmsKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/1' };
     const { baseline } = await baselineHoldingExpected({ logicalId: 'R', record, read, provider });
     expect(baseline['KmsKeyArn']).toBe('');
+  });
+
+  it('takes the 2008 Version put in a declared empty object as put there, not as an omitted default', async () => {
+    const resourceType = 'AWS::SNS::Subscription';
+    const properties = { Protocol: 'sqs', FilterPolicy: {} };
+    const record: ResourceState = { physicalId: 's', resourceType, properties, attributes: {}, dependencies: [] };
+    const read = { Protocol: 'sqs', FilterPolicy: { Version: '2008-10-17' } };
+    const { baseline } = await baselineHoldingExpected({ logicalId: 'R', record, read, provider });
+    expect(baseline['FilterPolicy']).toEqual({});
   });
 
   it('keeps the declared empty object over what was put there by hand, and the revert sends it', async () => {

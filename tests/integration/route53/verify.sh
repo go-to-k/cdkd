@@ -64,6 +64,7 @@ delete_kept_record() { # usage: delete_kept_record <hosted zone id> [record name
 }
 
 cleanup() {
+  [ -z "${NO_SNAPSHOT_DIR:-}" ] || rm -rf "${NO_SNAPSHOT_DIR}"
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   rm -f "${LIVE_NS_STDERR:-}" 2>/dev/null || true
   rm -f "${IMPORT_MAP:-}" "${IMPORT_STDERR:-}" "${IMPORT_STDOUT:-}" 2>/dev/null || true
@@ -425,6 +426,8 @@ if [ "${NO_SNAPSHOT_BUCKET}" != "clean" ]; then
   cat "${NO_SNAPSHOT_DIR}/drift.json" >&2
   exit 1
 fi
+rm -rf "${NO_SNAPSHOT_DIR}"
+NO_SNAPSHOT_DIR=""
 echo "    OK: without its snapshot, the alias target compares clean (#10021)"
 if [ "${GROUP_DRIFT_BUCKET}" != "clean" ]; then
   echo "FAIL: cdkd drift did not report RecordGroup clean (bucket '${GROUP_DRIFT_BUCKET}', rc=${PIPE_DRIFT_RC}) (#6530):" >&2
