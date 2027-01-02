@@ -2073,7 +2073,7 @@ const SUBPROP_SAMPLE_VALUE: Record<string, unknown> = {
   DiskIopsConfiguration: { Mode: 'USER_PROVISIONED', Iops: 4000 },
   FsrmConfiguration: { FsrmServiceEnabled: true },
   FsxAdminPassword: 'S3cret!',
-  RouteTableIds: ['rtb-zzz'],
+  RouteTableIds: ['rtb-fff'],
   EndpointIpv6AddressRange: 'fd00::/64',
   CopyTagsToBackups: true,
   CopyTagsToVolumes: true,
@@ -2819,18 +2819,17 @@ describe('FSxFileSystemProvider update removal (#1160)', () => {
     ]);
   });
 
-  it('still expresses a removed RouteTableIds as a RemoveRouteTableIds delta (no warning)', async () => {
+  it('expresses an explicit empty RouteTableIds as a RemoveRouteTableIds delta (no warning)', async () => {
     routeSend({
       UpdateFileSystemCommand: {},
       DescribeFileSystemsCommand: { FileSystems: [availableFs()] },
     });
 
-    const { RouteTableIds: _rt, ...ontapWithoutRoutes } = ONTAP_PROPS.OntapConfiguration;
     await newProvider().update(
       'MyFs',
       FS_ID,
       RESOURCE_TYPE,
-      { ...ONTAP_PROPS, OntapConfiguration: ontapWithoutRoutes },
+      { ...ONTAP_PROPS, OntapConfiguration: { ...ONTAP_PROPS.OntapConfiguration, RouteTableIds: [] } },
       { ...ONTAP_PROPS }
     );
 
@@ -2841,6 +2840,59 @@ describe('FSxFileSystemProvider update removal (#1160)', () => {
     });
     expect(childLogger.warn).not.toHaveBeenCalled();
   });
+
+  for (const [type, key] of [['ONTAP', 'OntapConfiguration'], ['OPENZFS', 'OpenZFSConfiguration']] as const) {
+    const properties = (ids?: string[]) => ({
+      FileSystemType: type,
+      [key]: { DeploymentType: 'MULTI_AZ_1', ...(ids && { RouteTableIds: ids }) },
+    });
+    it.each(['rtb-a', [null], ['']].map(value => ({ value })))(
+      `never interprets malformed ${type} routes as a removal: $value`, async ({ value }) => {
+        const next = { ...properties(), [key]: { DeploymentType: 'MULTI_AZ_1', RouteTableIds: value } };
+        await expect(newProvider().update('MyFs', FS_ID, RESOURCE_TYPE, next, properties(['rtb-a']))).rejects.toThrow(/RouteTableIds/);
+        expect(mockSend).not.toHaveBeenCalled();
+      });
+    it(`keeps ${type} routes on omission without any SDK call`, async () => {
+      await newProvider().update('MyFs', FS_ID, RESOURCE_TYPE, properties(), properties(['rtb-a']));
+      expect(mockSend).not.toHaveBeenCalled();
+      expect(warnings()).toEqual([expect.stringContaining(`${key}.RouteTableIds`)]);
+      expect(warnings()[0]).toContain('as CloudFormation leaves it');
+    });
+
+    it.each([
+      { next: ['rtb-a'], delta: undefined },
+      { next: [], delta: { RemoveRouteTableIds: ['rtb-a'] } },
+      { next: ['rtb-b'], delta: { AddRouteTableIds: ['rtb-b'], RemoveRouteTableIds: ['rtb-a'] } },
+    ])(`reconciles ${type} routes declared again after omission: $next`, async ({ next, delta }) => {
+      routeSend({ UpdateFileSystemCommand: {}, DescribeFileSystemsCommand: { FileSystems: [availableFs()] } });
+      await newProvider().update('MyFs', FS_ID, RESOURCE_TYPE, properties(next), properties(), {
+        fsxRoutes: { managed: ['rtb-a'], attempts: [] },
+      });
+      expect(callsOf(UpdateFileSystemCommand).map(c => c.input[key])).toEqual(delta ? [delta] : []);
+      expect(childLogger.warn).not.toHaveBeenCalled();
+    });
+
+    it(`undoes omission of an empty ${type} list without a read, write or warning`, async () => {
+      for (const currentRecordObservedProperties of [undefined, properties(['rtb-b'])]) {
+        await newProvider().update('MyFs', FS_ID, RESOURCE_TYPE, properties([]), properties(), {
+          replayingState: true, currentRecordObservedProperties,
+        });
+      }
+      expect(mockSend).not.toHaveBeenCalled();
+      expect(childLogger.warn).not.toHaveBeenCalled();
+    });
+
+    it(`restores the recorded ${type} routes when rolling back a re-declaration`, async () => {
+      routeSend({ UpdateFileSystemCommand: {}, DescribeFileSystemsCommand: { FileSystems: [availableFs()] } });
+      await newProvider().update('MyFs', FS_ID, RESOURCE_TYPE, properties(), properties(['rtb-b']), {
+        replayingState: true, fsxRoutes: { managed: ['rtb-a'], attempts: [] },
+      });
+      expect(callsOf(UpdateFileSystemCommand)[0].input[key]).toEqual({
+        AddRouteTableIds: ['rtb-a'], RemoveRouteTableIds: ['rtb-b'],
+      });
+    });
+
+  }
 
   // [base, key, value, CloudFormation measured to keep it for this
   // FileSystemType] — the CFn A/B on issue #1160 measured Lustre and OpenZFS

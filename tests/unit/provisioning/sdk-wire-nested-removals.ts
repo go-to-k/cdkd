@@ -39,7 +39,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 642;
+export const MAX_NESTED_UNMEASURED = 640;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -1502,7 +1502,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'OntapConfiguration.EndpointIpv6AddressRange': '#9760',
     'OntapConfiguration.FsxAdminPassword': UNMEASURED_NESTED,
     'OntapConfiguration.HAPairs': UNMEASURED_NESTED,
-    'OntapConfiguration.RouteTableIds': UNMEASURED_NESTED,
+    'OntapConfiguration.RouteTableIds': '#9925',
     'OntapConfiguration.ThroughputCapacity': '#9760',
     'OntapConfiguration.ThroughputCapacityPerHAPair': '#9760',
     'OntapConfiguration.WeeklyMaintenanceStartTime': '#7683',
@@ -1518,7 +1518,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'OpenZFSConfiguration.ReadCacheConfiguration': '#9760',
     'OpenZFSConfiguration.ReadCacheConfiguration.SizeGiB': '#7683',
     'OpenZFSConfiguration.ReadCacheConfiguration.SizingMode': '#7683',
-    'OpenZFSConfiguration.RouteTableIds': UNMEASURED_NESTED,
+    'OpenZFSConfiguration.RouteTableIds': '#9925',
     'OpenZFSConfiguration.ThroughputCapacity': '#9760',
     'OpenZFSConfiguration.WeeklyMaintenanceStartTime': '#9760',
     'WindowsConfiguration.Aliases': '#9760',

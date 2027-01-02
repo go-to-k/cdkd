@@ -22,7 +22,7 @@ up and secure the bucket. The authority for everything here is
 | [Which region a record belongs to](#which-region-a-record-belongs-to) | The key decides; when a destroy or rollback refuses |
 | [Sidecar objects in the state bucket](#sidecar-objects-in-the-state-bucket) | Response placeholders, the create-token ledger, the rollback journal, the bootstrap marker |
 | [Bucket name and region resolution](#bucket-name-and-region-resolution) | The legacy-name fallback and the `GetBucketLocation` probe |
-| [Schema version history](#schema-version-history) | `version: 1` through `version: 19` |
+| [Schema version history](#schema-version-history) | `version: 1` through `version: 20` |
 | [Fields added without a version bump](#fields-added-without-a-version-bump) | `skippedOutputs`, `conditionVerdicts`, the masked-property fingerprints |
 | [Schema reference](#schema-reference) | `StackState`, `ResourceState`, `LockInfo`, malformed-record handling, physical ids |
 | [Lock implementation](#lock-implementation) | Acquire, release, retry, renewal |
@@ -382,7 +382,7 @@ save fails, or a deploy's own rollback has no journal to fall back on, the
 rollback does not start. A state recording a key both ways therefore says that
 a rollback began and its result was never saved: while an open journal segment
 can still replay the rotation, deploy, destroy, export and import refuse, and
-the row makes the record version 19, which an older binary refuses. A key a
+the row requires at least version 19, which an older binary refuses. A key a
 later journaled rotation replaced, still an old copy, is held the same way. A
 re-run that stops early writes an earlier run's row back. When no state save
 after the rotation landed, the state still names the old key and the journal
@@ -577,7 +577,8 @@ region the CDK app declares.
 ## Schema version history
 
 
-Writers emit `stateSchemaVersionFor(state)`: `version: 19` for a state with a
+Writers emit `stateSchemaVersionFor(state)`. A retained FSx route list or pending
+FSx route IDs or member names in `unsettledItems` require `version: 20`. Otherwise the writer uses `version: 19` for a state with a
 `supersededResources` entry held for credential readers, else `version: 18`
 for one that holds a `versionsSent` attestation, else `version: 17` for one
 that holds a `noEchoValueMacs` entry, `version: 16` otherwise. Readers accept every
@@ -607,6 +608,7 @@ reads ([below](#minreaderversion-reading-a-newer-record-read-only)).
 | 17 | `noEchoValueMacs` on each resource; written only for a state that holds one, else 16 |
 | 18 | `referenceProvenance[token].versionsSent`; written only for a state that holds one, else 17 or 16 |
 | 19 | `heldForCredentialReaders` on a superseded entry; written only for a state that holds one, else 18, 17 or 16 |
+| 20 | Managed FSx routes retained during omission, or pending route IDs or configuration member names in `unsettledItems` during an update or rollback |
 
 `version: 2` and `version: 4` have no section of their own below: the first is
 the key layout every later section assumes, and the second is described with
@@ -2141,6 +2143,65 @@ unchanged.
 The `heldForConsumers` mark (#7017) was added without a bump although it is
 also a protection flag; it is unchanged here.
 
+### `version: 20` remembers omitted FSx route tables
+
+For an SDK ONTAP or OpenZFS file system, an explicit `RouteTableIds` in
+the saved template identifies the managed associations. When the next
+template omits that list, `retainedFsxRouteTableIds` preserves it on the
+same file system. An empty list means the stack manages none. A new
+Multi-AZ file system created without a list starts with that empty set.
+An AWS read alone cannot transfer control of an association to the stack.
+With no saved observation, an omitted list and no managed routes, the
+first capture includes the live associations. AWS can choose the default
+route table in that case, and an earlier outside addition is indistinguishable
+from that choice. An explicit list, even an empty one, supplies a baseline
+of its own. Later additions remain visible until accepted. A rollback
+keeps accepted changes to associations the write left alone, even after
+an interruption. Reversing an attempted change from A to B still restores
+A and removes B when a later observation accepted B.
+
+A reader accepts older records unchanged. If ownership is unknown, cdkd
+reads the current associations before applying an explicit list. If that
+list differs from the live associations, cdkd stops before updating the file
+system. An interrupted route update also requires a read to see which
+of the previous and attempted associations remain after FSx settles.
+Before reverting an in-place update, cdkd saves the route IDs the
+rollback can restore under `OntapConfiguration.RouteTableIds` or
+`OpenZFSConfiguration.RouteTableIds` in `unsettledItems`. A forward update
+first records managed IDs whose absence the operator accepted. A rejected
+request cannot cancel that decision, even if it dropped an ID from the
+list. The update records additions under the same keys only
+once FSx accepts the request, so a failed wait cannot hide an association
+from rollback. These candidates
+stay with the marked file system even if another deploy fails and the
+journal changes. They count only while the corresponding configuration is
+unsettled. After FSx settles, only candidates that are still associated
+can contribute to the managed set. A rollback of that retry also checks
+the current record for retained IDs. Other associations remain visible as
+drift and do not prevent the update from settling.
+
+The corresponding `UpdateMembers` entry in `unsettledItems` names
+`RouteTableIds` for a route update and any settings written alongside it.
+It stores names only. A route-only request leaves changes to unrelated
+settings visible as drift. A pending configuration with no evidence of
+what changed, such as an interrupted rollback from an older writer, still
+requires checking the declared settings against FSx.
+
+This evidence can occur in resources, orphans and superseded copies.
+The retained list, pending routes and sibling marks each require version 20.
+An older writer could lose the list and remove the wrong routes.
+There is no `minReaderVersion` override. After a successful explicit
+update, the saved template holds the managed IDs again.
+
+An operation that needs the retained list, pending routes, sibling marks or the record of
+adoption requires `journalVersion` 3 even if the state returns to version 16.
+An explicit list must match the current associations exactly to take
+control. The `fsxRouteAdoption` flag records that the operation left all
+routes unchanged, even if an update to tags needed a retry. A rollback
+can then undo other settings without changing any routes. A refused request grants no control over an association.
+If a masked or unresolved current declaration makes removal ambiguous,
+rollback stops and keeps the journal.
+
 ### `sameContentVersions` (no version bump)
 
 On a resource AWS versions (a launch template, a state machine), by version
@@ -2691,7 +2752,7 @@ hash too, and edits to it are not seen through the mask.
 
 ```typescript
 interface StackState {
-  version: 1 | 2 | ... | 19  // see Schema version history; 1 = legacy, 2 = region-prefixed, 3 = +observedProperties, 4 = +imports[], 5 = +deletionPolicy/updateReplacePolicy, 6 = +parentStack/parentLogicalId/parentRegion (nested-stack adoption), 7 = +provisionedBy on ResourceState, 8 = +outputReads[], 9 = +exportNames[], 10 = +observedBaselineRefused on ResourceState, 11 = +noEchoLeaves/noEchoAttributeNames on ResourceState, 12 = +referenceProvenance on ResourceState and +outputReferenceProvenance, 13 = +stackInstanceId/retiredNameGenerations and +nameGeneration/nameGenerationHigh on ResourceState
+  version: 1 | 2 | ... | 20  // see Schema version history; 1 = legacy, 2 = region-prefixed, 3 = +observedProperties, 4 = +imports[], 5 = +deletionPolicy/updateReplacePolicy, 6 = +parentStack/parentLogicalId/parentRegion (nested-stack adoption), 7 = +provisionedBy on ResourceState, 8 = +outputReads[], 9 = +exportNames[], 10 = +observedBaselineRefused on ResourceState, 11 = +noEchoLeaves/noEchoAttributeNames on ResourceState, 12 = +referenceProvenance on ResourceState and +outputReferenceProvenance, 13 = +stackInstanceId/retiredNameGenerations and +nameGeneration/nameGenerationHigh on ResourceState
   stackName: string                        // Stack name
   region?: string                          // Required on version >= 2
   resources: Record<string, ResourceState> // Logical ID → Resource state
@@ -3120,6 +3181,7 @@ interface ResourceState {
   physicalId: string                           // AWS physical ID (ARN, name, etc.)
   resourceType: string                         // CloudFormation resource type
   properties: Record<string, unknown>          // Resolved template intent (what cdkd was asked to deploy)
+  retainedFsxRouteTableIds?: string[]        // v20, managed FSx route tables during omission
   observedProperties?: Record<string, unknown> // AWS-current snapshot at deploy time (drift baseline)
   ccReadModelOmittedKeys?: string[]           // optional, no bump: keys cdkd's own create/update sent that the Cloud Control read right after lacked (issue #8171)
   ccUnsetKeysAtCapture?: string[]             // optional, no bump: keys a capture's read lacked and the template did not declare (registry snapshot on Cloud Control, the SDK provider's getDriftReadbackKeys otherwise); drift compares one AWS later sets (issues #8224, #8234)

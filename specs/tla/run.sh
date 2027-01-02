@@ -39,6 +39,8 @@ rollback-order/O3-6423-prefix:NoRefusal rollback-order/O3-7377-prefix:NoRefusal 
 rollback-order/F1-prefix:NoRefusal rollback-order/F2-prefix:NoRefusal rollback-order/F3-prefix:NoRefusal rollback-order/F4-prefix:NoRefusal rollback-order/F5-prefix:NoRefusal
 rollback-order/O3-8001-prefix:NoRefusal rollback-order/O3-8632-prefix:NoRefusal rollback-order/O3-8674-prefix:NoRefusal rollback-order/O3-9401-prefix:NoDanglingWrite
 journal/P1:NoUntrackedOrphan dag/S7:NoLostResource"
+CI_CONFIGS="$CI_CONFIGS fsx-route-ownership/F"
+BUG_CONFIGS="$BUG_CONFIGS fsx-route-ownership/F-pending-prefix:AcceptedSurvives fsx-route-ownership/F-removal-prefix:AcceptedSurvives fsx-route-ownership/F-retry-removal-prefix:AcceptedSurvives fsx-route-ownership/F-attempt-prefix:AttemptReconciled fsx-route-ownership/F-refresh-prefix:RefreshedRetry fsx-route-ownership/F-confirm-prefix:AcceptanceSettles fsx-route-ownership/F-accept-prefix:AcceptedSurvives fsx-route-ownership/F-declare-prefix:DeclaredBaseline fsx-route-ownership/F-capture-prefix:DefaultCaptured fsx-route-ownership/F-prefix:OmissionKeepsRoutes fsx-route-ownership/F-guess-prefix:UnknownBlocks fsx-route-ownership/F-outside-prefix:UnrelatedSurvives fsx-route-ownership/F-stale-prefix:RetryConverges fsx-route-ownership/F-rollback-prefix:RollbackRestores fsx-route-ownership/F-revert-prefix:RetryConverges fsx-route-ownership/F-pop-prefix:RetryConverges fsx-route-ownership/F-retry-prefix:RetryConverges fsx-route-ownership/F-undo-prefix:RollbackRestores fsx-route-ownership/F-accepted-prefix:RollbackRestores fsx-route-ownership/F-retention-prefix:SiblingSettles fsx-route-ownership/F-late-prefix:RollbackRestores fsx-route-ownership/F-capacity-prefix:RollbackRestores fsx-route-ownership/F-default-prefix:DefaultsAllowRetry fsx-route-ownership/F-refused-prefix:RefusedSurvives fsx-route-ownership/F-adopt-prefix:AdoptionRestores fsx-route-ownership/F-masked-prefix:MaskedBlocks fsx-route-ownership/F-journal-prefix:JournalProtected fsx-route-ownership/F-readopt-prefix:AdoptionRestores fsx-route-ownership/F-tag-prefix:TagKeepsSibling fsx-route-ownership/F-lag-prefix:RetryConverges"
 # #9947: a role's policy is restored before what only reaches the role.
 CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9947"
 BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9947-prefix:NoRefusal"
@@ -554,6 +556,7 @@ module_for() {
     ledger-entry) echo CdkdLedgerEntry.tla ;;
     state-destroy-order) echo MC.tla ;;
     destroy-consumer-recheck) echo CdkdDestroyConsumerRecheck.tla ;;
+    fsx-route-ownership) echo CdkdFsxRouteOwnership.tla ;;
     drift-revert-order) echo CdkdDriftRevertOrder.tla ;;
     recorded-cycle) echo CdkdRecordedCycle.tla ;;
     declared-destroy-order) echo CdkdDeclaredDestroyOrder.tla ;;

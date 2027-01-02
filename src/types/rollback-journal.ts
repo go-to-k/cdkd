@@ -36,9 +36,10 @@ import { displaySafe, safeMsg, UNRENDERABLE } from '../utils/display-safe.js';
 import { describeJsonParseFailure, utf8ByteLength } from '../utils/json-parse-failure.js';
 import { getLogger } from '../utils/logger.js';
 
-/** The newest journal this cdkd reads. A journal is written at 1 unless it holds `leftLiveCopies`. */
-export const ROLLBACK_JOURNAL_VERSION = 2;
-/** The version of a journal with no `leftLiveCopies`, as every cdkd before 2 writes and reads it. */
+/** The newest journal this cdkd reads. */
+export const ROLLBACK_JOURNAL_VERSION = 3;
+export const FSX_ROUTES_JOURNAL_VERSION = 3;
+/** The version when no operation needs a newer reader. */
 export const ROLLBACK_JOURNAL_BASE_VERSION = 1;
 /** The version `leftLiveCopies` takes: a cdkd that would drop them on a rewrite refuses it. */
 export const LEFT_LIVE_COPIES_JOURNAL_VERSION = 2;
@@ -140,7 +141,7 @@ export interface RollbackJournalSegment {
    * The copies a template's policy (`Retain`) left live, unnamed by state, as a newer segment's
    * rollback ended: neither this segment nor an older one changes what they read. Written here,
    * never on the segment whose rollback left them; the pop carries them onto the older segment.
-   * Present only at `LEFT_LIVE_COPIES_JOURNAL_VERSION`.
+   * Requires at least `LEFT_LIVE_COPIES_JOURNAL_VERSION`.
    */
   leftLiveCopies?: LeftLiveReaderCopy[];
   importedResources?: ImportedResourceMark[];
@@ -516,9 +517,11 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
       );
     }
   }
-  for (const flag of ['ownUpdateMarked', 'acceptedWrite', 'updatedViaSdk']) {
+  for (const flag of ['ownUpdateMarked', 'acceptedWrite', 'updatedViaSdk', 'fsxRouteAdoption']) {
     if (o[flag] === undefined) continue;
     if (o[flag] !== true) fail(flag, o[flag], 'true when present');
+    if (flag === 'fsxRouteAdoption' && o['resourceType'] !== 'AWS::FSx::FileSystem')
+      fail(flag, o[flag], 'an FSx file system update');
     if (o['changeType'] !== 'UPDATE') {
       refuseMalformed(shownStack, `${where}.${flag} is only valid on an UPDATE.`);
     }
@@ -820,7 +823,7 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
     ) {
       refuseMalformed(
         shownStack,
-        `segments[${s}].leftLiveCopies must be an array of { logicalId, physicalId, resourceType } in a journalVersion ${LEFT_LIVE_COPIES_JOURNAL_VERSION} journal.`
+        `segments[${s}].leftLiveCopies must be an array of { logicalId, physicalId, resourceType } in a journalVersion ${LEFT_LIVE_COPIES_JOURNAL_VERSION} or newer journal.`
       );
     }
     // A copy that names no reads may read anything: it holds as one whose reads are unknown.

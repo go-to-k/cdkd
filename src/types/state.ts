@@ -18,9 +18,11 @@ export type StateSchemaVersion =
   | 16
   | 17
   | 18
-  | 19;
+  | 19
+  | 20;
 export const STATE_SCHEMA_VERSION_LEGACY: StateSchemaVersion = 1;
-export const STATE_SCHEMA_VERSION_CURRENT: StateSchemaVersion = 19;
+export const STATE_SCHEMA_VERSION_CURRENT: StateSchemaVersion = 20;
+export const STATE_SCHEMA_VERSION_WITH_HELD_COPIES: StateSchemaVersion = 19;
 export const STATE_SCHEMA_VERSION_WITH_VERSION_ATTESTATION: StateSchemaVersion = 18;
 export const STATE_SCHEMA_VERSION_WITH_NOECHO_MACS: StateSchemaVersion = 17;
 export const STATE_SCHEMA_VERSION_WITHOUT_NOECHO_MACS: StateSchemaVersion = 16;
@@ -45,6 +47,20 @@ function carriesVersionAttestation(record: unknown): boolean {
   );
 }
 
+export function carriesFsxRouteEvidence(record: unknown): boolean {
+  const routes = record as {
+    retainedFsxRouteTableIds?: unknown;
+    unsettledItems?: Record<string, unknown>;
+  } | null;
+  return (
+    routes?.retainedFsxRouteTableIds !== undefined ||
+    routes?.unsettledItems?.['OntapConfiguration.RouteTableIds'] !== undefined ||
+    routes?.unsettledItems?.['OpenZFSConfiguration.RouteTableIds'] !== undefined ||
+    routes?.unsettledItems?.['OntapConfiguration.UpdateMembers'] !== undefined ||
+    routes?.unsettledItems?.['OpenZFSConfiguration.UpdateMembers'] !== undefined
+  );
+}
+
 export function stateSchemaVersionFor(state: StoredRecordHolder): StateSchemaVersion {
   let holdsCredentialCopy = false;
   const records = storedRecordsOf(state, (entry) => {
@@ -53,11 +69,17 @@ export function stateSchemaVersionFor(state: StoredRecordHolder): StateSchemaVer
       typeof entry === 'object' &&
       (entry as { heldForCredentialReaders?: unknown }).heldForCredentialReaders !== undefined;
   });
-  if (holdsCredentialCopy) return STATE_SCHEMA_VERSION_CURRENT;
-  if (records.some(carriesVersionAttestation)) return STATE_SCHEMA_VERSION_WITH_VERSION_ATTESTATION;
-  return records.some(carriesNoEchoValueMacs)
-    ? STATE_SCHEMA_VERSION_WITH_NOECHO_MACS
+  let version = holdsCredentialCopy
+    ? STATE_SCHEMA_VERSION_WITH_HELD_COPIES
     : STATE_SCHEMA_VERSION_WITHOUT_NOECHO_MACS;
+  for (const record of records) {
+    if (carriesFsxRouteEvidence(record)) return STATE_SCHEMA_VERSION_CURRENT;
+    if (version >= STATE_SCHEMA_VERSION_WITH_VERSION_ATTESTATION) continue;
+    if (carriesVersionAttestation(record)) version = STATE_SCHEMA_VERSION_WITH_VERSION_ATTESTATION;
+    else if (version < STATE_SCHEMA_VERSION_WITH_NOECHO_MACS && carriesNoEchoValueMacs(record))
+      version = STATE_SCHEMA_VERSION_WITH_NOECHO_MACS;
+  }
+  return version;
 }
 
 export interface StoredRecordHolder {
@@ -70,10 +92,10 @@ export function storedRecordsOf(
   state: StoredRecordHolder,
   onSupersededEntry?: (entry: unknown) => void
 ): unknown[] {
-  const records: unknown[] = [];
-  if (state.resources !== null && typeof state.resources === 'object') {
-    records.push(...Object.values(state.resources as object));
-  }
+  const records: unknown[] =
+    state.resources !== null && typeof state.resources === 'object'
+      ? Object.values(state.resources as object)
+      : [];
   if (Array.isArray(state.orphans)) {
     for (const orphan of state.orphans as unknown[]) {
       records.push((orphan as { state?: unknown } | null)?.state);
@@ -89,7 +111,7 @@ export function storedRecordsOf(
 }
 
 export const STATE_SCHEMA_VERSIONS_READABLE: readonly StateSchemaVersion[] = [
-  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
 ];
 
 /**

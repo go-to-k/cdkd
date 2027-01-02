@@ -354,8 +354,10 @@ segment that acts on anything. A copy a failure or `--orphan` left is not kept
 this way: within the same run the rollback keeps the copy it reads, as before.
 Delete the copy by hand
 once nothing needs it. A journal that holds such a copy is written at
-`journalVersion` 2, which a cdkd older than this one refuses with an upgrade
-message.
+`journalVersion` 2 or higher. An FSx update can leave the only record of the
+previous route associations in the journal. That journal requires version 3,
+even if an older cdkd can read the current stack state. Upgrade before
+rolling back. Older readers refuse an unsupported journal version.
 
 ### Edge cases
 

@@ -48,6 +48,9 @@ export interface ResourceState {
 
   properties: Record<string, unknown>;
 
+  /** The SDK file system's managed associations while the template omits RouteTableIds. */
+  retainedFsxRouteTableIds?: string[];
+
   observedProperties?: Record<string, unknown>;
 
   /**

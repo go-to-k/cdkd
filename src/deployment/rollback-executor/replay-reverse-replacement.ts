@@ -1,3 +1,4 @@
+import { withRecreatedFsxRoutes } from '../../provisioning/fsx-route-tables.js';
 import { confirmGone } from './delete-gate.js';
 import { skipUnlessCrossRunIdentity } from './cross-run-identity-skip.js';
 import { replayCreateBags } from '../../provisioning/cloud-control/shared-data-lake-settings.js';
@@ -409,7 +410,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
   const replayCreateProps = (): Record<string, unknown> => ({
     ...(createProvisionedBy === 'cc-api'
       ? applyDefaultNameForFallback(op.logicalId, oldType, sentPrevProps)
-      : sentPrevProps),
+      : withRecreatedFsxRoutes(prev, sentPrevProps)),
   });
   // Both creates and the name-holder proof must run in the OLD resource's prefix scope, or the
   // proof could get the live new resource deleted.

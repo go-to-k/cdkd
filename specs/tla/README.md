@@ -106,6 +106,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `throttled-destroy/CdkdThrottledDestroy.tla` | A `cdkd destroy` of a wide stack whose deletes AWS admits a few at a time | #9576, recurrence of #4774 (fixed: a throttled delete has its own budget, so throttles alone never report one as failed, and its wait ends on Ctrl-C); #9612 (fixed: the policy changes of one Lambda function wait in line, so none is refused) |
 | `pending-id-add/CdkdPendingIdAdd.tla` | An id added back to a VPC endpoint while EC2 still applies its removal | #9372 (fixed: an update that adds an id first waits until the endpoint left `pending`) |
 | `force-quit-update/CdkdForceQuitUpdate.tla` | The next deploy or rollback after a deploy was force-quit while Cloud Control ran one of its updates | #9940 (fixed: the journal notes the accepted update, so the next deploy sends it again, and a call refused by the running one waits for it) |
+| `fsx-route-ownership/CdkdFsxRouteOwnership.tla` | Omitted FSx routes, an unrelated addition and interrupted updates or reverts | #9925 (retain declared associations and reconcile the settled update within that set) |
 | `busy-call/CdkdBusyCall.tla` | An update or a delete AWS refuses because the resource is still changing for someone else (a Firehose stream whose encryption switches, or that is being created), or a create or delete refused while another operation runs (an AppConfig deployment, an ACM certificate, an EKS cluster) | #9924 (fixed: the call waits for the stream to settle and is sent again), #9927 (fixed: the create is sent again on CloudFormation's schedule), #9994 (fixed: the certificate delete is sent again), #10014 (fixed: a Cloud Control delete refused with a conflict is sent again on that schedule) |
 | `endpoint-change/CdkdEndpointChange.tla` | The update of a REST API after its endpoint type changed, while API Gateway refuses another endpoint change | #9367 (fixed: a rollback restores the other settings first, and both routes wait for the endpoint change) |
 | `ledger-entry/CdkdLedgerEntry.tla` | One logical id's create-token ledger entry through creates, replacements, dropped templates, rollbacks and destroys | #9145 (fixed: an entry goes once AWS holds nothing its token made, and a destroy looks an undeclared one up) |
@@ -861,6 +862,42 @@ the model changed so that an invariant that held on main no longer does.
 | `pending-id-add/P` | `WaitFirst = TRUE` (main), with and without `--no-wait`, up to 4 updates | TypeOK, RecordIsLive | holds (CI) — #9372 fixed |
 | `pending-id-add/P-prefix` | `WaitFirst = FALSE` (main before #9372) | RecordIsLive | **violated: #9372**, pre-fix witness |
 | `force-quit-update/Q` | `Noted = TRUE`, `Waits = TRUE` (main), a deploy or a rollback next; the interrupted update ends at any time, applied or not | TypeOK, SuccessIsDeployed, NeverRefused | holds (CI) — #9940 fixed |
+| `fsx-route-ownership/F` | Recorded ownership and settled retries | OmissionKeepsRoutes, UnrelatedSurvives, RetryConverges, RollbackRestores, UnknownBlocks, SiblingSettles, DefaultsAllowRetry, RefusedSurvives, AdoptionRestores, MaskedBlocks, JournalProtected, TagKeepsSibling, DefaultCaptured, DeclaredBaseline, AcceptedSurvives, AttemptReconciled, RefreshedRetry, AcceptanceSettles, ForwardAbsence, OnlySent, DeniedPreserves, UnknownResends | holds (CI) — #9925 fixed |
+| `fsx-route-ownership/F-pending-prefix` | Discard an accepted association when retrying a revert | AcceptedSurvives | **violated: #9925** |
+| `fsx-route-ownership/F-removal-prefix` | Forget an accepted removal while restoring only maintenance | AcceptedSurvives | **violated: #9925** |
+| `fsx-route-ownership/F-retry-removal-prefix` | Forget an accepted removal on a second maintenance revert | AcceptedSurvives | **violated: #9925** |
+| `fsx-route-ownership/F-attempt-prefix` | Keep the accepted attempted route B after restoring A | AttemptReconciled | **violated: #9925** |
+| `fsx-route-ownership/F-refresh-prefix` | Treat a read of an interrupted revert as acceptance of a missing route | RefreshedRetry | **violated: #9925** |
+| `fsx-route-ownership/F-unknown-write-prefix` | Mistake an unconfirmed prior write for outside drift | UnknownResends | **violated: #9925** |
+| `fsx-route-ownership/F-mixed-prefix` | Roll back throughput after a mixed request was refused | DeniedPreserves | **violated: #9925** |
+| `fsx-route-ownership/F-denied-prefix` | Forget an accepted removal when a rejected update drops the same ID | DeniedPreserves | **violated: #9925** |
+| `fsx-route-ownership/F-absent-prefix` | Lose an accepted absence after adding another association | ForwardAbsence | **violated: #9925** |
+| `fsx-route-ownership/F-throughput-prefix` | Undo external throughput drift on a route-only failure | OnlySent | **violated: #9925** |
+| `fsx-route-ownership/F-confirm-prefix` | Compare a maintenance update with a route whose removal was accepted | AcceptanceSettles | **violated: #9925** |
+| `fsx-route-ownership/F-accept-prefix` | Discard an outside association accepted before rollback | AcceptedSurvives | **violated: #9925** |
+| `fsx-route-ownership/F-declare-prefix` | Take an outside addition as a default after an explicit list | DeclaredBaseline | **violated: #9925** |
+| `fsx-route-ownership/F-capture-prefix` | Treat a missing first observation as an empty baseline for the AWS default route | DefaultCaptured | **violated: #9925** |
+| `fsx-route-ownership/F-readopt-prefix` | Adopt a new route as preexisting on a tag retry | AdoptionRestores | **violated: #9925** |
+| `fsx-route-ownership/F-tag-prefix` | Restore a maintenance setting after a tag-only failure | TagKeepsSibling | **violated: #9925** |
+| `fsx-route-ownership/F-lag-prefix` | Trust a lagging read when only the journal records acceptance | RetryConverges | **violated: #9925** |
+| `fsx-route-ownership/F-refused-prefix` | Claim an operator addition after a refused write | RefusedSurvives | **violated: #9925** |
+| `fsx-route-ownership/F-adopt-prefix` | Refuse to undo the sibling update during adoption | AdoptionRestores | **violated: #9925** |
+| `fsx-route-ownership/F-masked-prefix` | Trust an unresolved or re-resolved current association | MaskedBlocks | **violated: #9925** |
+| `fsx-route-ownership/F-journal-prefix` | Allow an old reader to lose the only saved association | JournalProtected | **violated: #9925** |
+| `fsx-route-ownership/F-default-prefix` | Treat the AWS-assigned IP range as a removed declaration after rollback | DefaultsAllowRetry | **violated: #9925** |
+| `fsx-route-ownership/F-retention-prefix` | Compare disabled OpenZFS retention literally after rollback | SiblingSettles | **violated: #9925** |
+| `fsx-route-ownership/F-prefix` | Treat omission as a clear | OmissionKeepsRoutes | **violated: #9925** |
+| `fsx-route-ownership/F-guess-prefix` | Infer ownership from a legacy observation | UnknownBlocks | **violated: #9925** |
+| `fsx-route-ownership/F-outside-prefix` | Take all live associations on retry | UnrelatedSurvives | **violated: #9925** |
+| `fsx-route-ownership/F-stale-prefix` | Reuse the managed set from before a failed update | RetryConverges | **violated: #9925** |
+| `fsx-route-ownership/F-capacity-prefix` | Restore the routes while keeping a late throughput increase | RollbackRestores | **violated: #9925** |
+| `fsx-route-ownership/F-late-prefix` | Finish rollback before the accepted update applies | RollbackRestores | **violated: #9925** |
+| `fsx-route-ownership/F-accepted-prefix` | Miss an accepted addition when a wait fails | RollbackRestores | **violated: #9925** |
+| `fsx-route-ownership/F-undo-prefix` | Ignore the earlier revert target when undoing a retry | RollbackRestores | **violated: #9925** |
+| `fsx-route-ownership/F-retry-prefix` | Lose the interrupted revert target after a further failure | RetryConverges | **violated: #9925** |
+| `fsx-route-ownership/F-pop-prefix` | Drop the proof of a newer rollback before retrying the older one | RetryConverges | **violated: #9925** |
+| `fsx-route-ownership/F-revert-prefix` | Forget the routes a rollback could have restored | RetryConverges | **violated: #9925** |
+| `fsx-route-ownership/F-rollback-prefix` | Forget the omitted list on rollback | RollbackRestores | **violated: #9925** |
 | `force-quit-update/Q-note-prefix` | `Noted = FALSE` (main before #9940) | SuccessIsDeployed | **violated: #9940**, pre-fix witness |
 | `force-quit-update/Q-wait-prefix` | `Waits = FALSE` (main before #9940) | NeverRefused | **violated: #9940**, pre-fix witness |
 | `busy-call/B` | `Budget = 5` re-sends (main: `SETTLE_RESENDS`), each after the stream reads settled; a read ahead of AWS by one tick, one more switch started meanwhile | TypeOK, BusyNeverFails | holds (CI) — #9924 fixed |

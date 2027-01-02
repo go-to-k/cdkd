@@ -15,7 +15,11 @@ import {
 } from '../cli/commands/drift/write-only-gaps.js';
 import { alignCidrSpellings } from '../provisioning/providers/ec2/cidr-spelling.js';
 import { withoutServiceAddedEntries } from '../provisioning/cc-service-added-entries.js';
-import { IncompleteReadError, type ResourceProvider } from '../types/resource.js';
+import {
+  IncompleteReadError,
+  type ResourceProvider,
+  type ResourceUpdateResult,
+} from '../types/resource.js';
 import { refuseIncompleteRead } from './complete-live-read.js';
 import { readSaysGone } from './deleted-outside-cdkd.js';
 import { DELETED_RESOURCE_REMEDY } from './deleted-resource-remedy.js';
@@ -54,12 +58,14 @@ import {
 } from './kept-members.js';
 import { keptPositions } from '../provisioning/kept-list-members.js';
 import { isThrottlingError } from './retryable-errors/marks.js';
+import { scopedFsxRoutes } from '../provisioning/fsx-route-tables.js';
 import { deadlineSleep } from './resource-deadline.js';
 
 /** Keys whose update merges into what AWS holds rather than replacing it. */
 export const MERGE_SEMANTICS_KEYS: ReadonlySet<string> = new Set(['Tags']);
 
 interface Identity {
+  fsxRouteScope?: ResourceUpdateResult['fsxRouteScope'];
   provider: ResourceProvider;
   logicalId: string;
   physicalId: string;
@@ -755,11 +761,15 @@ async function keptAfterUpdate(
     const read = await readLive(args, names);
     if (read === undefined) return [...moving].sort();
     if (read === 'unreadable') return [...names].sort();
-    const live = withoutKeptHeldBefore(args.resourceType, read, args.attemptedItems, [
+    const shown = args.fsxRouteScope ? scopedFsxRoutes(read, args.fsxRouteScope) : read;
+    const live = withoutKeptHeldBefore(args.resourceType, shown, args.attemptedItems, [
       args.desired,
       args.recordedProperties,
     ]);
-    const desired = withKeptMembers(args.desired, args.keptMembers, live);
+    const target = args.fsxRouteScope
+      ? scopedFsxRoutes(args.desired, args.fsxRouteScope)
+      : args.desired;
+    const desired = withKeptMembers(target, args.keptMembers, live);
     const cmp = await sentValueComparator(provider, args.resourceType, args.physicalId);
     const { ignorePaths, unorderedPaths, canonical } = cmp;
     const sentDesired = sentFold(provider, args.resourceType, desired);

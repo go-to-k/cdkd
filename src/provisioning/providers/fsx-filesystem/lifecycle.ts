@@ -141,6 +141,8 @@ export async function describeForPoll(
     );
     transientState.count = 0;
     transientState.error = undefined;
+    if ((response.FileSystems?.length ?? 0) > 1)
+      throw new Error('DescribeFileSystems returned multiple results for a single file system');
     return response.FileSystems?.[0];
   } catch (error) {
     const msg = describeAwsFailure(error).detail;
@@ -205,21 +207,22 @@ export async function waitForFileSystemAvailable(
 }
 
 /**
- * Ignore STORAGE_OPTIMIZATION and actions before the threshold. Describe may lag, so
- * `requireActionObservation` insists on seeing a new action.
+ * Describe may lag. A new write may need proof its action started, while a prior
+ * write only needs to settle, even if it failed.
  */
 export async function waitForUpdateActionComplete(
   this: FSxFileSystemProvider,
   fileSystemId: string,
   logicalId: string,
   resourceType: string,
-  actionThresholdMs: number,
+  actionThresholdMs: number | 'prior',
   requireActionObservation: boolean,
   deadline: SdkWaitDeadline,
   mask?: MaskerFn
 ): Promise<FileSystem> {
   const transientState: FailedReads = { count: 0 };
   let seenTrackedAction = false;
+  let priorAvailable = false;
 
   while (Date.now() < deadline.expiresAt) {
     const fs = await this.describeForPoll(fileSystemId, transientState, 'ends-on-interrupt');
@@ -228,11 +231,13 @@ export async function waitForUpdateActionComplete(
       const updateActions = (fs.AdministrativeActions ?? []).filter(
         (a) =>
           a.AdministrativeActionType === 'FILE_SYSTEM_UPDATE' &&
-          (a.RequestTime === undefined || a.RequestTime.getTime() >= actionThresholdMs)
+          (actionThresholdMs === 'prior' ||
+            a.RequestTime === undefined ||
+            a.RequestTime.getTime() >= actionThresholdMs)
       );
       if (updateActions.length > 0) seenTrackedAction = true;
       const failed = updateActions.find((a) => a.Status === 'FAILED');
-      if (failed) {
+      if (failed && actionThresholdMs !== 'prior') {
         throw this.wrapStatusReasonError(
           mask,
           failed.FailureDetails?.Message,
@@ -249,8 +254,13 @@ export async function waitForUpdateActionComplete(
       const inProgress = updateActions.some(
         (a) => a.Status === 'PENDING' || a.Status === 'IN_PROGRESS'
       );
-      const observationSatisfied = !requireActionObservation || seenTrackedAction;
-      if (!inProgress && observationSatisfied && fs.Lifecycle === 'AVAILABLE') return fs;
+      const available = !inProgress && fs.Lifecycle === 'AVAILABLE';
+      // An earlier write has no timestamp to match. A lagging first read can still show AVAILABLE.
+      const observationSatisfied =
+        !requireActionObservation ||
+        (actionThresholdMs === 'prior' ? priorAvailable : seenTrackedAction);
+      if (available && observationSatisfied) return fs;
+      priorAvailable = available;
 
       this.logger.debug(
         `FSx FileSystem ${fileSystemId} update in progress (lifecycle: ${fs.Lifecycle ?? 'unknown'}), waiting...`

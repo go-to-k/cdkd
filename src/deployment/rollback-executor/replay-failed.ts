@@ -779,7 +779,7 @@ export async function replayFailedOperationsUnbound(
                           ...revertUnsettledValues({ op, prev, attemptedBag, current, fromRecord, names: converge.unsettledProperties }), // prettier-ignore
                           typedPayloadLeaves: prev.typedPayloadLeaves,
                           recordedCustomResourceStackId: current.customResourceStackId,
-                          ...restoredObservedContext(prev),
+                          ...restoredObservedContext(prev, current, undoneOp),
                           ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
                           ...revertUpdatePolicyContext(op.updatePolicy),
                         },
@@ -895,6 +895,7 @@ export async function replayFailedOperationsUnbound(
               }),
               restoredObserved: prev.observedProperties,
               baseline: restoredBaseline(op.previousState!, desiredProps),
+              fsxRouteScope: revertFailedResult?.fsxRouteScope,
               heldNames: revertFailedResult?.heldNames,
               keptMembers: keptForRevert(
                 revertFailedResult?.keptMembers,

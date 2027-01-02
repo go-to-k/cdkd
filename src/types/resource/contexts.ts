@@ -51,6 +51,18 @@ export interface ReplacementCopy extends NoEchoAttributesResult {
 }
 
 export interface UpdateContext extends SecretMaskingContext {
+  fsxRoutes?:
+    | {
+        managed: readonly string[] | undefined;
+        attempts: readonly string[][];
+        unverified?: boolean;
+        failedDeclaration?: 'accepted' | 'unconfirmed';
+        acceptedAbsent?: readonly string[];
+        undoAdoption?: 'pending' | 'settled';
+      }
+    | undefined;
+  /** The declaration matched every live route and sent no route change. */
+  noteFsxRouteAdoption?: () => void;
   maskStackSecretNames?: ((text: string) => string) | undefined;
   desiredFromAwsReadback?: boolean;
 

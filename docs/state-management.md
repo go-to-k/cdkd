@@ -263,7 +263,7 @@ resource, keyed by its logical ID from the template.
 
 | Field | Meaning |
 | --- | --- |
-| `version` | The [schema version](state-management-schema-versions.md): `16` to `19`, the lowest one that holds what the record carries |
+| `version` | The [schema version](state-management-schema-versions.md): `16` to `20`, the lowest one that holds what the record carries |
 | `minReaderVersion` | The oldest schema version that can [read the record read-only](state-management-schema-versions.md#reading-a-newer-record-read-only); absent means `version` |
 | `stackName`, `region` | The stack, and the region its resources are in |
 | `resources` | One entry per resource, keyed by logical ID |

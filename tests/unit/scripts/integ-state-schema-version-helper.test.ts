@@ -62,6 +62,22 @@ describe('expected_state_schema_version', () => {
     expect(derive({ resources: { A: r } })).toBe('16');
   });
 
+  it('selects held copies below retained routes, including an empty managed set', () => {
+    const held = { state: sent, heldForCredentialReaders: {} };
+    const state = { retainedFsxRouteTableIds: [] };
+    expect(derive({ supersededResources: [held] })).toBe('19');
+    expect(derive({ resources: { Fs: state }, supersededResources: [held] })).toBe('20');
+    expect(derive({ orphans: [{ state }] })).toBe('20');
+    expect(derive({ supersededResources: [{ state }] })).toBe('20');
+  });
+
+  it.each(['OntapConfiguration','OpenZFSConfiguration'])('protects pending %s routes only', key => {
+    const state = { unsettledItems: {[key + '.RouteTableIds']: ['rtb-aaa']} };
+    expect(derive({resources: {Fs: state}})).toBe('20');
+    expect(derive({orphans: [{state}]})).toBe('20');
+    expect(derive({resources: {Fs: {unsettledItems: {Tags: ['x']}}}})).toBe('16');
+  });
+
   it('reads stdin when given -', () => {
     expect(derive({ resources: { A: sent } }, true)).toBe('18');
   });

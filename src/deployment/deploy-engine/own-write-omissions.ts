@@ -2,12 +2,15 @@
  * A key counts as sent only if the provider reports writing it; a key never resent is never proven
  * omitted.
  */
+import type { ResourceUpdateResult } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import type { TagSend } from '../../provisioning/tag-sends.js';
 import type { FailedPosition, KeptMember } from '../kept-members.js';
 
 export interface OwnWriteSent {
   readonly sent: readonly string[];
+  readonly fsxRouteScope?: NonNullable<ResourceUpdateResult['fsxRouteScope']>;
+  readonly fsxRouteAttempts?: readonly string[][];
   readonly previousOmitted?: readonly string[] | undefined;
   readonly inPlace?: true;
   readonly tagSends?: readonly TagSend[] | undefined;
@@ -34,6 +37,8 @@ export function ownWriteSentOf(
     readonly keptMembers?: readonly KeptMember[] | undefined;
     readonly failed?: readonly FailedPosition[] | undefined;
     readonly wasReplaced?: boolean;
+    readonly fsxRouteScope?: NonNullable<ResourceUpdateResult['fsxRouteScope']>;
+    readonly fsxRouteAttempts?: readonly string[][];
   },
   record?: Pick<ResourceState, 'ccReadModelOmittedKeys'>,
   tagSends?: readonly TagSend[]
@@ -46,6 +51,8 @@ export function ownWriteSentOf(
     sent: result.sentTopLevelKeys ?? [],
     previousOmitted: record.ccReadModelOmittedKeys,
     inPlace: true,
+    ...(result.fsxRouteScope && { fsxRouteScope: result.fsxRouteScope }),
+    ...(result.fsxRouteAttempts && { fsxRouteAttempts: result.fsxRouteAttempts }),
     ...(tagSends !== undefined && { tagSends }),
     leftOut: result.leftOutProperties,
     ...(result.keptMembers !== undefined && { keptMembers: result.keptMembers }),

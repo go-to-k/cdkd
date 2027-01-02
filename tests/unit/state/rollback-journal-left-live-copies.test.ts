@@ -1,12 +1,12 @@
 /**
  * A segment's `leftLiveCopies` (#9767): written only when a rollback leaves a copy live by a
  * template's policy that state names nowhere, onto the segment below the one whose rollback left
- * it, and then at journalVersion 2, which a cdkd that would drop them on a rewrite refuses. Every
- * other journal stays byte for byte what an older cdkd writes and reads.
+ * it, and then at journalVersion 2, which a cdkd that would drop them on a rewrite refuses. FSx route evidence can require a newer reader.
  */
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { settleJournalAfterCleanRollback } from '../../../src/deployment/deploy-engine/rollback/settle.js';
 import {
+  appendRollbackJournalSegment,
   addRollbackJournalEvidence,
   popRollbackJournalSegment,
   dropRollbackJournalSegments,
@@ -72,6 +72,40 @@ function store(body: string) {
   };
   return { box, backend };
 }
+
+describe('FSx recovery evidence (#9925)', () => {
+  it.each(['retained','pending','adoption','failed','ordinary'])('versions the journal when the last evidence is %s',async kind=>{
+    const {box,backend} = store(V1);
+    await popRollbackJournalSegment.call(backend as never, 'S','us-east-1',{},[],{},{},[COPY]);
+    const previousState = {
+      resourceType:'AWS::FSx::FileSystem',physicalId:'fs-1234',properties:{OpenZFSConfiguration:{DeploymentType:'MULTI_AZ_1'}},
+      attributes:{},dependencies:[],
+      ...(kind==='retained' && {retainedFsxRouteTableIds:[]}),
+      ...(kind==='pending' && {unsettledItems:{'OpenZFSConfiguration.RouteTableIds':['rtb-a']}}),
+    };
+    const op = {logicalId:'Fs',resourceType:previousState.resourceType,physicalId:previousState.physicalId,
+      changeType:'UPDATE' as const,previousState, ...(kind==='adoption' && {fsxRouteAdoption:true as const})};
+    await appendRollbackJournalSegment.call(backend as never,'S','us-east-1',{
+      timestamp:3,reason:'no-rollback-failure',initialDeploy:false,
+      operations:kind==='failed'?[]:[op],
+      ...(kind==='failed' && {failedOperations:[{...op,ownUpdateMarked:true}]}),
+    });
+    expect(parseRollbackJournal(box.body,'S').journalVersion).toBe(kind==='ordinary'?2:3);
+    await popRollbackJournalSegment.call(backend as never,'S','us-east-1');
+    const older = parseRollbackJournal(box.body,'S');
+    expect(older.journalVersion).toBe(2);
+    expect(older.segments[0]?.leftLiveCopies).toEqual([COPY]);
+  });
+  it.each([
+    ['AWS::FSx::FileSystem','UPDATE',['no']],
+    ['AWS::S3::Bucket','UPDATE',true],
+    ['AWS::FSx::FileSystem','CREATE',true],
+  ])('rejects an invalid adoption marker on %s %s', (resourceType, changeType, fsxRouteAdoption)=>{
+    const body = JSON.parse(V1);
+    body.segments[0].operations=[{logicalId:'Fs',resourceType,changeType,fsxRouteAdoption}];
+    expect(()=>parseRollbackJournal(JSON.stringify(body),'S')).toThrow(/fsxRouteAdoption/);
+  });
+});
 
 const THREE = JSON.stringify(
   {

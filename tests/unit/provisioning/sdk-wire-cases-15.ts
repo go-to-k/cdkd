@@ -444,7 +444,7 @@ const FSX_CASE: TypeCase = {
     {
       name: 'ONTAP',
       bag: fresh(ONTAP_BAG),
-      variants: { FileSystemType: 'OPENZFS' },
+      variants: { FileSystemType: 'OPENZFS', 'OntapConfiguration.RouteTableIds.0': 'rtb-3', 'OntapConfiguration.RouteTableIds.1': 'rtb-4' },
       expectedSilent: {
         ...leftInPlace({
           StorageCapacity: CFN_UNMEASURED,
@@ -457,6 +457,7 @@ const FSX_CASE: TypeCase = {
           'OntapConfiguration.ThroughputCapacity': CFN_UNMEASURED,
           'OntapConfiguration.ThroughputCapacityPerHAPair': CFN_UNMEASURED,
           'OntapConfiguration.HAPairs': CFN_UNMEASURED,
+          'OntapConfiguration.RouteTableIds': CFN_KEEPS_OTHER_SHAPE('MULTI_AZ_1'),
         }),
         ...blockVary('OntapConfiguration', [
           'AutomaticBackupRetentionDays',
@@ -474,7 +475,7 @@ const FSX_CASE: TypeCase = {
     {
       name: 'OPENZFS',
       bag: fresh(OPENZFS_BAG),
-      variants: { FileSystemType: 'LUSTRE' },
+      variants: { FileSystemType: 'LUSTRE', 'OpenZFSConfiguration.RouteTableIds.0': 'rtb-3', 'OpenZFSConfiguration.RouteTableIds.1': 'rtb-4' },
       expectedSilent: {
         ...leftInPlace({
           StorageCapacity: CFN_KEEPS,
@@ -488,6 +489,7 @@ const FSX_CASE: TypeCase = {
           'OpenZFSConfiguration.DailyAutomaticBackupStartTime': CFN_KEEPS,
           'OpenZFSConfiguration.WeeklyMaintenanceStartTime': CFN_KEEPS,
           'OpenZFSConfiguration.DiskIopsConfiguration': CFN_KEEPS,
+          'OpenZFSConfiguration.RouteTableIds': CFN_KEEPS,
           'OpenZFSConfiguration.ReadCacheConfiguration': CFN_KEEPS_OTHER_SHAPE('INTELLIGENT_TIERING storage'),
         }),
         ...blockVary('OpenZFSConfiguration', [

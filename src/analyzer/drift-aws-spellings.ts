@@ -124,7 +124,10 @@ export const EMPTY_OMITTED_PATHS: Readonly<Record<string, readonly (readonly str
 
 /** Numbers a read leaves out when they are 0. Add a row only from a measurement. */
 export const ZERO_OMITTED_PATHS: Readonly<Record<string, readonly (readonly string[])[]>> = {
-  'AWS::FSx::FileSystem': [['OntapConfiguration', 'AutomaticBackupRetentionDays']],
+  'AWS::FSx::FileSystem': [
+    ['OntapConfiguration', 'AutomaticBackupRetentionDays'],
+    ['OpenZFSConfiguration', 'AutomaticBackupRetentionDays'],
+  ],
 };
 
 /**

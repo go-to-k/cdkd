@@ -1,5 +1,14 @@
+import {
+  routeBaseline,
+  scopedFsxRoutes,
+  writtenFsxRoutes,
+} from '../../provisioning/fsx-route-tables.js';
 import type { Logger } from '../../types/config.js';
-import type { ReadCurrentStateContext, ResourceProvider } from '../../types/resource.js';
+import type {
+  ReadCurrentStateContext,
+  ResourceProvider,
+  ResourceUpdateResult,
+} from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import {
   HOLDS_FAILED_VALUE,
@@ -235,6 +244,7 @@ interface SentReadback {
   record: ResourceState;
   readback: Record<string, unknown>;
   tagsNotSent?: WriteNotes | undefined;
+  fsxRouteScope?: ResourceUpdateResult['fsxRouteScope'];
 }
 
 export async function unappliedSentKeys(args: SentReadback): Promise<string[]> {
@@ -255,7 +265,10 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
       record.properties
     );
     const previous = prior!.properties!;
-    const current = withKeptMembers(record.properties!, tagsNotSent?.kept, readback);
+    const target = args.fsxRouteScope
+      ? scopedFsxRoutes(record.properties, args.fsxRouteScope)
+      : record.properties;
+    const current = withKeptMembers(target, tagsNotSent?.kept, readback);
     const sentCurrent = sentDesiredOf(cmp, current);
     // An unsettled key's update starts from the live read, so it may remove entries neither
     // template names.
@@ -279,17 +292,14 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
         dropped: items.get(droppedMembersPath(key)),
       };
     };
+    const written = args.fsxRouteScope
+      ? scopedFsxRoutes(readback, args.fsxRouteScope)
+      : record.resourceType === 'AWS::FSx::FileSystem'
+        ? writtenFsxRoutes(prior!, record, readback, items)
+        : readback;
     const shows = async (key: string): Promise<boolean> => {
       if (liveStart.has(key)) {
-        return !sentValueUnheld(
-          cmp,
-          key,
-          current,
-          sentCurrent,
-          readback,
-          undefined,
-          earlierOf(key)
-        );
+        return !sentValueUnheld(cmp, key, current, sentCurrent, written, undefined, earlierOf(key));
       }
       const only = isTagListKey(key)
         ? sentTagsOnly(key, previous, current, notSentOf(tagsNotSent ?? {}, OWN_TAGS, current[key]))
@@ -297,7 +307,7 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
             notSentOf({ sends: tagsNotSent?.sends }, holder, tags)
           );
       // A change made outside cdkd beside what the write sent says nothing about the write.
-      const sentRead = await withUnsentAsDeclared(readback, {
+      const sentRead = await withUnsentAsDeclared(written, {
         resourceType: record.resourceType,
         key,
         before: [previous],
@@ -476,6 +486,7 @@ export async function markUnappliedSentKeys(
     record,
     readback,
     tagsNotSent,
+    fsxRouteScope: notes?.own?.fsxRouteScope,
   });
   setSentUnshownKeys(record, [...unshown, ...stillUnshownKeys(prior, record, readback)]);
   const waits = process.env['CDKD_NO_WAIT'] !== 'true';
@@ -486,13 +497,15 @@ export async function markUnappliedSentKeys(
     provider,
     logicalId,
     record,
+    prior,
     [
       ...proven,
       ...possible.filter((key) => moving?.has(key) === true),
       // A Cloud Control record keeps the replaced value in `properties` instead.
       ...(record.provisionedBy === 'cc-api' ? [] : await sentUnheldMarkKeys(record, provider)),
     ],
-    readContext
+    readContext,
+    notes?.own?.fsxRouteAttempts
   );
   if (notes?.own !== undefined) {
     const late = new Set([...proven, ...possible]);
@@ -524,8 +537,10 @@ async function holdSentValues(
   provider: ResourceProvider,
   logicalId: string,
   record: ResourceState,
+  prior: ResourceState,
   keys: readonly string[],
-  readContext: (() => ReadCurrentStateContext) | undefined
+  readContext: (() => ReadCurrentStateContext) | undefined,
+  fsxRouteAttempts?: readonly string[][]
 ): Promise<void> {
   if (keys.length === 0 || record.observedProperties === undefined) return;
   const { baseline, seeded } = await baselineHoldingExpected({
@@ -538,7 +553,11 @@ async function holdSentValues(
     against: 'template',
     keys: new Set(keys),
   });
-  if (seeded.length > 0) record.observedProperties = markSameGenerationBag({ ...baseline });
+  if (seeded.length === 0) return;
+  const routes =
+    record.resourceType === 'AWS::FSx::FileSystem' &&
+    routeBaseline(record, record.observedProperties, prior, undefined, fsxRouteAttempts);
+  record.observedProperties = markSameGenerationBag({ ...(routes ? routes(baseline) : baseline) });
 }
 
 export async function notInTransition(

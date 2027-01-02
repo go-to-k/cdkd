@@ -22,6 +22,7 @@ import { customResourceStackIdFor } from './custom-resource-stack-id.js';
 import { customResourceStackIdField } from '../../provisioning/custom-resource-stack-id.js';
 import { customResourcePayloadLeaves } from './custom-resource-payload-leaves.js';
 import { resumeAbandonedCreate } from './resume-abandoned-create.js';
+import { newFsxRoutes } from '../../provisioning/fsx-route-tables.js';
 import {
   acceptedCreateOnlyDropsField,
   auditResolvedAssetReferences,
@@ -380,6 +381,9 @@ export async function provisionCreate(
       nameGenerationField(currentNameGeneration(logicalId) ?? 0)),
     resourceType,
     properties: recordedProperties,
+    ...(resourceType === 'AWS::FSx::FileSystem' &&
+      createDecision.provisionedBy === 'sdk' &&
+      newFsxRoutes(recordedProperties)),
     ...acceptedCreateOnlyDropsField(
       recordedProperties,
       resourceType,
