@@ -13,6 +13,7 @@ import {
   isReplacementOp,
   movedIdLeftForCleanup,
   orphanedReaderRefs,
+  revertReferences,
 } from '../../../deployment/rollback-executor/plan.js';
 import {
   heldBehind,
@@ -358,7 +359,7 @@ export function predictHolds(args: {
   const runtimeIds = new Set<string>();
   const kept = new Set<string>();
   // Ops the run fails, whose records keep naming what they read (replay-scope.ts `blocking`).
-  const failing = new Set<string>();
+  const failing = new Set<CompletedOperation>();
   const out = new PredictedHolds();
   const attempts = args.failedOps.flatMap((f) => attemptReadsReader(f) ?? []);
   const readersOf = (op: CompletedOperation): NewCopyReaders | 'runtime' => {
@@ -416,9 +417,26 @@ export function predictHolds(args: {
       recordSuperseded: () => undefined,
     };
   };
-  const deletes = new Map<number, RollbackPlanItem[]>();
-  const hasFailedReader = (target: string): boolean =>
-    [...failing].some((id) => id !== target && view[id]?.dependencies?.includes(target) === true);
+  // Only the label uses these copies. Adding them to the walk would change nested stack reads.
+  const keptForFailure: SupersededResourceRecord[] = [];
+  const deletes = new Map<number, Array<{ item: RollbackPlanItem; state: ResourceState }>>();
+  const hasFailedReader = (target: string, split: boolean): boolean =>
+    [...failing].some((op) => {
+      if (op.logicalId === target) return false;
+      // Only a split delete checks both records of a failed revert (replay-completed.ts).
+      if (split) return revertReferences(op, view).has(target);
+      return view[op.logicalId]?.dependencies?.includes(target) === true;
+    });
+  const labelDelete = (item: RollbackPlanItem, state: ResourceState): void => {
+    const id = item.op.logicalId;
+    if (
+      !hasFailedReader(id, item.deleteNewAfter !== undefined) &&
+      listedCopyReaders(id, keptForFailure, view, restored).length === 0
+    )
+      return;
+    out.failedReaders.add(item);
+    keptForFailure.push({ logicalId: id, supersededAt: 0, state });
+  };
   for (const [index, item] of plan.entries()) {
     const { op, action } = item;
     const current = view[op.logicalId];
@@ -447,15 +465,14 @@ export function predictHolds(args: {
           const order = reversalOrder(op, current, readers, blockers.get(op));
           const verdict = reversalVerdict(readers, current, order.deletedFirst);
           const retained = rollbackRetainsNewResource(current);
-          const failedReader = !retained && hasFailedReader(op.logicalId);
           const canList = !order.deletedFirst && canRecordSuperseded(current, {});
-          const refused = failedReader && !canList;
+          const refused = !retained && !canList && hasFailedReader(op.logicalId, false);
           if (!retained && canList && verdict.kind === 'proceed') {
             // A split reversal prints once, but a reader can fail between re-creation and delete.
             if (item.deleteNewAfter !== undefined) {
               const at = item.deleteNewAfter;
-              deletes.set(at, [...(deletes.get(at) ?? []), item]);
-            } else if (failedReader) out.failedReaders.add(item);
+              deletes.set(at, [...(deletes.get(at) ?? []), { item, state: current }]);
+            } else labelDelete(item, current);
           }
           hold = refused
             ? 'in-use'
@@ -482,7 +499,7 @@ export function predictHolds(args: {
     if (hold !== undefined) out.set(item, hold);
     // replay-completed.ts: a kept created resource and a held reversal both keep what they read.
     if (hold === 'held') kept.add(op.logicalId);
-    if (hold === 'in-use' || action.startsWith('refuse-')) failing.add(op.logicalId);
+    if (hold === 'in-use' || action.startsWith('refuse-')) failing.add(op);
     if (hold === undefined || hold === 'kept-listed' || hold === 'runtime') {
       if (op.changeType === 'CREATE' && action.startsWith('delete')) delete view[op.logicalId];
       else if (
@@ -507,7 +524,7 @@ export function predictHolds(args: {
     if (!NO_WRITE.has(action)) wrote.value = true;
     dropHeld();
     for (const split of deletes.get(index + 1) ?? []) {
-      if (hasFailedReader(split.op.logicalId)) out.failedReaders.add(split);
+      labelDelete(split.item, split.state);
     }
   }
   return out;

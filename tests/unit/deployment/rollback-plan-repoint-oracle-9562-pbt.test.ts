@@ -262,6 +262,7 @@ vi.mock('../../../src/cli/commands/rollback/preview.js', async (importOriginal) 
 });
 
 import fc from 'fast-check';
+import { replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
 import { SLOT_ROW_TYPES } from '../../../src/deployment/rollback-executor/shared-name-neighbours.js';
 import { build, topSpec, type Built } from './_repoint-oracle-scenarios.js';
 import { nestedChildFailedOps } from '../../../src/deployment/nested-child-failed-ops.js';
@@ -345,6 +346,7 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
     ...nestedCalls,
   ];
   errors.push(...calls);
+  const saved = states['S']?.supersededResources ?? [];
   const refused = [...new Set(hooks.refusals.map((r) => `${r.stack}|${r.runId}|${r.code}|${r.detail}`))];
   return {
     deleted,
@@ -359,7 +361,10 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
     ranHeld: [...hooks.ranHeld].sort(),
     ...(hooks.heldStart !== undefined && { heldStart: hooks.heldStart }),
     resourcesAfter: states['S']?.resources,
-    listedAfter: (states['S']?.supersededResources ?? []).map((e) => `${e.logicalId}:${e.state.physicalId}`),
+    listedAfter: saved.map((e) => `${e.logicalId}:${e.state.physicalId}`),
+    listedReads: Object.fromEntries(saved.map((e) => [
+      `${e.logicalId}:${e.state.physicalId}`, e.state.dependencies ?? [],
+    ])),
   };
 }
 
@@ -739,16 +744,39 @@ async function heldRunWider(s: Scenario, held: Outcome): Promise<string[]> {
 
 function keptForRefusedReader(s: Scenario, run: Outcome, id: string, row: number): boolean {
   const block = planBlocks(run.plan)[row];
-  const copy = s.states['S']?.resources[id];
-  if (block?.stack !== 'S' || copy === undefined) return false;
-  if (!run.listedAfter?.includes(`${id}:${copy.physicalId}`)) return false;
-  return run.refused.some((failure) => {
+  const resources = s.states['S']?.resources;
+  const segment = s.journals['S']?.segments.find((seg) => seg.runId === block?.runId);
+  if (block?.stack !== 'S' || !segment || !resources) return false;
+  const listed = (key: string) => resources[key] !== undefined &&
+    run.listedAfter?.includes(`${key}:${resources[key].physicalId}`) === true;
+  if (!listed(id)) return false;
+
+  // Start at the actual refusal. Only the split delete also checks the reader's old record.
+  const reads = new Set<string>();
+  const steps = replaySteps(segment.operations, resources);
+  for (const failure of run.refused) {
     const [stack, runId, code, reader] = failure.split('|') as [string, string, string, string];
-    return stack === block.stack && runId === block.runId && reader !== id &&
-      code !== 'HELD' && code !== 'ROLLBACK_SEGMENT_READ_BY_NEWER' &&
-      run.resourcesAfter?.[reader]?.dependencies?.includes(id) === true &&
-      planNamesRefusal(run.plan, { stack, runId, code, reader, target: '' });
-  });
+    if (stack !== block.stack || runId !== block.runId || code === 'HELD' ||
+      code === 'ROLLBACK_SEGMENT_READ_BY_NEWER') continue;
+    if (!planNamesRefusal(run.plan, { stack, runId, code, reader, target: '' })) continue;
+    const update = segment.operations.find((op) => op.logicalId === reader);
+    for (const ref of run.resourcesAfter?.[reader]?.dependencies ?? []) {
+      if (ref !== reader) reads.add(ref);
+    }
+    for (const ref of update?.previousState?.dependencies ?? []) {
+      if (ref !== reader && steps.some((step) => step.part === 'delete-new' && step.op.logicalId === ref)) {
+        reads.add(ref);
+      }
+    }
+  }
+  // Follow only the exact new copies the run kept. A Set visits each dependency once.
+  for (const reader of reads) {
+    if (!listed(reader)) continue;
+    if (reader === id) return true;
+    const key = `${reader}:${resources[reader]!.physicalId}`;
+    for (const dep of run.listedReads?.[key] ?? []) reads.add(dep);
+  }
+  return false;
 }
 
 /** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */
@@ -1275,8 +1303,8 @@ describe("the walk property's parser", () => {
   });
 });
 
-it('labels a split reversal when the update is refused before the delete step', async () => {
-  const scenario = build({
+function refusedUpdate() {
+  return build({
     stack: {
       nSeg: 2,
       x: { seg: 1, mode: 'create-first', recreateOld: false },
@@ -1287,6 +1315,15 @@ it('labels a split reversal when the update is refused before the delete step', 
     revertFailed: false,
     sharedRun: false,
   });
+}
+
+it.each([true, false])('labels a split reversal with a refused reader (current read: %s)', async (readsNow) => {
+  const scenario = refusedUpdate();
+  if (!readsNow) {
+    scenario.states['S']!.resources['C']!.dependencies = [];
+    const update = scenario.journals['S']!.segments[1]!.operations.find((op) => op.logicalId === 'C')!;
+    update.previousState!.dependencies = ['X'];
+  }
   const d = {
     resourceType: 'AWS::SNS::Topic',
     physicalId: 'd-1',
@@ -1312,12 +1349,42 @@ it('labels a split reversal when the update is refused before the delete step', 
   expect(run.listedAfter).toContain('X:x-new-2');
   expect(run.refused).toContain('S|r2|ROLLBACK_UPDATE_RECORD_ELSEWHERE|C');
   expect(lines[0]).toContain('keep new listed');
+  expect(await findings(scenario)).toEqual([]);
   const row = run.plan.indexOf(lines[0]!);
   expect(keptForRefusedReader(scenario, run, 'X', row)).toBe(true);
   expect(keptForRefusedReader(scenario, { ...run, listedAfter: ['X:x-old-1'] }, 'X', row)).toBe(false);
   expect(keptForRefusedReader(scenario, { ...run, refused: [] }, 'X', row)).toBe(false);
+  const update = scenario.journals['S']!.segments[1]!.operations.find((op) => op.logicalId === 'C')!;
+  update.previousState!.dependencies = [];
   const unrelated = { ...run.resourcesAfter!['C']!, dependencies: ['D'] };
   expect(keptForRefusedReader(scenario, { ...run, resourcesAfter: { C: unrelated } }, 'X', row)).toBe(false);
+});
+
+it('keeps the replacement that a listed copy still reads', async () => {
+  const scenario = refusedUpdate();
+  const resources = scenario.states['S']!.resources;
+  const ops = scenario.journals['S']!.segments[1]!.operations;
+  const x = ops.find((op) => op.logicalId === 'X')!;
+  resources['X']!.dependencies = ['Y'];
+  x.previousState!.dependencies = ['Y'];
+  const y = { ...resources['X']!, physicalId: 'y-new-2', dependencies: [] };
+  resources['Y'] = y;
+  scenario.world.createIds['Y'] = 'y-fresh-3';
+  ops.unshift({
+    ...x,
+    logicalId: 'Y',
+    physicalId: y.physicalId,
+    previousState: { ...x.previousState!, physicalId: 'y-old-1', dependencies: [] },
+  });
+  const run = await runCommand(scenario, true);
+  expect(run.deleted).toEqual([]);
+  for (const id of ['X', 'Y']) {
+    expect(run.listedAfter).toContain(id + ':' + resources[id]!.physicalId);
+    expect(run.plan.find((line) => line.includes('reverse-replace ' + id + ' ('))).toContain('keep new listed');
+  }
+  const row = run.plan.findIndex((line) => line.includes('reverse-replace Y ('));
+  expect(keptForRefusedReader(scenario, { ...run, listedReads: {} }, 'Y', row)).toBe(false);
+  expect(keptForRefusedReader(scenario, { ...run, listedAfter: ['Y:y-new-2'] }, 'Y', row)).toBe(false);
   expect(await findings(scenario)).toEqual([]);
 });
 
