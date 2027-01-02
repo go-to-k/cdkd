@@ -139,7 +139,8 @@ ApiSpec == ApiStart /\ [][Next]_vars
 ExactApiEdges ==
   \A a \in apps, p \in policies : Uses(a, p) <=> live[a] = p
 
-(* #10009, recurrence of #7538: a Stage (App) that STAYS in the stack keeps a
+(* #10009, recurrence of #7538 (#10013: likewise a WebSocket Stage and its
+   ClientCertificateId): a Stage (App) that STAYS in the stack keeps a
    removed DocumentationVersion, ClientCertificateId or CanarySetting, and the
    same or a later deploy removes the resource it names (Policy). No order
    helps, as the holder is never deleted. With Recover the stage lets go first,
