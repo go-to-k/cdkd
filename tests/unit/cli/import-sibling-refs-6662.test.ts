@@ -127,7 +127,7 @@ describe('adoptedRefValue', () => {
         outcome: 'imported',
         physicalId: 'Z123|www.example.com.|A',
       })
-    ).toBe('www.example.com.');
+    ).toBe('www.example.com');
   });
 
   it('is undefined for a row that was not imported', () => {

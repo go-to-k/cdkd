@@ -236,6 +236,11 @@ Without a snapshot, an empty list AWS adds to a list element is not drift on any
 type, such as `Configurations: []` on an EMR Serverless application's
 `RuntimeConfiguration`.
 
+On any type, with or without a snapshot, a property you set to an empty list or
+`''` that the read leaves out is not drift, such as `Tags: []` on an IAM user.
+A key of a map still counts: an environment variable set to `''` and then
+removed in AWS is reported.
+
 For the types cdkd has measured, a value AWS only writes differently is not
 drift either, with or without a snapshot:
 
@@ -255,15 +260,22 @@ drift either, with or without a snapshot:
   capacity provider for ECS Managed Instances
 - a list AWS returns in its own order, such as the scopes of a Cognito app
   client or the headers of a CloudFront cache policy
-- a value in another letter case, such as an SES event type
-- a member you set to an empty list or object that the read leaves out, such as
-  `DeadLetterConfig: {}` on a Lambda function, or a 0 it leaves
-  out, such as the backup retention of an FSx for ONTAP file system
+- a value in another letter case, such as an SES event type or the `RuleAction`
+  of a network ACL entry
+- a member you set to an empty object that the read leaves out, such as
+  `DeadLetterConfig: {}` on a Lambda function, a 0 it leaves out, such as the
+  backup retention of an FSx for ONTAP file system, or a setting declared off,
+  such as `SSESpecification: { SSEEnabled: false }` on a DynamoDB table.
+  A value put there later is reported.
+- a property you set to an empty value that AWS reads back as its default: the
+  `EncryptionKey` of a CodeBuild project, the `ClusterSettings` of an ECS cluster,
+  the `Policies` of an SSM parameter
 - the attributes AWS adds to a Cognito user pool's `Schema`, the features it
   adds to a GuardDuty detector and the settings it adds to the MariaDB audit
   option of an RDS option group, while each holds its default
 - a name AWS stores in lower case (an ElastiCache subnet group, an RDS proxy)
-  or a DNS name it ends with a dot (a hosted zone, a Resolver rule), and an IPv6
+  or a DNS name it ends with a dot (a hosted zone, also in lower case, and a
+  Resolver rule), and an IPv6
   address a WAF IP set returns written out in full
 - a number or boolean you set in a map AWS stores as text, such as
   `PollForSourceChanges: false` in a CodePipeline action's `Configuration`

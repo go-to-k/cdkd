@@ -1,4 +1,7 @@
-import { mentionsDynamicReference } from '../deployment/secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  mentionsDynamicReference,
+} from '../deployment/secret-redaction/recorded-secrecy.js';
 import {
   canonicalizeIdArraysDeep,
   canonicalizeTagListsDeep,
@@ -6,7 +9,7 @@ import {
   matchesPathPrefix,
   orderSignificantIdArrayPaths,
 } from './drift-normalize.js';
-import { hasPlainPrototype } from '../utils/own-keys.js';
+import { defineOwnKey, hasPlainPrototype } from '../utils/own-keys.js';
 import { isCapturedEmpty } from '../provisioning/undeclared-unset-recapture.js';
 import { registryDriftUnorderedPaths } from '../provisioning/registry-unordered-paths.js';
 import { stripArrayElementMembers } from './drift-array-element-members.js';
@@ -17,8 +20,9 @@ import {
   type ScalarNode,
   type ScalarNodeTree,
 } from './drift-scalar-text.js';
+import { namedMember } from '../provisioning/schema-scalar-coerce.js';
 import { parseDocumentText, parseJsonDocument } from './drift-json-document.js';
-import { alignAwsSpellings, withoutFilledOnRead } from './drift-aws-spellings.js';
+import { alignAwsSpellings, pathsSentEmpty, withoutFilledOnRead } from './drift-aws-spellings.js';
 import { withoutVpnTunnelDefaults } from './drift-vpn-tunnels.js';
 import { alignMaskedElements } from './drift-masked-elements.js';
 import { alignRespelledDocuments } from './drift-respelled-documents.js';
@@ -65,6 +69,8 @@ export function calculateResourceDrift(
     resourceType?: string;
     declaredProperties?: Record<string, unknown>;
     sentScalarTypes?: ScalarNodeTree | undefined;
+    /** The schema's own tree, where `sentScalarTypes` lacks it or also names the keys of a map. */
+    schemaTypes?: ScalarNodeTree | undefined;
     /** ARNs of the resource itself: they name the account and Region a bare name means. */
     ownArns?: readonly string[];
   }
@@ -82,7 +88,10 @@ export function calculateResourceDrift(
     schemaUnordered.length === 0
       ? (options?.unorderedPaths ?? [])
       : [...new Set([...(options?.unorderedPaths ?? []), ...schemaUnordered])];
-  const unionPaths = options?.unionWalkPaths ?? [];
+  const unionPaths = [
+    ...(options?.unionWalkPaths ?? []),
+    ...pathsSentEmpty(options?.resourceType ?? '', stateProperties),
+  ];
   const orderedIdPaths = orderSignificantIdArrayPaths(options?.resourceType);
   // Must run before the sorts below, so both sides of an unordered list sort on the same members.
   if (options?.resourceType !== undefined) {
@@ -106,22 +115,28 @@ export function calculateResourceDrift(
     awsProperties = withoutVpnTunnelDefaults(options.resourceType, stateProperties, awsProperties);
     awsProperties = alignPolicySpellings(options.resourceType, stateProperties, awsProperties);
   }
-  stateProperties = canonicalizeUnorderedArraysAtPaths(
-    canonicalizeIdArraysDeep(
-      canonicalizeTagListsDeep(stateProperties, orderedIdPaths),
-      orderedIdPaths
-    ),
-    unordered,
-    options?.sentScalarTypes
-  ) as Record<string, unknown>;
-  awsProperties = canonicalizeUnorderedArraysAtPaths(
-    canonicalizeIdArraysDeep(
-      canonicalizeTagListsDeep(awsProperties, orderedIdPaths),
-      orderedIdPaths
-    ),
-    unordered,
-    options?.sentScalarTypes
-  ) as Record<string, unknown>;
+  const schemaTypes = options?.schemaTypes ?? options?.sentScalarTypes;
+  const sorted = (side: Record<string, unknown>): Record<string, unknown> =>
+    canonicalizeUnorderedArraysAtPaths(
+      canonicalizeIdArraysDeep(canonicalizeTagListsDeep(side, orderedIdPaths), orderedIdPaths),
+      unordered,
+      options?.sentScalarTypes
+    ) as Record<string, unknown>;
+  const declared = stateProperties;
+  for (const key of Object.keys(declared)) {
+    const kept = withoutEmptiesLeftOut(
+      declared[key],
+      new ReadPool([awsProperties[key]]),
+      childNode(schemaTypes, key),
+      false
+    );
+    if (kept === declared[key]) continue;
+    if (stateProperties === declared) stateProperties = { ...declared };
+    defineOwnKey(stateProperties, key, kept);
+  }
+  const reported = stateProperties === declared ? undefined : sorted(declared);
+  stateProperties = sorted(stateProperties);
+  awsProperties = sorted(awsProperties);
   awsProperties = alignMaskedElements(stateProperties, awsProperties, {
     unordered,
     orderedIds: orderedIdPaths,
@@ -130,7 +145,8 @@ export function calculateResourceDrift(
   // Top level stays state-keys-only even in union mode: AWS returns many unfiltered read-only
   // fields there.
   for (const key of Object.keys(stateProperties)) {
-    if (isIgnoredPath(key, ignore)) continue;
+    if (isIgnoredPath(key, ignore) || leftOutEmpty(stateProperties[key], awsProperties[key]))
+      continue;
     diffAt(
       key,
       [key],
@@ -141,10 +157,21 @@ export function calculateResourceDrift(
       union,
       unionPaths,
       childNode(options?.sentScalarTypes, key),
+      childNode(schemaTypes, key),
       LITERAL_STRING_TYPES.has(options?.resourceType ?? '') ? Object.is : undefined
     );
   }
-  return drifts;
+  if (reported === undefined) return drifts;
+  // A masked list stays in the form that compares equal to the read but for its masks.
+  return drifts.map((drift) =>
+    Array.isArray(drift.stateValue) && !holdsMaskLeaf(drift.stateValue)
+      ? { ...drift, stateValue: memberAt(reported, drift.keys ?? drift.path.split('.')) }
+      : drift
+  );
+}
+
+function memberAt(value: unknown, keys: readonly string[]): unknown {
+  return keys.reduce<unknown>((at, key) => (isPlainObject(at) ? at[key] : undefined), value);
 }
 
 /**
@@ -179,6 +206,7 @@ function diffAt(
   unionWalkObjects: boolean,
   unionWalkPaths: readonly string[],
   scalarNode: ScalarNode,
+  schemaNode: ScalarNode,
   stringLeafEqual: ((a: string, b: string) => boolean) | undefined,
   shadow?: { readonly state: unknown; readonly aws: unknown }
 ): void {
@@ -225,8 +253,12 @@ function diffAt(
       if (
         !unionWalkObjects &&
         stateForm[key] === undefined &&
+        Object.keys(stateForm).length > 0 &&
         isOmittedVersionDefault(childPath, awsForm[key], unionWalkPaths)
       ) {
+        continue;
+      }
+      if (isSchemaMember(schemaNode, key) && leftOutEmpty(stateForm[key], awsForm[key])) {
         continue;
       }
       diffAt(
@@ -239,6 +271,7 @@ function diffAt(
         unionWalkObjects,
         unionWalkPaths,
         childNode(scalarNode, key),
+        childNode(schemaNode, key),
         stringLeafEqual,
         shadow === undefined ? undefined : childShadow(shadow, key)
       );
@@ -254,6 +287,88 @@ function diffAt(
 }
 
 /** Never `{}`: AWS uses an empty object as a marker that turns a setting on. */
+function isEmptyValue(value: unknown): boolean {
+  return value === '' || (Array.isArray(value) && value.length === 0);
+}
+
+function leftOutEmpty(sent: unknown, read: unknown): boolean {
+  return (read === undefined || read === null) && isEmptyValue(sent);
+}
+
+/** Not a key of a map: an environment variable set to `''` differs from one that is gone. */
+function isSchemaMember(node: ScalarNode, key: string): boolean {
+  return typeof node === 'object' && namedMember(node, key) !== undefined;
+}
+
+/** What the read holds at one place of every element of a list, worked out once per place. */
+class ReadPool {
+  private readonly members = new Map<string, ReadPool>();
+  private listed: ReadPool | undefined;
+  private empty: boolean | undefined;
+
+  private readonly values: readonly unknown[];
+
+  constructor(values: readonly unknown[]) {
+    this.values = values;
+  }
+
+  at(key: string): ReadPool {
+    let pool = this.members.get(key);
+    if (pool === undefined) {
+      pool = new ReadPool(this.values.filter(isPlainObject).map((value) => value[key]));
+      this.members.set(key, pool);
+    }
+    return pool;
+  }
+
+  elements(): ReadPool {
+    return (this.listed ??= new ReadPool(this.values.filter(Array.isArray).flat()));
+  }
+
+  holdsNothing(): boolean {
+    return this.values.length === 0;
+  }
+
+  holdsEmpty(): boolean {
+    return (this.empty ??= this.values.some(isEmptyValue));
+  }
+}
+
+/**
+ * Without a list element's empty members that no element of the read holds empty. Returns `sent`
+ * itself when there is none.
+ */
+function withoutEmptiesLeftOut(
+  sent: unknown,
+  read: ReadPool,
+  node: ScalarNode,
+  inList: boolean
+): unknown {
+  if (Array.isArray(sent)) {
+    const pool = read.elements();
+    if (pool.holdsNothing()) return sent;
+    const itemNode = scalarItemNode(node);
+    const items = sent.map((item) => withoutEmptiesLeftOut(item, pool, itemNode, true));
+    return items.some((item, i) => item !== sent[i]) ? items : sent;
+  }
+  if (!isPlainObject(sent) || !hasPlainPrototype(sent)) return sent;
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [key, member] of Object.entries(sent)) {
+    if (inList && isEmptyValue(member) && isSchemaMember(node, key) && !read.at(key).holdsEmpty()) {
+      changed = true;
+      continue;
+    }
+    const kept =
+      typeof member === 'object' && member !== null
+        ? withoutEmptiesLeftOut(member, read.at(key), childNode(node, key), inList)
+        : member;
+    changed ||= kept !== member;
+    defineOwnKey(out, key, kept);
+  }
+  return changed ? out : sent;
+}
+
 function withoutEmptyLists(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutEmptyLists);
   if (!isPlainObject(value)) return value;

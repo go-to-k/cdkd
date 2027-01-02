@@ -63,7 +63,9 @@ delete_kept_record() { # usage: delete_kept_record <hosted zone id> [record name
     --output json
 }
 
+NO_SNAPSHOT_DIR=""
 cleanup() {
+  [ -z "${NO_SNAPSHOT_DIR}" ] || rm -rf "${NO_SNAPSHOT_DIR}"
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   rm -f "${LIVE_NS_STDERR:-}" 2>/dev/null || true
   rm -f "${IMPORT_MAP:-}" "${IMPORT_STDERR:-}" "${IMPORT_STDOUT:-}" 2>/dev/null || true
@@ -259,14 +261,34 @@ case "${CIDR_REF}" in
     exit 1
     ;;
 esac
-if [ "${CIDR_REF}" != "${EXPECTED_CIDR_NAME}" ] &&
-   [ "${CIDR_REF}" != "${EXPECTED_CIDR_NAME}." ]; then
+if [ "${CIDR_REF}" != "${EXPECTED_CIDR_NAME}" ]; then
   echo "FAIL: Ref to the RecordSet is not the record name" >&2
   echo "  got:      ${CIDR_REF}" >&2
-  echo "  expected: ${EXPECTED_CIDR_NAME} (with or without a trailing dot)" >&2
+  echo "  expected: ${EXPECTED_CIDR_NAME}" >&2
   exit 1
 fi
 echo "    OK: Ref to the RecordSet resolved to the record name (${CIDR_REF})"
+
+REF_CASE_NAME="ref-case.cdkd-test-${ACCOUNT_ID}.internal"
+assert_ref_case() { # usage: assert_ref_case "<what>" "<got>" "<expected>"
+  if [ "$2" != "$3" ]; then
+    echo "FAIL: $1 is '$2', expected '$3' (#10021)" >&2
+    exit 1
+  fi
+}
+REF_CASE_FN=$(echo "${STATE}" | jq -r '.outputs.RefCaseFnName // empty')
+REF_CASE_API=$(aws lambda get-function-configuration --function-name "${REF_CASE_FN}" --region "${REGION}" \
+  --query 'Environment.Variables.API' --output text)
+REF_CASE_ORIGIN=$(aws lambda get-function-url-config --function-name "${REF_CASE_FN}" --region "${REGION}" \
+  --query 'Cors.AllowOrigins[0]' --output text)
+REF_CASE_ALIAS=$(aws route53 list-resource-record-sets --hosted-zone-id "${ZONE_ID}" --output json \
+  | jq -r --arg n "ref-alias.cdkd-test-${ACCOUNT_ID}.internal." \
+    '.ResourceRecordSets[] | select(.Name == $n) | .AliasTarget.DNSName')
+assert_ref_case "Ref of the record" "$(echo "${STATE}" | jq -r '.outputs.RefCaseRecordRef // empty')" "${REF_CASE_NAME}"
+assert_ref_case "the function's API variable" "${REF_CASE_API}" "https://${REF_CASE_NAME}/v1"
+assert_ref_case "the function URL's CORS origin" "${REF_CASE_ORIGIN}" "https://${REF_CASE_NAME}"
+assert_ref_case "the alias target" "${REF_CASE_ALIAS}" "${REF_CASE_NAME}."
+echo "    OK: Ref of a mixed-case record is the name CloudFormation gives (${REF_CASE_NAME})"
 
 GROUP_REF=$(echo "${STATE}" | jq -r '.outputs.RecordGroupRef // empty')
 if ! [[ "${GROUP_REF}" =~ ^${STACK}-RecordGroup-[0-9a-f]{12}$ ]]; then
@@ -373,6 +395,41 @@ GROUP_DRIFT_BUCKET=$(jq -r '[.. | objects | to_entries[]
   | select((.value | type) == "array") | .key as $bucket
   | .value[]? | objects | select(.logicalId == "RecordGroup") | $bucket] | join(",")' \
   "${PIPE_DRIFT_JSON}" 2>/dev/null || true)
+REF_CASE_NOT_CLEAN=$(jq -r '[to_entries[]?, (.. | objects | to_entries[])
+  | select((.value | type) == "array" and .key != "clean") | .value[]? | objects
+  | .logicalId? // empty | select(startswith("RefCase"))] | unique | join(",")' "${PIPE_DRIFT_JSON}")
+REF_CASE_CLEAN=$(jq -r '[.. | objects | to_entries[] | select(.key == "clean" and (.value | type) == "array")
+  | .value[]? | objects | .logicalId? // empty | select(startswith("RefCase"))] | unique | length' "${PIPE_DRIFT_JSON}")
+if [ -n "${REF_CASE_NOT_CLEAN}" ] || [ "${REF_CASE_CLEAN}" -lt 3 ]; then
+  echo "FAIL: cdkd drift reports '${REF_CASE_NOT_CLEAN}' (${REF_CASE_CLEAN} RefCase resources clean) (#10021):" >&2
+  cat "${PIPE_DRIFT_JSON}" >&2
+  exit 1
+fi
+
+# Without its snapshot the alias compares against the template's target, the lower-case `Ref`, and
+# Route 53 returns the same name with a trailing dot.
+NO_SNAPSHOT_DIR=$(mktemp -d)
+printf '%s' "${STATE}" >"${NO_SNAPSHOT_DIR}/state.json"
+REF_CASE_ALIAS_ID=$(jq -er '[.resources | to_entries[] | select((.key | startswith("RefCaseAlias"))
+  and .value.observedProperties != null) | .key] | if length == 1 then .[0] else empty end' "${NO_SNAPSHOT_DIR}/state.json")
+jq --arg id "${REF_CASE_ALIAS_ID}" 'del(.resources[$id].observedProperties)' \
+  "${NO_SNAPSHOT_DIR}/state.json" >"${NO_SNAPSHOT_DIR}/none.json"
+aws s3 cp "${NO_SNAPSHOT_DIR}/none.json" "s3://${STATE_BUCKET}/${STATE_KEY}" --only-show-errors
+NO_SNAPSHOT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --json >"${NO_SNAPSHOT_DIR}/drift.json" || NO_SNAPSHOT_RC=$?
+aws s3 cp "${NO_SNAPSHOT_DIR}/state.json" "s3://${STATE_BUCKET}/${STATE_KEY}" --only-show-errors
+NO_SNAPSHOT_BUCKET=$(jq -r --arg id "${REF_CASE_ALIAS_ID}" '[.. | objects | to_entries[]
+  | select((.value | type) == "array") | .key as $bucket
+  | .value[]? | objects | select(.logicalId == $id) | $bucket] | join(",")' "${NO_SNAPSHOT_DIR}/drift.json")
+if [ "${NO_SNAPSHOT_BUCKET}" != "clean" ]; then
+  echo "FAIL: without its snapshot, ${REF_CASE_ALIAS_ID} is '${NO_SNAPSHOT_BUCKET}' (rc=${NO_SNAPSHOT_RC}) (#10021):" >&2
+  cat "${NO_SNAPSHOT_DIR}/drift.json" >&2
+  exit 1
+fi
+rm -rf "${NO_SNAPSHOT_DIR}"
+NO_SNAPSHOT_DIR=""
+echo "    OK: without its snapshot, the alias target compares clean (#10021)"
 if [ "${GROUP_DRIFT_BUCKET}" != "clean" ]; then
   echo "FAIL: cdkd drift did not report RecordGroup clean (bucket '${GROUP_DRIFT_BUCKET}', rc=${PIPE_DRIFT_RC}) (#6530):" >&2
   cat "${PIPE_DRIFT_JSON}" >&2

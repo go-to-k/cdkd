@@ -1,6 +1,8 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as route53 from 'aws-cdk-lib/aws-route53';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as targets from 'aws-cdk-lib/aws-route53-targets';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
@@ -280,6 +282,30 @@ export class Route53Stack extends cdk.Stack {
       if (!failingQueue) throw new Error('inject-fail mode declares no FailingQueue');
       failingQueue.addDependency(recordGroup);
     }
+
+    // Lambda refuses a CORS origin whose host ends in a dot.
+    const refCaseRecord = new route53.ARecord(this, 'RefCaseRecord', {
+      zone,
+      recordName: 'Ref-Case',
+      target: route53.RecordTarget.fromIpAddresses('192.0.2.20'),
+    });
+    new route53.ARecord(this, 'RefCaseAlias', {
+      zone,
+      recordName: 'ref-alias',
+      target: route53.RecordTarget.fromAlias(new targets.Route53RecordTarget(refCaseRecord)),
+    });
+    const refCaseFn = new lambda.Function(this, 'RefCaseFn', {
+      runtime: lambda.Runtime.NODEJS_22_X,
+      handler: 'index.handler',
+      code: lambda.Code.fromInline('exports.handler = async () => ({ statusCode: 200 });'),
+      environment: { API: `https://${refCaseRecord.domainName}/v1` },
+    });
+    refCaseFn.addFunctionUrl({
+      authType: lambda.FunctionUrlAuthType.AWS_IAM,
+      cors: { allowedOrigins: [`https://${refCaseRecord.domainName}`] },
+    });
+    new cdk.CfnOutput(this, 'RefCaseRecordRef', { value: refCaseRecord.domainName });
+    new cdk.CfnOutput(this, 'RefCaseFnName', { value: refCaseFn.functionName });
 
     new cdk.CfnOutput(this, 'HostedZoneId', {
       value: zone.hostedZoneId,

@@ -1178,3 +1178,38 @@ describe('GlueProvider AWS::Glue::Database — TargetDatabase / FederatedDatabas
     });
   });
 });
+
+describe('GlueProvider AWS::Glue::Database — an empty LocationUri is left out (#10022)', () => {
+  const bag = (LocationUri?: unknown) => ({
+    CatalogId: '123456789012',
+    DatabaseInput: { Name: 'db', Description: '', ...(LocationUri !== undefined && { LocationUri }) },
+  });
+  let provider: GlueProvider;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    provider = new GlueProvider();
+    mockSend.mockResolvedValue({ Database: { Name: 'db' } });
+  });
+
+  const sent = (type: new (...args: never[]) => unknown) =>
+    mockSend.mock.calls.map(([command]) => command).filter((command) => command instanceof type);
+
+  it.each([
+    ['', undefined],
+    ['s3://bucket/path', 's3://bucket/path'],
+  ])('create with %j', async (declared, expected) => {
+    await provider.create('Db', 'AWS::Glue::Database', bag(declared));
+    const input = databaseInputOf(sent(CreateDatabaseCommand)[0]);
+    expect(input['LocationUri']).toBe(expected);
+    expect('LocationUri' in input).toBe(expected !== undefined);
+    expect(input['Description']).toBe('');
+  });
+
+  it('an update from a location to an empty one sends the input without it, which clears it', async () => {
+    await provider.update('Db', 'db', 'AWS::Glue::Database', bag(''), bag('s3://bucket/path'));
+    const input = databaseInputOf(sent(UpdateDatabaseCommand)[0]);
+    expect('LocationUri' in input).toBe(false);
+    expect(input['Description']).toBe('');
+  });
+});

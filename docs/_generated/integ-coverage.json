@@ -245,6 +245,7 @@
         "apigw-stage-throttling",
         "apigw-vpclink-integration-target",
         "cc-to-sdk-reroute-common-types-7",
+        "drift-declared-empty",
         "drift-nested-unset-members",
         "drift-sdk-unset-keys",
         "language-extensions",
@@ -297,6 +298,9 @@
         "cc-to-sdk-reroute-common-types-7": [
           "l1"
         ],
+        "drift-declared-empty": [
+          "literal"
+        ],
         "drift-nested-unset-members": [
           "l1"
         ],
@@ -333,6 +337,7 @@
         "cc-failed-update-revert",
         "cc-to-sdk-reroute-common-types-7",
         "cc-to-sdk-reroute-rest-api",
+        "drift-declared-empty",
         "drift-nested-unset-members",
         "drift-older-release-baseline",
         "drift-sdk-unset-keys",
@@ -389,6 +394,9 @@
         ],
         "cc-to-sdk-reroute-rest-api": [
           "l1"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-nested-unset-members": [
           "l1"
@@ -466,6 +474,7 @@
         "cc-to-sdk-reroute-common-types-7",
         "cc-to-sdk-reroute-rest-api",
         "destroy-nested-cross-region",
+        "drift-declared-empty",
         "drift-nested-unset-members",
         "drift-older-release-baseline",
         "drift-sdk-unset-keys",
@@ -539,6 +548,9 @@
           "l1",
           "literal"
         ],
+        "drift-declared-empty": [
+          "literal"
+        ],
         "drift-nested-unset-members": [
           "l1"
         ],
@@ -602,6 +614,7 @@
         "apigw-stage-throttling",
         "apigw-vpclink-integration-target",
         "cc-to-sdk-reroute-common-types-7",
+        "drift-declared-empty",
         "drift-dependent-readers",
         "drift-nested-unset-members",
         "drift-sdk-unset-keys",
@@ -646,6 +659,9 @@
           "l1",
           "literal"
         ],
+        "drift-declared-empty": [
+          "literal"
+        ],
         "drift-dependent-readers": [
           "literal"
         ],
@@ -674,6 +690,7 @@
         "cc-api-fallback",
         "cc-api-fallback-transitions",
         "cc-to-sdk-reroute-common-types-8",
+        "drift-declared-empty",
         "drift-nested-unset-members",
         "drift-revert",
         "drift-sdk-unset-keys",
@@ -716,6 +733,9 @@
         ],
         "cc-to-sdk-reroute-common-types-8": [
           "l1"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-nested-unset-members": [
           "l1",
@@ -827,6 +847,7 @@
         "api-gateway-retained-references",
         "apigatewayv2-update-removal",
         "cc-to-sdk-reroute-common-types-8",
+        "drift-declared-empty",
         "drift-nested-unset-members",
         "export",
         "export-common-shapes",
@@ -850,6 +871,9 @@
         ],
         "cc-to-sdk-reroute-common-types-8": [
           "l1",
+          "literal"
+        ],
+        "drift-declared-empty": [
           "literal"
         ],
         "drift-nested-unset-members": [
@@ -1167,6 +1191,7 @@
         "cc-read-back-resends",
         "cc-to-sdk-reroute-common-types-8",
         "declared-default-in-place",
+        "drift-declared-empty",
         "drift-no-snapshot-spellings",
         "drift-revert-readback-placeholders",
         "export",
@@ -1200,6 +1225,9 @@
         ],
         "declared-default-in-place": [
           "l1"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-no-snapshot-spellings": [
           "l1"
@@ -1883,6 +1911,7 @@
         "codebuild-drift-readback",
         "codebuild-project",
         "codebuild-webhook",
+        "drift-declared-empty",
         "drift-no-snapshot-spellings",
         "force-delete-options",
         "import-migrate-cfn-drift",
@@ -1901,6 +1930,9 @@
         ],
         "codebuild-webhook": [
           "l2"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-no-snapshot-spellings": [
           "l1"
@@ -2395,6 +2427,7 @@
         "data-pipeline",
         "declared-empty-lists",
         "destroy-force-quit-inflight",
+        "drift-declared-empty",
         "drift-revert",
         "drift-revert-autoscaling",
         "drift-revert-exclusive-modes",
@@ -2471,6 +2504,9 @@
         ],
         "destroy-force-quit-inflight": [
           "l2"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-revert": [
           "l2"
@@ -4004,6 +4040,7 @@
         "cc-to-sdk-reroute-common-types-2",
         "cross-stack-move-holder",
         "declared-default-in-place",
+        "drift-declared-empty",
         "drift-no-snapshot-spellings",
         "ec2-route-targets",
         "ec2-vpc",
@@ -4025,6 +4062,9 @@
         ],
         "declared-default-in-place": [
           "l1"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-no-snapshot-spellings": [
           "l1"
@@ -4064,6 +4104,7 @@
       "integs": [
         "cross-stack-move-holder",
         "declared-default-in-place",
+        "drift-declared-empty",
         "drift-no-snapshot-spellings",
         "ec2-route-targets",
         "ec2-vpc",
@@ -4078,6 +4119,9 @@
         ],
         "declared-default-in-place": [
           "l1"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-no-snapshot-spellings": [
           "l1"
@@ -7328,6 +7372,7 @@
         "docdb-neptune",
         "docdb-restore",
         "drift-cross-stack-writers",
+        "drift-declared-empty",
         "drift-firewall-rule-group",
         "drift-managed-instances-provider",
         "drift-nested-unset-members",
@@ -7662,6 +7707,9 @@
         ],
         "drift-cross-stack-writers": [
           "l2"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-firewall-rule-group": [
           "l1",
@@ -8850,6 +8898,7 @@
         "created-before-failure-revert",
         "cross-region-concurrent-stacks",
         "destroy-data-guard",
+        "drift-declared-empty",
         "drift-verbatim-readback",
         "ecr",
         "ecr-replication-destroy",
@@ -8882,6 +8931,9 @@
         ],
         "destroy-data-guard": [
           "l2"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -8945,6 +8997,7 @@
         "asg-ecs-capacity-removal",
         "cc-to-sdk-reroute-ecs-service",
         "diagnose-failed-deploy",
+        "drift-declared-empty",
         "drift-ecs-capacity-association",
         "drift-managed-instances-provider",
         "drift-nested-unset-members",
@@ -8987,6 +9040,9 @@
         ],
         "diagnose-failed-deploy": [
           "l2"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-ecs-capacity-association": [
           "l1",
@@ -9230,6 +9286,7 @@
         "asg-ecs-capacity-removal",
         "cc-to-sdk-reroute-ecs-service",
         "diagnose-failed-deploy",
+        "drift-declared-empty",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-autoscaling",
@@ -9275,6 +9332,9 @@
         ],
         "diagnose-failed-deploy": [
           "l2"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-nested-unset-members": [
           "l2"
@@ -11032,6 +11092,7 @@
         "dms-replication-instance-resize",
         "docdb-neptune",
         "drift-cross-stack-writers",
+        "drift-declared-empty",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert",
@@ -11428,6 +11489,9 @@
           "l2"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-declared-empty": [
           "l2"
         ],
         "drift-nested-unset-members": [
@@ -11998,6 +12062,7 @@
         "cc-to-sdk-reroute-common-types-2",
         "cross-stack-move-holder",
         "diff-prefix-migration",
+        "drift-declared-empty",
         "drift-no-snapshot-spellings",
         "drift-revert-readback-placeholders",
         "drift-sdk-unset-keys",
@@ -12041,6 +12106,9 @@
         ],
         "diff-prefix-migration": [
           "l2",
+          "literal"
+        ],
+        "drift-declared-empty": [
           "literal"
         ],
         "drift-no-snapshot-spellings": [
@@ -12752,6 +12820,7 @@
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "docker-image-asset",
+        "drift-declared-empty",
         "drift-no-snapshot-spellings",
         "drift-revert",
         "drift-revert-firehose",
@@ -12880,6 +12949,7 @@
         "rollback-regenerated-secret",
         "rollback-split-inline-policy-failed-reader",
         "rollback-type-change-listed-reader",
+        "route53",
         "s3-asset-deploy",
         "s3-event-notification",
         "scheduled-task",
@@ -13077,6 +13147,9 @@
         ],
         "docker-image-asset": [
           "l2"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-no-snapshot-spellings": [
           "l1"
@@ -13499,6 +13572,9 @@
         "rollback-type-change-listed-reader": [
           "l2",
           "literal"
+        ],
+        "route53": [
+          "l2"
         ],
         "s3-asset-deploy": [
           "l2"
@@ -14759,6 +14835,7 @@
         "cc-to-sdk-reroute-hosted-zone",
         "cc-write-only-reapplied-inputs",
         "context-lookups",
+        "drift-declared-empty",
         "drift-no-snapshot-spellings",
         "drift-sibling-query-logging-archive-rule",
         "ec2-vpc",
@@ -14783,6 +14860,9 @@
         ],
         "context-lookups": [
           "l2"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-no-snapshot-spellings": [
           "l1"
@@ -15581,6 +15661,7 @@
         "cc-failed-update-revert",
         "composite-stack",
         "cross-stack-move-holder",
+        "drift-declared-empty",
         "drift-sdk-unset-keys",
         "drift-sns-sibling-subscription",
         "export-common-shapes",
@@ -15614,6 +15695,9 @@
         ],
         "cross-stack-move-holder": [
           "l1"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-sdk-unset-keys": [
           "l1"
@@ -15726,6 +15810,7 @@
         "deployment-events",
         "diff-cross-stack-ssm",
         "drift-cc-unset-keys",
+        "drift-declared-empty",
         "drift-no-snapshot-spellings",
         "drift-older-release-baseline",
         "drift-revert",
@@ -15896,6 +15981,9 @@
         ],
         "drift-cc-unset-keys": [
           "l1"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-no-snapshot-spellings": [
           "l2"
@@ -16295,6 +16383,7 @@
         "diff-unreadable-condition-parameter",
         "dlm-lifecycle-policy",
         "drift-cross-stack-writers",
+        "drift-declared-empty",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -16640,6 +16729,9 @@
         ],
         "drift-cross-stack-writers": [
           "l2"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-nested-unset-members": [
           "l2"
@@ -17359,6 +17451,7 @@
         "dms-replication-instance-resize",
         "docdb-neptune",
         "drift-cc-read-only-props",
+        "drift-declared-empty",
         "drift-dependent-readers",
         "drift-revert",
         "drift-revert-interrupt",
@@ -17697,6 +17790,9 @@
         ],
         "drift-cc-read-only-props": [
           "l1"
+        ],
+        "drift-declared-empty": [
+          "literal"
         ],
         "drift-dependent-readers": [
           "l2",

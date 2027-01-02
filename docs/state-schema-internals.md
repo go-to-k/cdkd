@@ -3461,7 +3461,7 @@ anything; the table is here because the difference is visible when you compare
 | `AWS::EC2::EIP` | the public IP (the segment before the first `\|`) |
 | `AWS::EC2::VPCGatewayAttachment` | `IGW\|<vpcId>` or `VGW\|<vpcId>`, by the stored gateway id's `igw-` / `vgw-` prefix; a Cloud-Control-routed id already has that shape |
 | `AWS::Glue::Table` | the table name — everything after the recorded `DatabaseName` and its `\|`, so a table named `a\|b` resolves to `a\|b` |
-| `AWS::Route53::RecordSet` | the record **name**. A three-part id returns its middle segment without reading state. When the name itself contains `\|` (a longer id), it is everything between the first and the last `\|`, only when that matches the recorded `Name` and the last segment the recorded `Type`; an id that does not match passes through raw |
+| `AWS::Route53::RecordSet` | the record **name**. A three-part id returns its middle segment without reading state, as CloudFormation spells it: lower case, without the trailing dot. When the name itself contains `\|` (a longer id), it is everything between the first and the last `\|`, only when that matches the recorded `Name` and the last segment the recorded `Type`; an id that does not match passes through raw |
 | `AWS::S3Tables::Namespace` | the stored composite, `<tableBucketARN>\|<namespace>`, unchanged; a Cloud-Control-routed id (`<namespace>\|<tableBucketARN>`) is reordered to it |
 | `AWS::S3Tables::Table` | the table **ARN**, from the recorded `TableARN` attribute; a Cloud-Control-routed table's physical id is already the ARN |
 

@@ -674,6 +674,18 @@ if [ "${VIEW_REVERT_RC}" != "0" ]; then
 fi
 echo "    OK: drift --revert restored the view Description, definition unchanged, exit 0 (issue #8457)"
 
+assert_db_location() { # usage: assert_db_location <label> <regex>
+  local live
+  live="$(aws glue get-database --name "${UNNAMED_DB_NAME}" --region "${REGION}" --output json \
+    | jq -r '.Database.LocationUri // "<none>"')" || return 1
+  if ! [[ "${live}" =~ $2 ]]; then
+    echo "FAIL: $1: LocationUri of ${UNNAMED_DB_NAME} is '${live}', expected $2 (#10022)" >&2
+    exit 1
+  fi
+  echo "    OK: $1: database LocationUri is ${live} (#10022)"
+}
+assert_db_location 'created with an empty LocationUri' '^<none>$'
+
 echo "==> Phase 2: re-deploy with CDKD_TEST_UPDATE=true (trigger desc + job timeout + crawler scan tuning)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -684,6 +696,7 @@ UPDATED_CREATION="$(check_ruleset "${UPDATED_STATE}" false)" || { echo "FAIL: up
 [ "${UPDATED_CREATION}" = "${CREATED_ON}" ] || { echo "FAIL: Glue ruleset replaced (#8310)" >&2; exit 1; }
 echo "    OK: removed ClientToken without replacing the Cloud Control ruleset (#8310)"
 assert_unnamed_glue 'update' "${UPDATED_STATE}" 'no name updated'
+assert_db_location 'update sets a LocationUri' '^s3://.+/db/$'
 NEW_TIMEOUT=$(aws glue get-job --job-name "${JOB_NAME}" --region "${REGION}" \
   --query 'Job.Timeout' --output text)
 if [ "${NEW_TIMEOUT}" != "90" ]; then
@@ -1010,6 +1023,7 @@ if [ -z "${WF_CREATED}" ] || [ "${RM_WF_CREATED}" != "${WF_CREATED}" ]; then
   exit 1
 fi
 assert_all_tag_sets "${UPDATED_TAGS}" 'removal' '{}'
+assert_db_location 'update back to an empty LocationUri' '^<none>$'
 echo "    OK: removed Workflow / Trigger properties cleared in place, tags and actions kept, removed crawler properties kept and named (issue #1160)"
 
 echo "==> Phase 2h: TableInput.Name removed (issue #9017)"

@@ -1718,6 +1718,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-declared-empty",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-dependent-readers",
       "annotated": false,
       "scenarios": []
@@ -6066,6 +6071,7 @@
     "drift-cc-read-only-props",
     "drift-cc-unset-keys",
     "drift-cross-stack-writers",
+    "drift-declared-empty",
     "drift-dependent-readers",
     "drift-ecs-capacity-association",
     "drift-firewall-rule-group",

@@ -72,7 +72,7 @@ import {
   withoutLostUndeclaredMembers,
 } from '../../../provisioning/sibling-owned-members.js';
 import { withUnrecordedMembers } from '../../../provisioning/sibling-owned-members/unrecorded-members.js';
-import { verbatimEchoDriftKeys } from '../../../analyzer/drift-verbatim-paths.js';
+import { wholeComparedPaths } from '../../../analyzer/drift-aws-spellings.js';
 import {
   undeclaredGrantDriftKeys,
   withGrantNamesAsAwsSpells,
@@ -503,7 +503,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
         // ELBv2 merges these lists by key; copying in unowned entries could undo a change
         // made after detection.
         verbatimKeys: [
-          ...verbatimEchoDriftKeys(outcome.resourceType),
+          ...wholeComparedPaths(outcome.resourceType, stateResource.properties ?? {}),
           ...(provisionedBy === 'cc-api' ? elbv2AttributeKeys(outcome.resourceType) : []),
         ],
         absentMeansDefault:

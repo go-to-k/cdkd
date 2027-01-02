@@ -43,6 +43,11 @@ describe('strings AWS stores in its own form', () => {
   > = {
     'lower-case': { sent: 'MyName', read: 'myname', others: ['myname2', 'MYNAME', 'MyNam'] },
     'trailing-dot': { sent: 'a.internal', read: 'a.internal.', others: ['b.internal.', 'a.internal..'] },
+    'zone-name': {
+      sent: 'Example.NET',
+      read: 'example.net.',
+      others: ['example.org.', 'example.net..', 'Example.NET.'],
+    },
     'trailing-newline': { sent: 'KEY', read: 'KEY\n', others: ['KEY2\n', 'KEY\n\n', 'KEY '] },
     'full-version': { sent: '15', read: '15.17', others: ['16.1', '150.1', '1.5', '14'] },
     'cost-expression': {

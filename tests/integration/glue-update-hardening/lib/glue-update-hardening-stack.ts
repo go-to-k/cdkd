@@ -148,7 +148,11 @@ export class GlueUpdateHardeningStack extends cdk.Stack {
 
     const unnamedDb = new glue.CfnDatabase(this, 'UnnamedDatabase', {
       catalogId: this.account,
-      databaseInput: { description: isUpdate ? 'no name updated' : 'no name initial' },
+      databaseInput: {
+        description: isUpdate ? 'no name updated' : 'no name initial',
+        // Empty at create, set by the update, empty again in the removal phase.
+        locationUri: isUpdate && !isRemoval ? `s3://${scriptBucket.bucketName}/db/` : '',
+      },
     });
     const unnamedTable = new glue.CfnTable(this, 'UnnamedTable', {
       catalogId: this.account,
