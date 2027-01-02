@@ -88,7 +88,7 @@ Run with `/run-integ orphan-resource`. The expected flow:
 
    ```bash
    node ../../../dist/cli.js import CdkdOrphanResourceExample \
-     --resource MyBucket=<physical-bucket-name> --yes
+     --resource MyBucketF68F3FF0=<physical-bucket-name> --yes
    ```
 
    `cdkd state resources` should once again list both resources.

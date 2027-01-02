@@ -748,6 +748,7 @@ gates:
       - "src/cli/commands/drift/compare-changes.ts"
       - "src/analyzer/drift-calculator.ts"
       - "src/state/create-token-ledger.ts"
+      - "src/state/lock-interrupt-guard.ts"
       - "src/state/lock-manager.ts"
       - "src/state/lock-manager/**"
       - "src/state/s3-state-backend/rollback-journal.ts"

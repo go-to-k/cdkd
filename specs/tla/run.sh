@@ -264,6 +264,9 @@ BUG_CONFIGS="$BUG_CONFIGS sibling-recapture/R-prefix:NoPhantomDrift sibling-reca
 CI_CONFIGS="$CI_CONFIGS wiring-lifetime/W"
 BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-prefix:MountedImpliesExists wiring-lifetime/W-order-prefix:MountedImpliesExists wiring-lifetime/W-keep-prefix:MountedImpliesExists"
 BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-fwd-prefix:MountedImpliesExists wiring-lifetime/W-notice-prefix:NamedBeforeEnd"
+# held-interrupt/CdkdHeldInterrupt.tla (#10004: the lock manager holds a signal while it holds a lock; H-prefix: nobody does).
+CI_CONFIGS="$CI_CONFIGS held-interrupt/H"
+BUG_CONFIGS="$BUG_CONFIGS held-interrupt/H-prefix:OneSignalLeavesNoLock"
 # interrupt-latch/CdkdInterruptLatch.tla (#8860: the shared SIGINT handler armed at scope entry; L-prefix: armed at the first watch).
 CI_CONFIGS="$CI_CONFIGS interrupt-latch/L"
 BUG_CONFIGS="$BUG_CONFIGS interrupt-latch/L-prefix:LateWatchInterrupted"
@@ -496,6 +499,7 @@ module_for() {
     run-task-creds-teardown) echo CdkdRunTaskCredsTeardown.tla ;;
     local-creds-guard) echo CdkdLocalCredsGuard.tla ;;
     wiring-lifetime) echo CdkdWiringLifetime.tla ;;
+    held-interrupt) echo CdkdHeldInterrupt.tla ;;
     interrupt-latch) echo CdkdInterruptLatch.tla ;;
     arming-identity) echo CdkdArmingIdentity.tla ;;
     destroy-holdback) echo CdkdDestroyHoldback.tla ;;

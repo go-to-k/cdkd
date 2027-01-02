@@ -178,8 +178,8 @@ describe('FSxFileSystemProvider Tags (go-to-k/cdkd#3994)', () => {
       (c) => c instanceof TagResourceCommand || c instanceof UntagResourceCommand
     ) as Array<TagResourceCommand | UntagResourceCommand>;
     expect(tagCalls.map((c) => [c.constructor.name, c.input])).toEqual([
-      ['TagResourceCommand', { ResourceARN: FS_ARN, Tags: [{ Key: 'add', Value: '' }] }],
       ['UntagResourceCommand', { ResourceARN: FS_ARN, TagKeys: ['drop'] }],
+      ['TagResourceCommand', { ResourceARN: FS_ARN, Tags: [{ Key: 'add', Value: '' }] }],
     ]);
     expect(warn).not.toHaveBeenCalled();
   });

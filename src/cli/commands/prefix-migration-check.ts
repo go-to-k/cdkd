@@ -2,7 +2,7 @@ import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import * as readline from 'node:readline/promises';
 import { getLogger } from '../../utils/logger.js';
 import { DeployCancelledError } from '../../utils/error-handler.js';
-import { serializePrompt } from './confirm-prompt.js';
+import { askQuestion, serializePrompt } from './confirm-prompt.js';
 import {
   PATTERN_B_NAME_OPTIONS,
   PATTERN_B_NAME_PROPERTIES,
@@ -154,7 +154,7 @@ export async function promptMigrationConfirm(
       output: process.stdout,
     });
     try {
-      const answer = await rl.question('\nContinue? (y/N): ');
+      const answer = await askQuestion(rl, '\nContinue? (y/N): ');
       const trimmed = answer.trim().toLowerCase();
       if (trimmed === 'y' || trimmed === 'yes') return true;
       logger.info('Deploy cancelled — no resources modified.');

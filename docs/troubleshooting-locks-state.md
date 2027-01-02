@@ -100,7 +100,15 @@ Two variants of the lock error do not say who holds the lock.
 Pressing {kbd:ctrl+c} once does not leave a lock. During `cdkd deploy`,
 `cdkd destroy`, `cdkd state destroy` or `cdkd rollback`, the first
 {kbd:ctrl+c} lets the operations already in flight finish, saves state and
-releases the lock, so a re-run starts at once.
+releases the lock, so a re-run starts at once. `cdkd export` and `cdkd refactor`
+stop after the step in progress. The other commands that take the lock (`cdkd drift --revert` and `--accept`, `cdkd import`, `cdkd orphan`,
+`cdkd scrub`, `cdkd state orphan` and `cdkd state refresh-observed`) finish what
+they have begun, release the lock and then end. A stopped `--revert` starts no
+further resource and keeps what it already reverted; `cdkd drift` shows the rest.
+
+This also holds when the output goes through a pipe, as in
+`cdkd deploy 2>&1 | tee deploy.log`, where {kbd:ctrl+c} ends `tee` too: cdkd
+finishes without its output.
 
 Pressing {kbd:ctrl+c} a second time force-quits with exit `130`, and that can
 leave the lock behind. What happens depends on the command:
@@ -110,6 +118,9 @@ leave the lock behind. What happens depends on the command:
 | `cdkd destroy`, `cdkd state destroy` | Attempts a release without waiting for it | The first message below |
 | `cdkd deploy` | Does not attempt a release; records what it changed in the rollback journal first | The second message below |
 | `cdkd rollback` | Keeps running; it cannot be force-quit this way | Nothing |
+| `cdkd export` | Attempts a release without waiting for it | A message that names the command to run for each lock |
+| `cdkd refactor` | Keeps running until its state writes are done | Nothing |
+| `cdkd drift`, `import`, `orphan`, `scrub`, `state orphan`, `state refresh-observed` | Does not attempt a release | The first message below |
 
 ```text
 Force-quit: stack lock may not be released. If the next run reports a lock, run: cdkd force-unlock MyStack --stack-region us-east-1

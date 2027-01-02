@@ -1,4 +1,5 @@
 import readline from 'node:readline/promises';
+import { askQuestion } from '../confirm-prompt.js';
 import { S3Client, ListObjectsV2Command, DeleteObjectsCommand } from '@aws-sdk/client-s3';
 import { ECRClient, DescribeImagesCommand, BatchDeleteImageCommand } from '@aws-sdk/client-ecr';
 import { getLogger } from '../../../utils/logger.js';
@@ -212,7 +213,7 @@ export async function promptGcConfirm(input: {
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   try {
-    const answer = await rl.question('\nContinue? (y/N): ');
+    const answer = await askQuestion(rl, '\nContinue? (y/N): ');
     const trimmed = answer.trim().toLowerCase();
     return trimmed === 'y' || trimmed === 'yes';
   } finally {

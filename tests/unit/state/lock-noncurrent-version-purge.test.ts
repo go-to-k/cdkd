@@ -880,9 +880,9 @@ describe('LockManager purges the lock key noncurrent versions (issue #2346 site 
       // Keep the expected set a literal: one recomputed from the same walk passes even when the
       // walk stops matching.
       expect([...methodsCalling('deleteLock')].sort()).toEqual([
-        'acquireLock',
         'doReleaseLock',
         'forceReleaseLock',
+        'takeLock',
       ]);
     });
 

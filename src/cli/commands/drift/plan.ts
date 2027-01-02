@@ -489,13 +489,15 @@ export interface OrderedTask {
 
 /**
  * A task starts once every task it depends on has ended, whatever the outcome. A dependency that is
- * not a task is followed through. Tasks on one recorded cycle do not wait for each other.
+ * not a task is followed through. Tasks on one recorded cycle do not wait for each other. Once
+ * `stopped` answers true no task starts; returns the ids that never did.
  */
 export async function runInDependencyOrder(
   tasks: readonly OrderedTask[],
   dependenciesOf: (id: string) => readonly string[],
-  concurrency: number
-): Promise<void> {
+  concurrency: number,
+  stopped: () => boolean = () => false
+): Promise<string[]> {
   const pending = new Map(tasks.map((task) => [task.id, task]));
   const unfinished = new Set(pending.keys());
   const waitsFor = new Map(
@@ -514,7 +516,7 @@ export async function runInDependencyOrder(
   const errors: unknown[] = [];
   const isReady = ({ id }: OrderedTask): boolean =>
     ![...waitsFor.get(id)!].some((other) => unfinished.has(other) && !waitsFor.get(other)!.has(id));
-  while (pending.size > 0 && errors.length === 0) {
+  while (pending.size > 0 && errors.length === 0 && !stopped()) {
     while (running.size < Math.max(1, concurrency)) {
       const task = [...pending.values()].find(isReady);
       if (task === undefined) break;
@@ -534,6 +536,7 @@ export async function runInDependencyOrder(
   }
   await Promise.all(running);
   if (errors.length > 0) throw errors[0];
+  return [...pending.keys()];
 }
 
 export async function confirmPrompt(prompt: string, out: HumanTextSink): Promise<boolean> {
