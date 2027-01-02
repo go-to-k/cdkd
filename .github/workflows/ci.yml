@@ -663,7 +663,7 @@ jobs:
       matrix:
         # `run.sh ci <part>/<job-total>`: one part per CI_SPLIT_MODELS entry in
         # run.sh plus the rest; run.sh refuses a job-total that does not match.
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5]
     env:
       # The runner's 4 vCPUs; run.sh defaults to 2 for a developer's machine.
       TLC_WORKERS: 4

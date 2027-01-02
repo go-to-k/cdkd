@@ -247,7 +247,8 @@ echo "==> Phase 1: deploy fleet-based cluster + standalone TASK fleet (this take
 # --strict-getatt is needed: these attributes equal the physical id, so the fallback would mask a
 # miss.
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_CAPACITY_REMOVAL -u CDKD_TEST_CAPACITY_ROLLBACK node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --strict-getatt --yes
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --strict-getatt --yes \
+  --resource-timeout AWS::EMR::Cluster=1h --resource-timeout AWS::EMR::InstanceFleetConfig=1h
 
 CID_P1="$(output_value ClusterId)"
 FID_P1="$(output_value TaskFleetId)"
@@ -578,7 +579,8 @@ fi
 echo "    rolled back to TargetOnDemandCapacity 1 from the observed snapshot"
 
 echo "==> Phase 3: destroy (EMR termination takes a few minutes)"
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
+  --resource-timeout AWS::EMR::Cluster=1h
 
 FINAL_STATE="$(strict_cluster_state "${CID_P1}" 2>/dev/null)" && FINAL_RC=0 || FINAL_RC=$?
 if [ ${FINAL_RC} -ne 0 ]; then
@@ -616,4 +618,4 @@ echo "    no active cluster with the fixture tag remains (verified, not inferred
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — AWS::EMR::InstanceFleetConfig SDK provider: deploy + in-place resize + ResizeSpecifications removal warning + kept TargetOnDemandCapacity on removal + destroy, with all three InstanceTypeConfigs conversion sites verified against AWS"
+echo "[verify] PASS — AWS::EMR::InstanceFleetConfig SDK provider: deploy + in-place resize + ResizeSpecifications removal warning + kept TargetOnDemandCapacity on removal + restored capacity on rollback + destroy, with all three InstanceTypeConfigs conversion sites verified against AWS"

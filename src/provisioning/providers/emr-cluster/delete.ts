@@ -208,9 +208,10 @@ export async function waitForClusterReady(
   mask?: MaskerFn
 ): Promise<Cluster> {
   const startTime = Date.now();
+  const capMs = sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs);
   const transientState: FailedReads = { count: 0 };
 
-  while (Date.now() - startTime < sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs)) {
+  while (Date.now() - startTime < capMs) {
     const cluster = await this.describeForPoll(clusterId, transientState, 'ends-on-interrupt');
     const state = cluster?.Status?.State;
 
@@ -238,7 +239,7 @@ export async function waitForClusterReady(
   }
 
   throw new ProvisioningError(
-    `Timed out waiting for EMR Cluster ${clusterId} to reach WAITING/RUNNING (${Math.round(sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs) / 60000)} min)${failedReadNote(transientState.error)}`,
+    `Timed out waiting for EMR Cluster ${clusterId} to reach WAITING/RUNNING (${Math.round(capMs / 60000)} min)${failedReadNote(transientState.error)}`,
     resourceType,
     logicalId,
     clusterId
@@ -253,9 +254,10 @@ export async function waitForClusterTerminated(
   mask?: MaskerFn
 ): Promise<void> {
   const startTime = Date.now();
+  const capMs = sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs);
   const transientState: FailedReads = { count: 0 };
 
-  while (Date.now() - startTime < sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs)) {
+  while (Date.now() - startTime < capMs) {
     let cluster: Cluster | undefined;
     try {
       cluster = await this.describeForPoll(clusterId, transientState, 'finishes');
@@ -302,7 +304,7 @@ export async function waitForClusterTerminated(
   }
 
   throw new ProvisioningError(
-    `Timed out waiting for EMR Cluster ${clusterId} termination (${Math.round(sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs) / 60000)} min) — verify and terminate it manually to stop billing`,
+    `Timed out waiting for EMR Cluster ${clusterId} termination (${Math.round(capMs / 60000)} min) — verify and terminate it manually to stop billing`,
     resourceType,
     logicalId,
     clusterId

@@ -198,6 +198,30 @@ export function mayBeStoredIn(childType: string, parentType: string): boolean {
   return entry.properties.some((property) => typesFor(entry, property).includes(parentType));
 }
 
+/** The properties by which a record of `childType` names a parent whose delete takes it. */
+export function parentNamingProperties(
+  childType: string
+): ReadonlyArray<{ property: string; parentTypes: readonly string[] }> {
+  if (!Object.hasOwn(CHILD_STORED_IN_PARENT, childType)) return [];
+  const entry = CHILD_STORED_IN_PARENT[childType]!;
+  if (entry.measured.verdict === 'survives-detached') return [];
+  return entry.properties.map((property) => ({ property, parentTypes: typesFor(entry, property) }));
+}
+
+/** Every type whose delete takes a child record with it. */
+export function cascadeParentTypes(): ReadonlySet<string> {
+  return new Set(
+    Object.keys(CHILD_STORED_IN_PARENT).flatMap((type) =>
+      parentNamingProperties(type).flatMap((p) => p.parentTypes)
+    )
+  );
+}
+
+/** The function a Lambda name, partial or full ARN, qualified or not, addresses. */
+export function lambdaFunctionNameOf(value: string): string | undefined {
+  return lambdaFunctionParts(value)?.name;
+}
+
 export function childStoredInParentTypes(): readonly string[] {
   return Object.keys(CHILD_STORED_IN_PARENT).sort();
 }

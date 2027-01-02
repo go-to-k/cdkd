@@ -543,7 +543,7 @@ describe('the plan predicts a reversal a listed copy holds, as the run does (#94
     const listed = [{ logicalId: 'Q', state: record('q-old', ['R']) }];
     const shown = await preview(listed);
     // A listed copy may hold a delete: the rows show their worst case, and no check refuses.
-    expect(shown).not.toMatch(/^ +(REFUSED: |May be REFUSED at run time: )/m);
+    expect(shown).not.toMatch(/^ +(REFUSED: |May be REFUSED at run time: |HELD |May be HELD )/m);
     expect(shown).toMatch(/keep +R\b/);
     // D's old record depends on R, which stays: the run keeps D too (`heldBehind`).
     expect(shown).toMatch(/keep +D\b/);
@@ -632,8 +632,8 @@ describe('the plan predicts a reversal a listed copy holds, as the run does (#94
     // With no listed reader both ops of the newer segment are undone, so nothing holds the older;
     // R's re-create may re-point D off its proof, so the check is the run's (#9562).
     const undone = await preview([]);
-    expect(undone).not.toMatch(/^ {4}REFUSED:/m);
-    expect(undone).toMatch(/^ {4}May be REFUSED at run time/m);
+    expect(undone).not.toMatch(/^ {4}(?:REFUSED:|HELD )/m);
+    expect(undone).toMatch(/^ {4}May be HELD at run time/m);
     expect(undone).toMatch(/- delete +D\b/);
   });
 });

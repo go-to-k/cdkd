@@ -404,7 +404,6 @@ const FSX_CASE: TypeCase = {
           'WindowsConfiguration.WeeklyMaintenanceStartTime': CFN_UNMEASURED,
           'WindowsConfiguration.DailyAutomaticBackupStartTime': CFN_UNMEASURED,
           'WindowsConfiguration.AutomaticBackupRetentionDays': CFN_UNMEASURED,
-          'WindowsConfiguration.AuditLogConfiguration': CFN_UNMEASURED,
           'WindowsConfiguration.DiskIopsConfiguration': CFN_UNMEASURED,
           'WindowsConfiguration.FsrmConfiguration': CFN_UNMEASURED,
         }),
@@ -433,6 +432,12 @@ const FSX_CASE: TypeCase = {
           'WindowsConfiguration.SelfManagedActiveDirectoryConfiguration': CFN_UNMEASURED,
         }),
         ...blockVary('WindowsConfiguration', ['ThroughputCapacity']),
+        ...Object.fromEntries(
+          ['DomainName', 'FileSystemAdministratorsGroup', 'OrganizationalUnitDistinguishedName'].map(key => [
+            `update-vary:WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.${key}`,
+            `Changing ${key} replaces the file system (src/analyzer/replacement-rules/evidence-fsx.ts); Windows refuses it in UpdateFileSystem, so only create sends it (${SRC}/mappers.ts)`,
+          ])
+        ),
       },
       expectedRemovalThrows: { 'create:FileSystemType': UNSUPPORTED_TYPE },
     },

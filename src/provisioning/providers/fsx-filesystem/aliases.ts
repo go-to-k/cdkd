@@ -19,7 +19,7 @@ import {
   isAdministrativeActionInProgress,
   isTransientFsxError,
 } from './shared.js';
-import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
+import type { SdkWaitDeadline } from '../../resource-timeout-registry.js';
 import { deadlineRetrySleep, deadlineSleep } from '../../../deployment/resource-deadline.js';
 import { failedReadNote, type FailedReads } from '../../status-read-again.js';
 
@@ -30,7 +30,7 @@ export async function applyAliasDelta(
   logicalId: string,
   resourceType: string,
   delta: { add: string[]; remove: string[] },
-  deadline: number
+  deadline: SdkWaitDeadline
 ): Promise<void> {
   await this.waitForNoAdministrativeAction(physicalId, logicalId, resourceType, deadline);
   const live = new Map(
@@ -108,11 +108,11 @@ export async function waitForNoAdministrativeAction(
   physicalId: string,
   logicalId: string,
   resourceType: string,
-  deadline: number
+  deadline: SdkWaitDeadline
 ): Promise<void> {
   const transientState: FailedReads = { count: 0 };
   let running: string[] = [];
-  while (Date.now() < deadline) {
+  while (Date.now() < deadline.expiresAt) {
     const fs = await this.describeForPoll(physicalId, transientState, 'ends-on-interrupt');
     if (fs) {
       running = runningAliasBlockingActions(fs);
@@ -124,7 +124,7 @@ export async function waitForNoAdministrativeAction(
     await deadlineSleep(this.pollIntervalMs);
   }
   throw new ProvisioningError(
-    safeMsg`Timed out waiting for FSx FileSystem ${physicalId} administrative actions (${running.join(', ') || 'unknown'}) to finish before changing its DNS aliases (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min)${failedReadNote(transientState.error)}. Re-deploy once they complete.`,
+    safeMsg`Timed out waiting for FSx FileSystem ${physicalId} administrative actions (${running.join(', ') || 'unknown'}) to finish before changing its DNS aliases (${Math.round(deadline.capMs / 60000)} min)${failedReadNote(transientState.error)}. Re-deploy once they complete.`,
     resourceType,
     logicalId,
     physicalId
@@ -137,7 +137,7 @@ export async function sendAliasCall(
   logicalId: string,
   resourceType: string,
   command: () => AssociateFileSystemAliasesCommand | DisassociateFileSystemAliasesCommand,
-  deadline: number
+  deadline: SdkWaitDeadline
 ): Promise<void> {
   for (;;) {
     try {
@@ -147,7 +147,7 @@ export async function sendAliasCall(
       return;
     } catch (error) {
       if (!isAdministrativeActionInProgress(error)) throw error;
-      if (Date.now() >= deadline) {
+      if (Date.now() >= deadline.expiresAt) {
         let running: string[] = [];
         try {
           const fs = await this.describeForPoll(physicalId, { count: 0 }, 'ends-on-interrupt');
@@ -159,7 +159,7 @@ export async function sendAliasCall(
           // names.
         }
         throw new ProvisioningError(
-          safeMsg`Timed out changing FSx FileSystem ${physicalId} DNS aliases: FSx kept refusing the call while an administrative action (${running.join(', ') || 'unknown'}) is in progress (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min). Re-deploy once it completes.`,
+          safeMsg`Timed out changing FSx FileSystem ${physicalId} DNS aliases: FSx kept refusing the call while an administrative action (${running.join(', ') || 'unknown'}) is in progress (${Math.round(deadline.capMs / 60000)} min). Re-deploy once it completes.`,
           resourceType,
           logicalId,
           physicalId,
@@ -185,14 +185,14 @@ export async function waitForAliases(
   resourceType: string,
   names: string[],
   target: 'AVAILABLE' | 'gone',
-  deadline: number
+  deadline: SdkWaitDeadline
 ): Promise<void> {
   const failedLifecycle = target === 'AVAILABLE' ? 'CREATE_FAILED' : 'DELETE_FAILED';
   const transitionLifecycle = target === 'AVAILABLE' ? 'CREATING' : 'DELETING';
   const seenTransition = new Set<string>();
   const failedReads = new Map<string, number>();
   let unanswered: unknown;
-  while (Date.now() < deadline) {
+  while (Date.now() < deadline.expiresAt) {
     let aliases: Alias[];
     try {
       aliases = await this.describeAliases(physicalId);
@@ -233,7 +233,7 @@ export async function waitForAliases(
     await deadlineSleep(this.pollIntervalMs);
   }
   throw new ProvisioningError(
-    safeMsg`Timed out waiting for FSx FileSystem ${physicalId} DNS aliases ${names.join(', ')} to be ${target} (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min)${failedReadNote(unanswered)}`,
+    safeMsg`Timed out waiting for FSx FileSystem ${physicalId} DNS aliases ${names.join(', ')} to be ${target} (${Math.round(deadline.capMs / 60000)} min)${failedReadNote(unanswered)}`,
     resourceType,
     logicalId,
     physicalId

@@ -355,6 +355,8 @@ export interface FailedOpReplayResult extends RollbackReplayResult {
 
 export interface RollbackReplayResult {
   failures: number;
+  /** The held set the run closed over its own replay order: a superset of the one it was given. */
+  heldForNewer?: ReadonlySet<string>;
   /** Replacements whose record stays on the new copy: `failed` retried on a re-run, `left` kept. */
   unrestoredReplacements?: ReadonlyMap<string, 'failed' | 'left'>;
   warnings: number;

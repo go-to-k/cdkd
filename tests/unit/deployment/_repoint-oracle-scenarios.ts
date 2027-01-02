@@ -33,7 +33,8 @@ export interface StackSpec {
     /** C's update as a failed op of its segment, or as a replacement of C's old copy. */
     shape?: 'completed' | 'failed' | 'replaced';
   };
-  a?: { seg: number };
+  /** `twin`: a second record of A's type and id in its segment, which writes A's object too. */
+  a?: { seg: number; twin?: boolean };
   b?: { seg: number; dep: 'A' | 'X' | 'none' };
   r?: {
     target: Target;
@@ -104,7 +105,7 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
         shape: fc.constantFrom<'completed' | 'failed' | 'replaced'>('completed', 'failed', 'replaced'),
       })
     ),
-    a: opt(fc.record({ seg: seg(nSeg) })),
+    a: opt(fc.record({ seg: seg(nSeg), twin: fc.boolean() })),
     b: opt(fc.record({ seg: seg(nSeg), dep: fc.constantFrom<'A' | 'X' | 'none'>('A', 'X', 'none') })),
     r: opt(
       fc.record({
@@ -425,6 +426,18 @@ function buildStack(
       properties: { Tag: 'new' },
       previousState: topic(oldIdOf.A, 'old'),
     } as never);
+    if (spec.a.twin === true) {
+      resources[id('ATwin')] = topic(oldIdOf.A, 'twin');
+      segments[spec.a.seg]!.operations.push({
+        logicalId: id('ATwin'),
+        changeType: 'UPDATE',
+        resourceType: T,
+        provisionedBy: 'sdk',
+        physicalId: oldIdOf.A,
+        properties: { Tag: 'twin' },
+        previousState: topic(oldIdOf.A, 'twin-old'),
+      } as never);
+    }
   }
   const depsOf = (name: string, target: string | undefined): string[] => {
     const deps = target === undefined || resources[id(target)] === undefined ? [] : [id(target)];
