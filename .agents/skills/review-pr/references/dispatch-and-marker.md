@@ -39,8 +39,7 @@ severity-keyed one is no better: minor findings never blocked a merge, so keying
 on "minor or below" makes the rule inert.
 
 For a COMPLIANT reviewer this filter is unreachable; it is a BACKSTOP against a
-reviewer definition that overshoots its own cap. If that stops being the right
-division of labour, the caps are what to revisit, not this filter.
+reviewer definition that overshoots its own cap.
 
 ## Verdict arms — exactly one runs
 
@@ -49,6 +48,8 @@ division of labour, the caps are what to revisit, not this filter.
   WHICH reviewers the PR needs (it may newly touch a security surface, or a
   schema field). Send the delta to the SAME reviewers (`SendMessage`); dispatch
   fresh only a reviewer the new diff adds.
+  Two rounds running with a new blocker in one mechanism: apply work-issues
+  [verify.md](../../work-issues/references/verify.md) §8-a before another fix.
 - Every finding minor / nit / clean → the review round is CLOSED. Say so
   explicitly in the synthesis, naming the head sha you reviewed and which
   reviewers ran, so a later push is visibly un-reviewed. Nothing records this
