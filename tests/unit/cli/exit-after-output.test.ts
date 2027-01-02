@@ -47,7 +47,7 @@ describe('exitAfterOutput', () => {
       [70_000, 70_000],
     ] as const) {
       it(`exits ${code} once ${out} + ${err} pending bytes are written`, async () => {
-        const { exitAfterOutput, exitCodeWaitingForOutput } = await load();
+        const { exitAfterOutput, exitWaitsForOutput } = await load();
         const streams = [pipe(out), pipe(err)];
         const exit = vi.fn() as unknown as (code: number) => never;
         void exitAfterOutput(code, streams as never, exit);
@@ -55,7 +55,7 @@ describe('exitAfterOutput', () => {
         for (const stream of pending) {
           await settle();
           expect(exit).not.toHaveBeenCalled();
-          expect(exitCodeWaitingForOutput()).toBe(code);
+          expect(exitWaitsForOutput()).toBe(true);
           stream.drain();
         }
         await settle();
@@ -72,8 +72,14 @@ describe('exitAfterOutput', () => {
   });
 });
 
-/** Runs `body` as a command's action in a child whose stdout and stderr are read late. */
-function runAction(body: string) {
+/**
+ * Runs `body` as a command's action in a child whose stdout and stderr are read late, or whose
+ * `closed` stream is never read and closed by its reader.
+ */
+function runAction(
+  body: string,
+  { wrap = 'withErrorHandling', closed }: { wrap?: string; closed?: 'stdout' | 'stderr' } = {}
+) {
   const dir = mkdtempSync(join(tmpdir(), 'cdkd-exit-output-'));
   scratchDirs.push(dir);
   const script = join(dir, 'child.ts');
@@ -85,7 +91,7 @@ import { installPipeCloseHandler } from ${url('src/cli/pipe-close-handler.ts')};
 import { runCli } from ${url('src/cli/run-cli.ts')};
 installPipeCloseHandler();
 const fail = (exitCode) => Object.assign(new CdkdError('failed', 'X'), { exitCode, silent: true });
-runCli(withErrorHandling(async () => {
+runCli(${wrap}(async () => {
 ${body}
 }));
 `
@@ -104,45 +110,65 @@ ${body}
   return new Promise<{ status: number | null; stdout: number; stderr: number }>((done) => {
     const size = { stdout: 0, stderr: 0 };
     setTimeout(() => {
-      child.stdout.on('data', (d: Buffer) => (size.stdout += d.length));
-      child.stderr.on('data', (d: Buffer) => (size.stderr += d.length));
+      for (const name of ['stdout', 'stderr'] as const) {
+        if (name === closed) child[name].destroy();
+        else child[name].on('data', (d: Buffer) => (size[name] += d.length));
+      }
     }, 1_000);
     child.on('close', (status) => done({ status, ...size }));
   });
 }
 
+const BYTES = 600_000;
+const WRITE_BOTH = `process.stdout.write('o'.repeat(${BYTES}));
+process.stderr.write('e'.repeat(${BYTES}));`;
+
 describe('a command that fails after writing more than a pipe holds', () => {
-  const BYTES = 600_000;
   for (const exitCode of [1, 2, 3]) {
     it(`delivers all of stdout and stderr, then exits ${exitCode}`, async () => {
-      const result = await runAction(
-        `process.stdout.write('o'.repeat(${BYTES}));
-process.stderr.write('e'.repeat(${BYTES}));
-throw fail(${exitCode});`
-      );
+      const result = await runAction(`${WRITE_BOTH}\nthrow fail(${exitCode});`);
       expect(result).toEqual({ status: exitCode, stdout: BYTES, stderr: BYTES });
+    }, TIMEOUT_MS);
+
+    for (const closed of ['stdout', 'stderr'] as const) {
+      it(`exits ${exitCode} and delivers the other stream when the reader of ${closed} leaves`, async () => {
+        const result = await runAction(`${WRITE_BOTH}\nthrow fail(${exitCode});`, { closed });
+        expect(result).toEqual({ status: exitCode, stdout: BYTES, stderr: BYTES, [closed]: 0 });
+      }, TIMEOUT_MS);
+    }
+  }
+
+  for (const [name, error, status] of [
+    ['a fatal error', `new Error('boom')`, 1],
+    [
+      'a usage error',
+      `Object.assign(new Error('bad flag'), { code: 'cdkd.invalidArgument', exitCode: 2 })`,
+      2,
+    ],
+  ] as const) {
+    it(`delivers all output before ${name} outside a command's wrapper`, async () => {
+      const result = await runAction(`${WRITE_BOTH}\nthrow ${error};`, { wrap: '' });
+      expect(result.status).toBe(status);
+      expect(result.stdout).toBe(BYTES);
+      expect(result.stderr).toBeGreaterThan(BYTES);
     }, TIMEOUT_MS);
   }
 });
 
-describe('a reader that leaves while the last output is pending', () => {
+describe('a reader that leaves while the command runs', () => {
   const epipe = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
   const stream = { on: (_: string, listener: (e: Error) => void) => listener(epipe) };
-
-  it('ends the run with the code of the failed command', async () => {
-    const { exitAfterOutput } = await load();
-    const { installPipeCloseHandler: install } = await import(
-      '../../../src/cli/pipe-close-handler.js'
-    );
-    void exitAfterOutput(1, [pipe(10)] as never, vi.fn() as never);
-    const exit = vi.fn();
-    install([stream] as never, exit as never);
-    expect(exit).toHaveBeenCalledWith(1);
+  const before = process.exitCode;
+  afterEach(() => {
+    process.exitCode = before;
   });
 
-  it('exits 0 when no exit was waiting', () => {
-    const exit = vi.fn();
-    installPipeCloseHandler([stream] as never, exit as never);
-    expect(exit).toHaveBeenCalledWith(0);
-  });
+  for (const set of [undefined, 0, 1]) {
+    it(`exits ${set ?? 0} when process.exitCode is ${set}`, () => {
+      process.exitCode = set;
+      const exit = vi.fn();
+      installPipeCloseHandler([stream] as never, exit as never);
+      expect(exit.mock.calls).toEqual([[set ?? 0]]);
+    });
+  }
 });
