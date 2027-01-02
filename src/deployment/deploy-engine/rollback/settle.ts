@@ -1,8 +1,10 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { leftArguments } from '../../rollback-executor/restored-records.js';
 import { recordStackAccessKeys, withStackAccessKeys } from '../../stack-access-keys.js';
 import { keptAccessKeyWriter } from '../../retained-readoption.js';
 import { movesRecord, takeLeftCopies } from '../../rollback-executor/revision-readers.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { createConcurrencyLimiter } from '../../../utils/concurrency-limiter.js';
 import { withoutPendingRequest } from '../../cc-pending-requests.js';
 import { CcCreateKeys } from '../../cc-create-keys.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
@@ -122,6 +124,7 @@ export async function settleJournalAfterSuccess(
   const foreignHolderFor = foreignHolderResolver(deps);
   const deployRunId = deps.options.eventRecorder?.runId;
   const stripOnFailure = new Map<string, () => Promise<void>>();
+  const nestedDeletes = createConcurrencyLimiter(1);
   const [ownLeft] = await Promise.all([
     (async (): Promise<number> => {
       await orphanUntakenResumes(
@@ -198,6 +201,8 @@ export async function settleJournalAfterSuccess(
                 region: deps.stackRegion,
               }),
               isInterrupted: () => deps.interrupted(),
+              // A queued task would otherwise run in the key scope of the nested stack before it.
+              inTurn: (act) => nestedDeletes.schedule(AsyncLocalStorage.bind(act)).promise,
               ctx: {
                 ...rollbackExecutorContext(deps, childState ?? previousState, child),
                 // The child's record lacks its parent's reads.

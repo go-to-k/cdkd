@@ -1,0 +1,19 @@
+{
+  "name": "cdkd-example-nested-stack-many",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The rollback journals of many nested stacks are cleared at the same time (go-to-k/cdkd#10038)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

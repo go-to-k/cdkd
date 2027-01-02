@@ -1124,6 +1124,47 @@ describe('DeployEngine — nested child journal lifecycle (#3754)', () => {
       expect(saved).toEqual([`${STACK}~Child`]);
     });
 
+    // go-to-k/cdkd#10038: nested stacks settle at the same time, what a failed deploy left is
+    // deleted for one of them at a time, each under its own key scope.
+    it('the deletes of several nested stacks take turns, each in its own stack scope', async () => {
+      const children = ['A', 'B', 'C'];
+      const { engine, backend } = build({
+        nested: false,
+        changes: new Map([['Q', createChange('Q')]]),
+        resources: Object.fromEntries(children.map((id) => [id, record(id, NESTED)])),
+      });
+      const saved: string[] = [];
+      Object.assign(backend, {
+        loadRetainedRecord: vi.fn(async () => []),
+        saveRetainedResources: vi.fn(async (stack: string) => void saved.push(stack)),
+        ensureRetainedTombstone: vi.fn(async () => undefined),
+      });
+      const events: string[] = [];
+      const real = vi.mocked(settleJournaledOrphansOnSuccess).getMockImplementation()!;
+      vi.mocked(settleJournaledOrphansOnSuccess).mockImplementation(async (args) => {
+        const child = args.stackName.split('~')[1];
+        if (child === undefined) return real(args);
+        events.push('settle');
+        await args.inTurn!(async () => {
+          events.push(`start ${child}`);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          await keepRetainedAccessKeys('AWS::IAM::AccessKey', `${child}Key`, `AKIA${child}EXAMPLE`);
+          events.push(`end ${child}`);
+        });
+        return { unaddressed: 0, keepJournal: false };
+      });
+      try {
+        await engine.deploy(STACK, templateOf(['Q']));
+      } finally {
+        vi.mocked(settleJournaledOrphansOnSuccess).mockImplementation(real);
+      }
+      const turns = events.filter((e) => e !== 'settle');
+      expect(turns).toEqual(children.flatMap((c) => [`start ${c}`, `end ${c}`]));
+      // Premise: all three were settling before the first one's deletes ended.
+      expect(events.lastIndexOf('settle')).toBeLessThan(events.indexOf('end A'));
+      expect(saved).toEqual(children.map((c) => `${STACK}~${c}`));
+    });
+
     it("ownership is judged by the CHILD's record: one holding the orphan id keeps it, journal dropped", async () => {
       const h = harness();
       const childRecord = {
