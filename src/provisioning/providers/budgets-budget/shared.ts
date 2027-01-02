@@ -188,6 +188,18 @@ export function canonicalizeBudgetDriftBag(side: Record<string, unknown>): Recor
   return out;
 }
 
+/** CloudFormation deploys an empty `And` / `Or` as an omitted one; the Budgets API refuses it. */
+export function withoutEmptyOperands(expression: unknown): unknown {
+  if (!isPlainRecord(expression)) return expression;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(expression)) {
+    if (key === 'Not') out[key] = withoutEmptyOperands(value);
+    else if ((key !== 'And' && key !== 'Or') || !Array.isArray(value)) out[key] = value;
+    else if (value.length > 0) out[key] = value.map(withoutEmptyOperands);
+  }
+  return out;
+}
+
 export function declaresLegacyFilterShape(
   properties: Record<string, unknown> | undefined
 ): boolean {

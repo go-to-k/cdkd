@@ -15,7 +15,10 @@ const GSI_NON_KEY = 'GlobalSecondaryIndexes[].Projection.NonKeyAttributes';
 export const REFUSED_EMPTY_LISTS: Readonly<Record<string, RefusedEmptyLists>> = {
   'AWS::AutoScaling::AutoScalingGroup': { createAndUpdate: ['AvailabilityZones'] },
   'AWS::CertificateManager::Certificate': { create: ['SubjectAlternativeNames'] },
-  'AWS::CloudTrail::Trail': { create: ['Tags'] },
+  'AWS::CloudTrail::Trail': {
+    create: ['Tags'],
+    createAndUpdate: ['InsightSelectors[].EventCategories'],
+  },
   'AWS::DynamoDB::GlobalTable': {
     create: ['LocalSecondaryIndexes'],
     createAndUpdate: [GSI_NON_KEY],
@@ -26,7 +29,7 @@ export const REFUSED_EMPTY_LISTS: Readonly<Record<string, RefusedEmptyLists>> = 
       'LocalSecondaryIndexes',
       'LocalSecondaryIndexes[].Projection.NonKeyAttributes',
     ],
-    createAndUpdate: [GSI_NON_KEY],
+    createAndUpdate: [GSI_NON_KEY, 'VectorIndexes[].Projection.NonKeyAttributes'],
   },
   'AWS::DLM::LifecyclePolicy': { createAndUpdate: ['PolicyDetails.Schedules[].ShareRules'] },
   'AWS::EC2::NatGateway': { create: ['AvailabilityZoneAddresses'] },

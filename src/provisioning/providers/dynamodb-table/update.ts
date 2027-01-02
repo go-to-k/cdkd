@@ -1,6 +1,7 @@
 import { DescribeTableCommand, type TableDescription } from '@aws-sdk/client-dynamodb';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 import { requireConfigString } from '../../config-shape.js';
 import type { ResourceUpdateResult, UpdateContext, SecretMasker } from '../../../types/resource.js';
 import { clearTagWrites, isDynamoDBTableArnIn } from '../../tags-own-write-baseline.js';
@@ -135,7 +136,7 @@ export async function update(
       vectorIndexesChanged && vectorIndexShape === undefined
         ? planVectorIndexUpdates(
             previousProperties['VectorIndexes'],
-            properties['VectorIndexes'],
+            withoutRefusedEmptyLists(resourceType, properties, 'update')['VectorIndexes'],
             table?.VectorIndexes ?? (table === undefined ? undefined : [])
           )
         : undefined;

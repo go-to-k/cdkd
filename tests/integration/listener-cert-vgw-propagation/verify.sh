@@ -216,6 +216,7 @@ VGW="$(state_field '.resources.VpcVpnGatewayB9B8A904.physicalId // ""')"
 LC_PID="$(state_field ".resources.${LC_ID}.physicalId // \"\"")"
 PROP_PID="$(state_field ".resources.${PROP_ID}.physicalId // \"\"")"
 [ -n "${LC_PID}" ] && [ -n "${PROP_PID}" ] || { echo "FAIL: phase 1: the two resources are not recorded" >&2; exit 1; }
+expect "phase 1: the empty ListenerCertificate" "$(state_field '.resources.EmptyCertificates.properties.Certificates | length')" 0
 TABLES_A="$(pids "${RT_A1}" "${RT_A2}")"
 
 # Tamper only with a copy of state under a separate prefix; the real deployment must stay
@@ -273,6 +274,7 @@ echo "==> Phase 3: deploy v3 (the ListenerCertificate removed; propagation into 
 deploy "phase 3" v3
 expect "phase 3: ${LC_ID} record" "$(state_field ".resources.${LC_ID} // \"<absent>\"")" "<absent>"
 expect "phase 3: ${LC2_ID} record" "$(state_field ".resources.${LC2_ID} // \"<absent>\"")" "<absent>"
+expect "phase 3: the empty ListenerCertificate's record" "$(state_field '.resources.EmptyCertificates // "<absent>"')" "<absent>"
 expect "phase 3: the listener's extra certificates" "$(listener_certs "${LISTENER}" false)" ""
 expect "phase 3: the listener's default certificate" "$(listener_certs "${LISTENER}" true)" "${CERT_DEFAULT}"
 expect "phase 3: the route tables propagating ${VGW}" "$(propagating "${VPC}" "${VGW}")" "${TABLES_B}"

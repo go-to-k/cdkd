@@ -44,6 +44,7 @@ import { parseCfnTimestamp } from '../../utils/cfn-timestamp.js';
 import {
   canonicalizeBudgetDriftBag,
   isPlainRecord,
+  withoutEmptyOperands,
   type BudgetListKind,
 } from './budgets-budget/shared.js';
 import { create, createPreflight } from './budgets-budget/create.js';
@@ -242,6 +243,9 @@ export class BudgetsBudgetProvider implements ResourceProvider {
     const src = raw as Record<string, unknown>;
     const budget: Record<string, unknown> = { ...src, BudgetName: budgetName };
 
+    if (src['FilterExpression'] !== undefined) {
+      budget['FilterExpression'] = withoutEmptyOperands(src['FilterExpression']);
+    }
     if (src['BudgetLimit'] !== undefined) {
       budget['BudgetLimit'] = this.toSdkSpend(src['BudgetLimit']);
     }
