@@ -669,7 +669,7 @@ replace-predelete-snapshot-failed-rollback	2027-01-02T03:23:12Z	PASS	144	verify.
 replace-resource-flag	2026-12-24T16:24:22Z	PASS	110	verify.sh	PR #9168; rc ok, orph clean
 replace-snapshot-failed-rollback	2027-01-02T03:24:30Z	PASS	1615	verify.sh	PR #9988 at b07870f2f3: us-east-1, rc ok, orph clean
 replace-squatter-refusal	2026-11-29T12:45:47Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
-replaced-delete-failed-rollback	2027-01-02T03:43:35Z	PASS	187	verify.sh	PR #9988 at b07870f2f3: us-west-2, rc ok, orph clean
+replaced-delete-failed-rollback	2027-01-02T07:02:16Z	PASS	196	verify.sh	PR #10000 at f0355b0f10: us-west-2, rc ok, orph clean
 replaced-queue-topic-failed-rollback	2027-01-02T03:29:34Z	PASS	64	verify.sh	PR #9988 at b07870f2f3: us-west-2, rc ok, orph clean
 replaced-user-of-removed-resource	2026-11-29T12:50:57Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 replacement-fanout	2026-12-29T20:50:14Z	PASS	107	verify.sh	PR 9728 at 3fb51ac7f: rc ok, orph clean
