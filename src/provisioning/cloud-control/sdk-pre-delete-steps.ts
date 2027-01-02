@@ -256,8 +256,6 @@ export const eventBusSteps: CcDeleteAround = async (args, deleteViaCc) => {
       },
       isRefusal: (error) => isCcDeleteRefusal(error, BUS_HAS_RULES),
     });
-  } catch (error) {
-    throw isCcDeleteRefusal(error, BUS_HAS_RULES) ? markNonRetryable(error) : error;
   } finally {
     client.destroy();
   }
