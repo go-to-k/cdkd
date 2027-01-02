@@ -52,6 +52,7 @@ import {
   deployStackRecordsView,
   withStackRecords,
 } from '../../../src/deployment/stack-records-scope.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const CERT_TEXT =
@@ -238,6 +239,49 @@ describe('stage referent detach (go-to-k/cdkd#7538)', () => {
       );
       expect(detached).toEqual([1, 1]);
       expect(most).toBe(1);
+    });
+
+    it('a stage deleted between the read and the patch no longer holds it', async () => {
+      mockSend
+        .mockResolvedValueOnce({ documentationVersion: 'v|1' })
+        .mockRejectedValueOnce(new NotFoundException({ message: 'gone', $metadata: {} }));
+      expect(await run({ Kept: stage('live', {}, {}) })).toBe('retry');
+      expect(sentNames()).toEqual(['GetStageCommand', 'UpdateStageCommand']);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['the turn wait', []],
+      ['the live read', ['GetStageCommand']],
+    ])('sends nothing more once the deadline passed during %s', async (_, sent: string[]) => {
+      const { view } = bag({ Kept: stage('live', {}, {}) });
+      const referent = { kind: 'documentation', id: 'v|1', restApiId: 'api-1' } as const;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const holds = { documentationVersion: 'v|1' };
+      const own: string[] = [];
+      const ahead = { send: () => held.then(() => ({})) } as unknown as APIGatewayClient;
+      const client = {
+        send: async (command: { constructor: { name: string } }) => {
+          own.push(command.constructor.name);
+          if (sent.length > 0) await held;
+          return holds;
+        },
+      } as unknown as APIGatewayClient;
+      await withStackRecords(view, async () => {
+        const first = sent.length === 0 ? detachStackStages(ahead, referent, { warn }) : undefined;
+        let inner!: Promise<number>;
+        const outer = withResourceDeadline(() => (inner = detachStackStages(client, referent, { warn })), {
+          warnAfterMs: 5,
+          timeoutMs: 20,
+          onTimeout: () => new Error('timed out'),
+        });
+        await expect(outer).rejects.toThrow('timed out');
+        release();
+        await first;
+        await expect(inner).rejects.toThrow();
+      });
+      expect(own).toEqual(sent);
     });
 
     it('a destroy names the commands, never a template edit', async () => {
