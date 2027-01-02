@@ -56,13 +56,13 @@ PEER_HOLDS_STACK=0
 REVERT_WORK=""
 
 lid_of() { # usage: lid_of <type> <logical-id prefix>
-  ${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
+  ${CLI} state show "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" --json \
     | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const r=(JSON.parse(b).state??JSON.parse(b)).resources;const ids=Object.keys(r).filter(k=>k.startsWith(process.argv[2])&&r[k].resourceType===process.argv[1]);if(ids.length!==1)throw new Error(`expected one ${process.argv[1]} ${process.argv[2]}, found ${ids.length}`);process.stdout.write(ids[0]);})' "$1" "$2"
 }
 
 revert_run() { # usage: revert_run <tag> -> runs `drift --revert -y`, log in ${REVERT_WORK}/revert-<tag>.log; only CAPTURES the rc (REVERT_RUN_RC), the caller asserts it via revert_run_assert AFTER the revert-identity helpers
   REVERT_RUN_RC=0
-  ${CLI} drift "${STACK}" --revert -y --state-bucket "${STATE_BUCKET}" >"${REVERT_WORK}/revert-$1.log" 2>&1 || REVERT_RUN_RC=$?
+  ${CLI} drift "${STACK}" --stack-region "${REGION}" --revert -y --state-bucket "${STATE_BUCKET}" >"${REVERT_WORK}/revert-$1.log" 2>&1 || REVERT_RUN_RC=$?
   cat "${REVERT_WORK}/revert-$1.log"
 }
 revert_run_assert() { # usage: revert_run_assert <tag> -> fails unless the last revert_run exited 0
@@ -171,7 +171,7 @@ echo "[verify] step 3b ok: 1 out-of-band policy"
 echo "[verify] step 4: cdkd drift (expect exit 1)"
 STEP4_LOG="$(mktemp)"
 set +e
-${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" 2>&1 | tee -i "${STEP4_LOG}"
+${CLI} drift "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" 2>&1 | tee -i "${STEP4_LOG}"
 rc=${PIPESTATUS[0]}
 set -e
 if [ "${rc}" -ne 1 ]; then
@@ -242,14 +242,14 @@ fi
 echo "[verify] step 5c ok: no policy left"
 
 echo "[verify] step 6: cdkd drift again (expect exit 0)"
-${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
+${CLI} drift "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}"
 
 echo "[verify] step 6b: bogus principal unique id in the baseline (expect exit 1)"
 STACK="${STACK}" STATE_BUCKET="${STATE_BUCKET}" node inject-principal-uniqueid.ts bogus
 # Removed by `cleanup`: a second EXIT trap would replace it and disable destroy-on-failure.
 BOGUS_DRIFT_LOG="$(mktemp)"
 set +e
-${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" >"${BOGUS_DRIFT_LOG}" 2>&1
+${CLI} drift "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" >"${BOGUS_DRIFT_LOG}" 2>&1
 rc=$?
 set -e
 cat "${BOGUS_DRIFT_LOG}"
@@ -266,14 +266,14 @@ echo "[verify] step 6b ok: exit ${rc}, bucket policy named"
 
 echo "[verify] step 6c: the role's REAL unique id in the baseline (expect exit 0)"
 STACK="${STACK}" STATE_BUCKET="${STATE_BUCKET}" node inject-principal-uniqueid.ts real
-${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
+${CLI} drift "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}"
 echo "[verify] step 6c ok: issue #1515 canonicalization holds"
 
 # Edit tags directly: inject-drift.ts would re-arm log group deletion protection and block
 # destroy.
 echo "[verify] step 6d: issue #1626 — untemplated AWS values survive a template-only baseline"
 STACK="${STACK}" STATE_BUCKET="${STATE_BUCKET}" node strip-observed.ts
-BUCKET_NAME="$(${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
+BUCKET_NAME="$(${CLI} state show "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" --json \
   | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const s=JSON.parse(b);const r=(s.state??s).resources;const id=Object.keys(r).find(k=>r[k].resourceType==="AWS::S3::Bucket"&&k.startsWith("DriftBucket"));if(!id)throw new Error("no DriftBucket in state");process.stdout.write(r[id].physicalId);})')"
 echo "[verify] step 6d: bucket=${BUCKET_NAME}"
 
@@ -323,7 +323,7 @@ fi
 echo "[verify] step 6d ok: untemplated tag preserved, templated tag reverted"
 
 echo "[verify] step 6e: issue #4023 — --revert keeps a legacy-prefixed IAM name"
-NAMED_IDS="$(${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
+NAMED_IDS="$(${CLI} state show "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" --json \
   | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const r=(JSON.parse(b).state??JSON.parse(b)).resources;const one=(p,t)=>{const ids=Object.keys(r).filter(k=>k.startsWith(p)&&r[k].resourceType===t);if(ids.length!==1)throw new Error(`expected one ${t} ${p}, found ${ids.length}`);return r[ids[0]].physicalId;};process.stdout.write(one("DriftNamedRole","AWS::IAM::Role")+" "+one("DriftNamedPolicy","AWS::IAM::ManagedPolicy"));})')"
 NAMED_ROLE="${NAMED_IDS%% *}"
 NAMED_POLICY_ARN="${NAMED_IDS#* }"
@@ -411,12 +411,12 @@ rm -f "${STEP6E_ERR}"
 echo "[verify] step 6e ok: role ${ROLE_ID_BEFORE} and policy reverted in place, no bare-name copies"
 
 echo "[verify] step 6f: issue #4081 — no name drift on a legacy-prefixed name"
-${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
+${CLI} state show "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" --json \
   | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const r=(JSON.parse(b).state??JSON.parse(b)).resources;for(const [p,t,k,n] of [["DriftNamedRole","AWS::IAM::Role","RoleName",process.argv[1]],["DriftNamedPolicy","AWS::IAM::ManagedPolicy","ManagedPolicyName",process.argv[2]]]){const ids=Object.keys(r).filter(id=>id.startsWith(p)&&r[id].resourceType===t);if(ids.length!==1)throw new Error(`expected one ${t} ${p}, found ${ids.length}`);const rec=r[ids[0]];if(rec.observedProperties!==undefined)throw new Error(`${ids[0]} has observedProperties again: the name check below would be vacuous`);if(rec.properties?.[k]!==n)throw new Error(`${ids[0]} records ${k}=${JSON.stringify(rec.properties?.[k])}, expected the bare template name ${n}`);}})' \
   "${BARE_ROLE}" "${BARE_POLICY}"
 STEP6F_JSON="$(mktemp)"
 set +e
-${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --json >"${STEP6F_JSON}"
+${CLI} drift "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" --json >"${STEP6F_JSON}"
 rc=$?
 set -e
 case "${rc}" in
@@ -432,13 +432,13 @@ rm -f "${STEP6F_JSON}"
 echo "[verify] step 6f ok: no name drift for the legacy-prefixed role / policy"
 
 echo "[verify] step 6g: issue #6622 — a Condition added to an object-form Deny is drift and reverts"
-DENY_POLICY_ARN="$(${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
+DENY_POLICY_ARN="$(${CLI} state show "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" --json \
   | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const r=(JSON.parse(b).state??JSON.parse(b)).resources;const ids=Object.keys(r).filter(k=>k.startsWith("DriftDenyPolicy")&&r[k].resourceType==="AWS::IAM::ManagedPolicy");if(ids.length!==1)throw new Error(`expected one DriftDenyPolicy, found ${ids.length}`);const st=r[ids[0]].properties?.PolicyDocument?.Statement;if(st===null||typeof st!=="object"||Array.isArray(st))throw new Error(`DriftDenyPolicy records Statement ${JSON.stringify(st)}, expected one object: the step would be vacuous`);process.stdout.write(r[ids[0]].physicalId);})')"
 STACK="${STACK}" STATE_BUCKET="${STATE_BUCKET}" node strip-observed.ts DriftDenyPolicy AWS::IAM::ManagedPolicy PolicyDocument
 STEP6G_JSON="$(mktemp)"
 deny_policy_verdict() {
   set +e
-  ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --json >"${STEP6G_JSON}"
+  ${CLI} drift "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" --json >"${STEP6G_JSON}"
   local rc=$?
   set -e
   case "${rc}" in
@@ -512,7 +512,7 @@ LID_6I_TABLE="$(lid_of AWS::DynamoDB::Table StreamTable)" || exit 1
 LID_6I_ESM="$(lid_of AWS::Lambda::EventSourceMapping StreamFnStreamEsm)" || exit 1
 LID_6I_POLICY="$(lid_of AWS::IAM::Policy StreamFnServiceRoleDefaultPolicy)" || exit 1
 stream_records_6i() {
-  ${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
+  ${CLI} state show "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" --json \
     | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const r=(JSON.parse(b).state??JSON.parse(b)).resources;const t=r[process.argv[1]],m=r[process.argv[2]];if(!t||!m)throw new Error(`missing ${process.argv[1]} or ${process.argv[2]} in state`);const v=[t.physicalId,t.attributes?.StreamArn,m.properties?.EventSourceArn];if(v.some(x=>typeof x!=="string"||x===""))throw new Error(`unreadable stream records: ${JSON.stringify(v)}`);process.stdout.write(v.join(" "));})' \
       "${LID_6I_TABLE}" "${LID_6I_ESM}"
 }
@@ -556,7 +556,7 @@ only_mapping_failed_6i() {
     && grep -qF "  ✓ ${STACK}/${LID_6I_TABLE} (AWS::DynamoDB::Table): reverted." <<<"${plain}"
 }
 if only_mapping_failed_6i; then
-  ESM_ID_6I="$(${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
+  ESM_ID_6I="$(${CLI} state show "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" --json \
     | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const id=(JSON.parse(b).state??JSON.parse(b)).resources[process.argv[1]]?.physicalId;if(typeof id!=="string"||id==="")throw new Error("no mapping id in state");process.stdout.write(id);})' "${LID_6I_ESM}")" || exit 1
   ESM_STATE_6I="$(aws lambda get-event-source-mapping --uuid "${ESM_ID_6I}" --query State --output text)" \
     || { echo "[verify] FAIL step 6i: get-event-source-mapping ${ESM_ID_6I} failed" >&2; exit 1; }
@@ -615,7 +615,7 @@ if [ "${deploy_rc}" -ne 0 ]; then
 fi
 RECORDS_6I="$(stream_records_6i)" || exit 1
 read -r _ _ ESM_AFTER_6I <<<"${RECORDS_6I}"
-READERS_6I="$(${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
+READERS_6I="$(${CLI} state show "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" --json \
   | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const r=(JSON.parse(b).state??JSON.parse(b)).resources;const m=r[process.argv[1]],p=r[process.argv[2]];const v=[m?.physicalId,p?.properties?.PolicyName,p?.properties?.Roles?.[0]];if(v.some(x=>typeof x!=="string"||x===""))throw new Error(`unreadable reader records: ${JSON.stringify(v)}`);process.stdout.write(v.join(" "));})' \
     "${LID_6I_ESM}" "${LID_6I_POLICY}")" \
   || { echo "[verify] FAIL step 6i: could not read the mapping and policy records" >&2; exit 1; }
@@ -656,7 +656,7 @@ assert_gone "out-of-band delete of Glue database ${GLUE_DB} did not take" \
   aws glue get-database --name "${GLUE_DB}"
 STEP6H_OUT="$(mktemp)"
 set +e
-${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --json >"${STEP6H_OUT}"
+${CLI} drift "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" --json >"${STEP6H_OUT}"
 rc=$?
 set -e
 if [ "${rc}" -ne 1 ]; then
@@ -667,13 +667,13 @@ fi
 node -e 'const fs=require("fs");const [s]=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const t="AWS::Glue::Database";const del=(s.deleted??[]).filter(o=>o.type===t&&o.logicalId.startsWith("DriftGlueDatabase"));if(del.length!==1)throw new Error(`expected DriftGlueDatabase under deleted, found ${JSON.stringify(s.deleted)}: ${JSON.stringify(s)}`);if(s.notSupported.some(o=>o.type===t))throw new Error(`the deleted Glue database is still reported notSupported: ${JSON.stringify(s.notSupported)}`);console.log(`[verify] step 6h: ${del[0].logicalId} reported deleted`);' \
   "${STEP6H_OUT}"
 glue_db_record() { # prints the deleted Glue database's state record, key-sorted
-  ${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
+  ${CLI} state show "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" --json \
     | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const r=(JSON.parse(b).state??JSON.parse(b)).resources;const ids=Object.keys(r).filter(id=>id.startsWith("DriftGlueDatabase")&&r[id].resourceType==="AWS::Glue::Database");if(ids.length!==1)throw new Error(`expected one DriftGlueDatabase record, found ${ids.length}`);const sort=(v)=>Array.isArray(v)?v.map(sort):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).sort().map(k=>[k,sort(v[k])])):v;process.stdout.write(JSON.stringify(sort(r[ids[0]])));})'
 }
 GLUE_RECORD_BEFORE="$(glue_db_record)"
 for mode in revert accept; do
   set +e
-  ${CLI} drift "${STACK}" "--${mode}" -y --state-bucket "${STATE_BUCKET}" >"${STEP6H_OUT}" 2>&1
+  ${CLI} drift "${STACK}" --stack-region "${REGION}" "--${mode}" -y --state-bucket "${STATE_BUCKET}" >"${STEP6H_OUT}" 2>&1
   rc=$?
   set -e
   cat "${STEP6H_OUT}"
