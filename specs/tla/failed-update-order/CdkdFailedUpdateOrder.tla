@@ -26,6 +26,8 @@
              runs once more right after F.
      Park    #waitsForRefused: what waits for a refused revert is not sent
              before it, but runs behind F too; FALSE: it is sent at once.
+             Should a step other than F come next (F waits for more),
+             #beforeStep runs both first.  Not modelled: F is always next here.
 
    AWS: F's revert settles only on A's old configuration.  R's new copy is not
    deleted under an attempt that uses it (delete-gate.ts holds it).

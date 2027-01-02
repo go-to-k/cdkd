@@ -91,9 +91,9 @@ export function namesSecretOf(
   );
 }
 
-/** `...:SecretString:<key>:<stage>:<version id>`: a new value of the secret changes nothing for it. */
+/** `...:SecretString:<key>:<stage>:<version id>`, or `SecretBinary`: a new value of the secret changes nothing for it. */
 function namesVersionId(token: string): boolean {
-  const tail = dynamicReferenceBody(token, 'secretsmanager')?.split(/:SecretString:/)[1];
+  const tail = dynamicReferenceBody(token, 'secretsmanager')?.split(/:Secret(?:String|Binary):/)[1];
   return (tail?.split(':')[2] ?? '') !== '';
 }
 

@@ -23,7 +23,7 @@ export interface RevertsAhead {
   readonly awaits: ReadonlySet<string>;
   /** `awaits` and the reverts those wait for: the replay runs them before every other step. */
   readonly first: ReadonlySet<string>;
-  /** For each of `first` that still sends something, the other reverts it waits for. */
+  /** For each of `first` that still sends something, the other reverts it waits for, through finished ones. */
   readonly waits: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
@@ -178,7 +178,11 @@ export function revertsAhead(
         const own = steps[at]!.op.logicalId;
         first.add(own);
         if (alreadyDone(steps[at]!)) continue;
-        waitsById.set(own, new Set([...waits[at]!].map((earlier) => steps[earlier]!.op.logicalId)));
+        const before = new Set(waits[at]!);
+        for (const earlier of before) {
+          if (alreadyDone(steps[earlier]!)) for (const other of waits[earlier]!) before.add(other);
+        }
+        waitsById.set(own, new Set([...before].map((earlier) => steps[earlier]!.op.logicalId)));
       }
     }
     if (awaits.size > 0) out.set(op, { awaits, first, waits: waitsById });

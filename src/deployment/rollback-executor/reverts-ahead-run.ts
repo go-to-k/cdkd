@@ -57,8 +57,6 @@ interface AheadScope {
     stackName: string;
     ctx: Pick<RollbackExecutorContext, 'logger' | 'region'>;
     failedOps: Set<CompletedOperation>;
-    /** Whether nothing of this replay is left to run for the id. */
-    settled: (logicalId: string) => boolean;
   };
   interrupted: () => boolean;
   runOp: (op: CompletedOperation, counts: RollbackReplayResult, again?: RunAgain) => Promise<void>;
@@ -103,19 +101,6 @@ export class RevertsAheadRun {
     return this.refused.keys();
   }
 
-  /**
-   * Whether the late ops `op` goes ahead of wait for nothing behind the leading reverts. A step
-   * that reads `op` would otherwise run between its refusal and its second run.
-   */
-  private failedUpdateIsNext(op: CompletedOperation): boolean {
-    const { lateQueue, ahead, where } = this.scope;
-    const waiting = lateQueue.flatMap((f) => ahead?.get(f) ?? []);
-    const leads = (id: string): boolean => waiting.some(({ first }) => first.has(id));
-    return waiting
-      .filter(({ first }) => first.has(op.logicalId))
-      .every(({ awaits }) => [...awaits].every((id) => where.settled(id) || leads(id)));
-  }
-
   private waitsForRefused(op: CompletedOperation): boolean {
     const refused = new Set([...this.refused.keys()].map(({ logicalId }) => logicalId));
     if (refused.size === 0) return false;
@@ -146,12 +131,7 @@ export class RevertsAheadRun {
     }
     await withOwnCounts(into, (counts) =>
       this.scope.runOp(op, counts, (error, tell, failed) => {
-        if (
-          interrupted() ||
-          !this.failedUpdateIsNext(op) ||
-          !mayPassBehind(op, error) ||
-          stateResources[op.logicalId] !== before
-        ) {
+        if (interrupted() || !mayPassBehind(op, error) || stateResources[op.logicalId] !== before) {
           if (neverTwice(op, error) || again?.(error, tell, failed) !== true) return false;
           counts.warnings = 0;
           return true;
@@ -191,9 +171,21 @@ export class RevertsAheadRun {
         this.reverted.add(op.logicalId);
       }
     }
+    await this.runRefused((op) => !this.awaited(op) && !this.waitsForRefused(op));
+  }
+
+  /**
+   * Before a step that goes ahead of no failed Update: a refused revert still to run must not be
+   * passed by what depends on it, so it runs now, whatever keeps the failed Update back.
+   */
+  async beforeStep(op: CompletedOperation): Promise<void> {
+    if (!this.awaited(op)) await this.runRefused(() => true);
+  }
+
+  private async runRefused(ready: (op: CompletedOperation) => boolean): Promise<void> {
     for (const op of [...this.refused.keys()]) {
       if (this.scope.interrupted()) return;
-      if (this.awaited(op) || this.waitsForRefused(op)) continue;
+      if (!ready(op)) continue;
       this.refused.delete(op);
       await this.scope.runOp(op, this.scope.result);
     }
@@ -203,7 +195,8 @@ export class RevertsAheadRun {
    * After the last step: reports the reverts that never ran behind the failed Update, and the late
    * ops whose secret a later step (a nested stack) generated again.
    */
-  end(): void {
+  async end(): Promise<void> {
+    await this.runRefused(() => true);
     for (const tell of this.refused.values()) tell();
     const { stateResources, where } = this.scope;
     for (const [op, revision] of this.readAt) {

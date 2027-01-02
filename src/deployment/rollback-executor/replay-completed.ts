@@ -692,7 +692,6 @@ export async function replayRollbackUnbound(
   const opIds = new Set(operations.map((o) => o.logicalId));
   // Not when started: a split reversal's `recreate` part may defer to `delete-new`.
   const reversalRan = new Set<string>();
-  const settled = (id: string): boolean => !opIds.has(id) || reversalRan.has(id);
   const runReadyLate = async (all: boolean): Promise<void> => {
     if (lateQueue.length === 0 || options.lateFailedOps === undefined) return;
     const reads = (f: FailedOperation, addresses: Iterable<string>): boolean =>
@@ -704,7 +703,9 @@ export async function replayRollbackUnbound(
         !reads(f, unrestored) &&
         (all ||
           (!reads(f, waiting) &&
-            aheadRun.waitsFor(f, options.lateFailedOps?.awaits).every(settled)))
+            aheadRun
+              .waitsFor(f, options.lateFailedOps?.awaits)
+              .every((id) => !opIds.has(id) || reversalRan.has(id))))
     );
     if (all) {
       for (const f of lateQueue.filter((op) => !ready.includes(op))) {
@@ -730,7 +731,7 @@ export async function replayRollbackUnbound(
     lateQueue,
     result,
     stateResources,
-    where: { stackName, ctx, failedOps, settled },
+    where: { stackName, ctx, failedOps },
     interrupted: () => result.interrupted || options.isInterrupted?.() === true,
     runOp: (op, counts, again) => runOp(op, undefined, counts, again),
   });
@@ -789,6 +790,7 @@ export async function replayRollbackUnbound(
     }
     if (heldForNewer?.has(op.logicalId) === true) continue;
     await runReadyLate(false);
+    await aheadRun.beforeStep(op);
     if (result.interrupted) break;
     await sweepReaders();
     if (result.interrupted) break;
@@ -898,7 +900,7 @@ export async function replayRollbackUnbound(
   // Set it here too: with every step done, nothing else tells the caller to keep the journal.
   if (lateQueue.length > 0 && options.isInterrupted?.()) result.interrupted = true;
   if (!result.interrupted) await runReadyLate(true);
-  aheadRun.end();
+  await aheadRun.end();
   if (!result.interrupted) await sweepReaders();
   // A re-run reads this op as done and would never delete the pending new copy: record it as
   // superseded or delete it now.

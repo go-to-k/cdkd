@@ -582,13 +582,27 @@ describe('the replay with reverts ahead of a failed update', () => {
     for (const id of ['Tg', 'Tg2', 'Tg3', 'Tg4']) expect(state[id]!.properties).toEqual({ Path: '/' });
   });
 
-  it('reports a refused revert at once when the failed update waits for something else too', async () => {
+  it('keeps what waits for a refused revert through one an earlier rollback finished behind it', async () => {
+    const world = chained();
+    world.state['Tg2'] = structuredClone(world.others[0]!.previousState!);
+    const { calls, failures } = await run(
+      (id, serviceReverted) => (id === 'Tg' && !serviceReverted ? new Error('ResourceInUse') : undefined),
+      undefined,
+      world
+    );
+    expect(calls.lastIndexOf('update Tg')).toBeGreaterThan(calls.indexOf('revert Svc'));
+    expect(calls.indexOf('update Tg3')).toBeGreaterThan(calls.lastIndexOf('update Tg'));
+    expect(failures).toBe(0);
+  });
+
+  it('reports a refused revert before any other step when the failed update waits for something else too', async () => {
     const { calls, failures } = await run(
       (id) => (id === 'Tg' ? new Error('ResourceInUse') : undefined),
       undefined,
       { ...chained(), alsoAwaits: ['Td'] }
     );
     expect(calls.lastIndexOf('update Tg')).toBeLessThan(calls.indexOf('update Tg2'));
+    expect(calls.indexOf('update Tg3')).toBeLessThan(calls.findIndex((call) => call.startsWith('delete')));
     expect(calls.indexOf('update Tg2')).toBeLessThan(calls.indexOf('revert Svc'));
     expect(failures).toBe(1);
   });
@@ -601,8 +615,10 @@ describe('the replay with reverts ahead of a failed update', () => {
       'revert Svc',
       world
     );
-    expect(lines.filter((line) => line.includes('was not rolled back'))).toEqual([]);
-    expect(failures).toBe(1);
+    const left = lines.filter((line) => line.includes('was not rolled back'));
+    expect(left).toHaveLength(1);
+    expect(left[0]).toContain('Tg3');
+    expect(failures).toBe(2);
   });
 
   it('a revert not sent leaves no value for the steps that read the same secret', async () => {
@@ -624,10 +640,10 @@ describe('the replay with reverts ahead of a failed update', () => {
   });
 
   it('names the failed update when a later step generates a secret it reads again', async () => {
-    const said = async (address: string, version = ''): Promise<string[]> => {
+    const said = async (address: string, version = '', part = 'SecretString:password'): Promise<string[]> => {
       const world = service();
       world.state['Svc']!.properties = {
-        Pw: `{{resolve:secretsmanager:db:SecretString:password::${version}}}`,
+        Pw: `{{resolve:secretsmanager:db:${part}::${version}}}`,
       };
       const { lines } = await withRegeneratedSecrets(() =>
         run(undefined, undefined, structuredClone(world), true, () => noteRegeneratedNow([address]))
@@ -637,6 +653,7 @@ describe('the replay with reverts ahead of a failed update', () => {
     expect(await said('db')).toHaveLength(1);
     expect(await said('other')).toEqual([]);
     expect(await said('db', 'v1-of-the-secret')).toEqual([]);
+    expect(await said('db', 'v1-of-the-secret', 'SecretBinary:')).toEqual([]);
   });
 
   it('does not send a revert again for missing permissions, or one of an ECS service', async () => {
