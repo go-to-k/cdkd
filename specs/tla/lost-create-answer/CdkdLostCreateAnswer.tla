@@ -37,7 +37,8 @@
    environment is refused, and the message names the next step; the code also
    compares the holder as "alike" does, which "new" makes redundant; the reads
    failing (each keeps the refusal); two resources of one process claiming one
-   environment (RecentIdSet); the time bound of the window.  The tests of these
+   environment (RecentIdSet); the time bound of the window;
+   a definite refusal dropping the window (it then refuses more).  The tests of these
    are in appconfig-environment-own-replay-9992.test.ts. *)
 EXTENDS Naturals
 

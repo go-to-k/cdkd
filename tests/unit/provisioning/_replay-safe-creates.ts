@@ -104,7 +104,6 @@ export interface CreateSite {
   readonly key: string;
   /** `<service>:<command>` */
   readonly api: string;
-  readonly file: string;
   /** Sent only through a client that does not replay a 5xx. */
   readonly replaySafe: boolean;
   /** The SDK fills an idempotency token when cdkd sends none, and repeats it on a replay. */
@@ -472,7 +471,6 @@ export function createSites(edit?: (file: string, text: string) => string): Crea
       sites.set(key, {
         key,
         api: `${pkg.replace('@aws-sdk/client-', '')}:${command}`,
-        file: path,
         replaySafe: replaySafe && earlier?.replaySafe !== false,
         sdkToken: earlier ? earlier.sdkToken : sdkTokenOf(pkg, command),
         sent: [...(earlier?.sent ?? []), ...sentNames(n)],

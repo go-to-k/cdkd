@@ -2,10 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
 /** A call as the real SDK client put it on the wire. */
 interface Wire {
-  client: string;
-  /** The query protocol's `Action`, the JSON target's operation, or `<method> <path>`. */
+  /** The query protocol's `Action`, or `<method> <path>`. */
   action: string;
-  params: Record<string, unknown>;
 }
 interface Answer {
   status?: number;
@@ -18,7 +16,7 @@ const h = vi.hoisted(() => {
     service: (() => ({})) as (wire: Wire) => Answer,
     calls: [] as string[],
   };
-  const requestHandler = (client: string) => ({
+  const requestHandler = () => ({
     metadata: { handlerProtocol: 'http/1.1' },
     destroy: () => undefined,
     updateHttpClientConfig: () => undefined,
@@ -26,36 +24,24 @@ const h = vi.hoisted(() => {
     handle: async (request: {
       method: string;
       path: string;
-      headers: Record<string, string>;
       body?: unknown;
     }) => {
-      const text =
-        typeof request.body === 'string'
-          ? request.body
-          : request.body instanceof Uint8Array
-            ? new TextDecoder().decode(request.body)
-            : '';
-      const target = request.headers['x-amz-target'];
-      const json = text.startsWith('{') ? (JSON.parse(text) as Record<string, unknown>) : undefined;
-      const params = json ?? { ...Object.fromEntries(new URLSearchParams(text)), text };
-      const action =
-        target?.split('.').at(-1) ??
-        ((params as Record<string, unknown>)['Action'] as string | undefined) ??
-        `${request.method} ${request.path}`;
+      const sent = new URLSearchParams(typeof request.body === 'string' ? request.body : '');
+      const action = sent.get('Action') ?? `${request.method} ${request.path}`;
       state.calls.push(action);
-      const { status = 200, body = '', headers = {} } = state.service({ client, action, params });
+      const { status = 200, body = '', headers = {} } = state.service({ action });
       return { response: { statusCode: status, headers, body: new TextEncoder().encode(body) } };
     },
   });
   /** The real client, with only the network replaced. */
-  const offline = <T extends new (config: object) => object>(client: string, Real: T): T =>
+  const offline = <T extends new (config: object) => object>(Real: T): T =>
     class extends (Real as new (config: object) => object) {
       constructor(config: object = {}) {
         super({
           region: 'us-east-1',
           ...config,
           credentials: { accessKeyId: 'a', secretAccessKey: 'b' },
-          requestHandler: requestHandler(client),
+          requestHandler: requestHandler(),
         });
       }
     } as unknown as T;
@@ -64,11 +50,11 @@ const h = vi.hoisted(() => {
 
 vi.mock('@aws-sdk/client-appconfig', async (original) => {
   const real = await original<typeof import('@aws-sdk/client-appconfig')>();
-  return { ...real, AppConfigClient: h.offline('appconfig', real.AppConfigClient) };
+  return { ...real, AppConfigClient: h.offline(real.AppConfigClient) };
 });
 vi.mock('@aws-sdk/client-sts', async (original) => {
   const real = await original<typeof import('@aws-sdk/client-sts')>();
-  return { ...real, STSClient: h.offline('sts', real.STSClient) };
+  return { ...real, STSClient: h.offline(real.STSClient) };
 });
 
 import { withRetry } from '../../../src/deployment/retry.js';

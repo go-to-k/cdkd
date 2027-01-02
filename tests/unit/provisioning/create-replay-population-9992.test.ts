@@ -16,9 +16,9 @@ type Row =
   /** Sent by a delete, or a repeat only leaves one more version behind. */
   | { step: string }
   /**
-   * AWS can refuse the repeat of a request that landed, and that refusal fails the step: no read
-   * shows that the holder is this create's own. cdkd's own retry would meet the same refusal, so the
-   * SDK keeps its 5xx retry. A deliberate limit, not a gap to close.
+   * AWS can refuse the repeat of a request that landed, and that refusal fails the step.
+   * cdkd's own retry would meet the same refusal, so the SDK keeps its 5xx retry. A deliberate
+   * limit, not a gap to close.
    */
   | { refusedAfterLostAnswer: string };
 
