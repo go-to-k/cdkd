@@ -1,6 +1,7 @@
 import { confirmGone } from './delete-gate.js';
 import { skipUnlessCrossRunIdentity } from './cross-run-identity-skip.js';
 import { replayCreateBags } from '../../provisioning/cloud-control/shared-data-lake-settings.js';
+import { currentAttemptGuard } from './attempt-guard.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { assertNoUnmeasuredProtection } from '../../provisioning/unmeasured-protection.js';
@@ -361,12 +362,21 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     s.readersOnNewCopy?.(true),
     deleteFirstBlocked
   );
-  if (!rollbackRetainsNewResource(current)) {
+  const retainsNew = rollbackRetainsNewResource(current);
+  if (!retainsNew) {
     refuseRemovingFailedReadersCopy(s, current, reverseDeleteFirst);
     refuseRemovingOrphanReadersCopy(s, current, reverseDeleteFirst);
   } else {
     refuseUnrecordableRetainedKey(s.readersOnNewCopy?.(true), op.logicalId, current);
   }
+  // Before any side effect: a kept new copy moves the record, a deleted one is asked as a delete.
+  await currentAttemptGuard()?.admit({
+    logicalId: op.logicalId,
+    physicalId: current.physicalId,
+    resourceType: current.resourceType,
+    kind: retainsNew ? 'move' : 'delete',
+    properties: [current.properties, op.previousState?.properties],
+  });
   logger.info(
     `  Rollback: Reversing replacement of ${safe(op.logicalId)} ` +
       `(${typeChanged ? `${safe(op.resourceType)} -> ${safe(oldType)}` : safe(op.resourceType)}) — ` +

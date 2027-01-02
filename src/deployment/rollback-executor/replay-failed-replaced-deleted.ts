@@ -84,6 +84,7 @@ import {
 import { withoutRecreateMarkerTag } from './recreate-marker-tag.js';
 import { noteLeftLiveCopy, type MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
 import { createdBeforeFailure } from '../../provisioning/auxiliary-failure.js';
+import { currentAttemptGuard } from './attempt-guard.js';
 
 export interface ReplacedDeletedScope {
   op: FailedOperation;
@@ -343,6 +344,14 @@ export async function recreateFailedReplacedDeleted(
     ctx,
     mask,
     isInterrupted: s.options.isInterrupted,
+  });
+  // The re-create takes the id its record and readers name.
+  await currentAttemptGuard()?.admit({
+    logicalId: op.logicalId,
+    physicalId: op.physicalId,
+    resourceType: oldType,
+    kind: 'create',
+    properties: [prev.properties],
   });
   await awaitPendingLambdaFunctionsReferencedBy(op.logicalId, oldType, createProps());
   let createResult: CompletedCopy;

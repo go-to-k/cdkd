@@ -12,6 +12,7 @@ import { safe } from './messages.js';
 import { maskedFailureText } from './failed-line.js';
 import { addRecordNames, createOpMasker } from './names.js';
 import type { RollbackExecutorContext, RollbackReplayResult } from './types.js';
+import { currentAttemptGuard, isAttemptHold } from './attempt-guard.js';
 
 /**
  * Run only after completed-op replay; before it, records may be the failed deploy's, so pass
@@ -22,7 +23,7 @@ export async function restoreHeldInlinePolicies(
   stateResources: Record<string, ResourceState>,
   stackName: string,
   ctx: RollbackExecutorContext,
-  result: Pick<RollbackReplayResult, 'warnings'>,
+  result: Pick<RollbackReplayResult, 'warnings' | 'failures'>,
   options: { refuseAll?: boolean } = {}
 ): Promise<void> {
   for (const removal of writers.takeHeldRemovals(stateResources)) {
@@ -35,7 +36,7 @@ async function restoreOne(
   stateResources: Record<string, ResourceState>,
   stackName: string,
   ctx: RollbackExecutorContext,
-  result: Pick<RollbackReplayResult, 'warnings'>,
+  result: Pick<RollbackReplayResult, 'warnings' | 'failures'>,
   refuseAll: boolean
 ): Promise<void> {
   const { logger } = ctx;
@@ -109,16 +110,21 @@ async function restoreOne(
     if (provisionedBy !== 'sdk') {
       throw new Error('AWS::IAM::Policy is not routed to its SDK provider');
     }
-    await provider.create(
-      holder.logicalId,
-      'AWS::IAM::Policy',
-      {
-        PolicyName: holder.policyName,
-        PolicyDocument: holder.document,
-        [POLICY_LIST_FIELDS[kind]]: [holder.principal],
-      },
-      { maskSecrets: masker.mask }
-    );
+    const properties = {
+      PolicyName: holder.policyName,
+      PolicyDocument: holder.document,
+      [POLICY_LIST_FIELDS[kind]]: [holder.principal],
+    };
+    await currentAttemptGuard()?.admit({
+      logicalId: holder.logicalId,
+      physicalId: undefined,
+      resourceType: 'AWS::IAM::Policy',
+      kind: 'update',
+      properties: [properties],
+    });
+    await provider.create(holder.logicalId, 'AWS::IAM::Policy', properties, {
+      maskSecrets: masker.mask,
+    });
   } catch (error) {
     logger.warn(
       maskedFailureText(
@@ -128,7 +134,9 @@ async function restoreOne(
         masker.mask
       )
     );
-    result.warnings++;
+    // A hold keeps the segment journaled, so a deploy or a re-run settles it.
+    if (isAttemptHold(error)) result.failures++;
+    else result.warnings++;
     return;
   }
   logger.info(safeMsg`  Rollback: put back the inline policy ${ids} records on its ${kind}`);

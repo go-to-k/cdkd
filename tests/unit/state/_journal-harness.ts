@@ -463,7 +463,8 @@ function providerFor(
     // What a deploy after a killed destroy reads (go-to-k/cdkd#9194): the fake AWS, not a step.
     readCurrentState: async (physicalId: string) => {
       if (proc.dead) return never();
-      return after(world.aws.has(physicalId) ? {} : RESOURCE_NOT_FOUND);
+      const live = world.aws.get(physicalId);
+      return after(live === undefined ? RESOURCE_NOT_FOUND : { Gen: live.gen });
     },
     ...(world.tokenless === undefined
       ? {

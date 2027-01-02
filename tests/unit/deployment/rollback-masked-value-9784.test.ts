@@ -294,6 +294,41 @@ describe('the next deploy sends the old text again (go-to-k/cdkd#9784)', () => {
     await redeploys(s);
   });
 
+  it('after two failed deploys, the newer of which Last took in', TIMEOUT, async () => {
+    const s = await begin('Fn::ImportValue');
+    s.publish({ revision: 'r2', attempt: 1 });
+    await s.run('deploy', [...ALL, '--no-rollback'], ['last']);
+    s.publish({ lead: 'db://new:', revision: 'r2', attempt: 2 });
+    s.world.failedAfterWrite.add('last');
+    await s.run('deploy', [...ALL, '--no-rollback']);
+    const rollback = await s.run('rollback', ['R', '--yes']);
+    expect(rollback.exitCode).toBe(2);
+    expect(rollback.output).toMatch(/touches Last .*a read of AWS shows it holds what the newer deploy's failed update sent there/);
+    await redeploys(s);
+  });
+
+  it("after two failed deploys whose Last sends a masked value", TIMEOUT, async () => {
+    // Last sends the secret Web1 reads, which cdkd records masked.
+    const masked = (web1: Json, _w: Json, resources: Json): void => {
+      const last = resources['Last'] as { Properties: { Password: unknown } };
+      last.Properties.Password = web1['Password'];
+    };
+    story = new Story('Fn::ImportValue');
+    const s = story;
+    s.publish({}, masked);
+    expect((await s.run('deploy', ALL)).exitCode).toBe(0);
+    s.publish({ revision: 'r2', attempt: 1 }, masked);
+    await s.run('deploy', [...ALL, '--no-rollback'], ['last']);
+    s.publish({ lead: 'db://new:', revision: 'r2', attempt: 2 }, masked);
+    await s.run('deploy', [...ALL, '--no-rollback'], ['last']);
+    expect(JSON.stringify(s.state().resources['Last'])).toContain('***');
+    // No read can show a masked value landed: the rollback goes on as without the guard, and says so.
+    const rollback = await s.run('rollback', ['R', '--yes']);
+    expect(rollback.exitCode).toBe(0);
+    expect(rollback.output).toMatch(/Last \(AWS::AppRunner::Service\) may still hold part of a newer deploy's failed update, which cdkd cannot check/);
+    expect(rollback.output).not.toContain('The rollback did not change');
+  });
+
   it('after the failed deploy put a plain value there', TIMEOUT, async () => {
     const s = await begin('Fn::ImportValue');
     s.publish({ attempt: 1 }, (web1) => (web1['Password'] = 'maintenance'));

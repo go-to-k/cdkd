@@ -29,6 +29,8 @@ export const RESULT_FIELDS: Record<keyof FailedOpReplayResult | keyof PerformRol
   remainingFailedOps:
     'failed ops still pending: a failure or interrupt keeps them on the segment; after a clean automatic rollback the ones AWS still holds are re-written as a failed-only segment; a clean `cdkd rollback` pops them with the segment',
   leftInPlace: 'proven-orphan deletes that left part of what they wrote: handled, counted in warnings',
+  unprovenReverts:
+    'failed-op reverts sent that did not land whole: out of the journal, each saved first as a left attempt on the segment below, which the guard checks before each write that reaches its copy',
   skippedOps:
     'the failed ops counted in `skipped`: handled, out of the journal, unless also in `remainingFailedOps` (a skip that keeps the op pending, such as a hold behind a replacement not restored or a name another holder still holds)',
   heldOps:

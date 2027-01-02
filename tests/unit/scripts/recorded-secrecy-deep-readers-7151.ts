@@ -20,6 +20,14 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/rollback-executor/attempt-guard.ts#principalCopies#mentionsMask(name)': {
+    count: 1,
+    why: 'which principal an IAM policy write changes (go-to-k/cdkd#9838); a masked name matches every principal of that type, so a wrong yes only holds or reads more, never a redaction decision',
+  },
+  'src/deployment/rollback-executor/left-attempts.ts#attemptKeys#mentionsMask(tried[key])': {
+    count: 1,
+    why: 'which keys a left failed update may have sent (go-to-k/cdkd#9838); a wrong yes names one more key, which the guard then reads or holds on, never a redaction decision',
+  },
   'src/deployment/rollback-executor/shared-name-neighbours.ts#readable#mentionsDynamicReference(value)': {
     count: 1,
     why: 'a reference only makes a recorded string unreadable, so it keys as any and names no id; the string is never printed, compared as a value or persisted (#9469)',

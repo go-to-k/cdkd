@@ -922,6 +922,18 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/rollback-executor/attempt-guard.ts#attemptLandedOn#mentionsMask(recorded[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9838: a hit leaves the key unproven, so the write goes out as without the guard; a wrong yes holds nothing, never unmasks',
+  },
+  "src/deployment/rollback-executor/attempt-guard.ts#attemptLandedOn#mentionsDynamicReference(JSON.stringify(recorded[key]) ?? '')": {
+    count: 1,
+    why: 'go-to-k/cdkd#9838: an unresolved reference cannot be compared with AWS, so a hit leaves the key unproven; a wrong yes holds nothing',
+  },
+  'src/deployment/rollback-executor/left-attempts.ts#attemptKeys#mentionsMask(was[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9838: which keys a left failed update may have sent; a wrong yes names one more key, which the guard holds on',
+  },
   'src/provisioning/uncaptured-keys.ts#keysProviderCompletes#mentionsMask(properties?.[key])': {
     count: 1,
     why: 'go-to-k/cdkd#9920: a hit only sends the key to the template comparison, which masks it as for any record; it prints no value',

@@ -76,6 +76,8 @@ export interface FailedOpsJournal {
     runId?: string | undefined;
   };
   writable: () => boolean;
+  /** Saves the reverts the strip removes that did not land whole; `false` keeps them journaled. */
+  markLeft?: (ops: readonly FailedOperation[]) => Promise<boolean>;
   /** Whether the last state save landed; absent, nothing is stamped. */
   saved?: () => boolean;
   /** `journaled`: the ops the segment holds now, which the write may remove. */
@@ -91,11 +93,16 @@ export interface FailedOpsJournal {
  */
 export async function stripFailedOpsJournal(
   journal: FailedOpsJournal,
-  remaining: FailedOperation[]
+  kept: FailedOperation[],
+  unprovenReverts: readonly FailedOperation[] = []
 ): Promise<void> {
   const { segment } = journal;
+  if (!journal.writable()) return;
+  const unproven = unprovenReverts.filter((op) => !kept.includes(op));
+  const marked = unproven.length === 0 || (await journal.markLeft?.(unproven)) === true;
+  const remaining = marked ? kept : [...kept, ...unproven];
   const unchanged = remaining.length === (segment.failedOperations ?? []).length;
-  if (!journal.writable() || (unchanged && !stampUnwritten(remaining))) return;
+  if (unchanged && !stampUnwritten(remaining)) return;
   try {
     await journal.set(remaining, segment.failedOperations ?? []);
     stampsWritten(remaining);
@@ -213,7 +220,8 @@ export async function replayDeferredReaders(
   );
   await stripFailedOpsJournal(
     scope.journal,
-    (scope.journal.segment.failedOperations ?? []).filter((op) => !handled.includes(op))
+    (scope.journal.segment.failedOperations ?? []).filter((op) => !handled.includes(op)),
+    result.unprovenReverts
   );
   return {
     failures: result.failures,

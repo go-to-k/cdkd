@@ -57,7 +57,6 @@ import {
   deepEqual,
   classifyFailedOp,
   failedOpOwnRecord,
-  keptAccessKeyRecord,
   recordUnderIdIsNotOwn,
   recheckMismatchedFailedCreate,
 } from './plan.js';
@@ -98,15 +97,12 @@ import {
 import { keepLiveCcRemovals, refuseKeptPlaintextSecrets } from './replay-cc-removal-keep.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
-import {
-  noteRetainedCreate,
-  queueMovedIdCleanup,
-  type MovedIdCleanupQueue,
-} from './replay-moved-id-cleanup.js';
+import { queueMovedIdCleanup, type MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
 import { withMaskedAttemptLeft } from './masked-values-left.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { noteKnownCopy } from './revision-readers.js';
+import { replayFailedCreateRetain } from './replay-failed-create-retain.js';
 import { deleteLeftInPlace } from '../delete-outcome.js';
 import {
   itemsNotReported,
@@ -119,7 +115,6 @@ import { restoredBaseline, withUnprovenUnsettled } from '../unsettled-convergenc
 import { withForwardRemovals } from './forward-removals.js';
 import { assertOldResourceIntact, replacedOldResource } from '../deleted-outside-cdkd.js';
 import { settleFailedOpRevertError } from './replay-deleted-outside.js';
-import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
 import { restoredOnUpdatedId } from './replay-retry.js';
 import {
   NewCopyTracker,
@@ -295,51 +290,8 @@ export async function replayFailedOperationsUnbound(
         }
 
         case 'orphan-failed-create-retain': {
-          // A replacement orphan's id holds what it replaced: never orphan or drop that record.
-          const failedCreateRecord = failedOpOwnRecord(op, stateResources);
-          const orphanProvisionedBy = effectiveProvisionedBy(failedCreateRecord, op.provisionedBy);
-          createRollbackRoute = orphanProvisionedBy;
-          // A kept access key with no record still gets one: delete guards read only recorded keys.
-          const keptKey = failedCreateRecord === undefined ? keptAccessKeyRecord(op) : undefined;
-          await noteRetainedResource(
-            op.resourceType,
-            op.logicalId,
-            failedCreateRecord?.physicalId,
-            op.physicalId
-          );
-          noteKnownCopy(options.revisionMoves, op.physicalId);
-          noteRetainedCreate(options.movedIdCleanups.leftLiveReaders, op, failedCreateRecord);
-          const orphanRecord = failedCreateRecord ?? keptKey;
-          if (orphanRecord) {
-            const orphaned = {
-              logicalId: op.logicalId,
-              orphanedAt: Date.now(),
-              state: orphanRecord,
-            };
-            result.orphaned.push(orphaned);
-            options.onOrphan?.(orphaned);
-          }
-          if (!recordUnderIdIsNotOwn(op, stateResources)) {
-            delete stateResources[op.logicalId];
-            noteRolledBackCreate(rolledBack, op, failedCreateRecord);
-          }
-          logger.info(
-            `  Rollback: leaving partially-created ${safe(op.logicalId)} (${safe(op.resourceType)}) in AWS ` +
-              `(DeletionPolicy: Retain)${op.physicalId ? safeMsg` as ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}` : ''}` +
-              (failedCreateRecord
-                ? ' — removed from state'
-                : keptKey
-                  ? ' — it was never in state; recorded as a rollback orphan'
-                  : ' — it was never in state')
-          );
-          await options.afterOp?.(op.logicalId);
-          ctx.recordEvent?.({
-            eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
-            stackName,
-            operation: 'CREATE',
-            logicalId: op.logicalId,
-            resourceType: op.resourceType,
-            ...(orphanProvisionedBy && { provisionedBy: orphanProvisionedBy }),
+          createRollbackRoute = await replayFailedCreateRetain({
+            ...{ op, stateResources, stackName, ctx, options, result, rolledBack, mask },
           });
           break;
         }
@@ -975,6 +927,9 @@ export async function replayFailedOperationsUnbound(
     }
     if (result.skipped > skippedBefore) result.skippedOps!.push(op);
     const revertLanded = (landed || action === 'skip-failed-noop') && !pending.has(op);
+    if (action === 'revert-failed-update' && !landed && !pending.has(op)) {
+      (result.unprovenReverts ??= []).push(op);
+    }
     settleRevertedAttempt(options.movedIdCleanups, op, revertLanded, landed);
     newCopies.noteOutcome(op, action, result.skipped > skippedBefore);
     inlinePolicyWriters.noteOutcome(

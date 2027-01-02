@@ -815,7 +815,8 @@ export class S3StateBackend {
     region: string,
     keep: (op: FailedOperation, segment: RollbackJournalSegment) => boolean,
     supersededLogicalIds: readonly string[] = [],
-    demote: (op: FailedOperation, segment: RollbackJournalSegment) => boolean = () => false
+    demote: (op: FailedOperation, segment: RollbackJournalSegment) => boolean = () => false,
+    written: readonly string[] = supersededLogicalIds
   ): Promise<number> {
     return reduceRollbackJournalToFailedOperations.call(
       this,
@@ -823,7 +824,8 @@ export class S3StateBackend {
       region,
       keep,
       supersededLogicalIds,
-      demote
+      demote,
+      written
     );
   }
 

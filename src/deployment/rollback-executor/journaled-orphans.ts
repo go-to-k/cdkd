@@ -364,7 +364,8 @@ export async function settleJournaledOrphansOnSuccess(args: {
         region,
         (op) => op.pendingCloudControlRequest !== undefined,
         newerIds,
-        () => false
+        () => false,
+        writtenIds(newerIds, orphans)
       );
       return true;
     } catch (err) {
@@ -501,7 +502,8 @@ export async function settleJournaledOrphansOnSuccess(args: {
       (op, segment) =>
         isHandledOrphan(kept, segment, op) || op.pendingCloudControlRequest !== undefined,
       supersededIds,
-      (op, segment) => isHandledOrphan(demoted, segment, op)
+      (op, segment) => isHandledOrphan(demoted, segment, op),
+      writtenIds(newerIds, orphans)
     );
   let reduced = false;
   for (let attempt = 0; attempt < 2 && !reduced; attempt++) {
@@ -531,6 +533,11 @@ export async function settleJournaledOrphansOnSuccess(args: {
   );
   warnDropFailed(logger, stackName, region, failedDeletes);
   return { unaddressed: kept.length + skipped + leftInPlace, keepJournal: true };
+}
+
+/** What the deploy wrote, a nested child's included. */
+function writtenIds(newerIds: readonly string[], orphans: JournaledOrphans): string[] {
+  return [...new Set([...newerIds, ...(orphans.deployLogicalIds ?? [])])];
 }
 
 async function markSuperseded(

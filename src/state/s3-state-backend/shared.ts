@@ -3,6 +3,8 @@ import type { RollbackJournalSegment, RestoredRecords } from '../../types/rollba
 import { displaySafe } from '../../utils/display-safe.js';
 import { UNRENDERABLE } from '../lock-contention-message.js';
 import { carriedRestoredRecords } from '../newer-ids.js';
+import type { FailedOperation } from '../../deployment/rollback-executor/types.js';
+import { carryLeftAttempts } from '../../deployment/rollback-executor/left-attempts.js';
 
 export function errorDetail(error: unknown): string {
   return (
@@ -183,9 +185,12 @@ export function carrySupersededIds(
   removed: RollbackJournalSegment,
   older: RollbackJournalSegment | undefined,
   /** The records of its ops the removed segment's rollback put back. */
-  restored: RestoredRecords = removed.ownRestoredRecords ?? {}
+  restored: RestoredRecords = removed.ownRestoredRecords ?? {},
+  /** Its failed ops the rollback left as AWS holds them: a drop, which replays none, leaves all. */
+  leftOps: readonly FailedOperation[] = removed.failedOperations ?? []
 ): void {
   if (older === undefined) return;
+  carryLeftAttempts(removed, older, leftOps);
   const putBack = carriedRestoredRecords(removed, older, restored);
   addSupersededIds(older, [
     ...removed.operations.map((op) => op.logicalId),

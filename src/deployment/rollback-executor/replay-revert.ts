@@ -1,5 +1,6 @@
 import { keptForRevert } from '../kept-members.js';
 import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
+import { currentAttemptGuard } from './attempt-guard.js';
 import { markRevertedOutputs } from './reverted-outputs.js';
 import { readoptVerdict } from './plan/new-copy-readers.js';
 import { holdRetainedNewKey, keepRemedy, recordKeep } from './readopt-keep.js';
@@ -284,6 +285,13 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       )
     );
   }
+  // A kept new copy moves the record without a send.
+  await currentAttemptGuard()?.admit({
+    logicalId: op.logicalId,
+    physicalId: current.physicalId,
+    resourceType: current.resourceType,
+    kind: 'move',
+  });
   if (keepAsSuperseded && readers !== undefined) {
     noteNewCopyKept(op);
     // A new copy the re-adopt keeps live is no re-create's (#9435).
@@ -750,6 +758,14 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     await ctx.afterSkip?.(op.logicalId, false);
     return;
   }
+  // Before the revert is marked sent: a hold sends nothing.
+  await currentAttemptGuard()?.admit({
+    logicalId: op.logicalId,
+    physicalId: current.physicalId,
+    resourceType: current.resourceType,
+    properties: [current.properties],
+    kind: 'update',
+  });
   await ctx.beforeRevert?.(op.logicalId);
   const reverted = await sendEarlierOrKeep({
     ...{ logicalId: op.logicalId, resourceType: op.resourceType, earlier },

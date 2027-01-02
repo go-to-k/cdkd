@@ -18,6 +18,7 @@ import { journalKept, withLeftLiveReads } from './rollback-executor/left-live-re
 import { newerJournalIds } from '../state/newer-ids.js';
 
 export { newerJournalIds } from '../state/newer-ids.js';
+export { revertedNestedRowIds } from './nested-child-failed-ops.js';
 import { restoredByReplay } from './rollback-executor/restored-records.js';
 import {
   copiesBeside,
@@ -83,6 +84,8 @@ import {
   type RollbackExecutorContext,
 } from './rollback-executor.js';
 import { noteSegmentCarry } from './rollback-executor/segment-carry.js';
+import { withAttemptGuard } from './rollback-executor/attempt-guard.js';
+import { nestedAttemptGuards } from './rollback-executor/segment-attempt-guard.js';
 import { makeForeignHolderScan } from './rollback-executor/journaled-orphans.js';
 import { snapshotSegmentSurvivors } from './rollback-executor/replaced-survivor.js';
 import { RollbackInlinePolicyWriters } from './inline-policy-claims.js';
@@ -159,14 +162,6 @@ export {
   type DisplacedOp,
 } from './nested-child-displaced.js';
 import { displacedOpClause, recordDisplacedSkips } from './nested-child-displaced.js';
-
-export function revertedNestedRowIds(
-  ops: ReadonlyArray<{ logicalId: string; resourceType: string; changeType: string }>
-): string[] {
-  return ops
-    .filter((op) => op.resourceType === NESTED_STACK_TYPE && op.changeType === 'UPDATE')
-    .map((op) => op.logicalId);
-}
 
 export type SettledNestedRows = Map<string, SettledNestedRows>;
 
@@ -447,7 +442,7 @@ export function revertNestedChildFromJournal(
 ): Promise<{ warnings: number }> {
   return withStackAccessKeys(
     false,
-    () => revertNestedChildScoped(args),
+    () => withAttemptGuard(undefined, () => revertNestedChildScoped(args)),
     undefined,
     keptAccessKeyWriter(args.ctx.stateBackend, args.childStackName, args.region)
   );
@@ -756,6 +751,11 @@ async function revertNestedChildScoped(args: {
     evidence.loadNewer(revisionMoves, journal?.segments ?? [], segments, stateResources);
     noteSavedReads(supersededHost, journal?.segments ?? []);
     const restoredNow = new Map<RollbackJournalSegment, RestoredRecords>();
+    const guardRun = { journal: { segments: journal?.segments ?? [] }, stateResources, region };
+    const guards = nestedAttemptGuards(
+      { ...guardRun, providerRegistry: execCtx.providerRegistry, stackName: childStackName },
+      ctx.stateBackend
+    );
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       evidence.replaying(revisionMoves, segment);
@@ -789,6 +789,7 @@ async function revertNestedChildScoped(args: {
         (l, id) => carriedCopyAt(revisionMoves, l, id),
         (l, id) => recreatedCopyAt(revisionMoves, l, id)
       );
+      guards.begin(segment);
       const result = await withNestedStackContext(childCtx, () =>
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>
@@ -829,6 +830,7 @@ async function revertNestedChildScoped(args: {
                           options
                         )
                     ));
+                  guards.noteRemaining(below);
                   if (below && !saver.persisted()) await save();
                   if (
                     below &&
@@ -845,6 +847,7 @@ async function revertNestedChildScoped(args: {
                       result: below,
                       entries: failedOps.entries,
                       logger,
+                      markLeft: guards.markLeft(segment),
                     });
                   }
                   const replayed = await withPrintingSecrets(
@@ -889,6 +892,7 @@ async function revertNestedChildScoped(args: {
         break;
       }
       restoredNow.set(segment, restoredByReplay(segment, stateResources));
+      guards.end(segment, failedOps.replay.get(segment));
       if (!(await keepRetained(segment))) failures++;
       // The drop carries only saved re-create links: without this run's, keep the segment.
       else if (linksUnsaved || (!displacedUnsaved && !(await evidence.save()))) {
@@ -897,6 +901,7 @@ async function revertNestedChildScoped(args: {
       } else if (!(await evidence.markLeft(revisionMoves, segment, stateResources))) failures++;
       if (failures > 0) break;
     }
+    guards.close();
     warnings += failedOps.left.length;
     for (const op of failedOps.left) logger.warn(childFailedOpLeftWarning(op, childStackName));
     restoring = failures === 0;

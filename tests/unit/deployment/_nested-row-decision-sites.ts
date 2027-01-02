@@ -279,8 +279,8 @@ export const SITES: Site[] = [
   ...(
     [
       [
-        'src/deployment/nested-child-journal.ts',
-        "op.resourceType === NESTED_STACK_TYPE && op.changeType === 'UPDATE'",
+        'src/deployment/nested-child-failed-ops.ts',
+        "op.resourceType === NESTED_STACK_ROW_TYPE && op.changeType === 'UPDATE'",
       ],
       [
         'src/deployment/prior-attempt-scope.ts',
