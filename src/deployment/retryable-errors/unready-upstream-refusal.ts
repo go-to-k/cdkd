@@ -5,7 +5,7 @@ import {
 import { isWaitAbandonedError } from '../../provisioning/wait-abandoned.js';
 import { speaksOfPermission } from './fresh-principal-provenance.js';
 import { isNameCollisionError, NAME_COLLISION_ERROR_NAMES } from './name-collision.js';
-import { isThrottleRefusal } from './transient.js';
+import { isAmbiguousCcHandlerErrorCode, isThrottleRefusal } from './transient.js';
 
 const MAX_CAUSE_CHAIN_DEPTH = 10;
 
@@ -16,15 +16,19 @@ const OTHER_CAUSE_CODES: ReadonlySet<string> = new Set([
   'InvalidCredentials',
   'NotUpdatable',
   'ServiceLimitExceeded',
-  'Throttling',
 ]);
 
-/** A failed create that named a resource was cleaned up, except one that ended in a conflict. */
+/**
+ * A failed create that named a resource was cleaned up, except one that ended in a conflict.
+ * GeneralServiceException without a name counts as a refusal: handlers relay EC2's own with it.
+ */
 function mayLeaveResource(error: CloudControlOperationFailedError): boolean {
+  if (error.ccOperation !== 'CREATE') return false;
+  if (error.physicalId) return error.ccErrorCode === 'ResourceConflict';
   return (
-    error.ccOperation === 'CREATE' &&
-    mayHaveMadeResource(error) &&
-    (!error.physicalId || error.ccErrorCode === 'ResourceConflict')
+    mayHaveMadeResource(error) ||
+    (error.ccErrorCode !== 'GeneralServiceException' &&
+      isAmbiguousCcHandlerErrorCode(error.ccErrorCode))
   );
 }
 

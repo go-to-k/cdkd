@@ -83,11 +83,59 @@ describe('a cache cluster that is not available (#10035)', () => {
     });
 
     it(`delete waits out '${busy}'`, async () => {
-      const { calls } = cluster([busy, busy, busy, 'available']);
+      const { calls, inputs } = cluster([busy, busy, busy, 'available']);
       await provider().delete('Redis', 'c', TYPE, {});
       expect(calls.length).toBeGreaterThan(1);
+      expect(inputs.at(-1)).toEqual(inputs[0]);
     });
   }
+
+  it('keeps the final snapshot on every repeated delete', async () => {
+    const { inputs } = cluster(['creating', 'creating', 'creating', 'available']);
+    await provider().delete('Redis', 'c', TYPE, {}, { finalSnapshotIdentifier: 'snap' } as never);
+    expect(inputs.length).toBeGreaterThan(1);
+    for (const input of inputs) expect(input).toHaveProperty('FinalSnapshotIdentifier', 'snap');
+  });
+
+  it('joins a delete already under way, without a second one', async () => {
+    let reads = 0;
+    let deletes = 0;
+    send.mockImplementation(async (cmd: { constructor: { name: string } }) => {
+      if (cmd.constructor.name === 'DeleteCacheClusterCommand') {
+        deletes++;
+        throw refusals.Delete('deleting');
+      }
+      if (++reads < 3) return { CacheClusters: [{ CacheClusterStatus: 'deleting' }] };
+      throw Object.assign(new Error('gone'), { name: 'CacheClusterNotFoundFault' });
+    });
+    await provider().delete('Redis', 'c', TYPE, {});
+    expect(deletes).toBe(1);
+  });
+
+  it('deletes a cluster whose create ended failed, and one that someone else deletes', async () => {
+    for (const end of ['failed', 'deleting']) {
+      const statuses = [...Array<string>(6).fill('creating'), end, end];
+      let deletes = 0;
+      let gone = false;
+      send.mockReset();
+      send.mockImplementation(async (cmd: { constructor: { name: string } }) => {
+        const missing = Object.assign(new Error('gone'), { name: 'CacheClusterNotFoundFault' });
+        if (cmd.constructor.name === 'DeleteCacheClusterCommand') {
+          deletes++;
+          if (gone) throw missing;
+          if (statuses[0] !== 'failed') throw refusals.Delete(statuses[0]!);
+          gone = true;
+          return {};
+        }
+        if (gone) throw missing;
+        const status = statuses.shift();
+        if (statuses.length === 0) gone = true;
+        return { CacheClusters: [{ CacheClusterStatus: status }] };
+      });
+      await provider().delete('Redis', 'c', TYPE, {});
+      expect(deletes, end).toBe(end === 'failed' ? 2 : 1);
+    }
+  });
 
   it('ends on a status that does not clear by itself', async () => {
     cluster(['creating', 'incompatible-network']);

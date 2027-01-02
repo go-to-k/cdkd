@@ -29,6 +29,7 @@ import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { cacheDeleteWaitMs, MODIFY_DROPPED_AFTER_MS, TERMINAL_CLUSTER_STATUSES } from './shared.js';
 import { cacheClusterAttributes } from './cache-cluster-attributes.js';
+import { isTerminalDbWaitStatus } from '../deletion-protection-compensation.js';
 import { modifyDbInstanceWhenAvailable } from '../db-instance-modify-retry.js';
 import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
 import {
@@ -259,6 +260,17 @@ function isCacheClusterBusy(error: unknown): boolean {
   );
 }
 
+/** AWS deletes a cluster that ended `failed`, and one being deleted is gone in the end. */
+function deleteVerdict(): (status: string) => 'send' | 'wait' | undefined {
+  const sentIn = new Set<string>();
+  return (status) => {
+    if (status === 'deleting') return 'wait';
+    if (!isTerminalDbWaitStatus(status) || sentIn.has(status)) return undefined;
+    sentIn.add(status);
+    return 'send';
+  };
+}
+
 /** A `--no-wait` deploy, a console change or a snapshot can leave the cluster not `available`. */
 export async function sendWhenCacheClusterAvailable(
   this: ElastiCacheProvider,
@@ -278,6 +290,7 @@ export async function sendWhenCacheClusterAvailable(
     action: command === 'destroy' ? 'delete' : 'update',
     command,
     logicalId,
+    ...(command === 'destroy' && { onStatus: deleteVerdict() }),
     onInterrupt: 'ends-on-interrupt',
     remainingMs: enclosingDeadlineRemainingMs(),
   });

@@ -31,15 +31,19 @@ export class RefusedDependentsStack extends cdk.Stack {
     super(scope, id, props);
     const vpc = isolatedVpc(this, '10.44.0.0/16');
 
-    const box = new ec2.Instance(this, 'Box', {
-      vpc,
-      vpcSubnets: ISOLATED,
-      instanceType: new ec2.InstanceType('t4g.nano'),
-      machineImage: ec2.MachineImage.latestAmazonLinux2023({
-        cpuType: ec2.AmazonLinuxCpuType.ARM_64,
-      }),
-      sourceDestCheck: false,
-    });
+    // One upstream for each dependent, as cdkd logs one wait for each upstream.
+    const instance = (name: string): ec2.Instance =>
+      new ec2.Instance(this, name, {
+        vpc,
+        vpcSubnets: ISOLATED,
+        instanceType: new ec2.InstanceType('t4g.nano'),
+        machineImage: ec2.MachineImage.latestAmazonLinux2023({
+          cpuType: ec2.AmazonLinuxCpuType.ARM_64,
+        }),
+        sourceDestCheck: false,
+      });
+    const box = instance('Box');
+    const hop = instance('Hop');
     const group = new elbv2.NetworkTargetGroup(this, 'Group', {
       vpc,
       port: 80,
@@ -48,14 +52,16 @@ export class RefusedDependentsStack extends cdk.Stack {
     new ec2.CfnRoute(this, 'BoxRoute', {
       routeTableId: vpc.isolatedSubnets[0]!.routeTable.routeTableId,
       destinationCidrBlock: '192.0.2.0/24',
-      instanceId: box.instanceId,
+      instanceId: hop.instanceId,
     });
 
     const nlb = new elbv2.NetworkLoadBalancer(this, 'Nlb', { vpc, vpcSubnets: ISOLATED });
+    // AWS refuses a load balancer that an endpoint service and a VPC link share.
+    const linkNlb = new elbv2.NetworkLoadBalancer(this, 'LinkNlb', { vpc, vpcSubnets: ISOLATED });
     const service = new ec2.VpcEndpointService(this, 'Service', {
       vpcEndpointServiceLoadBalancers: [nlb],
     });
-    const link = new apigateway.VpcLink(this, 'Link', { targets: [nlb] });
+    const link = new apigateway.VpcLink(this, 'Link', { targets: [linkNlb] });
 
     const db = new rds.DatabaseInstance(this, 'Db', {
       vpc,
@@ -65,12 +71,12 @@ export class RefusedDependentsStack extends cdk.Stack {
       allocatedStorage: 20,
       credentials: rds.Credentials.fromGeneratedSecret('cdkd'),
       backupRetention: cdk.Duration.days(0),
-      deleteAutomatedBackups: true,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
     new cdk.CfnOutput(this, 'VpcId', { value: vpc.vpcId });
     new cdk.CfnOutput(this, 'BoxId', { value: box.instanceId });
+    new cdk.CfnOutput(this, 'HopId', { value: hop.instanceId });
     new cdk.CfnOutput(this, 'GroupArn', { value: group.targetGroupArn });
     new cdk.CfnOutput(this, 'RouteTableId', {
       value: vpc.isolatedSubnets[0]!.routeTable.routeTableId,

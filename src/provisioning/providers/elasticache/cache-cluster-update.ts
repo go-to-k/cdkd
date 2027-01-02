@@ -54,7 +54,6 @@ export async function updateCacheCluster(
     const planNodes = (): ReturnType<typeof this.planNodeChanges> =>
       this.planNodeChanges(logicalId, physicalId, resourceType, properties, previousProperties);
     let nodeChanges = await planNodes();
-    this.warnNotAppliedInPlace(logicalId, properties, previousProperties, nodeChanges.placement);
 
     const modify = ({
       placement,
@@ -99,6 +98,7 @@ export async function updateCacheCluster(
       refused = true;
       await this.getClient().send(new ModifyCacheClusterCommand(modify(nodeChanges)));
     });
+    this.warnNotAppliedInPlace(logicalId, properties, previousProperties, nodeChanges.placement);
 
     this.logger.debug(`Successfully updated CacheCluster ${logicalId}`);
 

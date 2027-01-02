@@ -17,6 +17,7 @@ import { provisionCreateUpdateNode } from '../../../src/deployment/deploy-engine
 import type { DeployRun } from '../../../src/deployment/deploy-engine/execute/run.js';
 import { DeferredReadinessRun } from '../../../src/deployment/deferred-readiness-run.js';
 import { markNonRetryable } from '../../../src/deployment/retryable-errors.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { withRetry } from '../../../src/deployment/retry.js';
 import {
   markAuxiliaryFailure,
@@ -64,6 +65,15 @@ const WAITS: Record<string, () => Error> = {
     markAuxiliaryFailure(wrapped(sdk('InvalidTargetException', 'not in running state')), DEPENDENT),
   // The provider has removed what such a create named before it throws.
   'a failed create whose remnant was removed': () => cc('not ready', 'InvalidRequest', 'made-id'),
+  'a refused Cloud Control update': () =>
+    new CloudControlOperationFailedError(
+      'UPDATE failed: busy',
+      'T',
+      DEPENDENT,
+      'id',
+      'ResourceConflict',
+      'UPDATE'
+    ),
   'an unmeasured refusal': () => wrapped(sdk('SomethingNewException', 'come back later', 409)),
 };
 const NEVER_WAITS: Record<string, () => Error> = {
@@ -82,6 +92,11 @@ const NEVER_WAITS: Record<string, () => Error> = {
     cc('another operation runs', 'ResourceConflict', 'made-id'),
   'a create that named something in an earlier event only': () =>
     noteNamedEarlier(cc('not ready', 'GeneralServiceException')),
+  'an unnamed create that did not stabilize': () => cc('not stable', 'NotStabilized'),
+  'an unnamed create whose handler broke': () => cc('broke', 'InternalFailure'),
+  'a property the handler cannot update': () => cc('no update', 'NotUpdatable'),
+  'handler credentials': () => cc('Forbidden', 'InvalidCredentials'),
+  'an answer that is no refusal': () => wrapped(sdk('ServiceUnavailable', 'broke', 501)),
   'an update AWS may still be applying': () =>
     new CloudControlWaitAbandonedError('lost the poll', 'T', DEPENDENT, 'token', 'UPDATE', 'id'),
   'an update whose status poll was refused': () =>
@@ -329,6 +344,100 @@ describe('the upstream is read before the call, not after its refusal', () => {
       )
     ).rejects.toThrow();
     expect(awaited).not.toHaveBeenCalled();
+  });
+
+  it('does not start the wait past the resource deadline, or after an interrupt', async () => {
+    const awaited = vi.fn(async () => undefined);
+    const refuse = async (): Promise<never> => {
+      throw WAITS['route']!();
+    };
+    await expect(
+      withResourceDeadline(
+        () =>
+          withRetry(
+            async () => {
+              await new Promise((resolve) => setTimeout(resolve, 30));
+              return refuse();
+            },
+            DEPENDENT,
+            { unreadyUpstream: () => awaited, stopAtResourceDeadline: true }
+          ),
+        {
+          warnAfterMs: 5,
+          timeoutMs: 10,
+          onWarn: () => undefined,
+          onTimeout: () => new Error('timed out'),
+        }
+      )
+    ).rejects.toThrow('timed out');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await expect(
+      withRetry(refuse, DEPENDENT, { unreadyUpstream: () => awaited, isInterrupted: () => true })
+    ).rejects.toThrow();
+    expect(awaited).not.toHaveBeenCalled();
+  });
+
+  it("pauses the refused resource's own deadline while it waits", async () => {
+    let sent = 0;
+    await withResourceDeadline(
+      () =>
+        withRetry(
+          async () => {
+            if (++sent === 1) throw WAITS['route']!();
+          },
+          DEPENDENT,
+          {
+            unreadyUpstream: () => () => new Promise((resolve) => setTimeout(resolve, 120)),
+            stopAtResourceDeadline: true,
+          }
+        ),
+      {
+        warnAfterMs: 30,
+        timeoutMs: 60,
+        onWarn: () => undefined,
+        onTimeout: () => new Error('timed out'),
+      }
+    );
+    expect(sent).toBe(2);
+  });
+
+  it('ends the wait when this stack stops, though the upstream never hears of it', async () => {
+    let stopped = false;
+    setTimeout(() => {
+      stopped = true;
+    }, 20);
+    await expect(
+      withRetry(
+        async () => {
+          throw WAITS['route']!();
+        },
+        DEPENDENT,
+        {
+          unreadyUpstream: () => () => new Promise(() => undefined),
+          isInterrupted: () => stopped,
+          onInterrupted: () => new Error('stopped'),
+        }
+      )
+    ).rejects.toThrow('stopped');
+  });
+
+  it('says what AWS refused when the wait itself fails', async () => {
+    const warn = vi.fn();
+    await expect(
+      withRetry(
+        async () => {
+          throw sdk('SomethingNew', 'the instance is not running');
+        },
+        DEPENDENT,
+        {
+          logger: { debug: () => undefined, warn },
+          unreadyUpstream: () => async () => {
+            throw new Error('the upstream failed');
+          },
+        }
+      )
+    ).rejects.toThrow('the upstream failed');
+    expect(warn.mock.calls.flat().join()).toContain('the instance is not running');
   });
 
   it('stops instead of sending again when the deploy was interrupted during the wait', async () => {

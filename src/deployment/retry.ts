@@ -48,7 +48,7 @@ import {
 } from './retryable-errors/late-role-refusal.js';
 import { isNeverClearingRoleRefusal } from './retryable-errors/fresh-role-patterns.js';
 import { isNameCollisionError } from './retryable-errors/name-collision.js';
-import { enclosingDeadlineExpired } from './resource-deadline.js';
+import { enclosingDeadlineExpired, whileEnclosingDeadlinesPaused } from './resource-deadline.js';
 
 export interface RetryLogger {
   debug(message: string): void;
@@ -130,6 +130,29 @@ export type FreshPrincipalAtMs = (options: {
 
 const defaultSleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
+
+const STOP_POLL_MS = 500;
+
+/**
+ * The wait has its own time limit, so this resource's deadline is paused. In a nested stack it
+ * can wait for the stack around it, which does not hear that this stack has failed.
+ */
+async function untilStopped(
+  wait: () => Promise<void>,
+  isInterrupted: (() => boolean) | undefined
+): Promise<void> {
+  let poll: NodeJS.Timeout | undefined;
+  const stopped = new Promise<void>((resolve) => {
+    poll = setInterval(() => {
+      if (isInterrupted?.() === true) resolve();
+    }, STOP_POLL_MS);
+  });
+  try {
+    await whileEnclosingDeadlinesPaused(() => Promise.race([wait(), stopped]));
+  } finally {
+    clearInterval(poll);
+  }
+}
 
 export async function withRetry<T>(
   operation: () => Promise<T>,
@@ -297,15 +320,20 @@ export async function withRetry<T>(
           opts.isInterrupted?.() !== true
         ) {
           upstreamAwaited = true;
-          await awaitUpstream();
+          const refusal = safeMsg`${shownId}: AWS refused it before this wait: ${message}`;
+          opts.logger?.debug(`  ${refusal}`);
+          try {
+            await untilStopped(awaitUpstream, opts.isInterrupted);
+          } catch (waitError) {
+            // The wait's own error is thrown, and it does not hold what AWS said.
+            opts.logger?.warn?.(refusal);
+            throw waitError;
+          }
           if (opts.isInterrupted?.() === true) {
             throw carryCreatedBeforeFailure(
               previousError,
               opts.onInterrupted ? opts.onInterrupted() : new Error('Interrupted')
             );
-          }
-          if (opts.stopAtResourceDeadline === true && enclosingDeadlineExpired()) {
-            throw settle(error);
           }
           // Send once more, even when the schedule is used up.
           attempt -= 1;

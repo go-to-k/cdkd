@@ -40,16 +40,15 @@ A skipped wait still runs, later in the same deploy, in three cases:
 
 - **A call AWS refuses until the resource is ready.** When AWS refuses to
   create or update a resource and something it depends on directly is not
-  ready, cdkd waits for that resource and sends the call once more. This
-  covers every type. Examples are the secret attachment of an RDS instance
+  ready, cdkd waits for that resource and sends the call once more. The
+  refused resource can be of any type. Examples are the secret attachment of an RDS instance
   that is still `creating`, a target group or a route that points at an EC2
   instance that is still `pending`, and a VPC endpoint service on a Network
   Load Balancer that is still `provisioning`. A refusal that waiting cannot
   clear (a malformed request, a missing permission, a name already taken)
   fails at once, and so does a second refusal.
 
-  Where AWS answers such a refusal late, cdkd waits before the first call
-  instead:
+  For three calls cdkd waits before it sends the first one:
   - associating an Elastic IP with an instance this deploy launched or
     restarted (an update that stopped and started it) waits for the instance
     to be `running`;
@@ -79,9 +78,9 @@ or a reference, does not wait for it unless AWS refuses its call. A resource
 that nothing needs this way costs nothing.
 
 A later deploy or destroy can also find a resource that is still being
-created. An update or delete of an RDS, DocumentDB or Neptune instance or an
-ElastiCache cache cluster waits until the resource is `available`, then goes
-on.
+created. An update or delete of an RDS, DocumentDB or Neptune cluster or
+instance, or of an ElastiCache cache cluster, waits until AWS accepts the
+call, then goes on.
 
 Each resource's wait runs once, however many references or custom resources
 need it, and is the same wait the default mode runs, bounded by that type's

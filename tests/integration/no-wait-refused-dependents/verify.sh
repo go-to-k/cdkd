@@ -86,9 +86,11 @@ output_of() { # usage: output_of <state json> <output name>
   [ -n "${value}" ] || fail "no ${2} output"
   printf '%s' "${value}"
 }
-cdkd_deploy() { # usage: cdkd_deploy <log name> <stack>
-  node "${LOCAL_DIST}" deploy "$2" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" \
-    --yes --no-wait 2>&1 | tee "${LOG_DIR}/$1.log"
+cdkd_deploy() { # usage: cdkd_deploy <log name> <stack> [flags...]
+  local log="${LOG_DIR}/$1.log" stack="$2"
+  shift 2
+  node "${LOCAL_DIST}" deploy "${stack}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" \
+    --yes --no-wait "$@" 2>&1 | tee "${log}"
 }
 
 echo "==> Phase 1: deploy the cache cluster with --no-wait"
@@ -102,8 +104,10 @@ cache_status() {
 [ "$(cache_status "${FIRST_ID}")" = "creating" ] || fail "${FIRST_ID} is not creating, so the update below tests nothing"
 
 echo "==> Phase 2: update it while it is creating, and add a second cluster"
-CDKD_TEST_UPDATE=true cdkd_deploy cache-2 "${CACHE_STACK}" \
+CDKD_TEST_UPDATE=true cdkd_deploy cache-2 "${CACHE_STACK}" --verbose >/dev/null \
   || fail "the update of a creating cache cluster failed (#10035)"
+grep -q "update refused as not 'available'" "${LOG_DIR}/cache-2.log" \
+  || fail "AWS did not refuse the update, so the run tests nothing"
 CACHE_STATE="$(state_json "${CACHE_STACK}")"
 [ "$(output_of "${CACHE_STATE}" FirstId)" = "${FIRST_ID}" ] || fail "the update replaced the cache cluster"
 RETENTION="$(aws elasticache describe-cache-clusters --region "${REGION}" --cache-cluster-id "${FIRST_ID}" \
@@ -120,13 +124,21 @@ if [ "$(cache_status "${SECOND_ID}")" != "creating" ]; then
   node "${LOCAL_DIST}" destroy "${CACHE_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force || fail "the cache destroy failed"
   CDKD_TEST_UPDATE=false cdkd_deploy cache-3b "${CACHE_STACK}" || fail "the cache redeploy failed"
   CACHE_STATE="$(state_json "${CACHE_STACK}")"
+  OLD_IDS=("${FIRST_ID}" "${SECOND_ID}")
   FIRST_ID="$(output_of "${CACHE_STATE}" FirstId)"
   SECOND_ID="${FIRST_ID}"
+  for id in "${OLD_IDS[@]}"; do
+    assert_gone "cache cluster ${id} still exists after the first destroy" \
+      aws elasticache describe-cache-clusters --region "${REGION}" --cache-cluster-id "${id}"
+  done
   CACHE_VPC="$(output_of "${CACHE_STATE}" VpcId)"
   [ "$(cache_status "${FIRST_ID}")" = "creating" ] || fail "${FIRST_ID} is not creating, so the destroy below tests nothing"
 fi
 node "${LOCAL_DIST}" destroy "${CACHE_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force \
-  || fail "the destroy of a creating cache cluster failed (#10035)"
+  --verbose >"${LOG_DIR}/cache-destroy.log" 2>&1 \
+  || { tail -30 "${LOG_DIR}/cache-destroy.log" >&2; fail "the destroy of a creating cache cluster failed (#10035)"; }
+grep -q "delete refused as not 'available'" "${LOG_DIR}/cache-destroy.log" \
+  || fail "AWS did not refuse the delete, so the run tests nothing"
 for id in "${FIRST_ID}" "${SECOND_ID}"; do
   assert_gone "cache cluster ${id} still exists after destroy" \
     aws elasticache describe-cache-clusters --region "${REGION}" --cache-cluster-id "${id}"
@@ -138,11 +150,12 @@ echo "==> Phase 4: deploy the refused dependents with --no-wait"
 cdkd_deploy refused "${STACK}" \
   || fail "the --no-wait deploy failed: AWS refused a dependent (#10034)"
 OUT="$(cat "${LOG_DIR}/refused.log")"
-for upstream in Box Db; do
+for upstream in Box Hop Nlb Db; do
   grep -qE "Waiting for ${upstream}[A-F0-9]{8} .*AWS refused .*, which depends on it" <<<"${OUT}" \
     || fail "nothing was refused for ${upstream}, so the run tests nothing"
 done
-grep -qE "Waiting for Nlb[A-F0-9]{8} " <<<"${OUT}" || fail "nothing waited for the load balancer"
+grep -qE "Waiting for LinkNlb[A-F0-9]{8} .*a VPC link fails unless" <<<"${OUT}" \
+  || fail "the VPC link did not wait for its load balancer"
 
 STATE="$(state_json "${STACK}")"
 BOX_ID="$(output_of "${STATE}" BoxId)"
@@ -160,7 +173,8 @@ TARGET="$(aws elbv2 describe-target-health --region "${REGION}" --target-group-a
 [ "${TARGET}" = "${BOX_ID}" ] || fail "the target group holds '${TARGET}', expected ${BOX_ID}"
 ROUTE="$(aws ec2 describe-route-tables --region "${REGION}" --route-table-ids "${ROUTE_TABLE}" \
   --query "RouteTables[0].Routes[?DestinationCidrBlock=='192.0.2.0/24'].InstanceId" --output text)"
-[ "${ROUTE}" = "${BOX_ID}" ] || fail "the route points at '${ROUTE}', expected ${BOX_ID}"
+HOP_ID="$(output_of "${STATE}" HopId)"
+[ "${ROUTE}" = "${HOP_ID}" ] || fail "the route points at '${ROUTE}', expected ${HOP_ID}"
 SERVICE_LB="$(aws ec2 describe-vpc-endpoint-service-configurations --region "${REGION}" \
   --service-ids "${SERVICE_ID}" --query 'ServiceConfigurations[0].NetworkLoadBalancerArns[0]' --output text)"
 [ "${SERVICE_LB}" = "${NLB_ARN}" ] || fail "the endpoint service serves '${SERVICE_LB}'"
@@ -179,6 +193,8 @@ assert_gone "DB instance ${DB_ID} still exists after destroy" aws rds describe-d
 assert_gone "load balancer still exists after destroy" aws elbv2 describe-load-balancers --region "${REGION}" --load-balancer-arns "${NLB_ARN}"
 assert_gone "target group still exists after destroy" aws elbv2 describe-target-groups --region "${REGION}" --target-group-arns "${GROUP_ARN}"
 assert_gone "VPC link ${LINK_ID} still exists after destroy" aws apigateway get-vpc-link --region "${REGION}" --vpc-link-id "${LINK_ID}"
+assert_gone "endpoint service ${SERVICE_ID} still exists after destroy" aws ec2 describe-vpc-endpoint-service-configurations --region "${REGION}" --service-ids "${SERVICE_ID}"
+assert_gone "secret still exists after destroy" aws secretsmanager describe-secret --region "${REGION}" --secret-id "${SECRET_ARN}"
 assert_gone "VPC ${VPC_ID} still exists after destroy" aws ec2 describe-vpcs --region "${REGION}" --vpc-ids "${VPC_ID}"
 for s in "${STACK}" "${CACHE_STACK}"; do
   assert_gone "state of ${s} still exists after destroy" \
