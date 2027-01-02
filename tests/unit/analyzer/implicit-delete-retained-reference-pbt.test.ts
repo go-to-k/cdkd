@@ -242,6 +242,22 @@ describe('delete a retained reference before its target (#8260)', () => {
     expect([...cases.keys()]).toEqual([]);
   });
 
+  it('orders a stage before the documentation version it keeps, of the same API only (#10009)', () => {
+    const version = { resourceType: 'AWS::ApiGateway::DocumentationVersion', properties: {} };
+    const state = stack({
+      Holder: {
+        resourceType: 'AWS::ApiGateway::Stage',
+        physicalId: 'live',
+        properties: { RestApiId: 'abcdefghij' },
+        observedProperties: { DocumentationVersion: 'v 1.0/beta' },
+      },
+      Target: { ...version, physicalId: 'v 1.0/beta|abcdefghij' },
+      OtherApi: { ...version, physicalId: 'v 1.0/beta|zzzzzzzzzz' },
+      OtherVersion: { ...version, physicalId: 'v2|abcdefghij' },
+    });
+    expect(computeImplicitDeleteEdges(state.resources)).toEqual([{ before: 'Holder', after: 'Target' }]);
+  });
+
   it('orders a kept integration ConnectionId before a REST API VPC link too, for a WebSocket API (#8040)', () => {
     for (const type of ['AWS::ApiGateway::VpcLink', 'AWS::ApiGatewayV2::VpcLink']) {
       const target = { resourceType: type, physicalId: 'link12', properties: {} };

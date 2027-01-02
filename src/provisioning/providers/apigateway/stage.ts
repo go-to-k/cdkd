@@ -21,7 +21,6 @@ import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import {
   STAGE_KEPT_ON_REMOVAL,
   STAGE_REFERENTS,
-  keptReferentDetachOps,
   warnKeptMethodSettingFields,
   accessLogFormatClears,
   withKeptAccessLogMembers,
@@ -41,6 +40,7 @@ import {
   type CfnStageMethodSetting,
   buildMethodSettingsPatchOps,
 } from './shared.js';
+import { withMovedReferentsKept } from './stage-referent-detach.js';
 import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 /** Must make no AWS call: a destroy-then-create replacement runs it BEFORE deleting the old stage. */
@@ -306,9 +306,9 @@ export async function updateStage(
 
   const patchOperations: Array<{ op: 'replace' | 'remove'; path: string; value?: string }> = [];
 
-  // Removed STAGE_KEPT_ON_REMOVAL settings are kept, as CloudFormation does, except a certificate
-  // or canary whose referent this deploy deletes: it is detached.
-  const desired = withKeptRemovals(
+  // Removed STAGE_KEPT_ON_REMOVAL settings are kept, as CloudFormation does, except one whose
+  // referent this deploy deletes: it is detached while the live stage still holds it.
+  let desired = withKeptRemovals(
     STAGE_KEPT_ON_REMOVAL,
     properties,
     previousProperties,
@@ -316,7 +316,14 @@ export async function updateStage(
     `${logicalId} (${resourceType})`,
     STAGE_REFERENTS
   );
-  patchOperations.push(...keptReferentDetachOps(desired, previousProperties, keep));
+  if (keep.kind === 'template') {
+    desired = await withMovedReferentsKept(
+      this.apiGatewayClient,
+      { restApiId, stageName: physicalId },
+      desired,
+      previousProperties
+    );
+  }
 
   // Must precede `/canarySettings/*` ops: a canary added without DeploymentId takes the stage's
   // deployment when they apply.

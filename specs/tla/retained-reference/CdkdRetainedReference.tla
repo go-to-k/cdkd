@@ -8,6 +8,8 @@
      src/analyzer/connect-campaign-delete-edges.ts
      src/cli/commands/destroy-runner/superseded-schedule.ts
      src/deployment/deploy-engine/dependencies.ts
+     src/provisioning/providers/apigateway/removal-restore.ts
+     src/provisioning/providers/apigateway/stage-referent-detach.ts
 
    Drop models a successful update, including null removal. The template
    dependency disappears and the readback still names the policy. Each id
@@ -136,4 +138,49 @@ ApiSpec == ApiStart /\ [][Next]_vars
 
 ExactApiEdges ==
   \A a \in apps, p \in policies : Uses(a, p) <=> live[a] = p
+
+(* #10009, recurrence of #7538: a Stage (App) that STAYS in the stack keeps a
+   removed DocumentationVersion, ClientCertificateId or CanarySetting, and the
+   same or a later deploy removes the resource it names (Policy). No order
+   helps, as the holder is never deleted. With Recover the stage lets go first,
+   in its own update (removal-restore.ts#withKeptRemovals) or when the delete
+   is refused (stage-referent-detach.ts#detachStackStages); a refused delete is
+   sent again only after that. live moves with an edit made outside cdkd too, so
+   the live value decides, never observed. *)
+Removable(p) == p \in policies /\ \A a \in declared : live[a] # p
+
+Detach(a) ==
+  /\ Recover /\ a \notin declared /\ live[a] \in Policies /\ Removable(live[a])
+  /\ live' = [live EXCEPT ![a] = "none"]
+  /\ UNCHANGED <<observed, declared, apps, policies, old, user, base, refused>>
+
+StayDelete(p) ==
+  /\ declared # Apps /\ ~refused /\ Removable(p)
+  /\ Recover => \A a \in apps : live[a] # p
+  /\ refused' = (\E a \in apps : live[a] = p)
+  /\ policies' = IF refused' THEN policies ELSE policies \ {p}
+  /\ UNCHANGED <<live, observed, declared, apps, old, user, base>>
+
+(* A hand edit moves a stage that keeps a value to another policy still there. *)
+Edit(a) ==
+  /\ a \notin declared /\ live[a] \in Policies
+  /\ \E p \in policies : live' = [live EXCEPT ![a] = p]
+  /\ UNCHANGED <<observed, declared, apps, policies, old, user, base, refused>>
+
+StayNext ==
+  \/ Drop
+  \/ \E a \in Apps : Detach(a) \/ (~refused /\ Edit(a))
+  \/ \E p \in Policies : StayDelete(p)
+
+StaySpec ==
+  /\ Start(Apps) /\ old = {}
+  /\ [][StayNext]_vars
+  /\ \A a \in Apps : SF_vars(Detach(a))
+  /\ \A p \in Policies : SF_vars(StayDelete(p))
+
+(* A detach that never lands leaves the delete waiting forever. *)
+RemovedGoes ==
+  \A p \in Policies : (declared # Apps /\ Removable(p)) ~> (p \notin policies)
+
+DeclaredKept == \A a \in declared : live[a] \in policies
 ===========================================================================

@@ -291,6 +291,17 @@ if [ "$(printf '%s' "${FILL_RECORD}" | jq -r 'if type == "object" then has("Depl
 fi
 echo "    canaryfill stage's canary created on the stage's deployment ${FILL_STAGE_DEP}; record keeps the template's block (issue #8647)"
 
+stage_docs() { # usage: stage_docs <stage name> -> its documentationVersion, or ''
+  aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" --stage-name "$1" \
+    | jq -r '.documentationVersion // empty'
+}
+DOCS_P1="$(stage_docs "${STAGE_NAME}") $(stage_docs "${UNNAMED_STAGE}")"
+if [ "${DOCS_P1}" != "docs-main docs-unnamed" ]; then
+  echo "FAIL: issue #10009 baseline — the stages hold documentation versions '${DOCS_P1}', expected 'docs-main docs-unnamed'" >&2
+  exit 1
+fi
+echo "    both stages hold their documentation versions (issue #10009 baseline)"
+
 echo "==> Phase 1: drift read-back (expect no drift)"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    drift clean after deploy"
@@ -375,6 +386,13 @@ aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" \
   || { echo "FAIL: issue #7366 — the unnamed stage ${UNNAMED_STAGE} is gone after the redeploy" >&2; exit 1; }
 echo "    unnamed stage kept its generated name across the redeploy"
 
+DOCS_P2="$(stage_docs "${STAGE_NAME}")"
+if [ "${DOCS_P2}" != "docs-main" ]; then
+  echo "FAIL: issue #10009 — documentationVersion '${DOCS_P2}' after its removal, expected docs-main kept while the version stays (CloudFormation keeps it)" >&2
+  exit 1
+fi
+echo "    documentationVersion kept while its version stays (issue #10009)"
+
 echo "==> Phase 2: drift read-back (expect no drift over the kept values)"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    drift clean after update"
@@ -422,7 +440,15 @@ assert_gone "issue #7538 — canary deployment ${UNNAMED_CANARY_DEP} still exist
   aws apigateway get-deployment --region "${REGION}" --rest-api-id "${API_ID}" --deployment-id "${UNNAMED_CANARY_DEP}"
 echo "    unnamed stage detached; its certificate and canary deployment deleted (issue #7538)"
 
-echo "==> Phase 2e: re-deploy removing the client certificate the main stage still holds"
+if [ -n "$(stage_docs "${UNNAMED_STAGE}")" ]; then
+  echo "FAIL: issue #10009 — the unnamed stage still holds a documentation version after it left the stack" >&2
+  exit 1
+fi
+assert_gone "issue #10009 — documentation version docs-unnamed still exists after its removal" \
+  aws apigateway get-documentation-version --region "${REGION}" --rest-api-id "${API_ID}" --documentation-version docs-unnamed
+echo "    unnamed stage detached; its documentation version deleted (issue #10009)"
+
+echo "==> Phase 2e: re-deploy removing the client certificate + documentation version the main stage still holds"
 CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_REFERENT_REMOVAL=true CDKD_TEST_CERT_REMOVAL=true \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 MAIN_CERT_P2E="$(aws apigateway get-stage --region "${REGION}" --rest-api-id "${API_ID}" \
@@ -434,6 +460,13 @@ fi
 assert_gone "issue #7538 — certificate ${CERT_ID_LIVE} still exists after its removal" \
   aws apigateway get-client-certificate --region "${REGION}" --client-certificate-id "${CERT_ID_LIVE}"
 echo "    stage ${STAGE_NAME} detached; its kept certificate deleted (issue #7538)"
+if [ -n "$(stage_docs "${STAGE_NAME}")" ]; then
+  echo "FAIL: issue #10009 — stage ${STAGE_NAME} still holds a documentation version after it left the stack" >&2
+  exit 1
+fi
+assert_gone "issue #10009 — documentation version docs-main still exists after its removal" \
+  aws apigateway get-documentation-version --region "${REGION}" --rest-api-id "${API_ID}" --documentation-version docs-main
+echo "    stage ${STAGE_NAME} detached; its kept documentation version deleted (issue #10009)"
 echo "==> Phase 2e: drift read-back (expect no drift)"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    drift clean after the certificate removal"
