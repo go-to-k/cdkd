@@ -11,6 +11,8 @@ export const RESULT_FIELDS: Record<keyof FailedOpReplayResult | keyof PerformRol
   skipped:
     'ops left as the failed deploy left them: the automatic rollback keeps the whole segment; `cdkd rollback` pops it after the warning',
   interrupted: 'a Ctrl-C stopped the replay: every caller keeps the whole segment',
+  heldForNewer:
+    'the ops the replay left for a newer record that still reads them, closed over its own order: `cdkd rollback` keeps the segment and holds them',
   orphaned: 'resources left in AWS under DeletionPolicy Retain: every caller saves them on `StackState.orphans`',
   rolledBackCreates: "CREATEs taken back: the caller retires each logical id's name generation",
   regeneratedSecrets: 'secrets whose revert regenerated their value: carried to the segments left in the journal',

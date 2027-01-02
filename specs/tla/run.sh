@@ -57,6 +57,7 @@ BUG_CONFIGS="$BUG_CONFIGS cognito-removals/C-prefix:NoStaleText cognito-removals
 BUG_CONFIGS="$BUG_CONFIGS cognito-removals/R-prefix:NoUnrelatedRestore cognito-removals/D-prefix:NoSiblingLoss"
 # observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
 CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1 observed-restore/LL observed-restore/RX"
+CI_CONFIGS="$CI_CONFIGS observed-restore/Audit"
 CI_CONFIGS="$CI_CONFIGS create-settle/S"
 # capture-baseline/CdkdCaptureBaseline.tla (#8569, #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141, #9184, #9606, #9673, #9789).
 CI_CONFIGS="$CI_CONFIGS capture-baseline/B"
@@ -83,6 +84,9 @@ CI_CONFIGS="$CI_CONFIGS live-identity/LI-9741"
 BUG_CONFIGS="$BUG_CONFIGS live-identity/LI-9741-acts:NeverActs live-identity/LI-9741-acts-carried:NeverActsCarried live-identity/LI-9741-nocheck-prefix:NoStaleAct live-identity/LI-9741-compare-record-not-aws-prefix:NoStaleAct live-identity/LI-9741-chain-without-replaced-identity-prefix:NoStaleAct live-identity/LI-9741-same-id-unchecked-prefix:NoStaleAct live-identity/LI-9445-stamp-on-skip-prefix:DoneSettled"
 CI_CONFIGS="$CI_CONFIGS kept-creates/K kept-creates/K-chain"
 BUG_CONFIGS="$BUG_CONFIGS kept-creates/K-prefix:NoDeleteReadByNewer kept-creates/K-chain-prefix:NoDeleteReadByNewer kept-creates/K-restored-prefix:RefusesOnlyForLeft kept-creates/K-stale-proof:NoDeleteReadByNewer kept-creates/K-uncontained-prefix:OwnSegmentRuns kept-creates/K-unrecorded-prefix:NoDeleteReadByNewer kept-creates/K-leave-prefix:NoDeleteReadByNewer"
+# finish-segment/CdkdFinishSegment.tla (#9469): a segment a newer record reads runs all but what it holds.
+CI_CONFIGS="$CI_CONFIGS finish-segment/F finish-segment/F-failed finish-segment/F-inert finish-segment/F-moved finish-segment/F-shares finish-segment/F-shares-inert"
+BUG_CONFIGS="$BUG_CONFIGS finish-segment/F-prefix:FinishesUnheld finish-segment/F-anyway:NoReadOfGone finish-segment/F-walk:NoReadOfGone finish-segment/F-order:NoReadOfGone finish-segment/F-drop:NoReadOfGone finish-segment/F-await:NoReadOfGone finish-segment/F-forget:NoOrphan finish-segment/F-plan:PlanShowsEveryAct finish-segment/F-stale-prefix:NoReadOfGone finish-segment/F-moved-prefix:NoReadOfGone finish-segment/F-moved-plan:PlanShowsEveryAct finish-segment/F-shares-prefix:NoReadOfGone"
 # moved-id-cleanup/CdkdMovedIdCleanup.tla (#9470).
 CI_CONFIGS="$CI_CONFIGS moved-id-cleanup/M moved-id-cleanup/M-forget"
 BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-prefix:NoReaderOnDeletedId moved-id-cleanup/M-left-prefix:NoReaderOnDeletedId moved-id-cleanup/M-seg-prefix:NoReaderOnDeletedId"
@@ -199,7 +203,9 @@ observed-restore/BlindUnsettledReset:UnsettledRetryNeverInvents
 observed-restore/K1-prefix:DeclaredIsApplied observed-restore/K2:RollbackRestoresPreDeployStrict
 observed-restore/L:UnsettledRetryNeverInvents
 observed-restore/LL-prefix:RollbackRestoresPreDeploy
-observed-restore/RX-prefix:RevertCompletes"
+observed-restore/RX-prefix:RevertCompletes
+observed-restore/Audit-prefix:RemovalKeepsLive
+observed-restore/AuditRetry-prefix:DeclaredIsApplied"
 # late-apply/CdkdLateApply.tla (#8098; SR: #8453; removals: #8464, #8493, #8509; DR: #8610; LV: #9108).
 CI_CONFIGS="$CI_CONFIGS late-apply/LA late-apply/SR late-apply/DR late-apply/DR-add late-apply/LV"
 BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores late-apply/SR-prefix:SettledShown late-apply/LA-removal-prefix:RollbackRestores late-apply/LA-detect-removal-prefix:RecordTruthful late-apply/LA-fwd-prefix:RollbackRestores late-apply/DR-prefix:RecordTruthful late-apply/DR-add-prefix:RecordTruthful late-apply/LV-prefix:RevertKeepsDeploy late-apply/LV-partial-prefix:RevertKeepsDeploy late-apply/LV-removal-cc-prefix:RevertKeepsRemoval"
@@ -291,7 +297,8 @@ BUG_CONFIGS="$BUG_CONFIGS response-url/U-prefix:NoLostAnswer response-url/U-stop
 CI_CONFIGS="$CI_CONFIGS dependent-release/W"
 BUG_CONFIGS="$BUG_CONFIGS dependent-release/W-prefix:NoLeftover dependent-release/W-9887-prefix:NoLeftover dependent-release/W-always:NoLongWaitOnStandingHold dependent-release/W-named:NoLongWaitOnStandingHold"
 # deadline-retry/CdkdDeadlineRetry.tla (#8836).
-CI_CONFIGS="$CI_CONFIGS deadline-retry/D"
+CI_CONFIGS="$CI_CONFIGS deadline-retry/D deadline-retry/Elapsed"
+BUG_CONFIGS="$BUG_CONFIGS deadline-retry/Elapsed-prefix:NoEarlyPollTimeout"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-prefix:NoAttemptAfterTimeout"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-unshared-final:NoGuardLeftStripped"
 # #8837: provider loops stop at the deadline; cleanups keep going.
@@ -496,6 +503,7 @@ module_for() {
     deadline-retry) echo CdkdDeadlineRetry.tla ;;
     superseded-entries) echo CdkdSupersededEntries.tla ;;
     kept-creates) echo CdkdKeptCreates.tla ;;
+    finish-segment) echo CdkdFinishSegment.tla ;;
     moved-id-cleanup) echo CdkdMovedIdCleanup.tla ;;
     retained-copies) echo CdkdRetainedCopies.tla ;;
     repoint-plan) echo CdkdRepointPlan.tla ;;
@@ -731,7 +739,7 @@ mbt() {
 # checks the i-th model of CI_SPLIT_MODELS, and part n every other model, so
 # the parts cover CI_CONFIGS whatever is added to it. n must be one more than
 # the models listed, so a matrix that drops a part is refused, not left short.
-CI_SPLIT_MODELS="rollback-order lock repoint-plan"
+CI_SPLIT_MODELS="rollback-order lock repoint-plan finish-segment"
 
 ci_configs() {
   local sel=${1:-} split i n entry model m hit

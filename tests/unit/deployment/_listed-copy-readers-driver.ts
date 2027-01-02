@@ -14,10 +14,8 @@ import {
 } from '../../../src/deployment/rollback-executor/replay-delete-marks.js';
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { orphanReaders, replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
-import {
-  newerReaderHit,
-  newerReaderRefusal,
-} from '../../../src/deployment/rollback-executor/newer-readers-preflight.js';
+import { newerReaderRefusal } from '../../../src/deployment/rollback-executor/newer-readers-preflight.js';
+import { segmentHolds } from '../../../src/deployment/rollback-executor/segment-holds.js';
 import {
   supersededAfterRollback,
   supersededResourcesOf,
@@ -646,8 +644,13 @@ export async function runScenario(sc: Scenario) {
   const parts = steps.filter((s) => s.startsWith('T:')).map((s) => s.slice(2));
   const stamps: Array<[string, ReversalFact]> = [];
   const moves: Map<string, ReadonlyMap<string, string>> = sc.revisionMoves ?? new Map();
-  const replayOps = (segmentOps: CompletedOperation[], orphanLogicalIds?: Set<string>) =>
+  const replayOps = (
+    segmentOps: CompletedOperation[],
+    orphanLogicalIds?: Set<string>,
+    heldForNewer?: ReadonlySet<string>
+  ) =>
     replayRollback(segmentOps, state, 'S', ctx, {
+      ...(heldForNewer !== undefined && { heldForNewer }),
       // A multi-segment scenario keeps each segment's replay on moves of its own.
       ...((sc.revisionMoves !== undefined || sc.segments === undefined) && { revisionMoves: moves as never }),
       ...(sc.stampReversals === true && {
@@ -667,6 +670,7 @@ export async function runScenario(sc: Scenario) {
   /** Per segment reached, newest first: the ids newer segments' deploys wrote. */
   const newerSeen: string[][] = [];
   let refusal: Error | undefined;
+  let held: ReturnType<typeof segmentHolds> | undefined;
   let result: Awaited<ReturnType<typeof replayRollback>>;
   if (sc.segments === undefined) {
     result = await replayOps(ops);
@@ -751,11 +755,12 @@ export async function runScenario(sc: Scenario) {
       const newerIds = new Set(superseded[i]);
       newerSeen.push([...newerIds].sort());
       const orphans = i === 0 && sc.orphanOlderTarget === true ? new Set(['T']) : undefined;
-      // As `cdkd rollback` does before each segment: a refusal stops the run, nothing replayed.
-      const hit =
+      // As `cdkd rollback` does before each segment: what a newer record reads is held, the rest
+      // runs, and the segment stays with every older one; a nested child refuses it whole.
+      const holds =
         sc.unsharedSegments === true
           ? undefined
-          : newerReaderHit({
+          : segmentHolds({
               operations: bySegment[i]!,
               failedOperations: [],
               stateResources: state,
@@ -767,16 +772,19 @@ export async function runScenario(sc: Scenario) {
                 state,
                 orphans ?? new Set()
               ),
+              laterFailed: [],
             });
-      if (hit !== undefined) {
-        refusal = newerReaderRefusal(hit, 'S', sc.nested === true);
+      if (holds !== undefined && holds.hits.length > 0 && sc.nested === true) {
+        refusal = newerReaderRefusal(holds.hits[0]!, 'S', true);
         total.failures++;
         break;
       }
-      last = await replayOps(bySegment[i]!, orphans);
+      if (holds !== undefined && holds.held.size > 0) held = holds;
+      last = await replayOps(bySegment[i]!, orphans, held?.held);
       total.failures += last.failures;
       total.warnings += last.warnings;
       total.skipped += last.skipped;
+      if (held !== undefined) break;
       if (i > 0) {
         for (const id of newerIds) superseded[i - 1]!.add(id);
         for (const op of bySegment[i]!) superseded[i - 1]!.add(op.logicalId);
@@ -800,6 +808,8 @@ export async function runScenario(sc: Scenario) {
     steps,
     newerSeen,
     refusal,
+    /** The segment the run finished with ops held, after which no older one ran. */
+    held,
     ops,
     stamps,
     /** The run's revision moves, whose re-created copies a journal driver saves for a re-run. */

@@ -73,6 +73,13 @@ const ACT: Readonly<Record<RollbackActionKind | FailedOpActionKind, Act>> = {
   'skip-failed-type-change': 'none',
 };
 
+// Read from the flag and the op alone. A stale refusal is not: another record, or a link a step
+// notes, may lift it, so it stays held like any recorded op.
+const INERT: ReadonlySet<RollbackActionKind | FailedOpActionKind> = new Set([
+  'orphan-flag',
+  'refuse-replacement-routing',
+]);
+
 export interface NewerReaderHit {
   /** The record a newer segment's deploy wrote. */
   reader: string;
@@ -88,7 +95,7 @@ export interface NewerReaderHit {
  * acted on here. Verdicts are the run's own (`replay-view.ts`); where one cannot be predicted the
  * check takes the refusing side.
  */
-export function newerReaderHit(args: {
+export type NewerReaderArgs = {
   /** As journaled: the run's view maps them as the replay does. */
   operations: readonly CompletedOperation[];
   /** The failed ops this segment's passes replay. */
@@ -101,10 +108,28 @@ export function newerReaderHit(args: {
   orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
   /** The copies a policy left live that this segment must not change the reads of (`copiesBeside`). */
   leftLive?: readonly LeftLiveReaderCopy[];
-}): NewerReaderHit | undefined {
+};
+
+export function newerReaderHit(args: NewerReaderArgs): NewerReaderHit | undefined {
+  return newerReaderHits(args).hits[0];
+}
+
+/**
+ * Every hit, which ids of this segment a record that stays may be sent a call on, and which
+ * completed ops refuse their replacement's routing or take `--orphan`: verdicts no earlier step
+ * changes, and neither sends a call.
+ */
+export function newerReaderHits(args: NewerReaderArgs): {
+  hits: NewerReaderHit[];
+  acting: ReadonlySet<string>;
+  inert: ReadonlySet<string>;
+} {
   const { stateResources } = args;
   const leftLive = args.leftLive ?? [];
-  if (args.newerIds.size === 0 && leftLive.length === 0) return undefined;
+  const hits: NewerReaderHit[] = [];
+  const inert = new Set<string>();
+  const none = { hits, acting: new Set<string>(), inert };
+  if (args.newerIds.size === 0 && leftLive.length === 0) return none;
   // Listed copies matter only when a step notes a re-created copy, which classifying never does.
   const view = replayRunView(args.moves, () => []);
   const operations = replayRunOperations(args.operations, stateResources, view);
@@ -139,6 +164,7 @@ export function newerReaderHit(args: {
   };
   for (const op of operations) {
     const verdict = verdictOf(op);
+    if (INERT.has(verdict)) inert.add(op.logicalId);
     note(op.logicalId, ACT[verdict], ACT[verdict] !== 'none' && verdict !== 'restore-policies');
   }
   // The failed-op pass takes no `--orphan` hold: its drop counts as a change, which none stops.
@@ -157,16 +183,17 @@ export function newerReaderHit(args: {
   // may be any.
   for (const copy of [...leftLive].sort((a, b) => (a.physicalId < b.physicalId ? -1 : 1))) {
     const reads = copy.readsUnknown === true ? [...sending] : (copy.reads ?? []);
-    const target = [...reads].sort().find((id) => id !== copy.logicalId && sending.has(id));
-    if (target !== undefined) {
-      return {
+    for (const target of [...reads].sort()) {
+      if (target === copy.logicalId || !sending.has(target)) continue;
+      hits.push({
         reader: copy.logicalId,
         target,
         copy: { physicalId: copy.physicalId, resourceType: copy.resourceType },
-      };
+      });
     }
   }
-  if (acting.size === 0 || args.newerIds.size === 0) return undefined;
+  const out = { hits, acting: new Set(acting.keys()), inert };
+  if (acting.size === 0 || args.newerIds.size === 0) return out;
   // `orphanReaders` keeps a copy from being dropped, never from a change: an `--orphan` reader is
   // left out only while every act on what it reads here is a drop the run holds.
   const heldForOrphan = (id: string): boolean => {
@@ -196,13 +223,13 @@ export function newerReaderHit(args: {
     const id = queue.shift()!;
     const reader = reachedFrom.get(id)!;
     for (const dep of stringDependencies(stateResources[id]?.dependencies)) {
-      if (dep !== reader && acting.has(dep)) return { reader, target: dep };
+      if (dep !== reader && acting.has(dep)) hits.push({ reader, target: dep });
       if (!unowned.has(dep) || reachedFrom.has(dep)) continue;
       reachedFrom.set(dep, reader);
       queue.push(dep);
     }
   }
-  return undefined;
+  return out;
 }
 
 /**

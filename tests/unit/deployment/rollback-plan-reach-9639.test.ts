@@ -85,7 +85,7 @@ describe('a move decides only the rows it reaches (#9639)', () => {
       state: { G: withD(2), D: topic('d-1', 'new') },
     };
     const older = (await planText(journal)).split('Segment 1/2')[1] ?? '';
-    expect(older).toMatch(/^ {4}(May be REFUSED at run time|REFUSED):/m);
+    expect(older).toMatch(/^ {4}(May be HELD at run time:|HELD) /m);
   });
 
   it('a custom reader outside the journal that a move reaches leaves the older check to the run', async () => {
@@ -100,7 +100,7 @@ describe('a move decides only the rows it reaches (#9639)', () => {
       },
     };
     const older = (await planText(journal)).split('Segment 1/2')[1] ?? '';
-    expect(older).toMatch(/^ {4}(May be REFUSED at run time|REFUSED):/m);
+    expect(older).toMatch(/^ {4}(May be HELD at run time:|HELD) /m);
   });
 
   it("a failed custom resource's own move, with no reader, leaves the older check to the run", async () => {
@@ -126,7 +126,7 @@ describe('a move decides only the rows it reaches (#9639)', () => {
       revertFailed: true,
     };
     const older = (await planText(journal)).split('Segment 1/2')[1] ?? '';
-    expect(older).toMatch(/^ {4}(May be REFUSED at run time|REFUSED):/m);
+    expect(older).toMatch(/^ {4}(May be HELD at run time:|HELD) /m);
   });
 
   it("an older segment's row a replacement's move reaches still shows its worst case", async () => {

@@ -286,7 +286,8 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     const shown = await plan([older, newer], state, [listedRow('Q', record('q-old', ['R']))]);
     expect(shown).toMatch(/decided at run time/);
     expect(shown).not.toMatch(/^ +REFUSED:/m);
-    expect(shown).toMatch(/May be REFUSED at run time/);
+    // A top-level stack holds what a newer record reads and runs the rest (#9469).
+    expect(shown).toMatch(/May be HELD at run time/);
     expect(planDeletes(shown, 'T')).toBe(true);
   });
 

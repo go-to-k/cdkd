@@ -6,68 +6,60 @@ to PR #1085). PR #1085 shipped the Windows / ONTAP / OpenZFS variants but
 live-integ-verified only OpenZFS `SINGLE_AZ_1`; this fixture closes the
 Windows half of that gap (the ONTAP half is `fsx-ontap`).
 
-The type is `ProvisioningType: NON_PROVISIONABLE`, so no Cloud Control
-fallback exists — this fixture is the end-to-end proof of the Windows
-variant mapping. `aws-cdk-lib` ships no Windows-variant L2, so it uses
-the L1 `fsx.CfnFileSystem`.
+The fixture uses the L1 `fsx.CfnFileSystem` and checks the recorded SDK
+route for each file system.
 
 ## Why the directory is created outside cdkd
 
-A Windows file system must join an Active Directory at creation, and the
-only practical option here is an AWS Managed Microsoft AD (a self-managed
-AD would need real domain controllers). **cdkd cannot provision one**:
-AWS reports the directory resource type as
-`ProvisioningType: NON_PROVISIONABLE` and cdkd ships no SDK provider for
-it, so it sits in `src/provisioning/unsupported-types.generated.ts` and
-is pre-flight rejected.
+A Windows file system must join an Active Directory at creation. The
+fixture uses one AWS Managed Microsoft AD for all three joins. Managing
+the directory separately lets the script wait for the directory to be
+active, retrieve its DNS addresses and wait for its ENIs at teardown.
 
-`verify.sh` therefore creates the directory out of band with
+`verify.sh` creates the directory out of band with
 `aws ds create-microsoft-ad`, inside the VPC that the cdkd stack deploys,
 and feeds its id back to the stack through the `FSX_AD_ID` env var:
 
-- `FSX_AD_ID` unset → VPC only.
-- `FSX_AD_ID` set → VPC + the AD-joined Windows file system.
+- `FSX_AD_ID` unset → VPC, dedicated KMS key, join secret and resource
+  policy, and a CloudWatch Logs group under `/aws/fsx/`.
+- `FSX_AD_ID` set → also create three Windows file systems. One uses
+  `ActiveDirectoryId`. The other two use the directory's DNS addresses,
+  domain, OU and delegated FSx administrators group through
+  `SelfManagedActiveDirectoryConfiguration`.
 
-The same switch is what lets phase 5 make cdkd **delete** the file system
-while the VPC still stands, so the file system leaves the domain before
-the domain is deleted. `verify.sh` asserts both the file system and the
-Managed AD are GONE.
+Phase 5 unsets the same variable so the file systems leave the domain
+before the directory is deleted.
 
 ## Resources
 
-- `AWS::FSx::FileSystem` — smallest legal Windows config (see "Cost
-  bounding" below), joined to the out-of-band Managed AD.
+- `AWS::FSx::FileSystem` — three single-AZ file systems provisioned in parallel.
 - `AWS::EC2::VPC` — 2 AZs, public subnets only, no NAT. Two AZs are
   required because `DirectoryVpcSettings.SubnetIds` needs exactly two
-  subnets in **different** Availability Zones. The file system itself is
-  `SINGLE_AZ_1` and uses only the first subnet, and takes the VPC's
-  default security group.
+  subnets in **different** Availability Zones. All three file systems
+  use the first subnet and the VPC's default security group.
 
 ## Cost bounding
 
-Every constrained value is the smallest legal one, verified against the
-FSx / Directory Service APIs (not just the CloudFormation schema — the
-service constraints are stricter):
-
-| Value | Choice | Why this is the floor |
+| Value | Choice | Reason |
 | --- | --- | --- |
-| `DeploymentType` | `SINGLE_AZ_1` | Cheapest Windows deployment type (`MULTI_AZ_1` runs a standby file server) and the only one that allows the 8 MBps throughput tier — `SINGLE_AZ_2` / `MULTI_AZ_1` start at 32 MBps. |
+| `DeploymentType` | `SINGLE_AZ_1` and `SINGLE_AZ_2` | The directory-ID case keeps the original single-AZ type. Both self-managed joins use the second generation. |
 | `StorageType` / `StorageCapacity` | `SSD` / `32` GiB | SSD's minimum is 32 GiB; HDD's is 2000 GiB, so SSD is both the floor and cheaper at this size (FSx for Windows quotas: "Minimum storage capacity, SSD file systems: 32 GiB"). |
-| `ThroughputCapacity` | `8` MBps | The documented minimum throughput capacity, and the lowest member of the valid set 8, 16, 32, 64, 128, 256, 512, 1024, 2048 (`UpdateFileSystemWindowsConfiguration.ThroughputCapacity` docs, `@aws-sdk/client-fsx`). |
+| `ThroughputCapacity` | 8, 16 and 32 MBps | The directory-ID, password and audited secret joins use these tiers respectively. |
 | `AutomaticBackupRetentionDays` | `0` | Disables automatic backups (default is 30), so the run cannot leave chargeable backups behind. |
 | Managed AD `Edition` | `Standard` | The cheaper of `Standard` / `Enterprise`. The `CreateMicrosoftAD` default is `Enterprise`, so it must be passed explicitly. |
-| Managed AD `Name` | `corp.cdkd-integ.com` | Matches the `CreateMicrosoftAD` `Name` pattern, resolves inside the VPC only, and is not a Single Label Domain (FSx rejects SLDs). The NetBIOS short name defaults to `corp`. |
-| Managed AD `Password` | random per run | Generated with `openssl rand`, satisfies the documented 8-64 char / mixed-class complexity pattern, and is never committed. |
+| Managed AD `Name` | `corp<first UUID segment>.<last UUID segment>.cdkd-integ.com` | The first label fits the NetBIOS short name. The domain and all FSx aliases vary by run. |
+| Managed AD `Password` | random per run | The join secret generates it once. The directory request uses a private file. The password join uses a dynamic reference and the secret join uses its ARN. |
 | UPDATE property | `WeeklyMaintenanceStartTime` | A metadata-only mutable `WindowsConfiguration` sub-property. A `ThroughputCapacity` change exercises the same `applyWindowsUpdateField` mapping but swaps the underlying file servers and adds ~30 minutes of billed wall clock. |
 
 ## Phases (verify.sh)
 
-1. **Deploy** with `FSX_AD_ID` unset → the VPC only. Outputs `VpcId`,
-   `SubnetIdA`, `SubnetIdB`.
+1. **Deploy** with `FSX_AD_ID` unset to create the VPC and join and audit resources.
 2. **Create the Managed Microsoft AD** out of band and wait for stage
    `Active`.
-3. **Deploy** with `FSX_AD_ID` set → cdkd creates the AD-joined file
-   system. Asserts `AVAILABLE`, `SINGLE_AZ_1` / `SSD` / 32 GiB / 8 MBps /
+3. **Deploy** with `FSX_AD_ID` set. Check the three file systems' SDK routes,
+   both DNS addresses, join credentials and audit destination, and verify
+   the password is absent from persisted state. On the directory-ID file
+   system, assert `AVAILABLE`, `SINGLE_AZ_1` / `SSD` / 32 GiB / 8 MBps /
    automatic backups disabled / maintenance `1:05:00`, that no backup
    exists for the file system, that
    `WindowsConfiguration.ActiveDirectoryId` is the directory from phase
@@ -83,37 +75,40 @@ service constraints are stricter):
    `AssociateFileSystemAliases`, go-to-k/cdkd#5469). Asserts the
    FileSystemId is unchanged (in-place, no replacement), the AD binding is
    untouched, and the aliases read back as declared (lowercased, any order).
-5. **Delete the file system through cdkd** by re-deploying with
-   `FSX_AD_ID` unset — the file system is no longer in the template, so
-   cdkd plans a DELETE for it. Asserts it is gone by id AND by the
-   fixture's constant tag (`cdkd-integ=fsx-windows`).
+   Then remove only `AuditLogConfiguration`, check that both levels are
+   `DISABLED` and the destination is absent.
+   A dependent SQS queue rejects a one-second retention period after
+   logging is re-enabled. Check that rollback restores disabled levels
+   when the previous template omitted the audit block. Declare both
+   disabled levels explicitly. Re-enable logging only in AWS using the
+   fixture's log group, then seed an interrupted maintenance change with
+   both levels still disabled and no destination. Retrying the removal
+   must turn logging off and clear the journal. Restore logging, then drop
+   `DnsIps` from the password join, then `DomainJoinServiceAccountSecret`
+   from the secret join. Each removal also changes that file system's
+   maintenance window from `1:05:00` to `2:06:00` to prove the update
+   reached AWS. Both omitted AD values must survive in AWS and disappear
+   from the declared properties in state. Check all three original IDs
+   after every update.
+5. **Delete the file systems through cdkd** by re-deploying with
+   `FSX_AD_ID` unset. Verify deletion by ID and tag, and sweep final
+   backups for each ID.
 6. **Delete the Managed AD.** This phase asserts that the deletion was
    **accepted and is progressing** — *not* that the directory record has
    vanished. See "Why Phase 6 does not wait for the record to disappear"
    below. It then waits for the directory's **ENIs** to be released, which
    is the real precondition for Phase 7.
-7. **Destroy** the stack and assert the VPC and the cdkd state file are
-   gone.
+7. **Destroy** the stack. Verify the VPC, secret and log group are gone,
+   the key is pending deletion, and no stack state versions remain.
 
-The cleanup trap runs the same teardown in the same order (file system →
-final backups → directory → VPC → state), and is armed on `INT` / `TERM`
-as well as `EXIT`, so a Ctrl-C or harness timeout mid-run cannot leak the
-two per-hour-billed resources.
+The cleanup trap runs on failure, `INT` and `TERM`. It removes file
+systems and final backups before deleting the directory and stack.
 
 ### Asserting "backups are disabled"
 
-AWS **omits** `AutomaticBackupRetentionDays` from `DescribeFileSystems`
-when automatic backups are disabled rather than echoing `0`, and the AWS
-CLI renders the absent field as `None`. This was observed live on the
-**ONTAP** variant (2026-07-20); the Windows variant has not been observed
-live, so `verify.sh` does not assume symmetry — it accepts absent-or-`0`,
-which is correct whichever way the Windows API serializes it. What *was*
-verified for Windows specifically: the field is optional in
-`WindowsFileSystemConfiguration` (so omission is representable) and the
-create-time default is **30**, so a template that failed to carry the
-property would report `30`, which is still rejected. The retention field
-is only a proxy anyway — the assertion that actually protects the bill is
-the `describe-backups` check keyed on `FileSystem.FileSystemId`.
+The fixture accepts either an absent `AutomaticBackupRetentionDays`
+or `0` in `DescribeFileSystems`. It rejects the Windows default of 30 days
+and checks `describe-backups` by file system ID for actual backups.
 
 ### Final backups
 
@@ -212,39 +207,35 @@ both treat the service's `FAILED` / `Failed` state as a loud failure
 rather than as deletion. The `Stage!='Deleted'` filter on the
 directory-listing query exists for the same reason.
 
-### Not concurrency-safe
+### Run isolation
 
-The pre-run cleanup deletes any file system tagged
-`cdkd-integ=fsx-windows` and any directory named `corp.cdkd-integ.com` in
-the region. Do not run two copies of this fixture against the same
-account+region simultaneously — the second run's pre-cleanup would
-destroy the first run's live directory.
+`verify.sh` generates a fresh UUID for the stack, state prefix, VPC,
+join secret, audit log group and `cdkd-integ` tag. Cleanup uses this
+run's file system IDs and tags. Phase 3 uses `--no-rollback` so the
+cleanup trap can identify the other file systems if one creation fails
+and avoid leaving their final backups behind. It deletes the directory by its creation
+ID or, if that response was lost, by matching both VPC ID and domain.
+An interrupted first deploy can leave no outputs. The secret and log
+group have run-specific names, and the KMS key can be found by its run
+tag. There is no pre-run sweep.
 
 ### Not covered
 
 Stated explicitly rather than left to inference:
 
-- **Variant-unique update arms.** The UPDATE phase proves the *routing* —
-  that a change reaches `UpdateFileSystem` under the right `configKey` and
-  the right `UpdateFileSystem<Variant>Configuration` wrapper. It does not
-  prove any variant-unique field: `WeeklyMaintenanceStartTime` is the same
-  trivial pass-through arm in all four apply functions. Windows' own arms — `SelfManagedActiveDirectoryConfiguration`,
-  `AuditLogConfiguration`, `FsrmConfiguration` — are untested, as is
-  self-managed AD (it would need real domain controllers).
-- **Nested sub-block reconciliation** (issue #1092 item 3) — the
-  `AuditLogConfiguration` / `DiskIopsConfiguration` *update* arms are not
-  exercised. This fixture only asserts `DiskIopsConfiguration` is created
-  and read back correctly; changing it in place is untested.
+- **Other Windows settings.** The fixture does not exercise
+  `FsrmConfiguration` or change `DiskIopsConfiguration` in place.
 - **The asynchronous admin-action wait**, because a metadata-only update
   reports no pending action. It stays live-covered by `fsx-openzfs`,
   whose UPDATE scales `ThroughputCapacity`.
 
 ## Timing
 
-The Managed AD takes ~20-40 minutes to provision and ~10 to delete; the
-Windows file system ~20-30 to create and ~10 to delete. Expect a total
-wall clock of **80-110 minutes** — the longest FSx fixture by a wide
-margin, which is why the Windows variant was cost-gated out of PR #1085.
+The Managed AD has taken 57 minutes to become active. The creation
+timeout is 90 minutes. Allow ~10 minutes for deletion.
+Windows file system creation has exceeded an hour. The fixture sets
+a two-hour timeout for that step. Allow another 10 minutes for deletion,
+plus the update phases.
 
 ## Run
 

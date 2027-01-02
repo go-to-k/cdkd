@@ -203,10 +203,28 @@ In order, the command does the following:
 > resource the older segment would change (revert, delete or replace), or a copy
 > a newer segment's rollback kept in AWS by policy (see
 > [DeletionPolicy on a rolled-back CREATE](#deletionpolicy-on-a-rolled-back-create))
-> reads one, the segment is
-> refused (`ROLLBACK_SEGMENT_READ_BY_NEWER`): nothing in it runs, the journal is
-> kept and the run exits 2. `cdkd deploy` re-converges the stack and its success
-> clears the journal; in a nested stack, re-deploy the top-level stack.
+> reads one, the rollback holds what those resources read:
+>
+> - It holds each operation they read, what a held operation's own record
+>   reads, every operation the replay order puts after a held one, every
+>   operation whose record names an object a held record names (an inline
+>   policy on a role, group or user, a Route 53 record set, a queue's, topic's
+>   or bucket's policy, or a subnet's network ACL or route table), and, once a
+>   completed operation is held, the failed operations replayed after the
+>   completed ones.
+> - It rolls back the rest of the segment and names the held operations on a
+>   `HELD` line. It keeps the segment in the journal, undoes no older segment,
+>   and exits 2.
+> - The plan prints the same `HELD` line (`May be HELD at run time` when an
+>   earlier row decides it, or a resource the rollback may move can add to it)
+>   and names the older segments as `not run`.
+>
+> `cdkd deploy` re-converges the stack and its success clears the journal; a
+> re-run of `cdkd rollback` finishes the segment once nothing the newer deploy
+> wrote reads the held operations. A copy a newer rollback kept in AWS holds
+> them on every re-run. In a nested stack's own rollback the segment is still
+> refused whole (`ROLLBACK_SEGMENT_READ_BY_NEWER`): nothing in it runs;
+> re-deploy the top-level stack.
 
 You can run the command again after a partial rollback. It skips what is
 already reverted.
@@ -328,9 +346,10 @@ it. While an older segment remains, the rollback saves the copy on it in the
 rollback journal before the state save of the step that kept it, and names the
 copy in a warning. An older segment whose rollback would change anything that
 copy reads (revert, delete or replace), or that names in any op a resource a
-record the copy reads depends on (which a repoint may update), is refused (exit `2`, nothing changed), on that run and on any re-run; `cdkd deploy`
-converges the stack. The plan shows such a segment as `May be REFUSED` when a
-newer segment may keep a copy. A copy with no recorded reads holds every older
+record the copy reads depends on (which a repoint may update), holds those
+operations (exit `2`, the rest of the segment rolled back), on that run and on
+any re-run; `cdkd deploy` converges the stack. The plan shows them as
+`May be HELD at run time` when a newer segment may keep a copy. A copy with no recorded reads holds every older
 segment that acts on anything. A copy a failure or `--orphan` left is not kept
 this way: within the same run the rollback keeps the copy it reads, as before.
 Delete the copy by hand
@@ -418,7 +437,7 @@ Exit `1` covers these among others: no journal for the stack you named,
 several journaled stacks and no stack argument, the lock held by another run,
 a journal written by a newer cdkd, and a credentials error.
 
-Exit `2` covers three outcomes. They differ in whether running the rollback
+Exit `2` covers four outcomes. They differ in whether running the rollback
 again helps:
 
 - **An operation failed, or the run was interrupted.** The journal is kept, so
@@ -434,6 +453,10 @@ again helps:
   `ROLLBACK_RESOURCE_SKIPPED` event records it.
 - **An operation was reverted but left something behind.** The segment is
   removed. A `ROLLBACK_RESOURCE_SUCCEEDED` event with a `reason` records it.
+- **Operations were held for a newer deploy's resources.** The `HELD` line
+  names them and what reads them. The segment and every older one stay in the
+  journal. A re-run holds them again while those resources read them:
+  `cdkd deploy` converges the stack and its success clears the journal.
 
 The third outcome is one of these: a new copy that
 `UpdateReplacePolicy: Retain` kept, a new copy whose delete failed, or a

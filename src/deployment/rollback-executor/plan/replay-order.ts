@@ -44,7 +44,9 @@ export function orderReplaySteps(
   orphanLogicalIds: Set<string>,
   renamed: RenamedReversalTest,
   logger?: Pick<Logger, 'warn'>,
-  moves?: ReplayMoves
+  moves?: ReplayMoves,
+  /** Each edge between two ops as it is asked for, before a cycle drops it. */
+  onEdge?: (first: string, then: string) => void
 ): ReplayStep[] {
   const nodes: Node[] = [];
   const nodeOf = (
@@ -177,6 +179,9 @@ export function orderReplaySteps(
   // Batch each edge class, base-order edges first, so a cycle within a class keeps the base order.
   let batch: Array<[number, number, boolean]> = [];
   const edge = (a: number, b: number, report: boolean): void => {
+    const first = nodes[a]!.op.logicalId;
+    const then = nodes[b]!.op.logicalId;
+    if (first !== then) onEdge?.(first, then);
     batch.push([a, b, report]);
   };
   const flush = (): void => {

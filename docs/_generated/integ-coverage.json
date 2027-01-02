@@ -10595,6 +10595,7 @@
         "nested-stack-move-holder",
         "require-approval-broadening",
         "rollback-deferred-old-gone",
+        "rollback-stacked-updates",
         "ssm-generated-name-grant"
       ],
       "signals": {
@@ -10688,6 +10689,9 @@
         "rollback-deferred-old-gone": [
           "l2",
           "literal"
+        ],
+        "rollback-stacked-updates": [
+          "l1"
         ],
         "ssm-generated-name-grant": [
           "literal"
@@ -10908,6 +10912,7 @@
         "rollback-recreate-marker-types",
         "rollback-replay-cc-generated-name",
         "rollback-split-inline-policy-failed-reader",
+        "rollback-stacked-updates",
         "rollback-type-change-listed-reader",
         "rollback-type-change-same-id",
         "s3-cloudfront",
@@ -11614,6 +11619,9 @@
           "l2",
           "literal"
         ],
+        "rollback-stacked-updates": [
+          "l1"
+        ],
         "rollback-type-change-listed-reader": [
           "l1",
           "literal"
@@ -11951,6 +11959,7 @@
         "eventbridge",
         "firehose-kms-refused-create",
         "force-delete-options",
+        "fsx-windows",
         "infra-security",
         "kms-encryption",
         "kms-pending-deletion",
@@ -12049,6 +12058,9 @@
         "force-delete-options": [
           "l1",
           "literal"
+        ],
+        "fsx-windows": [
+          "l1"
         ],
         "infra-security": [
           "l2"
@@ -13668,6 +13680,7 @@
         "export-stale-import",
         "fallback-recreate-children",
         "fsx-lustre",
+        "fsx-windows",
         "full-stack-demo",
         "generated-name-lifecycle",
         "getatt-rds-docdb-attributes",
@@ -13840,6 +13853,9 @@
         "fsx-lustre": [
           "l2",
           "literal"
+        ],
+        "fsx-windows": [
+          "l1"
         ],
         "full-stack-demo": [
           "l2"
@@ -15983,6 +15999,7 @@
         "export",
         "export-common-shapes",
         "fifo-sqs-event-source",
+        "fsx-windows",
         "full-stack-demo",
         "generated-name-lifecycle",
         "getstackoutput-crossregion",
@@ -16392,6 +16409,9 @@
         "fifo-sqs-event-source": [
           "l2",
           "literal"
+        ],
+        "fsx-windows": [
+          "l1"
         ],
         "full-stack-demo": [
           "l2"
@@ -17923,6 +17943,7 @@
         "elasticache-replicationgroup-getatt",
         "event-driven",
         "final-snapshot-delete-parameters",
+        "fsx-windows",
         "full-stack-demo",
         "global-cluster-and-force-options",
         "glue-update-hardening",
@@ -18039,6 +18060,9 @@
         "final-snapshot-delete-parameters": [
           "l1",
           "literal"
+        ],
+        "fsx-windows": [
+          "l1"
         ],
         "full-stack-demo": [
           "l2"

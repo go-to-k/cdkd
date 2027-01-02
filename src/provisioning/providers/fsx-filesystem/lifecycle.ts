@@ -16,7 +16,7 @@ import {
   FILE_SYSTEM_NOT_LIVE_LIFECYCLES,
   isTransientFsxError,
 } from './shared.js';
-import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
+import { sdkWaitCapMs, type SdkWaitDeadline } from '../../resource-timeout-registry.js';
 import {
   EARLIER_RUN_CLOCK_MARGIN_MS,
   earliestOwnCreationTime,
@@ -166,9 +166,10 @@ export async function waitForFileSystemAvailable(
   mask?: MaskerFn
 ): Promise<FileSystem> {
   const startTime = Date.now();
+  const capMs = sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs);
   const transientState: FailedReads = { count: 0 };
 
-  while (Date.now() - startTime < sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs)) {
+  while (Date.now() - startTime < capMs) {
     const fs = await this.describeForPoll(fileSystemId, transientState, 'ends-on-interrupt');
     const lifecycle = fs?.Lifecycle;
 
@@ -196,7 +197,7 @@ export async function waitForFileSystemAvailable(
   }
 
   throw new ProvisioningError(
-    `Timed out waiting for FSx FileSystem ${fileSystemId} to become AVAILABLE (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min)${failedReadNote(transientState.error)}`,
+    `Timed out waiting for FSx FileSystem ${fileSystemId} to become AVAILABLE (${Math.round(capMs / 60000)} min)${failedReadNote(transientState.error)}`,
     resourceType,
     logicalId,
     fileSystemId
@@ -214,13 +215,13 @@ export async function waitForUpdateActionComplete(
   resourceType: string,
   actionThresholdMs: number,
   requireActionObservation: boolean,
-  deadline: number,
+  deadline: SdkWaitDeadline,
   mask?: MaskerFn
 ): Promise<FileSystem> {
   const transientState: FailedReads = { count: 0 };
   let seenTrackedAction = false;
 
-  while (Date.now() < deadline) {
+  while (Date.now() < deadline.expiresAt) {
     const fs = await this.describeForPoll(fileSystemId, transientState, 'ends-on-interrupt');
 
     if (fs) {
@@ -260,7 +261,7 @@ export async function waitForUpdateActionComplete(
   }
 
   throw new ProvisioningError(
-    `Timed out waiting for FSx FileSystem ${fileSystemId} update to complete (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min)${failedReadNote(transientState.error)}`,
+    `Timed out waiting for FSx FileSystem ${fileSystemId} update to complete (${Math.round(deadline.capMs / 60000)} min)${failedReadNote(transientState.error)}`,
     resourceType,
     logicalId,
     fileSystemId
@@ -296,10 +297,11 @@ export async function waitForFileSystemDeleted(
   mask?: MaskerFn
 ): Promise<void> {
   const startTime = Date.now();
+  const capMs = sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs);
   const m = maskerOrIdentity(mask);
   const shownId = m(fileSystemId);
 
-  while (Date.now() - startTime < sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs)) {
+  while (Date.now() - startTime < capMs) {
     let fs;
     try {
       fs = await describeDeleteTarget(this, fileSystemId);
@@ -347,7 +349,7 @@ export async function waitForFileSystemDeleted(
   }
 
   throw new ProvisioningError(
-    `Timed out waiting for FSx FileSystem ${shownId} deletion (${Math.round(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs) / 60000)} min) — verify and delete it manually to stop billing`,
+    `Timed out waiting for FSx FileSystem ${shownId} deletion (${Math.round(capMs / 60000)} min) — verify and delete it manually to stop billing`,
     resourceType,
     logicalId,
     fileSystemId

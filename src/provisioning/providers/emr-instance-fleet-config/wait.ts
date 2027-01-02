@@ -50,6 +50,7 @@ export async function waitForFleetReady(
   mask?: MaskerFn
 ): Promise<void> {
   const startTime = Date.now();
+  const capMs = sdkWaitCapMs('AWS::EMR::InstanceFleetConfig', this.maxWaitMs);
   const transientState: FailedReads = { count: 0 };
   let initialState: InstanceFleetState | undefined;
   let hasLeftInitialState = false;
@@ -57,7 +58,7 @@ export async function waitForFleetReady(
   const settled = (provisioned: number, want: number, had: number): boolean =>
     want >= had ? provisioned >= want : provisioned <= want;
 
-  while (Date.now() - startTime < sdkWaitCapMs('AWS::EMR::InstanceFleetConfig', this.maxWaitMs)) {
+  while (Date.now() - startTime < capMs) {
     const fleet = await this.findFleetForPoll(clusterId, fleetId, transientState);
     const state = fleet?.Status?.State;
     const onDemand = fleet?.ProvisionedOnDemandCapacity ?? 0;
@@ -109,7 +110,7 @@ export async function waitForFleetReady(
 
   throw new ProvisioningError(
     `Timed out waiting for EMR instance fleet ${fleetId} to reach RUNNING with capacity ` +
-      `${target.onDemand} on-demand / ${target.spot} spot (${Math.round(sdkWaitCapMs('AWS::EMR::InstanceFleetConfig', this.maxWaitMs) / 60000)} min)${failedReadNote(transientState.error)}`,
+      `${target.onDemand} on-demand / ${target.spot} spot (${Math.round(capMs / 60000)} min)${failedReadNote(transientState.error)}`,
     resourceType,
     logicalId,
     fleetId
