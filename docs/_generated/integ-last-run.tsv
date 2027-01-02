@@ -235,6 +235,7 @@ diff-cross-stack-ssm	2027-01-01T20:43:43Z	PASS	211	verify.sh	PR #9981 at 8bda22f
 diff-fail-on-destructive	2027-01-01T08:41:18Z	PASS	276	verify.sh	PR #9954 at 220814f493, us-east-1: rc ok, orph clean
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-12-23T21:14:58Z	PASS	60	verify.sh	construct-path anchors: rc ok, orph clean
+diff-output-pipe	2027-01-02T11:39:21Z	PASS	185	verify.sh	fix for #10019: us-east-1, rc ok, orph clean
 diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
 diff-superseded-old-copy	2027-01-02T05:35:45Z	PASS	292	verify.sh	PR #9997 at 530a5aa0e2: us-east-1, rc ok, orph clean
 diff-unreadable-condition-parameter	2027-01-01T08:41:19Z	PASS	281	verify.sh	PR #9954 at 220814f493, us-east-1: rc ok, orph clean

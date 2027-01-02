@@ -17249,6 +17249,7 @@
         "destroy-targeted-region",
         "diff-cross-stack-ssm",
         "diff-fail-on-destructive",
+        "diff-output-pipe",
         "diff-unreadable-condition-parameter",
         "dms-replication-instance-resize",
         "docdb-neptune",
@@ -17574,6 +17575,9 @@
           "l1",
           "l2",
           "literal"
+        ],
+        "diff-output-pipe": [
+          "l2"
         ],
         "diff-unreadable-condition-parameter": [
           "l1",

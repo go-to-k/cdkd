@@ -1641,6 +1641,11 @@
       "scenarios": []
     },
     {
+      "name": "diff-output-pipe",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "diff-prefix-migration",
       "annotated": false,
       "scenarios": []
@@ -6034,6 +6039,7 @@
     "diff-cross-stack-ssm",
     "diff-fail-on-destructive",
     "diff-orphan-retained-removal",
+    "diff-output-pipe",
     "diff-prefix-migration",
     "diff-superseded-old-copy",
     "diff-unreadable-condition-parameter",
