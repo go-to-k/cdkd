@@ -137,7 +137,6 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
           )
         );
       };
-      let entriesNow: readonly (typeof args.entries & object)[number][] = [];
       const guard = actual.attemptGuard({
         ...args,
         warn: (message) => {
@@ -167,18 +166,17 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
         remaining: () => guard.remaining(),
         admit: async (target) => {
           calls.admits++;
-          const reads = calls.guardReads;
-          const before = guard.remaining().length;
-          const retired = () => guard.remaining().length < before && calls.guardReads > reads;
-          entriesNow = guard.remaining() as typeof entriesNow;
+          // Admits of one wave overlap: judge only what this one read and retired.
+          const own = { n: 0 };
+          const mine = guard.remaining();
+          const retired = () => own.n > 0 && mine.some((entry) => !guard.remaining().includes(entry));
           const checkRetired = () => {
             if (!retired() || calls.dead()) return;
             const left = new Set(guard.remaining());
-            for (const entry of entriesNow) {
+            for (const entry of mine) {
               if (!left.has(entry) && landedOn(entry)) calls.missed?.(revision, `retires ${entry.logicalId}`);
             }
           };
-          const own = { n: 0 };
           try {
             const verdict = await calls.admitReads.run(own, () => guard.admit(target));
             checkRetired();
@@ -1059,8 +1057,6 @@ async function runWorld(
 ) {
   const base = baseAt !== undefined;
   vi.clearAllMocks();
-  // Each run is its own process: what an earlier world's deletes let go of is not this one's.
-  resetLetGoForTests();
   const w = makeWorld(s);
   w.twinAt = twinAt;
   w.readMode = readMode;
@@ -1247,6 +1243,8 @@ async function runWorld(
     return [...w.live.keys()].filter((id) => !recorded.has(id));
   };
   const rollback = async () => {
+    // Each run is its own process: what an earlier run's deletes let go of is not this one's.
+    resetLetGoForTests();
     try {
       await rollbackCommand('S', {
         statePrefix: 'cdkd',
