@@ -53,7 +53,13 @@ interface AheadScope {
   lateQueue: readonly FailedOperation[];
   result: RollbackReplayResult;
   stateResources: Readonly<Record<string, ResourceState>>;
-  where: { stackName: string; ctx: Pick<RollbackExecutorContext, 'logger' | 'region'> };
+  where: {
+    stackName: string;
+    ctx: Pick<RollbackExecutorContext, 'logger' | 'region'>;
+    failedOps: Set<CompletedOperation>;
+    /** Whether nothing of this replay is left to run for the id. */
+    settled: (logicalId: string) => boolean;
+  };
   interrupted: () => boolean;
   runOp: (op: CompletedOperation, counts: RollbackReplayResult, again?: RunAgain) => Promise<void>;
 }
@@ -97,6 +103,19 @@ export class RevertsAheadRun {
     return this.refused.keys();
   }
 
+  /**
+   * Whether the late ops `op` goes ahead of wait for nothing behind the leading reverts. A step
+   * that reads `op` would otherwise run between its refusal and its second run.
+   */
+  private failedUpdateIsNext(op: CompletedOperation): boolean {
+    const { lateQueue, ahead, where } = this.scope;
+    const waiting = lateQueue.flatMap((f) => ahead?.get(f) ?? []);
+    const leads = (id: string): boolean => waiting.some(({ first }) => first.has(id));
+    return waiting
+      .filter(({ first }) => first.has(op.logicalId))
+      .every(({ awaits }) => [...awaits].every((id) => where.settled(id) || leads(id)));
+  }
+
   private waitsForRefused(op: CompletedOperation): boolean {
     const refused = new Set([...this.refused.keys()].map(({ logicalId }) => logicalId));
     if (refused.size === 0) return false;
@@ -106,7 +125,12 @@ export class RevertsAheadRun {
   }
 
   /** `again` takes what this does not: a refusal by another step of the same wave. */
-  async run(op: CompletedOperation, into = this.scope.result, again?: RunAgain): Promise<void> {
+  async run(
+    op: CompletedOperation,
+    into = this.scope.result,
+    again?: RunAgain
+  ): Promise<void | 'not-sent'> {
+    if (!this.awaited(op)) return this.scope.runOp(op, into, again);
     const { stateResources, interrupted, result, where } = this.scope;
     const { logger } = where.ctx;
     const before = stateResources[op.logicalId];
@@ -115,13 +139,19 @@ export class RevertsAheadRun {
         logger.warn(
           safeMsg`Rollback: ${shownLogicalId(op.logicalId)} was not rolled back: it waits for a resource that could not be rolled back`
         );
+        where.failedOps.add(op);
         result.failures++;
       });
-      return;
+      return 'not-sent';
     }
     await withOwnCounts(into, (counts) =>
       this.scope.runOp(op, counts, (error, tell, failed) => {
-        if (interrupted() || !mayPassBehind(op, error) || stateResources[op.logicalId] !== before) {
+        if (
+          interrupted() ||
+          !this.failedUpdateIsNext(op) ||
+          !mayPassBehind(op, error) ||
+          stateResources[op.logicalId] !== before
+        ) {
           if (neverTwice(op, error) || again?.(error, tell, failed) !== true) return false;
           counts.warnings = 0;
           return true;

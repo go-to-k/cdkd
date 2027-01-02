@@ -16,7 +16,7 @@ import {
 } from '../../../src/deployment/rollback-executor/reverts-ahead.js';
 import { markNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { mayPassBehind } from '../../../src/deployment/rollback-executor/reverts-ahead-run.js';
-import { ReplayEdges, waitsOf } from '../../../src/deployment/rollback-executor/replay-wave.js';
+import { ReplayEdges, waitsOf, withOwnCounts } from '../../../src/deployment/rollback-executor/replay-wave.js';
 import {
   replayRollback,
   type CompletedOperation,
@@ -374,6 +374,8 @@ async function run(
   world: ReturnType<typeof service> & {
     others?: CompletedOperation[];
     only?: CompletedOperation[];
+    /** What the failed update waits for besides. */
+    alsoAwaits?: string[];
   } = service(),
   /** Whether the failed update's own revert succeeds. */
   lands = true,
@@ -413,7 +415,10 @@ async function run(
     getAttribute: vi.fn(),
   };
   const ops = world.only ?? [tg, ...others, td, rule];
-  const ahead = revertsAhead([failed], state, ops);
+  const ahead = withOtherWaits(
+    revertsAhead([failed], state, ops),
+    new Map(world.alsoAwaits ? [[failed, new Set(world.alsoAwaits)]] : [])
+  );
   const result = await replayRollback(
     ops,
     state,
@@ -577,6 +582,35 @@ describe('the replay with reverts ahead of a failed update', () => {
     for (const id of ['Tg', 'Tg2', 'Tg3', 'Tg4']) expect(state[id]!.properties).toEqual({ Path: '/' });
   });
 
+  it('reports a refused revert at once when the failed update waits for something else too', async () => {
+    const { calls, failures } = await run(
+      (id) => (id === 'Tg' ? new Error('ResourceInUse') : undefined),
+      undefined,
+      { ...chained(), alsoAwaits: ['Td'] }
+    );
+    expect(calls.lastIndexOf('update Tg')).toBeLessThan(calls.indexOf('update Tg2'));
+    expect(calls.indexOf('update Tg2')).toBeLessThan(calls.indexOf('revert Svc'));
+    expect(failures).toBe(1);
+  });
+
+  it('does not report one an earlier rollback finished as left behind a refused revert', async () => {
+    const world = chained();
+    world.state['Tg2'] = structuredClone(world.others[0]!.previousState!);
+    const { lines, failures } = await run(
+      (id) => (id === 'Tg' ? new Error('ResourceInUse') : undefined),
+      'revert Svc',
+      world
+    );
+    expect(lines.filter((line) => line.includes('was not rolled back'))).toEqual([]);
+    expect(failures).toBe(1);
+  });
+
+  it('a revert not sent leaves no value for the steps that read the same secret', async () => {
+    const counts = { failures: 0, warnings: 0, skipped: 0, interrupted: false } as never;
+    expect(await withOwnCounts(counts, async () => 'not-sent')).toBe('incomplete');
+    expect(await withOwnCounts(counts, async () => undefined)).toBe('done');
+  });
+
   it('names what an interrupt kept behind a refused revert', async () => {
     const { calls, lines } = await run(
       (id) => (id === 'Tg' ? new Error('ResourceInUse') : undefined),
@@ -590,9 +624,11 @@ describe('the replay with reverts ahead of a failed update', () => {
   });
 
   it('names the failed update when a later step generates a secret it reads again', async () => {
-    const world = service();
-    world.state['Svc']!.properties = { Pw: '{{resolve:secretsmanager:db:SecretString:password::}}' };
-    const said = async (address: string): Promise<string[]> => {
+    const said = async (address: string, version = ''): Promise<string[]> => {
+      const world = service();
+      world.state['Svc']!.properties = {
+        Pw: `{{resolve:secretsmanager:db:SecretString:password::${version}}}`,
+      };
       const { lines } = await withRegeneratedSecrets(() =>
         run(undefined, undefined, structuredClone(world), true, () => noteRegeneratedNow([address]))
       );
@@ -600,6 +636,7 @@ describe('the replay with reverts ahead of a failed update', () => {
     };
     expect(await said('db')).toHaveLength(1);
     expect(await said('other')).toEqual([]);
+    expect(await said('db', 'v1-of-the-secret')).toEqual([]);
   });
 
   it('does not send a revert again for missing permissions, or one of an ECS service', async () => {

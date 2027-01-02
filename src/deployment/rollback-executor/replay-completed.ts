@@ -692,6 +692,7 @@ export async function replayRollbackUnbound(
   const opIds = new Set(operations.map((o) => o.logicalId));
   // Not when started: a split reversal's `recreate` part may defer to `delete-new`.
   const reversalRan = new Set<string>();
+  const settled = (id: string): boolean => !opIds.has(id) || reversalRan.has(id);
   const runReadyLate = async (all: boolean): Promise<void> => {
     if (lateQueue.length === 0 || options.lateFailedOps === undefined) return;
     const reads = (f: FailedOperation, addresses: Iterable<string>): boolean =>
@@ -703,9 +704,7 @@ export async function replayRollbackUnbound(
         !reads(f, unrestored) &&
         (all ||
           (!reads(f, waiting) &&
-            aheadRun
-              .waitsFor(f, options.lateFailedOps?.awaits)
-              .every((id) => !opIds.has(id) || reversalRan.has(id))))
+            aheadRun.waitsFor(f, options.lateFailedOps?.awaits).every(settled)))
     );
     if (all) {
       for (const f of lateQueue.filter((op) => !ready.includes(op))) {
@@ -731,7 +730,7 @@ export async function replayRollbackUnbound(
     lateQueue,
     result,
     stateResources,
-    where: { stackName, ctx },
+    where: { stackName, ctx, failedOps, settled },
     interrupted: () => result.interrupted || options.isInterrupted?.() === true,
     runOp: (op, counts, again) => runOp(op, undefined, counts, again),
   });
@@ -817,9 +816,9 @@ export async function replayRollbackUnbound(
           early.stepDone(member);
           pendingOps.delete(member.logicalId);
           if (member.changeType === 'CREATE') return runCreate(member, counts, again);
-          if (aheadRun.awaited(member)) await aheadRun.run(member, counts, again);
-          else await runOp(member, undefined, counts, again);
+          const end = await aheadRun.run(member, counts, again);
           reversalRan.add(member.logicalId);
+          return end;
         }
       );
       if (!allRan) {
@@ -893,8 +892,7 @@ export async function replayRollbackUnbound(
       }
       continue;
     }
-    if (aheadRun.awaited(op)) await aheadRun.run(op);
-    else await runOp(op);
+    await aheadRun.run(op);
     reversalRan.add(op.logicalId);
   }
   // Set it here too: with every step done, nothing else tells the caller to keep the journal.

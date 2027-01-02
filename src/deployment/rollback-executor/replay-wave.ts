@@ -558,12 +558,13 @@ export async function runWave(
 /** Steps that run together each count on their own, or one would read another's failure as its own. */
 export async function withOwnCounts(
   result: RollbackReplayResult,
-  run: (counts: RollbackReplayResult) => Promise<void>
+  run: (counts: RollbackReplayResult) => Promise<void | 'not-sent'>
 ): Promise<WaveStepEnd> {
   const own = { ...result, failures: 0, warnings: 0, skipped: 0, interrupted: false };
   try {
-    await run(own);
-    return own.failures === 0 && own.skipped === 0 ? 'done' : 'incomplete';
+    const end = await run(own);
+    // One not sent left no secret value in the cache for the steps that read it too.
+    return end !== 'not-sent' && own.failures === 0 && own.skipped === 0 ? 'done' : 'incomplete';
   } finally {
     result.failures += own.failures;
     result.warnings += own.warnings;
@@ -608,7 +609,11 @@ export async function runWaveSteps(
   result: RollbackReplayResult,
   options: { concurrency?: number | undefined; isInterrupted?: (() => boolean) | undefined },
   { logger, region }: { logger: Logger; region: string },
-  step: (op: CompletedOperation, counts: RollbackReplayResult, again: RunAgain) => Promise<void>
+  step: (
+    op: CompletedOperation,
+    counts: RollbackReplayResult,
+    again: RunAgain
+  ) => Promise<void | 'not-sent'>
 ): Promise<boolean> {
   const interrupted = (): boolean => result.interrupted || options.isInterrupted?.() === true;
   const untold = new Map<number, () => void>();

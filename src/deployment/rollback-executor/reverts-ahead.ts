@@ -23,7 +23,7 @@ export interface RevertsAhead {
   readonly awaits: ReadonlySet<string>;
   /** `awaits` and the reverts those wait for: the replay runs them before every other step. */
   readonly first: ReadonlySet<string>;
-  /** For each of `first`, the other reverts it waits for. */
+  /** For each of `first` that still sends something, the other reverts it waits for. */
   readonly waits: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
@@ -141,14 +141,15 @@ export function revertsAhead(
     const reached = reachedFrom(id);
     return failedUpdates.some((op) => reached.has(op.logicalId));
   };
+  const alreadyDone = (step: ReplayStep): boolean =>
+    classifyRollbackOp(step.op, stateResources, orphans, moves) === 'skip-already-done';
   const movable = steps.map(
     (step, at) =>
       (accountWide === -1 || at < accountWide) &&
       inPlaceIds.has(step.op.logicalId) &&
       !readsFailed(step.op.logicalId) &&
       // A step an earlier run finished sends nothing.
-      (runsInAWave(step, scope) ||
-        classifyRollbackOp(step.op, stateResources, orphans, moves) === 'skip-already-done') &&
+      (runsInAWave(step, scope) || alreadyDone(step)) &&
       !updates.some((op) => takesFrom(op, step.op, stateResources))
   );
   /** The step and every step it waits for, or `undefined` when one of them has to stay behind. */
@@ -176,6 +177,7 @@ export function revertsAhead(
       for (const at of closure) {
         const own = steps[at]!.op.logicalId;
         first.add(own);
+        if (alreadyDone(steps[at]!)) continue;
         waitsById.set(own, new Set([...waits[at]!].map((earlier) => steps[earlier]!.op.logicalId)));
       }
     }
