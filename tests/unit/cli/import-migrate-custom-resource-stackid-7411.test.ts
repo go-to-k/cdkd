@@ -681,8 +681,9 @@ describe('one Ctrl-C during an import (go-to-k/cdkd#10004)', () => {
     // The LockManager is a mock here; the real one holds interrupts like this.
     hold = holdInterrupts({ stackName: 'S', region: 'us-east-1' });
   });
-  afterEach(() => {
+  afterEach(async () => {
     hold.end();
+    await new Promise((done) => setImmediate(done));
     vi.restoreAllMocks();
     delete lockInterruptGuardTestSeam.deliver;
     for (const listener of others) process.on('SIGINT', listener);
@@ -702,7 +703,20 @@ describe('one Ctrl-C during an import (go-to-k/cdkd#10004)', () => {
     expect(deleteRetiredCloudFormationStack).not.toHaveBeenCalled();
     expect(errorSpy.mock.calls.flat().join(' ')).toContain('Nothing was imported.');
     hold.end();
+    await new Promise((done) => setImmediate(done));
     expect(delivered).toEqual(['SIGINT']);
+  });
+
+  it('while the last resource is read, still writes no state', async () => {
+    let reads = 0;
+    providerImport.mockImplementation(async (input) => {
+      if (++reads === 3) process.emit('SIGINT', 'SIGINT');
+      return { physicalId: input.knownPhysicalId ?? 'x', attributes: {} };
+    });
+    await expect(runImport(['S', '--app', 'x', '--yes'])).rejects.toThrow();
+    expect(reads).toBe(3);
+    expect(mockSaveState).not.toHaveBeenCalled();
+    expect(errorSpy.mock.calls.flat().join(' ')).toContain('Nothing was imported.');
   });
 
   it('during the Retain update, still writes no state and does not delete the stack', async () => {

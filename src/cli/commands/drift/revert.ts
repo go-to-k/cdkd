@@ -824,8 +824,8 @@ async function runRevert(
 
   if (interruptHeld()) {
     logger.warn(
-      `Interrupted: reverted ${tally.totalSucceeded} resource(s); ` +
-        `${notStarted} not started. Run ${proseQuoted(cdkdRemedy('cdkd drift'))} to see what still differs.`
+      safeMsg`Interrupted: reverted ${tally.totalSucceeded} resource(s); ` +
+        safeMsg`${notStarted} not started. Run ${proseQuoted(cdkdRemedy('cdkd drift'))} to see what still differs.`
     );
     return;
   }

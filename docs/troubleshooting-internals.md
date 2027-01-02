@@ -66,8 +66,9 @@ A command with no handler of its own (`drift --revert`, `drift --accept`,
 `import`, `orphan`, `scrub`, `state orphan`, `state refresh-observed`) is held
 by the lock itself: from the lock request to the release, the signal waits, and
 it ends the process once the last lock is released. `drift --revert` starts no
-further resource in that time, and `import` stops before it writes state; once it
-has begun to write, it finishes.
+further resource in that time, and `import` stops before the Retain update of
+`--migrate-from-cloudformation` or before it writes state; once it has begun to
+write, it finishes. A confirmation prompt ends at the first signal.
 
 GitHub Actions escalates `SIGINT` to `SIGTERM` about 7.5 s later and to
 `SIGKILL` about 2.5 s after that. A job whose in-flight AWS operation outlasts

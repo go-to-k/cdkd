@@ -296,9 +296,9 @@ export class LockManager {
     // synchronous throws.
     const key = this.getLockKey(stackName, region);
     const held = this.heldLocks.get(key);
+    const hold = this.interruptHolds.get(key);
     const endHold = (stranded: boolean): void => {
-      const hold = this.interruptHolds.get(key);
-      this.interruptHolds.delete(key);
+      if (this.interruptHolds.get(key) === hold) this.interruptHolds.delete(key);
       hold?.end(stranded);
     };
     if (held?.releasing) {

@@ -52,6 +52,9 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes ||
       echo "WARN: state destroy failed: s3://${STATE_BUCKET}/${STATE_KEY} is kept, and resources of ${STACK} may remain" >&2
   fi
+  # What a deploy that lost its state created.
+  aws ssm get-parameters-by-path --path "/${STACK}" --region "${REGION}" --query 'Parameters[].Name' --output json |
+    jq -r '.[]' | xargs -n 10 aws ssm delete-parameters --region "${REGION}" --names >/dev/null 2>&1
   set -eu
 }
 trap cleanup EXIT
@@ -112,10 +115,11 @@ finish_revert() { # the next command needs the lock
 
 echo "==> Phase 1: deploy into a pipe whose reader leaves after the first create (issue #10006)"
 set +e
-node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes --concurrency 2 2>&1 | sed '/\[1\/30\]/q'
-DEPLOY_RC=${PIPESTATUS[0]}
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes --concurrency 2 2>&1 | grep -m1 '\[1/30\]'
+PIPE_RC=("${PIPESTATUS[@]}")
 set -e
-expect "the exit code of the piped deploy" "${DEPLOY_RC}" "0"
+expect "premise: the exit code of the reader that left after the first create" "${PIPE_RC[1]}" "0"
+expect "the exit code of the piped deploy" "${PIPE_RC[0]}" "0"
 expect "the resources in state" \
   "$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq '.resources | length')" "${COUNT}"
 assert_gone "the piped deploy left the stack lock" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/lock.json"

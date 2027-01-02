@@ -7,6 +7,7 @@ import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { refusePendingMovesOut } from '../../../state/pending-moves.js';
 import { readRefactorMarker, refuseRefactorMarker } from '../../../state/refactor-marker.js';
 import * as readline from 'node:readline/promises';
+import { askQuestion } from '../confirm-prompt.js';
 import { displaySafe, displayStackName } from '../../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { green } from '../../../utils/colors.js';
@@ -423,8 +424,7 @@ export async function announceOrphansAndConfirm({
       ? `\nAbout to destroy ${resourceCount} resources${journaledClause} from stack ${stackLabel}${keptClause}, ` +
         `REMOVING DELETION PROTECTION on ${protectedCount} of them. Continue? (y/N): `
       : `\nAre you sure you want to destroy stack ${stackLabel} and delete all ${resourceCount} resources${journaledClause}${keptClause}? (Y/n): `;
-    const answer = await rl.question(prompt);
-    rl.close();
+    const answer = await askQuestion(rl, prompt).finally(() => rl.close());
     const trimmed = answer.trim().toLowerCase();
     if (ctx.removeProtection) {
       if (trimmed !== 'y' && trimmed !== 'yes') {

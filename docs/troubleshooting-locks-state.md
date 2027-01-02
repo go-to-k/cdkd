@@ -118,7 +118,7 @@ leave the lock behind. What happens depends on the command:
 | `cdkd destroy`, `cdkd state destroy` | Attempts a release without waiting for it | The first message below |
 | `cdkd deploy` | Does not attempt a release; records what it changed in the rollback journal first | The second message below |
 | `cdkd rollback` | Keeps running; it cannot be force-quit this way | Nothing |
-| `cdkd export` | Attempts a release without waiting for it | The first message below |
+| `cdkd export` | Attempts a release without waiting for it | A message that names the command to run for each lock |
 | `cdkd refactor` | Keeps running until its state writes are done | Nothing |
 | `cdkd drift`, `import`, `orphan`, `scrub`, `state orphan`, `state refresh-observed` | Does not attempt a release | The first message below |
 

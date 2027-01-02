@@ -24,6 +24,8 @@ type HeldSignal = (typeof SIGNALS)[number];
 const holds = new Set<{ lock?: HeldLockName }>();
 let caught: HeldSignal | undefined;
 let installed = false;
+/** Ends the process once what follows the last release, such as an error's message, is printed. */
+let due: { deliver: () => void; timer: NodeJS.Immediate } | undefined;
 
 export const lockInterruptGuardTestSeam: {
   deliver?: (signal: HeldSignal) => void;
@@ -64,16 +66,25 @@ function uninstall(): void {
   const signal = caught;
   caught = undefined;
   if (signal === undefined) return;
-  (
-    lockInterruptGuardTestSeam.deliver ??
-    ((name: HeldSignal) => {
-      process.kill(process.pid, name);
-    })
-  )(signal);
+  const deliver = (): void => {
+    due = undefined;
+    (
+      lockInterruptGuardTestSeam.deliver ??
+      ((name: HeldSignal) => {
+        process.kill(process.pid, name);
+      })
+    )(signal);
+  };
+  due = { deliver, timer: setImmediate(deliver) };
 }
 
 /** Take it before the lock is written: a signal during that request would strand the lock too. */
 export function holdInterrupts(lock?: HeldLockName): InterruptHold {
+  if (due !== undefined) {
+    // The next stack's lock: end before it is taken.
+    clearImmediate(due.timer);
+    due.deliver();
+  }
   if (lock !== undefined) noteStackLockTaken();
   if (!installed) {
     if (process.listenerCount('SIGINT') > 0) return { end: () => undefined };
@@ -99,5 +110,8 @@ export function interruptHeld(): boolean {
 
 /** For a loop that has written nothing yet: unwinding releases the lock, which ends the process. */
 export function throwIfInterruptHeld(nothingDone: string): void {
-  if (caught !== undefined) throw new CdkdError(`Interrupted. ${nothingDone}`, 'INTERRUPTED');
+  if (caught === undefined) return;
+  throw Object.assign(new CdkdError(`Interrupted. ${nothingDone}`, 'INTERRUPTED'), {
+    exitCode: EXIT_CODES[caught],
+  });
 }

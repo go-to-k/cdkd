@@ -8,7 +8,9 @@
   refresh-observed` had the same gap. cdkd now holds the signal from the lock
   request to the release, then ends with the same exit code as before. A revert
   starts no further resource, finishes the ones in progress, saves state and says
-  how many it reverted; an import stops before it writes state. A second Ctrl-C
+  how many it reverted; an import stops before it writes state, and before the
+  Retain update when that has not started. A question waiting for an answer ends
+  too, also when the output is piped. A second Ctrl-C
   force-quits and prints the unlock command.
   `cdkd deploy | tee log` ended with exit code 0 when Ctrl-C ended `tee`, with the
   lock held and resources missing from state. A command that took the lock now

@@ -125,10 +125,16 @@ const RAW: Readonly<Record<string, { readonly sites: number; readonly why: strin
   'src/cli/commands/rollback-drop-failed.ts': { sites: 1, why: 'Constant interrupt notice.' },
   'src/cli/commands/export/interrupt-put-back.ts': { sites: 1, why: 'Constant interrupt notice.' },
   'src/cli/commands/destroy-runner/under-lock.ts': { sites: 1, why: 'Constant interrupt notice.' },
-  'src/cli/commands/bootstrap-destroy.ts': { sites: 1, why: 'Constant prompt.' },
-  'src/cli/commands/gc/candidates.ts': { sites: 1, why: 'Constant prompt.' },
-  'src/cli/commands/recreate-confirm-prompt.ts': { sites: 1, why: 'Constant prompt.' },
-  'src/cli/commands/prefix-migration-check.ts': { sites: 1, why: 'Constant prompt.' },
+  'src/cli/commands/confirm-prompt.ts': {
+    sites: 2,
+    why: '`askQuestion` sanitizes its text first; the second call also takes an options argument.',
+  },
+  'src/state/lock-interrupt-guard.ts': {
+    sites: 2,
+    why:
+      'A constant notice, and constant text around forceQuitRecoveryClause, which sanitizes each ' +
+      'value it renders.',
+  },
   'src/cli/commands/stack-lock-guard.ts': {
     sites: 2,
     why:
@@ -136,7 +142,7 @@ const RAW: Readonly<Record<string, { readonly sites: number; readonly why: strin
       'withholds the command when sanitizing altered one.',
   },
   'src/cli/commands/destroy-runner/preflight.ts': {
-    sites: 3,
+    sites: 2,
     why:
       'Every interpolated value is displayStackName / describeStack output; the file is in the ' +
       'integ-destroy gate scope.',
@@ -189,9 +195,9 @@ describe('direct terminal sinks in src/', () => {
 
   it('holds LITERAL totals, so the table shrinking is visible on its own', () => {
     const { raw, sanitized } = scan();
-    expect(Object.values(raw).reduce((a, b) => a + b, 0)).toBe(56);
-    expect(Object.keys(RAW)).toHaveLength(28);
-    expect(sanitized).toBe(19);
+    expect(Object.values(raw).reduce((a, b) => a + b, 0)).toBe(55);
+    expect(Object.keys(RAW)).toHaveLength(26);
+    expect(sanitized).toBe(17);
   });
 
   it('the scan sees each sink shape, and a sanitizer only counts when it is the whole argument', () => {

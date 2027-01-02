@@ -605,7 +605,7 @@ describe('rollbackCommand', () => {
     ).resolves.toBeUndefined();
 
     expect(readlineQuestion).toHaveBeenCalledTimes(1);
-    expect(readlineQuestion).toHaveBeenCalledWith("Roll back S (us-east-1)? (y/N): ");
+    expect((readlineQuestion.mock.calls as unknown[][])[0]![0]).toBe("Roll back S (us-east-1)? (y/N): ");
     // A decline is a different outcome from a refusal, reached through the
     // same code: the command returns cleanly and replays nothing.
     expect(replayProvider.delete).not.toHaveBeenCalled();

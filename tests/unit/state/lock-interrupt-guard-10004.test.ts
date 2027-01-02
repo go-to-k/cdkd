@@ -15,12 +15,16 @@ import {
   lockInterruptGuardTestSeam,
   throwIfInterruptHeld,
 } from '../../../src/state/lock-interrupt-guard.js';
+import { withErrorHandling } from '../../../src/utils/error-handler.js';
 import { stackLockTaken } from '../../../src/utils/stack-lock-taken.js';
 import { FakeLockS3, s3Status } from './_fake-lock-s3.js';
 
 vi.mock('../../../src/utils/expected-bucket-owner.js', () => ({
   expectedOwnerParam: async () => ({}),
 }));
+
+/** The signal is delivered after what follows the release has run. */
+const settled = (): Promise<void> => new Promise((done) => setImmediate(done));
 
 const key = (stack: string): string => `cdkd/${stack}/us-east-1/lock.json`;
 
@@ -50,7 +54,8 @@ describe('an interrupt while a stack lock is held', () => {
       return true;
     });
   });
-  afterEach(() => {
+  afterEach(async () => {
+    await settled();
     vi.restoreAllMocks();
     delete lockInterruptGuardTestSeam.deliver;
     delete lockInterruptGuardTestSeam.exit;
@@ -66,6 +71,7 @@ describe('an interrupt while a stack lock is held', () => {
     expect(delivered).toEqual([]);
     expect(stderr).toContain('press Ctrl-C again to force-quit');
     await locks.releaseLock('A', 'us-east-1');
+    await settled();
     expect(delivered).toEqual([`${signal}:`]);
     expect(interruptHeld()).toBe(false);
     expect(process.listenerCount('SIGINT')).toBe(0);
@@ -76,8 +82,10 @@ describe('an interrupt while a stack lock is held', () => {
     await locks.acquireLock('B', 'us-east-1');
     process.emit('SIGINT', 'SIGINT');
     await locks.releaseLock('B', 'us-east-1');
+    await settled();
     expect(delivered).toEqual([]);
     await locks.releaseLock('A', 'us-east-1');
+    await settled();
     expect(delivered).toEqual(['SIGINT:']);
   });
 
@@ -89,6 +97,7 @@ describe('an interrupt while a stack lock is held', () => {
     expect(await acquiring).toBe(true);
     expect(delivered).toEqual([]);
     await locks.releaseLock('A', 'us-east-1');
+    await settled();
     expect(delivered).toEqual(['SIGINT:']);
   });
 
@@ -113,6 +122,7 @@ describe('an interrupt while a stack lock is held', () => {
         const free = async (stack: string): Promise<void> => {
           if (!held.delete(stack)) return;
           await manager.releaseLock(stack, 'us-east-1');
+          await settled();
           if (held.size === 0 && waiting) {
             waiting = false;
             due++;
@@ -172,6 +182,7 @@ describe('an interrupt while a stack lock is held', () => {
     process.emit('SIGINT', 'SIGINT');
     vi.spyOn(locks, 'deleteLock').mockRejectedValue(new Error('no network'));
     await expect(locks.releaseLock('A', 'us-east-1')).rejects.toThrow();
+    await settled();
     expect(stderr).toContain('cdkd force-unlock A --stack-region us-east-1');
     expect(delivered).toHaveLength(1);
   });
@@ -184,6 +195,7 @@ describe('an interrupt while a stack lock is held', () => {
     process.emit('SIGINT', 'SIGINT');
     expect(own).toHaveBeenCalledTimes(1);
     await locks.releaseLock('A', 'us-east-1');
+    await settled();
     expect(delivered).toEqual([]);
   });
 
@@ -196,6 +208,7 @@ describe('an interrupt while a stack lock is held', () => {
     expect(wait).toHaveBeenCalledTimes(1);
     expect(interruptHeld()).toBe(true);
     await locks.releaseLock('A', 'us-east-1');
+    await settled();
     expect(delivered).toEqual(['SIGINT:']);
   });
 
@@ -208,8 +221,41 @@ describe('an interrupt while a stack lock is held', () => {
 
     await locks.acquireLock('B', 'us-east-1');
     await locks.forceReleaseLock('B', 'us-east-1');
-    await locks.releaseLock('B', 'us-east-1');
     expect(process.listenerCount('SIGINT')).toBe(0);
+  });
+
+  it('ends the process before the lock of the next stack is taken', async () => {
+    await locks.acquireLock('A', 'us-east-1');
+    process.emit('SIGINT', 'SIGINT');
+    await locks.releaseLock('A', 'us-east-1');
+    expect(delivered).toEqual([]);
+    const next = locks.acquireLock('B', 'us-east-1');
+    expect(delivered).toEqual(['SIGINT:']);
+    await next;
+    await locks.releaseLock('B', 'us-east-1');
+    await settled();
+    expect(delivered).toHaveLength(1);
+  });
+
+  it('prints the error of an interrupted run before the process ends', async () => {
+    const order: string[] = [];
+    lockInterruptGuardTestSeam.deliver = (signal) => void order.push(signal);
+    vi.spyOn(console, 'error').mockImplementation((text) => void order.push(String(text)));
+    vi.spyOn(process, 'exit').mockImplementation(((code: number) => {
+      order.push(`exit ${code}`);
+    }) as never);
+    await withErrorHandling(async () => {
+      await locks.acquireLock('A', 'us-east-1');
+      try {
+        process.emit('SIGTERM', 'SIGTERM');
+        throwIfInterruptHeld('Nothing was imported.');
+      } finally {
+        await locks.releaseLock('A', 'us-east-1');
+      }
+    })();
+    await settled();
+    expect(order[0]).toContain('Nothing was imported.');
+    expect(order.slice(1)).toEqual(['exit 143', 'SIGTERM']);
   });
 
   it('a hold without a lock covers the gap between two locks', async () => {
@@ -217,9 +263,11 @@ describe('an interrupt while a stack lock is held', () => {
     await locks.acquireLock('A', 'us-east-1');
     process.emit('SIGINT', 'SIGINT');
     await locks.releaseLock('A', 'us-east-1');
+    await settled();
     expect(delivered).toEqual([]);
     run.end();
     run.end();
+    await settled();
     expect(delivered).toEqual(['SIGINT:']);
   });
 });

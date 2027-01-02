@@ -135,6 +135,9 @@ export interface LockedImportContext {
 }
 
 /** Must be called inside the try whose finally releases the stack lock. */
+const MIGRATION_STOPPED =
+  'cdkd state was not written and the CloudFormation stack was not deleted.';
+
 export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   const {
     options,
@@ -598,9 +601,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         }
       }
     }
-    throwIfInterruptHeld(
-      'cdkd state was not written and the CloudFormation stack was not deleted.'
-    );
+    throwIfInterruptHeld(MIGRATION_STOPPED);
   }
 
   // Read only when a declared parameter is named. Do not key this on auto mode's lookup: it
@@ -691,6 +692,9 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     captureOptions
   );
 
+  throwIfInterruptHeld(
+    migrationCfnStackName === undefined ? 'Nothing was imported.' : MIGRATION_STOPPED
+  );
   const saveOptions: { expectedEtag?: string; migrateLegacy?: boolean } = {};
   if (existingEtag) {
     saveOptions.expectedEtag = existingEtag;

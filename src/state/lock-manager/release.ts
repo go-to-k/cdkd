@@ -183,6 +183,8 @@ export async function forceReleaseLock(
     await this.deleteLock(stackName, region);
   } finally {
     await this.purgeLockVersions(key, 'reap');
+    this.interruptHolds.get(key)?.end();
+    this.interruptHolds.delete(key);
   }
   return horizon;
 }
