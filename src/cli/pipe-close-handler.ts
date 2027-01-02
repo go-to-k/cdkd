@@ -1,4 +1,5 @@
 import { stackLockTaken } from '../utils/stack-lock-taken.js';
+import { exitWaitsForOutput } from '../utils/exit-after-output.js';
 
 export function installPipeCloseHandler(
   streams: NodeJS.WriteStream[] = [process.stdout, process.stderr],
@@ -14,7 +15,9 @@ export function installPipeCloseHandler(
       }
       // A reader that left (Ctrl-C ends `tee` too) must not end a run that changes a stack.
       if (stackLockTaken()) return;
-      exit(0);
+      // The exit under way keeps its code, and the other stream may still have output to deliver.
+      if (exitWaitsForOutput()) return;
+      exit(Number(process.exitCode ?? 0));
     });
   }
 }

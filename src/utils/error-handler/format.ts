@@ -1,6 +1,7 @@
 import { displayAwsMessage } from '../display-safe.js';
 import { getLogger } from '../logger.js';
 import { safeStringify } from '../aws-failure-text.js';
+import { exitAfterOutput } from '../exit-after-output.js';
 import { CdkdError, isSoftAbort } from './base-errors.js';
 
 export function isCdkdError(error: unknown): error is CdkdError {
@@ -26,7 +27,7 @@ export function formatError(error: unknown): string {
   return safeStringify(error);
 }
 
-export function handleError(error: unknown): never {
+function reportError(error: unknown): number {
   const logger = getLogger();
   const silent = error instanceof CdkdError && (error as CdkdError & { silent?: boolean }).silent;
   if (isSoftAbort(error)) {
@@ -41,8 +42,12 @@ export function handleError(error: unknown): never {
 
   const customExitCode =
     error instanceof CdkdError ? (error as CdkdError & { exitCode?: number }).exitCode : undefined;
-  const exitCode = typeof customExitCode === 'number' ? customExitCode : 1;
-  process.exit(exitCode);
+  return typeof customExitCode === 'number' ? customExitCode : 1;
+}
+
+/** Exits at once, so only for an error raised before the command wrote any output. */
+export function handleError(error: unknown): never {
+  process.exit(reportError(error));
 }
 
 export function withErrorHandling<Args extends unknown[], Return extends Promise<void> | void>(
@@ -52,7 +57,7 @@ export function withErrorHandling<Args extends unknown[], Return extends Promise
     try {
       await fn(...args);
     } catch (error) {
-      handleError(error);
+      await exitAfterOutput(reportError(error));
     }
   };
 }
