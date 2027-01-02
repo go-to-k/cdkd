@@ -411,8 +411,8 @@ export async function readLiveDatabaseParameters(
 }
 
 /**
- * Optional fields use `!== undefined` so empty values reach AWS and `drift --revert` can clear
- * them.
+ * `Description` uses `!== undefined` so an empty value reaches AWS and `drift --revert` can clear
+ * it.
  */
 export function buildDatabaseInput(
   this: GlueProvider,
@@ -463,7 +463,8 @@ export function buildDatabaseInput(
   if (databaseInput['Description'] !== undefined) {
     result.Description = databaseInput['Description'] as string;
   }
-  if (databaseInput['LocationUri'] !== undefined) {
+  // AWS refuses an empty one; left out, both calls leave the database without a location.
+  if (databaseInput['LocationUri'] !== undefined && databaseInput['LocationUri'] !== '') {
     result.LocationUri = databaseInput['LocationUri'] as string;
   }
   if (databaseInput['Parameters'] !== undefined) {
