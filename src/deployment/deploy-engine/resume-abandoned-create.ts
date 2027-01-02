@@ -52,7 +52,7 @@ export async function resumeAbandonedCreate(
         'journal as a resource the failed deploy created.' +
         (resumed.createdWithin === undefined
           ? ''
-          : ` If this create fails because the name is taken, import that resource with ${cdkdRemedy('cdkd import')} or delete it in AWS, and run it again.`)
+          : safeMsg` If this create fails because the name is taken, import that resource with ${cdkdRemedy('cdkd import')} or delete it in AWS, and run it again.`)
     );
     return undefined;
   }
