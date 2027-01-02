@@ -259,14 +259,34 @@ case "${CIDR_REF}" in
     exit 1
     ;;
 esac
-if [ "${CIDR_REF}" != "${EXPECTED_CIDR_NAME}" ] &&
-   [ "${CIDR_REF}" != "${EXPECTED_CIDR_NAME}." ]; then
+if [ "${CIDR_REF}" != "${EXPECTED_CIDR_NAME}" ]; then
   echo "FAIL: Ref to the RecordSet is not the record name" >&2
   echo "  got:      ${CIDR_REF}" >&2
-  echo "  expected: ${EXPECTED_CIDR_NAME} (with or without a trailing dot)" >&2
+  echo "  expected: ${EXPECTED_CIDR_NAME}" >&2
   exit 1
 fi
 echo "    OK: Ref to the RecordSet resolved to the record name (${CIDR_REF})"
+
+REF_CASE_NAME="ref-case.cdkd-test-${ACCOUNT_ID}.internal"
+assert_ref_case() { # usage: assert_ref_case "<what>" "<got>" "<expected>"
+  if [ "$2" != "$3" ]; then
+    echo "FAIL: $1 is '$2', expected '$3' (#10021)" >&2
+    exit 1
+  fi
+}
+REF_CASE_FN=$(echo "${STATE}" | jq -r '.outputs.RefCaseFnName // empty')
+REF_CASE_API=$(aws lambda get-function-configuration --function-name "${REF_CASE_FN}" --region "${REGION}" \
+  --query 'Environment.Variables.API' --output text)
+REF_CASE_ORIGIN=$(aws lambda get-function-url-config --function-name "${REF_CASE_FN}" --region "${REGION}" \
+  --query 'Cors.AllowOrigins[0]' --output text)
+REF_CASE_ALIAS=$(aws route53 list-resource-record-sets --hosted-zone-id "${ZONE_ID}" --output json \
+  | jq -r --arg n "ref-alias.cdkd-test-${ACCOUNT_ID}.internal." \
+    '.ResourceRecordSets[] | select(.Name == $n) | .AliasTarget.DNSName')
+assert_ref_case "Ref of the record" "$(echo "${STATE}" | jq -r '.outputs.RefCaseRecordRef // empty')" "${REF_CASE_NAME}"
+assert_ref_case "the function's API variable" "${REF_CASE_API}" "https://${REF_CASE_NAME}/v1"
+assert_ref_case "the function URL's CORS origin" "${REF_CASE_ORIGIN}" "https://${REF_CASE_NAME}"
+assert_ref_case "the alias target" "${REF_CASE_ALIAS}" "${REF_CASE_NAME}."
+echo "    OK: Ref of a mixed-case record is the name CloudFormation gives (${REF_CASE_NAME})"
 
 GROUP_REF=$(echo "${STATE}" | jq -r '.outputs.RecordGroupRef // empty')
 if ! [[ "${GROUP_REF}" =~ ^${STACK}-RecordGroup-[0-9a-f]{12}$ ]]; then
@@ -373,6 +393,16 @@ GROUP_DRIFT_BUCKET=$(jq -r '[.. | objects | to_entries[]
   | select((.value | type) == "array") | .key as $bucket
   | .value[]? | objects | select(.logicalId == "RecordGroup") | $bucket] | join(",")' \
   "${PIPE_DRIFT_JSON}" 2>/dev/null || true)
+REF_CASE_NOT_CLEAN=$(jq -r '[to_entries[]?, (.. | objects | to_entries[])
+  | select((.value | type) == "array" and .key != "clean") | .value[]? | objects
+  | .logicalId? // empty | select(startswith("RefCase"))] | unique | join(",")' "${PIPE_DRIFT_JSON}")
+REF_CASE_CLEAN=$(jq -r '[.. | objects | to_entries[] | select(.key == "clean" and (.value | type) == "array")
+  | .value[]? | objects | .logicalId? // empty | select(startswith("RefCase"))] | unique | length' "${PIPE_DRIFT_JSON}")
+if [ -n "${REF_CASE_NOT_CLEAN}" ] || [ "${REF_CASE_CLEAN}" -lt 3 ]; then
+  echo "FAIL: cdkd drift reports '${REF_CASE_NOT_CLEAN}' (${REF_CASE_CLEAN} RefCase resources clean) (#10021):" >&2
+  cat "${PIPE_DRIFT_JSON}" >&2
+  exit 1
+fi
 if [ "${GROUP_DRIFT_BUCKET}" != "clean" ]; then
   echo "FAIL: cdkd drift did not report RecordGroup clean (bucket '${GROUP_DRIFT_BUCKET}', rc=${PIPE_DRIFT_RC}) (#6530):" >&2
   cat "${PIPE_DRIFT_JSON}" >&2

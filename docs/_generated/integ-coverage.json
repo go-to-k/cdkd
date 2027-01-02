@@ -12783,6 +12783,7 @@
         "rollback-regenerated-secret",
         "rollback-split-inline-policy-failed-reader",
         "rollback-type-change-listed-reader",
+        "route53",
         "s3-asset-deploy",
         "s3-event-notification",
         "scheduled-task",
@@ -13402,6 +13403,9 @@
         "rollback-type-change-listed-reader": [
           "l2",
           "literal"
+        ],
+        "route53": [
+          "l2"
         ],
         "s3-asset-deploy": [
           "l2"

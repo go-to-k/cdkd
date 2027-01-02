@@ -4809,8 +4809,7 @@ describe('IntrinsicFunctionResolver - Ref to AWS::ApiGateway::Model', () => {
     };
 
     const result = await resolver.resolve({ Ref: 'MyRecord' }, context);
-    // CloudFormation's value carries the trailing dot form.
-    expect(result).toBe('www.example.com.');
+    expect(result).toBe('www.example.com');
   });
 
   // The shape a real consumer takes — `CfnOutput(value: record.ref)` or an
@@ -4837,7 +4836,7 @@ describe('IntrinsicFunctionResolver - Ref to AWS::ApiGateway::Model', () => {
       { 'Fn::Join': ['', ['https://', { Ref: 'MyRecord' }]] },
       context
     );
-    expect(result).toBe('https://www.example.com.');
+    expect(result).toBe('https://www.example.com');
   });
 
   // go-to-k/cdkd#6530: a RecordSetGroup's id is `<hostedZoneId>|<logicalId>`;
@@ -4966,15 +4965,15 @@ describe('IntrinsicFunctionResolver - Ref to AWS::ApiGateway::Model', () => {
           Type: 'A',
         })
       );
-      expect(result).toBe('sep|www.example.com.');
+      expect(result).toBe('sep|www.example.com');
     });
 
-    it('matches the recorded Name case- and trailing-dot-insensitively, returning the id spelling', async () => {
+    it('matches the recorded Name case- and trailing-dot-insensitively', async () => {
       const result = await resolver.resolve(
         { Ref: 'MyRecord' },
         recordContext('Z1|a|b.example.com.|A', { Name: 'A|B.example.com', Type: 'A' })
       );
-      expect(result).toBe('a|b.example.com.');
+      expect(result).toBe('a|b.example.com');
     });
 
     // CloudFormation's own physical id IS the record name; `cdkd import` can
@@ -5001,7 +5000,7 @@ describe('IntrinsicFunctionResolver - Ref to AWS::ApiGateway::Model', () => {
         { Ref: 'MyRecord' },
         recordContext('Z1|a|b.example.com.|A', {}, { Name: 'a|b.example.com.', Type: 'A' })
       );
-      expect(result).toBe('a|b.example.com.');
+      expect(result).toBe('a|b.example.com');
     });
 
     // An ordinary record's `Ref` reads nothing but its id.
@@ -5009,7 +5008,7 @@ describe('IntrinsicFunctionResolver - Ref to AWS::ApiGateway::Model', () => {
       const lookup = vi.fn(() => 'A');
       expect(
         cfnRefValueFromPhysicalId('AWS::Route53::RecordSet', 'Z1|www.example.com.|A', lookup)
-      ).toBe('www.example.com.');
+      ).toBe('www.example.com');
       expect(lookup).not.toHaveBeenCalled();
     });
 
