@@ -2,7 +2,11 @@
 import * as readline from 'node:readline/promises';
 import { terminalSafe } from '../../utils/display-safe.js';
 import { CdkdError } from '../../utils/error-handler.js';
-import { questionListeners } from '../../utils/interrupt-signals.js';
+import {
+  isInterruptedQuestion,
+  QUESTION_INTERRUPTED,
+  questionListeners,
+} from '../../utils/interrupt-signals.js';
 import { throwIfInterruptHeld } from '../../state/lock-interrupt-guard.js';
 
 let promptQueue: Promise<unknown> = Promise.resolve();
@@ -12,7 +16,7 @@ export function serializePrompt<T>(ask: () => Promise<T>): Promise<T> {
   const asked = promptQueue.then(ask);
   // Ctrl-C at one question also answers the ones behind it.
   promptQueue = asked.catch((error: unknown) => {
-    if (error instanceof CdkdError && error.code === 'QUESTION_INTERRUPTED') throw error;
+    if (isInterruptedQuestion(error)) throw error;
   });
   promptQueue.catch(() => undefined);
   return asked;
@@ -54,7 +58,7 @@ export async function askQuestion(
     // Readline rejects like this too when it takes Ctrl-C itself, at a terminal.
     if (!(error instanceof Error) || error.name !== 'AbortError') throw error;
     throw Object.assign(
-      new CdkdError('Interrupted. Nothing was confirmed.', 'QUESTION_INTERRUPTED'),
+      new CdkdError('Interrupted. Nothing was confirmed.', QUESTION_INTERRUPTED),
       { exitCode }
     );
   } finally {

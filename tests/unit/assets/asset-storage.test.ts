@@ -84,6 +84,7 @@ import {
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import { CdkdError } from '../../../src/utils/error-handler.js';
 import { displayIdent, STACK_REF_MAX_CODE_POINTS } from '../../../src/utils/display-safe.js';
+import { QUESTION_INTERRUPTED } from '../../../src/utils/interrupt-signals.js';
 import {
   CLAUSE_BREAK_PAYLOAD,
   PASTE_PAYLOADS,
@@ -1569,6 +1570,16 @@ describe('AssetModeResolver auto-create (issue #1007)', () => {
 
     expect(await resolver.resolve(REGION)).toEqual({ mode: 'legacy' });
     expect(gcNotices()).toHaveLength(1);
+  });
+
+  it('an interrupted question ends the run: it is no decline (#10004)', async () => {
+    scriptFreshRegion();
+    const { backend } = makeAutoCreateBackend();
+    const interrupted = new CdkdError('Interrupted.', QUESTION_INTERRUPTED);
+    const confirm = vi.fn().mockRejectedValue(interrupted);
+    const resolver = new AssetModeResolver(backend, ACCOUNT, { autoCreate: { confirm } });
+
+    await expect(resolver.resolve(REGION)).rejects.toBe(interrupted);
   });
 
   it('never fires when the marker already exists', async () => {

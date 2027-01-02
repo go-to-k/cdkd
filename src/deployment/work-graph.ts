@@ -1,6 +1,7 @@
 import { getLogger } from '../utils/logger.js';
 import { describeAwsErrorDiagnostics, describeAwsFailure } from '../utils/aws-failure-text.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { isInterruptedQuestion } from '../utils/interrupt-signals.js';
 import { DeploymentNotApprovedError, isSoftAbort } from '../utils/error-handler.js';
 
 export type WorkNodeType = 'asset-build' | 'asset-publish' | 'stack';
@@ -28,7 +29,10 @@ export interface WorkGraphConcurrency {
 export const ASSET_UPLOAD_INTERRUPTED = 'AssetUploadInterruptedError';
 
 function isInterruption(error: unknown): boolean {
-  return error instanceof Error && error.name === ASSET_UPLOAD_INTERRUPTED;
+  return (
+    isInterruptedQuestion(error) ||
+    (error instanceof Error && error.name === ASSET_UPLOAD_INTERRUPTED)
+  );
 }
 
 export class WorkGraph {

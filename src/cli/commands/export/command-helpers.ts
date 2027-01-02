@@ -11,7 +11,7 @@ import { DescribeStacksCommand } from '@aws-sdk/client-cloudformation';
 import { getLogger } from '../../../utils/logger.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import { CdkdError } from '../../../utils/error-handler.js';
+import { isInterruptedQuestion } from '../../../utils/interrupt-signals.js';
 import { confirmOrRefuse } from '../confirm-prompt.js';
 import { isAwsCliLiteral } from '../../../provisioning/replacement-protection-advice.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -222,7 +222,7 @@ export async function confirmPrompt(prompt: string): Promise<boolean> {
         'terminal.',
     });
   } catch (err) {
-    if (err instanceof CdkdError && err.code === 'QUESTION_INTERRUPTED') {
+    if (isInterruptedQuestion(err)) {
       throw new ExportInterruptedError(
         'Interrupted at the confirmation prompt: no IMPORT change set was created; ' +
           'CloudFormation and cdkd state are unchanged.'

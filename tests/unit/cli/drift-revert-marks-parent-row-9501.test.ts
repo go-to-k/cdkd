@@ -16,6 +16,7 @@ const logLines = vi.hoisted(() => [] as string[]);
 const stacks = ['P', 'P~C', 'Q'];
 let held = false;
 let laterStackLocked = true;
+const asked: string[] = [];
 const parentHeld = (): boolean => held;
 const saves = (): string[] => mockSaveState.mock.calls.map(([name]) => String(name));
 vi.mock('../../../src/utils/logger.js', () => {
@@ -62,6 +63,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
 vi.mock('../../../src/state/lock-manager.js', () => ({
   LockManager: vi.fn(() => ({
     acquireLock: async (name: string) =>
+      asked.push(name) > 0 &&
       !(name === 'Q' && laterStackLocked) && !(name === 'P' && parentHeld() && saves().includes('P~C')),
     getLockInfo: vi.fn(async () => null),
     releaseLock: vi.fn(async () => undefined),
@@ -122,6 +124,7 @@ describe("drift --revert of a nested stack's resource", () => {
     logLines.length = 0;
     held = false;
     laterStackLocked = true;
+    asked.length = 0;
     exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
       throw new Error('__exit__');
     }) as never);
@@ -193,6 +196,7 @@ describe("drift --revert of a nested stack's resource", () => {
       await revert('Q');
       await new Promise((done) => setImmediate(done));
       expect(update).toHaveBeenCalledTimes(1);
+      expect(asked).not.toContain('Q');
       expect(saves()).toEqual(['P~C', 'P']);
       expect(delivered).toEqual([['P~C', 'P']]);
       expect(child()).toEqual({ TemplateURL: 'u', 'cdkd:ChildRecordChanged': true });
