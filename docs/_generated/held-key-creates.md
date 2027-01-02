@@ -14,7 +14,7 @@ names the guard that keeps the delete of either record from removing what the ot
 describes. Its last column says what CloudFormation does when the key is held by an
 object OUTSIDE the stack (go-to-k/cdkd#7433); where it refuses, so does cdkd.
 
-156 types: 81 refuses, 29 adopts-same-id, 7 upserts-other-id, 39 unique.
+156 types: 82 refuses, 29 adopts-same-id, 7 upserts-other-id, 38 unique.
 
 The `Sends` column is the SDK commands the create can send (reads and tagging left out),
 read from the provider's source: a create that sends another one fails CI until its verdict
@@ -34,7 +34,7 @@ is re-read (`scripts/held-key-create-sends.ts`, go-to-k/cdkd#8241).
 | `AWS::ApiGatewayV2::Integration` | unique | an AWS-minted id per create |  |  | CreateIntegrationCommand |
 | `AWS::ApiGatewayV2::Route` | refuses | CreateRoute: a key its parent already holds is refused (conflict) (route key) (measured, #9709) |  |  | CreateRouteCommand |
 | `AWS::ApiGatewayV2::Stage` | refuses | CreateStage: a key its parent already holds is refused (conflict) (measured, #9709) |  |  | CreateStageCommand |
-| `AWS::AppConfig::Environment` | unique | an AWS-minted id per create |  |  | CreateEnvironmentCommand |
+| `AWS::AppConfig::Environment` | refuses | CreateEnvironment: a name the application holds is refused (already-exists) (BadRequestException) (measured, #9992) |  |  | CreateEnvironmentCommand |
 | `AWS::AppSync::ApiKey` | unique | an AWS-minted id per create |  |  | CreateApiKeyCommand |
 | `AWS::AppSync::DataSource` | refuses | CreateDataSource: a key its parent already holds is refused (conflict) (name) (measured, #9709) |  |  | CreateDataSourceCommand |
 | `AWS::AppSync::GraphQLApi` | unique | an AWS-minted id per create |  |  | CreateGraphqlApiCommand, DeleteGraphqlApiCommand, PutGraphqlApiEnvironmentVariablesCommand |
