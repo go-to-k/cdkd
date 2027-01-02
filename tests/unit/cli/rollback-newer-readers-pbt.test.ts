@@ -222,6 +222,7 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
 });
 
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
+import { resetLetGoForTests } from '../../../src/deployment/dependent-release-wait.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import { baseNewerReaderHit } from './_newer-readers-base.js';
 import type {
@@ -1057,6 +1058,8 @@ async function runWorld(
 ) {
   const base = baseAt !== undefined;
   vi.clearAllMocks();
+  // Each run is its own process: what an earlier world's deletes let go of is not this one's.
+  resetLetGoForTests();
   const w = makeWorld(s);
   w.twinAt = twinAt;
   w.readMode = readMode;
