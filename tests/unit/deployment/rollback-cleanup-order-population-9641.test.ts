@@ -7,6 +7,7 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import {
   CR,
   createdWorld,
@@ -192,6 +193,66 @@ for (const kind of ['split', 'one-step', 'delete-first', 'readopt', 'created'] a
 }
 
 describe('the moved-id cleanup ahead of the steps, over every shape (#9641)', () => {
+  it.each(['Reader', 'S'])(
+    'settles both state lists but keeps another handler listed under %s',
+    (logicalId) => {
+      const first = {
+        logicalId: 'Reader',
+        supersededAt: 1,
+        state: reader('shared', 'x-new-2', CR),
+      };
+      const second = {
+        logicalId,
+        supersededAt: 1,
+        state: { ...first.state, properties: { ServiceToken: 'other', Target: 'x-new-2' } },
+      };
+      const cleanup = segmentCleanupOptions(
+        true,
+        { supersededResources: [first] },
+        {
+          supersededResources: [structuredClone(first), second],
+        }
+      );
+      expect(cleanup.onSupersededSettled(first)).toBe(true);
+      expect(cleanup.listedCopies()).toEqual([second]);
+      expect(cleanup.onSupersededSettled(first)).toBe(false);
+    }
+  );
+
+  it('settles another logical id when its scope proves that it names the deleted copy', () => {
+    const state = reader('shared', 'x-new-2', SSM);
+    const entry = { logicalId: 'Old', supersededAt: 1, state };
+    const cleanup = segmentCleanupOptions(true, { supersededResources: [entry] });
+    expect(cleanup.onSupersededSettled({ ...entry, logicalId: 'Renamed' })).toBe(true);
+    expect(cleanup.listedCopies()).toEqual([]);
+  });
+
+  it.each(['same-id-r-fails', 'same-id-s-fails', 'both-deleted'] as const)(
+    'holds X until both handlers answering the same id have deleted their copies (%s)',
+    async (outcome) => {
+      const { world, r, rId, xId } = build({
+        kind: 'split',
+        shape: 'R-X',
+        failCleanup: false,
+        interrupt: 'none',
+        takeR: false,
+        extra: outcome === 'both-deleted' ? 'same-id-r-fails' : outcome,
+        orphaned: false,
+      });
+      if (outcome === 'both-deleted') world.failDelete = [];
+      await replay(world);
+      if (outcome === 'both-deleted') {
+        expect(world.deleted).toEqual(
+          expect.arrayContaining([`${r}:${rId}`, `S:${rId}`, `X:${xId}`])
+        );
+        return;
+      }
+      expect(world.deleted).toContain(`${outcome === 'same-id-r-fails' ? 'S' : r}:${rId}`);
+      expect(world.deleted).not.toContain(`X:${xId}`);
+      expect(listed(world)).toContain(`X:${xId}`);
+    }
+  );
+
   it('only adds deletes main kept, never under a live reader or a record, none after a Ctrl-C', async () => {
     const tally = { fixed: 0, asMain: 0, converged: 0, held: 0, interrupted: 0, extras: 0 };
     for (const c of cases) {
