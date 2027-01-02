@@ -1,5 +1,4 @@
-- **One Ctrl-C no longer leaves the stack locked during `cdkd drift --revert`, or
-  when the output goes to a pipe** (issues
+- **One Ctrl-C no longer strands the lock of a revert or a piped deploy** (issues
   [#10004](https://github.com/go-to-k/cdkd/issues/10004), recurrence of
   [#1348](https://github.com/go-to-k/cdkd/issues/1348), and
   [#10006](https://github.com/go-to-k/cdkd/issues/10006)). `drift --revert` had no
