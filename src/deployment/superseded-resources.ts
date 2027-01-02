@@ -196,15 +196,20 @@ export function otherHandlers(
   return fn(a) !== fn(b);
 }
 
-function sameListedCopy(a: ResourceState, b: ResourceState): boolean {
-  return namesSameResource(a, b) && !otherHandlers(a, b);
+// Each logical id sends its own Delete, even when one handler returns a constant physical id.
+export function sameListedCopy(a: SupersededResourceRecord, b: SupersededResourceRecord): boolean {
+  if (!namesSameResource(a.state, b.state)) return false;
+  return (
+    !isCustomResourceType(a.state.resourceType) ||
+    (a.logicalId === b.logicalId && !otherHandlers(a.state, b.state))
+  );
 }
 
 export function sameSupersededEntry(
   a: SupersededResourceRecord,
   b: SupersededResourceRecord
 ): boolean {
-  return a.logicalId === b.logicalId && sameListedCopy(a.state, b.state);
+  return a.logicalId === b.logicalId && sameListedCopy(a, b);
 }
 
 const isRecord = (record: unknown): record is ResourceState =>
@@ -305,7 +310,7 @@ export function addSuperseded(
 ): void {
   const rows = Array.isArray(host.supersededResources) ? host.supersededResources : [];
   const isSame = (row: SupersededResourceRecord): boolean =>
-    isSupersededResourceRecord(row) && sameListedCopy(row.state, entry.state);
+    isSupersededResourceRecord(row) && sameListedCopy(row, entry);
   // An ordinary old copy is one to delete: it never takes the place of a hold on the same key.
   if (
     entry.heldForCredentialReaders === undefined &&
@@ -441,7 +446,7 @@ function ownNotPending(
   added: readonly SupersededResourceRecord[]
 ): SupersededResourceRecord[] {
   const own = Array.isArray(base.supersededResources) ? base.supersededResources : [];
-  return own.filter((entry) => !added.some((a) => sameListedCopy(a.state, entry.state)));
+  return own.filter((entry) => !added.some((a) => sameListedCopy(a, entry)));
 }
 
 export type SupersededKeptFailure =

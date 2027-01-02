@@ -17,6 +17,7 @@ import {
   canRecordSuperseded,
   namesSameResource,
   removeSuperseded,
+  sameListedCopy,
   supersededResourcesOf,
   supersededKeptRemedy,
 } from '../superseded-resources.js';
@@ -223,8 +224,7 @@ export function segmentCleanupOptions(
       let removed = false;
       for (const list of lists) {
         for (const own of supersededResourcesOf(list)) {
-          const matches = own.logicalId === entry.logicalId ? mayNameCopy : provesCopy;
-          if (!matches(own.state, entry.state)) continue;
+          if (!sameListedCopy(own, entry)) continue;
           removeSuperseded(list, own);
           removed = true;
         }

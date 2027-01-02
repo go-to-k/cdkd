@@ -29,8 +29,7 @@ export const scopeless = (copy: CopyRef): boolean =>
  * The registry's identity: a copy is its logical id's physical id of a type; an id scope only tells
  * two copies apart, never proves them one.
  * - `mayNameCopy`: the same id and type, scopes not proven different. It merges two notes of one
- *   logical id and adds readers. It also clears that id's listed row after a successful delete
- *   when the record masks the scope.
+ *   logical id and adds readers.
  * - `namesCopy`: the same check with a readable scope on both sides. Keeping a protected copy or
  *   counting it as recorded requires this stronger match.
  * - `provesCopy`: under another logical id, only readable, equal scopes prove the same resource

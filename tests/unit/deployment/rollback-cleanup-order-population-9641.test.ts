@@ -62,7 +62,7 @@ interface Case {
 
 const SSM = 'AWS::SSM::Parameter';
 
-function build(c: Case): { world: World; r: string; rId: string; xId: string } {
+function build(c: Case, sameHandler = false): { world: World; r: string; rId: string; xId: string } {
   const world =
     c.kind === 'split' ? splitWorld() : c.kind === 'created' ? createdWorld() : oneStepWorld();
   if (c.kind === 'readopt') {
@@ -113,10 +113,8 @@ function build(c: Case): { world: World; r: string; rId: string; xId: string } {
     world.movesTo = { Y: rId };
   }
   if (c.extra === 'same-id-r-fails' || c.extra === 'same-id-s-fails') {
-    const s = {
-      ...reader(rId, xId, CR),
-      properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:other', Target: xId },
-    };
+    const s = reader(rId, xId, CR);
+    if (!sameHandler) s.properties = { ...s.properties, ServiceToken: 'arn:aws:lambda:us-east-1:1:function:other' };
     world.state.S = s;
     world.ops.push({
       logicalId: 'S',
@@ -194,19 +192,25 @@ for (const kind of ['split', 'one-step', 'delete-first', 'readopt', 'created'] a
 }
 
 describe('the moved-id cleanup ahead of the steps, over every shape (#9641)', () => {
-  it('removes a deleted permission even when its function name is masked', () => {
+  it.each([
+    ['Old', '***'],
+    ['Renamed', 'fn'],
+  ])('settles a masked permission once after deleting %s', (logicalId, functionName) => {
+    const state = reader('shared', 'x-new-2', 'AWS::Lambda::Permission');
     const entry = {
-      logicalId: 'Permission',
+      logicalId: 'Old',
       supersededAt: 1,
-      state: {
-        ...reader('shared', 'x-new-2', 'AWS::Lambda::Permission'),
-        properties: { FunctionName: '***' },
-      },
+      state: { ...state, properties: { FunctionName: '***' } },
     };
     const cleanup = segmentCleanupOptions(true, { supersededResources: [entry] });
-    expect(cleanup.onSupersededSettled(structuredClone(entry))).toBe(true);
+    const deleted = {
+      ...entry,
+      logicalId,
+      state: { ...state, properties: { FunctionName: functionName } },
+    };
+    expect(cleanup.onSupersededSettled(deleted)).toBe(true);
     expect(cleanup.listedCopies()).toEqual([]);
-    expect(cleanup.onSupersededSettled(entry)).toBe(false);
+    expect(cleanup.onSupersededSettled(deleted)).toBe(false);
   });
 
   it.each(['Reader', 'S'])(
@@ -249,9 +253,16 @@ describe('the moved-id cleanup ahead of the steps, over every shape (#9641)', ()
     expect(cleanup.listedCopies()).toEqual([]);
   });
 
-  it.each(['same-id-r-fails', 'same-id-s-fails', 'both-deleted'] as const)(
-    'holds X until both handlers answering the same id have deleted their copies (%s)',
-    async (outcome) => {
+  it.each([
+    ['same-id-r-fails', false],
+    ['same-id-s-fails', false],
+    ['same-id-r-fails', true],
+    ['same-id-s-fails', true],
+    ['both-deleted', false],
+    ['both-deleted', true],
+  ] as const)(
+    'keeps X until both readers delete their copies (%s, shared handler %s)',
+    async (outcome, sameHandler) => {
       const { world, r, rId, xId } = build({
         kind: 'split',
         shape: 'R-X',
@@ -260,7 +271,7 @@ describe('the moved-id cleanup ahead of the steps, over every shape (#9641)', ()
         takeR: false,
         extra: outcome === 'both-deleted' ? 'same-id-r-fails' : outcome,
         orphaned: false,
-      });
+      }, sameHandler);
       if (outcome === 'both-deleted') world.failDelete = [];
       await replay(world);
       if (outcome === 'both-deleted') {
