@@ -282,7 +282,7 @@ export const EMPTY_LIST_SENDS: Readonly<Record<string, Readonly<Record<string, V
     'DnsOptions.PrivateDnsSpecifiedDomains': 'cfn-schema-refuses',
   },
   'AWS::EC2::VPNGatewayRoutePropagation': {
-    RouteTableIds: 'cdkd-refuses-unmeasured',
+    RouteTableIds: 'cdkd-refuses',
   },
   'AWS::ECR::Repository': {
     Tags: 'accepted',
