@@ -23,7 +23,7 @@ import { deepEqualUnordered } from './revert-payload.js';
 import { writeOnlyLookupFailedReason } from './revert-write-only.js';
 import { createOnlyRevertRefusal } from './revert-create-only.js';
 import { type UnsetKeyRevert, unsetKeyRevertRefusal } from './revert-unset-keys.js';
-import { verbatimEchoDriftKeys } from '../../../analyzer/drift-verbatim-paths.js';
+import { wholeComparedPaths } from '../../../analyzer/drift-aws-spellings.js';
 import {
   isUndeclaredGrantScalarKey,
   removedGrantMembers,
@@ -409,7 +409,7 @@ export function printRevertPlan(
           o.changes.filter((change) => templateKeys.has(change.path.split('.', 1)[0]!)),
           stateResource.properties ?? {},
           o.awsProperties,
-          verbatimEchoDriftKeys(o.resourceType),
+          wholeComparedPaths(o.resourceType, stateResource.properties ?? {}),
           false
         );
         if (kept.length > 0) {
@@ -432,7 +432,7 @@ export function printRevertPlan(
           o.changes,
           stateResource.properties ?? {},
           o.awsProperties,
-          verbatimEchoDriftKeys(o.resourceType)
+          wholeComparedPaths(o.resourceType, stateResource.properties ?? {})
         );
         if (o.secretsIncomplete && unbaselined.length > 0) {
           out.write(

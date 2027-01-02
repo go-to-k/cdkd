@@ -1,4 +1,5 @@
 import { sameFilledValue } from '../drift-filled-value.js';
+import { verbatimEchoDriftKeys } from '../drift-verbatim-paths.js';
 import { isPlainObject } from './members.js';
 
 const EMPTY_CONTAINER_MEMBERS: readonly (readonly string[])[] = [
@@ -95,6 +96,16 @@ export function pathsSentEmpty(
         )
     )
     .map((path) => path.join('.'));
+}
+
+/** Where a member only AWS holds is a difference, also against the template. */
+export function wholeComparedPaths(
+  resourceType: string,
+  sent: Readonly<Record<string, unknown>>
+): readonly string[] {
+  const empty = pathsSentEmpty(resourceType, sent);
+  const verbatim = verbatimEchoDriftKeys(resourceType);
+  return empty.length === 0 ? verbatim : [...verbatim, ...empty];
 }
 
 /** Also an object holding only empty containers: a read drops that whole. */

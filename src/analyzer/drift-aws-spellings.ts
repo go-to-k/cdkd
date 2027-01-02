@@ -28,6 +28,7 @@ export {
   OFF_OMITTED,
   ZERO_OMITTED_PATHS,
   pathsSentEmpty,
+  wholeComparedPaths,
 } from './drift-aws-spellings/omitted.js';
 
 const EMR_FLEET_ENUMS: readonly (readonly string[])[] = [

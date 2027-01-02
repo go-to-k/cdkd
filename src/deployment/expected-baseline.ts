@@ -24,6 +24,7 @@ import {
   OMITTED_POLICY_VERSION,
   verbatimEchoDriftKeys,
 } from '../analyzer/drift-verbatim-paths.js';
+import { wholeComparedPaths } from '../analyzer/drift-aws-spellings.js';
 import { getReadOnlyPropertyPathsWithoutLookup } from '../provisioning/read-only-properties.js';
 import { recordedSecrecyOf } from './secret-redaction/recorded-secrecy.js';
 import { isMemberLacking, seedPlainMembers } from './expected-baseline-members.js';
@@ -740,7 +741,7 @@ export function seedKey(
     return 'wrote';
   }
   let wrote = false;
-  const verbatim = verbatimEchoDriftKeys(resourceType);
+  const verbatim = wholeComparedPaths(resourceType, declared);
   for (const change of changes) {
     wrote = seedAt(baseline, live, declared, change.path, key, verbatim) || wrote;
   }

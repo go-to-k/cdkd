@@ -5,8 +5,9 @@
  */
 import { describe, expect, it } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
-import { DEFAULT_WHEN_BLANK } from '../../../src/analyzer/drift-aws-spellings.js';
+import { DEFAULT_WHEN_BLANK, wholeComparedPaths } from '../../../src/analyzer/drift-aws-spellings.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import { buildRevertNewProperties } from '../../../src/cli/commands/drift/revert-merge.js';
 import { baselineHoldingExpected } from '../../../src/deployment/expected-baseline.js';
 import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar-types.generated.js';
 import { scalarTypeTreeFor, type ScalarTypeTree } from '../../../src/provisioning/schema-scalar-coerce.js';
@@ -171,5 +172,21 @@ describe('the snapshot taken after a failed deploy is fixed forward', () => {
     const read = { FunctionName: 'f', KmsKeyArn: 'arn:aws:kms:us-east-1:123456789012:key/1' };
     const { baseline } = await baselineHoldingExpected({ logicalId: 'R', record, read, provider });
     expect(baseline['KmsKeyArn']).toBe('');
+  });
+
+  it('keeps the declared empty object over what was put there by hand, and the revert sends it', async () => {
+    const resourceType = 'AWS::SNS::Subscription';
+    const properties = { Protocol: 'sqs', FilterPolicy: {} };
+    const record: ResourceState = { physicalId: 's', resourceType, properties, attributes: {}, dependencies: [] };
+    const read = { Protocol: 'sqs', FilterPolicy: { kind: ['by-hand'] } };
+    const { baseline } = await baselineHoldingExpected({ logicalId: 'R', record, read, provider });
+    expect(baseline['FilterPolicy']).toEqual({});
+    const changes = calculateResourceDrift(properties, read, { resourceType });
+    expect(changes.map(({ path }) => path)).toEqual(['FilterPolicy.kind']);
+    const sent = buildRevertNewProperties(changes, properties, read, {
+      preserveUntemplated: true,
+      verbatimKeys: wholeComparedPaths(resourceType, properties),
+    });
+    expect(sent['FilterPolicy']).toEqual({});
   });
 });
