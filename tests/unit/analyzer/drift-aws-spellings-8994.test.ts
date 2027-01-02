@@ -287,7 +287,16 @@ describe('members sent empty that the read omits', () => {
   });
 
   const offs = Object.entries(OFF_OMITTED).flatMap(([type, row]) =>
-    Object.entries(row).map(([key, off]) => ({ type, key, off }))
+    Object.entries(row).map(([key, off]) => ({
+      type,
+      key,
+      off: Object.fromEntries(
+        Object.entries(off).map(([member, value]) => [
+          member,
+          typeof value === 'symbol' ? 'any' : value,
+        ])
+      ),
+    }))
   );
 
   it.each(offs)('$type $key left out as off (#9554)', ({ type, key, off }) => {
@@ -296,6 +305,7 @@ describe('members sent empty that the read omits', () => {
     const on = { Status: 'ENABLED' };
     expect(drift(type, bag([key], off, beside), absent)).toEqual([]);
     expect(drift(type, bag([key], on, beside), absent)).not.toEqual([]);
+    expect(drift(type, bag([key], { ...off, Other: 'x' }, beside), absent)).not.toEqual([]);
     expect(drift(type, bag([key], off, beside), bag([key], on, beside))).not.toEqual([]);
   });
 

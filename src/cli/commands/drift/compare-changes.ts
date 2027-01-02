@@ -408,14 +408,16 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     comparedBaseline,
     resource.properties ?? {}
   );
+  const schemaTypes = await scalarTypeTreeFor(resource.resourceType);
   const changes = calculateResourceDrift(comparedBaseline, comparedAws, {
     ignorePaths: extraIgnorePaths.length ? [...ignorePaths, ...extraIgnorePaths] : ignorePaths,
     unionWalkObjects: useObserved,
     sentScalarTypes: withReferenceScalars(
-      useObserved ? undefined : await scalarTypeTreeFor(resource.resourceType),
+      useObserved ? undefined : schemaTypes,
       args.recordedBaseline ?? {},
       args.comparisonBaseline
     ),
+    schemaTypes,
     unorderedPaths,
     unionWalkPaths: verbatimEchoDriftKeys(resource.resourceType),
     resourceType: resource.resourceType,

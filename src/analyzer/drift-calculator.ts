@@ -17,6 +17,7 @@ import {
   type ScalarNode,
   type ScalarNodeTree,
 } from './drift-scalar-text.js';
+import { namedMember } from '../provisioning/schema-scalar-coerce.js';
 import { parseDocumentText, parseJsonDocument } from './drift-json-document.js';
 import { alignAwsSpellings, withoutFilledOnRead } from './drift-aws-spellings.js';
 import { withoutVpnTunnelDefaults } from './drift-vpn-tunnels.js';
@@ -65,6 +66,8 @@ export function calculateResourceDrift(
     resourceType?: string;
     declaredProperties?: Record<string, unknown>;
     sentScalarTypes?: ScalarNodeTree | undefined;
+    /** The schema's own tree, where `sentScalarTypes` lacks it or also names the keys of a map. */
+    schemaTypes?: ScalarNodeTree | undefined;
     /** ARNs of the resource itself: they name the account and Region a bare name means. */
     ownArns?: readonly string[];
   }
@@ -130,7 +133,8 @@ export function calculateResourceDrift(
   // Top level stays state-keys-only even in union mode: AWS returns many unfiltered read-only
   // fields there.
   for (const key of Object.keys(stateProperties)) {
-    if (isIgnoredPath(key, ignore)) continue;
+    if (isIgnoredPath(key, ignore) || leftOutEmpty(stateProperties[key], awsProperties[key]))
+      continue;
     diffAt(
       key,
       [key],
@@ -141,6 +145,7 @@ export function calculateResourceDrift(
       union,
       unionPaths,
       childNode(options?.sentScalarTypes, key),
+      childNode(options?.schemaTypes ?? options?.sentScalarTypes, key),
       LITERAL_STRING_TYPES.has(options?.resourceType ?? '') ? Object.is : undefined
     );
   }
@@ -179,6 +184,7 @@ function diffAt(
   unionWalkObjects: boolean,
   unionWalkPaths: readonly string[],
   scalarNode: ScalarNode,
+  schemaNode: ScalarNode,
   stringLeafEqual: ((a: string, b: string) => boolean) | undefined,
   shadow?: { readonly state: unknown; readonly aws: unknown }
 ): void {
@@ -192,10 +198,14 @@ function diffAt(
   }
   if (deepEqual(stateForm, awsForm, stringLeafEqual, scalarNode)) return;
   if (
-    !unionWalkObjects &&
     Array.isArray(stateForm) &&
     Array.isArray(awsForm) &&
-    deepEqual(withoutEmptyLists(stateForm), withoutEmptyLists(awsForm), stringLeafEqual, scalarNode)
+    deepEqual(
+      withoutEmptyMembers(stateForm, schemaNode, !unionWalkObjects),
+      withoutEmptyMembers(awsForm, schemaNode, !unionWalkObjects),
+      stringLeafEqual,
+      scalarNode
+    )
   ) {
     return;
   }
@@ -229,6 +239,9 @@ function diffAt(
       ) {
         continue;
       }
+      if (isSchemaMember(schemaNode, key) && leftOutEmpty(stateForm[key], awsForm[key])) {
+        continue;
+      }
       diffAt(
         childPath,
         [...pathKeys, key],
@@ -239,6 +252,7 @@ function diffAt(
         unionWalkObjects,
         unionWalkPaths,
         childNode(scalarNode, key),
+        childNode(schemaNode, key),
         stringLeafEqual,
         shadow === undefined ? undefined : childShadow(shadow, key)
       );
@@ -254,13 +268,32 @@ function diffAt(
 }
 
 /** Never `{}`: AWS uses an empty object as a marker that turns a setting on. */
-function withoutEmptyLists(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutEmptyLists);
+function isEmptyValue(value: unknown): boolean {
+  return value === '' || (Array.isArray(value) && value.length === 0);
+}
+
+function leftOutEmpty(sent: unknown, read: unknown): boolean {
+  return (read === undefined || read === null) && isEmptyValue(sent);
+}
+
+/** Not a key of a map: an environment variable set to `''` differs from one that is gone. */
+function isSchemaMember(node: ScalarNode, key: string): boolean {
+  return typeof node === 'object' && namedMember(node, key) !== undefined;
+}
+
+function withoutEmptyMembers(value: unknown, node: ScalarNode, anyList: boolean): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => withoutEmptyMembers(item, scalarItemNode(node), anyList));
+  }
   if (!isPlainObject(value)) return value;
   return Object.fromEntries(
     Object.entries(value)
-      .filter(([, member]) => !Array.isArray(member) || member.length > 0)
-      .map(([key, member]) => [key, withoutEmptyLists(member)])
+      .filter(
+        ([key, member]) =>
+          !isEmptyValue(member) ||
+          !(isSchemaMember(node, key) || (anyList && Array.isArray(member)))
+      )
+      .map(([key, member]) => [key, withoutEmptyMembers(member, childNode(node, key), anyList)])
   );
 }
 

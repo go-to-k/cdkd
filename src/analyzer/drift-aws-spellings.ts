@@ -3,6 +3,14 @@
  * and only where it names the very value the baseline holds.
  */
 import { holds, isPlainObject, mapChanged, withOmitted } from './drift-aws-spellings/members.js';
+import {
+  ANY_VALUE,
+  DEFAULT_WHEN_BLANK,
+  EMPTY_OMITTED_PATHS,
+  OFF_OMITTED,
+  ZERO_OMITTED_PATHS,
+  isOff,
+} from './drift-aws-spellings/omitted.js';
 import { literalConfigurationId } from '../provisioning/positional-list-classification.js';
 import { LOWER_CASE_NAME_PROPERTIES } from '../provisioning/stored-name.js';
 import { sameFilledValue } from './drift-filled-value.js';
@@ -11,6 +19,14 @@ import { LOG_GROUP_ARN_PATHS, sameLogGroupArn } from './drift-log-group-arns.js'
 import { alignMapKeys } from './drift-map-keys.js';
 import { sameScalarText } from './drift-scalar-text.js';
 import { POLICY_TEXT_KEYS, samePolicyText } from './drift-verbatim-paths.js';
+
+export {
+  ANY_VALUE,
+  DEFAULT_WHEN_BLANK,
+  EMPTY_OMITTED_PATHS,
+  OFF_OMITTED,
+  ZERO_OMITTED_PATHS,
+} from './drift-aws-spellings/omitted.js';
 
 const EMR_FLEET_ENUMS: readonly (readonly string[])[] = [
   ['LaunchSpecifications', 'OnDemandSpecification', 'AllocationStrategy'],
@@ -44,6 +60,7 @@ const EMR_FLEET_ENUMS: readonly (readonly string[])[] = [
  */
 export const ENUM_CASE_PATHS: Readonly<Record<string, readonly (readonly string[])[]>> = {
   'AWS::Batch::ComputeEnvironment': [['Type'], ['State'], ['ComputeResources', 'Type']],
+  'AWS::EC2::NetworkAclEntry': [['RuleAction']],
   'AWS::EMR::Cluster': [
     ['Instances', 'MasterInstanceFleet'],
     ['Instances', 'CoreInstanceFleet'],
@@ -52,87 +69,6 @@ export const ENUM_CASE_PATHS: Readonly<Record<string, readonly (readonly string[
   'AWS::EMR::InstanceFleetConfig': EMR_FLEET_ENUMS,
   'AWS::EMRServerless::Application': [['Type']],
   'AWS::SES::ConfigurationSetEventDestination': [['EventDestination', 'MatchingEventTypes', '*']],
-};
-
-const EMPTY_CONTAINER_MEMBERS: readonly (readonly string[])[] = [
-  ['Command'],
-  ['CredentialSpecs'],
-  ['DependsOn'],
-  ['DnsSearchDomains'],
-  ['DnsServers'],
-  ['DockerLabels'],
-  ['DockerSecurityOptions'],
-  ['EntryPoint'],
-  ['Environment'],
-  ['EnvironmentFiles'],
-  ['ExtraHosts'],
-  ['FirelensConfiguration', 'Options'],
-  ['Links'],
-  ['LinuxParameters'],
-  ['LinuxParameters', 'Capabilities'],
-  ['LinuxParameters', 'Capabilities', 'Add'],
-  ['LinuxParameters', 'Capabilities', 'Drop'],
-  ['LinuxParameters', 'Devices'],
-  ['LinuxParameters', 'Tmpfs'],
-  ['LogConfiguration', 'Options'],
-  ['LogConfiguration', 'SecretOptions'],
-  ['MountPoints'],
-  ['PortMappings'],
-  ['ResourceRequirements'],
-  ['Secrets'],
-  ['SystemControls'],
-  ['Ulimits'],
-  ['VolumesFrom'],
-];
-
-/**
- * Members a read leaves out when they were sent as `{}` or `[]`. Add a row only from a measurement
- * or from the provider's own read; `*` is each element of a list.
- */
-export const EMPTY_OMITTED_PATHS: Readonly<Record<string, readonly (readonly string[])[]>> = {
-  'AWS::CertificateManager::AcmeEndpoint': [['CertificateAuthority']],
-  'AWS::DynamoDB::GlobalTable': [
-    ['GlobalSecondaryIndexes', '*', 'ReadOnDemandThroughputSettings'],
-    ['GlobalSecondaryIndexes', '*', 'WriteOnDemandThroughputSettings'],
-    ['GlobalSecondaryIndexes', '*', 'ReadProvisionedThroughputSettings'],
-    ['Replicas', '*', 'ReadOnDemandThroughputSettings'],
-    ['Replicas', '*', 'GlobalSecondaryIndexes', '*', 'ReadOnDemandThroughputSettings'],
-  ],
-  'AWS::DynamoDB::Table': [['GlobalSecondaryIndexes', '*', 'OnDemandThroughput']],
-  'AWS::ECS::Service': [
-    ['GatewayConnectors', '*', 'DeregistrationDelay'],
-    ['ServiceConnectConfiguration', 'Services', '*', 'Timeout'],
-  ],
-  'AWS::ECS::TaskDefinition': EMPTY_CONTAINER_MEMBERS.map((path) => [
-    'ContainerDefinitions',
-    '*',
-    ...path,
-  ]),
-  'AWS::Glue::Trigger': [['Actions', '*', 'NotificationProperty']],
-  'AWS::Lambda::Function': [['DeadLetterConfig']],
-  'AWS::S3::Bucket': [
-    ['AnalyticsConfigurations', '*', 'StorageClassAnalysis'],
-    ['AnalyticsConfigurations', '*', 'TagFilters'],
-    ['IntelligentTieringConfigurations', '*', 'TagFilters'],
-    ['MetricsConfigurations', '*', 'TagFilters'],
-    ['InventoryConfigurations', '*', 'OptionalFields'],
-    ['ReplicationConfiguration', 'Rules', '*', 'Filter'],
-  ],
-  'AWS::S3Express::DirectoryBucket': [['InventoryConfigurations', '*', 'OptionalFields']],
-  'AWS::Scheduler::Schedule': [['Target', 'SqsParameters']],
-};
-
-/** Numbers a read leaves out when they are 0. Add a row only from a measurement. */
-export const ZERO_OMITTED_PATHS: Readonly<Record<string, readonly (readonly string[])[]>> = {
-  'AWS::FSx::FileSystem': [['OntapConfiguration', 'AutomaticBackupRetentionDays']],
-};
-
-/**
- * Settings sent as off that AWS answers as never set. Add a row only from a measurement; a baseline
- * that turns one on keeps it compared.
- */
-export const OFF_OMITTED: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
-  'AWS::EFS::FileSystem': { BackupPolicy: { Status: 'DISABLED' } },
 };
 
 /**
@@ -190,6 +126,7 @@ export const ARN_LIST_READ_AS_NAMES: Readonly<
 export type TextSpelling =
   | 'lower-case'
   | 'trailing-dot'
+  | 'zone-name'
   | 'trailing-newline'
   | 'full-version'
   | 'scalar-text'
@@ -224,7 +161,7 @@ export const TEXT_SPELLING_PATHS: Readonly<Record<string, readonly TextSpellingR
     'AWS::RDS::DBCluster': [{ path: ['EngineVersion'], as: 'full-version' }],
     'AWS::RDS::DBInstance': [{ path: ['EngineVersion'], as: 'full-version' }],
     'AWS::RDS::DBProxyEndpoint': [{ path: ['DBProxyName'], as: 'lower-case' }],
-    'AWS::Route53::HostedZone': [{ path: ['Name'], as: 'trailing-dot' }],
+    'AWS::Route53::HostedZone': [{ path: ['Name'], as: 'zone-name' }],
     'AWS::Route53Resolver::ResolverRule': [{ path: ['DomainName'], as: 'trailing-dot' }],
   });
 
@@ -249,6 +186,7 @@ export const TAG_MAP_TYPES: ReadonlySet<string> = new Set([
 
 /** Lists sent empty that AWS reads back as its default. Add a row only from a measurement. */
 export const FILLED_WHEN_EMPTY: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+  'AWS::ECS::Cluster': { ClusterSettings: [{ Name: 'containerInsights', Value: 'disabled' }] },
   'AWS::CloudTrail::Trail': {
     EventSelectors: [
       {
@@ -260,9 +198,6 @@ export const FILLED_WHEN_EMPTY: Readonly<Record<string, Readonly<Record<string, 
     ],
   },
 };
-
-/** For a fact of the element that no template default decides. */
-export const ANY_VALUE: unique symbol = Symbol('any value');
 
 interface FilledOnRead {
   /** The element or object that takes the members. */
@@ -449,8 +384,15 @@ export function alignAwsSpellings(
     out = withOmitted(baseline, out, path, isZero) as Record<string, unknown>;
   }
   for (const [key, off] of Object.entries(OFF_OMITTED[resourceType] ?? {})) {
-    const isOff = (value: unknown): boolean => sameFilledValue(value, off);
-    out = withOmitted(baseline, out, [key], isOff) as Record<string, unknown>;
+    out = withOmitted(baseline, out, [key], (value) => isOff(value, off)) as Record<
+      string,
+      unknown
+    >;
+  }
+  for (const [key, row] of Object.entries(DEFAULT_WHEN_BLANK[resourceType] ?? {})) {
+    if (row.sent.some((blank) => sameFilledValue(blank, baseline[key])) && row.reads(out[key])) {
+      out = { ...out, [key]: baseline[key] };
+    }
   }
   for (const { path, as } of TEXT_SPELLING_PATHS[resourceType] ?? []) {
     out = alignText(baseline, out, path, as) as Record<string, unknown>;
@@ -552,6 +494,8 @@ function spelledAs(sent: string, read: string, as: TextSpelling): boolean {
       return read === sent.toLowerCase();
     case 'trailing-dot':
       return sent !== '' && read === `${sent}.`;
+    case 'zone-name':
+      return sent !== '' && read === sent.toLowerCase().replace(/\.?$/, '.');
     case 'trailing-newline':
       return read === `${sent}\n`;
     case 'full-version':
