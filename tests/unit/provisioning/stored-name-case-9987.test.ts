@@ -27,12 +27,23 @@ vi.mock('@aws-sdk/client-elasticache', async (orig) => ({
   ...(await orig<object>()),
   ElastiCacheClient: vi.fn(fakeClient),
 }));
+vi.mock('@aws-sdk/client-cloudcontrol', async (orig) => ({
+  ...(await orig<object>()),
+  CloudControlClient: vi.fn(fakeClient),
+}));
+vi.mock('@aws-sdk/client-cloudformation', async (orig) => ({
+  ...(await orig<object>()),
+  CloudFormationClient: vi.fn(fakeClient),
+}));
 
+import { PRIMARY_IDENTIFIER_SNAPSHOT } from '../../../src/provisioning/primary-identifier-snapshot.generated.js';
+import { EmulatorRDSParameterGroupProvider } from '../../../src/provisioning/providers/rds-parameter-group-provider.js';
+import { RDSProvider } from '../../../src/provisioning/providers/rds-provider.js';
+import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import { loadProviderClasses, registerAllProviders } from '../../../src/provisioning/register-providers.js';
 import { explicitNamePropertyFor, withStackScope } from '../../../src/provisioning/resource-name.js';
 import { LOWER_CASE_NAME_TYPES, storedName } from '../../../src/provisioning/stored-name.js';
-import { CASE_INSENSITIVE_NAME_TYPES } from '../../../src/deployment/replacement-name-holder/name-keys.js';
 
 const DECLARED = 'MyService-Db';
 const STORED = 'myservice-db';
@@ -69,6 +80,50 @@ const REST: Record<string, Record<string, unknown>> = {
   'AWS::RDS::DBProxyEndpoint': { DBProxyName: 'p', VpcSubnetIds: SUBNETS },
   'AWS::RDS::DBSubnetGroup': { DBSubnetGroupDescription: 'd', SubnetIds: SUBNETS },
 };
+
+const SDK_TYPES = Object.keys(REST).sort();
+const CC_TYPES = [...LOWER_CASE_NAME_TYPES].filter((type) => !SDK_TYPES.includes(type));
+const SERVICES = /^AWS::(DAX|DocDB|ElastiCache|Neptune|RDS|Redshift)::/;
+const NOT_LOWER_CASED: Record<string, readonly string[]> = {
+  'the service stores the declared case, and Cloud Control finds no lower-case one': [
+    'AWS::DocDB::EventSubscription',
+    'AWS::Neptune::EventSubscription',
+    'AWS::RDS::EventSubscription',
+    'AWS::Redshift::EventSubscription',
+  ],
+  'the service refuses upper case': ['AWS::Redshift::Cluster'],
+  'not measured': [
+    'AWS::DAX::Cluster',
+    'AWS::ElastiCache::User',
+    'AWS::ElastiCache::UserGroup',
+    'AWS::Neptune::GlobalCluster',
+    'AWS::RDS::DBShardGroup',
+    'AWS::Redshift::EndpointAccess',
+    'AWS::Redshift::ScheduledAction',
+  ],
+};
+const nameOf = (type: string): string =>
+  PRIMARY_IDENTIFIER_SNAPSHOT.get(type)![0]!.slice('/properties/'.length);
+
+/** Cloud Control as measured: its create event echoes the declared case, a read does not. */
+function cloudControl(type: string, name: string, identifier: string): unknown {
+  const model = (id: string): string => JSON.stringify({ [nameOf(type)]: id, Description: 'd' });
+  if (name === 'CreateResourceCommand') return { ProgressEvent: { RequestToken: 'token' } };
+  if (name === 'GetResourceRequestStatusCommand') {
+    return {
+      ProgressEvent: {
+        OperationStatus: 'SUCCESS',
+        Operation: 'CREATE',
+        Identifier: identifier,
+        ResourceModel: model(identifier),
+      },
+    };
+  }
+  if (name === 'GetResourceCommand') {
+    return { ResourceDescription: { Properties: model(storedName(type, identifier)) } };
+  }
+  return {};
+}
 
 /** AWS as measured: it finds a name in any case and answers with the lower-case one. */
 function described(input: Record<string, unknown>): Record<string, unknown> {
@@ -111,6 +166,9 @@ function described(input: Record<string, unknown>): Record<string, unknown> {
     DBProxyEndpoint: endpoint,
     DBProxyEndpoints: [endpoint],
     TagList: [],
+    DBClusterSnapshots: [
+      { DBClusterSnapshotIdentifier: 'snap', Status: 'available', Engine: 'aurora-postgresql' },
+    ],
   };
 }
 
@@ -131,37 +189,57 @@ beforeEach(() => {
 });
 
 describe('a name AWS stores in lower case (#9987)', () => {
-  it('has a case here for every such type', () => {
-    expect(Object.keys(REST).sort()).toEqual([...LOWER_CASE_NAME_TYPES].sort());
+  it('covers every named type of these services that cdkd creates itself', () => {
+    const registry = new ProviderRegistry();
+    registerAllProviders(registry, classes);
+    const named = registry
+      .getRegisteredTypes()
+      .filter(
+        (type) =>
+          SERVICES.test(type) &&
+          registry.getProviderType(type) === 'sdk' &&
+          explicitNamePropertyFor(type) !== undefined
+      );
+    expect(named.sort()).toEqual(SDK_TYPES);
   });
 
-  // A type whose names fold keeps the declared case only where AWS returns it, as IAM does, or
-  // where Cloud Control returns the stored id.
-  it('covers every type whose names fold, but the ones AWS returns as declared', () => {
-    const rest = [...CASE_INSENSITIVE_NAME_TYPES].filter((t) => !LOWER_CASE_NAME_TYPES.has(t));
-    expect(rest.sort()).toEqual([
-      'AWS::ElastiCache::ReplicationGroup',
-      'AWS::ElastiCache::ServerlessCache',
-      'AWS::IAM::Group',
-      'AWS::IAM::InstanceProfile',
-      'AWS::IAM::ManagedPolicy',
-      'AWS::IAM::Role',
-      'AWS::IAM::User',
-    ]);
-    expect([...LOWER_CASE_NAME_TYPES].filter((t) => !CASE_INSENSITIVE_NAME_TYPES.has(t))).toEqual([]);
+  it('covers every type of these services whose identifier the template names, or says why not', () => {
+    const named = [...PRIMARY_IDENTIFIER_SNAPSHOT].filter(([type, pointers]) => {
+      const assigned = (READ_ONLY_PATHS_SNAPSHOT.get(type) ?? []).map((path) => `/properties/${path.join('/')}`);
+      return SERVICES.test(type) && pointers.length === 1 && !assigned.includes(pointers[0]!);
+    });
+    expect(named.map(([type]) => type).sort()).toEqual(
+      [...LOWER_CASE_NAME_TYPES, ...Object.values(NOT_LOWER_CASED).flat()].sort()
+    );
   });
 
-  it.each([...LOWER_CASE_NAME_TYPES])('%s: create records the stored name', async (type) => {
+  it.each(SDK_TYPES)('%s: create records the stored name', async (type) => {
     const property = explicitNamePropertyFor(type)!;
     const result = await scoped('S', () =>
       providerFor(type).create('Logical', type, { ...REST[type], [property]: DECLARED })
     );
     expect(result.physicalId).toBe(STORED);
     expect(JSON.stringify(result.attributes ?? {})).not.toContain(DECLARED);
-    expect(JSON.stringify(sent)).toContain(STORED);
+    const created = sent.filter(({ name }) => name.startsWith('Create'));
+    const field = type === 'AWS::ElastiCache::CacheCluster' ? 'CacheClusterId' : property;
+    expect(created.map(({ input }) => input[field]).filter((value) => value !== undefined)).toEqual([STORED]);
   });
 
-  it.each([...LOWER_CASE_NAME_TYPES])('%s: a generated name is lower-case too', async (type) => {
+  it.each([
+    ['AWS::DocDB::DBCluster', {}],
+    ['AWS::Neptune::DBCluster', {}],
+    ['AWS::RDS::DBCluster', {}],
+    ['AWS::RDS::DBCluster', { SnapshotIdentifier: 'snap' }],
+  ])('%s %j: a create finds the subnet group of an older record', async (type, extra) => {
+    await scoped('S', () =>
+      providerFor(type).create('Logical', type, { ...REST[type], ...extra, DBSubnetGroupName: 'MyGroup' })
+    );
+    const named = sent.flatMap(({ input }) => input['DBSubnetGroupName'] ?? []);
+    expect(named).toContain('mygroup');
+    expect(named).not.toContain('MyGroup');
+  });
+
+  it.each(SDK_TYPES)('%s: a generated name is lower-case too', async (type) => {
     const result = await scoped('MixedCaseStack', () =>
       providerFor(type).create('Logical', type, { ...REST[type] })
     );
@@ -169,7 +247,7 @@ describe('a name AWS stores in lower case (#9987)', () => {
     expect(result.physicalId).toBe(result.physicalId.toLowerCase());
   });
 
-  it.each([...LOWER_CASE_NAME_TYPES])('%s: import by name records the stored name', async (type) => {
+  it.each(SDK_TYPES)('%s: import by name records the stored name', async (type) => {
     const property = explicitNamePropertyFor(type)!;
     const result = await providerFor(type).import!({
       logicalId: 'Logical',
@@ -181,8 +259,35 @@ describe('a name AWS stores in lower case (#9987)', () => {
     expect(result?.physicalId).toBe(STORED);
   });
 
+  it.each([
+    ['AWS::RDS::DBProxy', 'DBProxyName'],
+    ['AWS::RDS::DBProxyEndpoint', 'DBProxyEndpointName'],
+  ])('%s: an empty %s gets a generated name', async (type, property) => {
+    const result = await scoped('MixedCaseStack', () =>
+      providerFor(type).create('Logical', type, { ...REST[type], [property]: '' })
+    );
+    expect(result.physicalId).toMatch(/^mixedcasestack/);
+    expect(sent.find(({ name }) => name.startsWith('Create'))?.input[property]).toBe(result.physicalId);
+  });
+
+  // AWS answers with the stored name, whatever case the record has.
+  it.each(['AWS::RDS::DBProxy', 'AWS::RDS::DBProxyEndpoint'])(
+    '%s: a recorded id in the declared case is found, not absent',
+    async (type) => {
+      const absence = (id: string) =>
+        providerFor(type).readResourceAbsence!(id, type, { expectedRegion: 'us-east-1' });
+      expect(await absence(DECLARED)).toBe(false);
+      answer.of = (_, input) => ({
+        ...described(input),
+        DBProxies: [{ DBProxyName: 'another' }],
+        DBProxyEndpoints: [{ DBProxyEndpointName: 'another' }],
+      });
+      expect(await absence(DECLARED)).toBeUndefined();
+    }
+  );
+
   // Orphan adoption and the attribute healer compare the answer with the id they asked about.
-  it.each([...LOWER_CASE_NAME_TYPES])('%s: import answers for a recorded id as spelled', async (type) => {
+  it.each(SDK_TYPES)('%s: import answers for a recorded id as spelled', async (type) => {
     const result = await providerFor(type).import!({
       logicalId: 'Logical',
       resourceType: type,
@@ -194,7 +299,65 @@ describe('a name AWS stores in lower case (#9987)', () => {
     expect(result?.physicalId).toBe(DECLARED);
   });
 
+  it.each(CC_TYPES)('%s: a Cloud Control create records the stored name', async (type) => {
+    answer.of = (name) => cloudControl(type, name, DECLARED);
+    const result = await providerFor(type).create('Logical', type, { [nameOf(type)]: DECLARED });
+    expect(result.physicalId).toBe(STORED);
+    expect(JSON.stringify(result.attributes)).not.toContain(DECLARED);
+    const desired = sent.find(({ name }) => name === 'CreateResourceCommand')?.input['DesiredState'];
+    expect(JSON.parse(String(desired))).toMatchObject({ [nameOf(type)]: DECLARED });
+    expect(sent.find(({ name }) => name === 'GetResourceRequestStatusCommand')?.input).toEqual({
+      RequestToken: 'token',
+    });
+  });
+
+  it('GetAtt of an RDS parameter group name is the stored one', async () => {
+    const type = 'AWS::RDS::DBParameterGroup';
+    answer.of = (name) => cloudControl(type, name, DECLARED);
+    const result = await providerFor(type).create('Logical', type, { DBParameterGroupName: DECLARED });
+    expect(result.attributes?.['DBParameterGroupName']).toBe(STORED);
+  });
+
+  it('a Cloud Control create of a type that keeps the case records it as declared', async () => {
+    const type = 'AWS::RDS::EventSubscription';
+    answer.of = (name) => cloudControl(type, name, DECLARED);
+    const result = await providerFor(type).create('Logical', type, { SubscriptionName: DECLARED });
+    expect(result.physicalId).toBe(DECLARED);
+  });
+
+  it.each(CC_TYPES)('%s: a Cloud Control import answers for a recorded id as spelled', async (type) => {
+    answer.of = (name) => cloudControl(type, name, DECLARED);
+    const result = await providerFor(type).import!({
+      logicalId: 'Logical',
+      resourceType: type,
+      stackName: 'S',
+      region: 'us-east-1',
+      properties: {},
+      knownPhysicalId: DECLARED,
+    });
+    expect(result?.physicalId).toBe(DECLARED);
+  });
+
+  it.each(['AWS::RDS::DBParameterGroup', 'AWS::RDS::DBClusterParameterGroup'])(
+    '%s: the emulator route names the group as AWS stores it',
+    async (type) => {
+      // An emulator may keep the case it is sent.
+      answer.of = (_, input) => ({
+        DBParameterGroup: { DBParameterGroupName: input['DBParameterGroupName'] },
+        DBClusterParameterGroup: { DBClusterParameterGroupName: input['DBClusterParameterGroupName'] },
+      });
+      const result = await new EmulatorRDSParameterGroupProvider(new RDSProvider()).create('Logical', type, {
+        [nameOf(type)]: DECLARED,
+        Family: 'postgres16',
+        Description: 'd',
+      });
+      expect(result.physicalId).toBe(STORED);
+      expect(result.attributes?.[nameOf(type)]).toBe(STORED);
+    }
+  );
+
   it('leaves other types alone', () => {
+    expect(storedName('AWS::RDS::EventSubscription', 'MyEvents')).toBe('MyEvents');
     expect(storedName('AWS::IAM::Role', 'MyRole')).toBe('MyRole');
     expect(storedName('AWS::SQS::Queue', 'MyQueue')).toBe('MyQueue');
   });

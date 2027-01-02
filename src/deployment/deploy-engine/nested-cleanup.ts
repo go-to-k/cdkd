@@ -1,3 +1,4 @@
+import { samePhysicalId } from '../replacement-name-holder/name-keys.js';
 import { recordStackAccessKeys, withStackAccessKeys } from '../stack-access-keys.js';
 import { keptAccessKeyWriter } from '../retained-readoption.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -525,8 +526,8 @@ async function runQueuedNestedCleanup(
             (record) =>
               typeof record === 'object' &&
               record !== null &&
-              record.physicalId === entry.physicalId &&
-              record.resourceType === entry.resourceType
+              record.resourceType === entry.resourceType &&
+              samePhysicalId(entry.resourceType, record.physicalId, entry.physicalId)
           )
         ) {
           // Never delete an id a same-type record now names (it is live); a different-type record

@@ -33,6 +33,7 @@ import { deleteSkipReason } from './delete-outcome.js';
 import { readsNoEchoDeleteValues } from './noecho-delete-reresolution.js';
 import { isCcHandlerDenial, isMarkedNonRetryable, isThrottleRefusal } from './retryable-errors.js';
 import { runDeleteAttempt } from '../provisioning/providers/deletion-protection-compensation/flip-record.js';
+import { samePhysicalId } from './replacement-name-holder/name-keys.js';
 import { equalIdNamesDifferentResources } from './type-change-guard.js';
 import { sleepWithinDeadline, throwIfDeadlineExpired } from './resource-deadline.js';
 import {
@@ -166,7 +167,8 @@ export function isSupersededHeld(
 
 /** Ingress rules differing only in `sgr-` id are the same: AWS holds one rule per source. */
 export function namesSameResource(a: ResourceState, b: ResourceState): boolean {
-  if (a.physicalId !== b.physicalId || a.resourceType !== b.resourceType) return false;
+  if (a.resourceType !== b.resourceType) return false;
+  if (!samePhysicalId(a.resourceType, a.physicalId, b.physicalId)) return false;
   return !equalIdNamesDifferentResources({
     resourceType: a.resourceType,
     physicalId: a.physicalId,
@@ -197,12 +199,11 @@ function holderEntriesOf(
   return Object.entries(resources).filter(
     ([logicalId, record]) =>
       isRecord(record) &&
-      record.physicalId === entry.state.physicalId &&
       (record.resourceType === entry.state.resourceType
         ? namesSameResource(entry.state, record)
         : // The entry's own logical id under another type is the other copy of a type change,
           // not a holder.
-          logicalId !== entry.logicalId)
+          record.physicalId === entry.state.physicalId && logicalId !== entry.logicalId)
   );
 }
 

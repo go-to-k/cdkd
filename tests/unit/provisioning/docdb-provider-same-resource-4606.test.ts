@@ -394,12 +394,12 @@ describe.each(CASES)('DocDBProvider.resourceIdentity for $type (go-to-k/cdkd#460
 // rides on the failure's mark, and the deploy engine journals it unread.
 describe("the created-before-failure mark carries the create response's resource id (go-to-k/cdkd#4606)", () => {
   const CLUSTER_PROPS = {
-    DBClusterIdentifier: 'orphan-cluster',
+    DBClusterIdentifier: 'Orphan-Cluster',
     MasterUsername: 'u',
     MasterUserPassword: 'p',
   };
   const INSTANCE_PROPS = {
-    DBInstanceIdentifier: 'orphan-db',
+    DBInstanceIdentifier: 'Orphan-Db',
     DBInstanceClass: 'db.t3.medium',
     DBClusterIdentifier: 'host-cluster',
   };

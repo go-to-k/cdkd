@@ -1,13 +1,19 @@
-- **`Ref` of a database or a cache cluster now gives the name AWS stores**
-  (issue [#9987](https://github.com/go-to-k/cdkd/issues/9987)) — RDS, DocumentDB, Neptune and ElastiCache store these names in lower case, and
-  CloudFormation returns that. cdkd returned the name as the template spells
-  it, so a CloudWatch alarm on `MyService-Db` named a dimension that has no
-  metric and never fired, and `deploy`, `diff` and `drift` all reported
-  success. A create and an import now record the lower-case name for DB
-  clusters, DB instances, DB and cache subnet groups, cache clusters, and RDS
-  proxies and their endpoints, including a proxy name cdkd generates. Nothing
-  changes for a resource an earlier version created: its record, and what
-  reads it, keep the declared case until it is replaced. To correct an alarm
-  on one, give the alarm the lower-case name in the template. An RDS proxy
-  name also counts as the same name in any case when a replacement looks for
-  the holder of a name that is taken.
+- **`Ref` of a database, a cache or one of their groups now gives the name AWS stores**
+  (issue [#9987](https://github.com/go-to-k/cdkd/issues/9987)) — RDS, DocumentDB, Neptune, ElastiCache, DAX and Redshift store these names in
+  lower case, and CloudFormation returns that. cdkd returned the name as the
+  template spells it. Two things broke for a name with upper-case letters:
+  creating an Aurora, DocumentDB or Neptune cluster whose subnet group is a
+  `Ref` failed with `DBSubnetGroupNotFoundFault`, and a CloudWatch alarm on
+  `MyService-Db` named a dimension that has no metric, so it never fired. A
+  create and an import now record the lower-case name for DB clusters and
+  instances, global clusters, DB, cache and DAX subnet groups, cache clusters,
+  replication groups, serverless caches, RDS option groups, RDS, DocumentDB,
+  Neptune, DAX and Redshift parameter groups, and RDS proxies and their
+  endpoints, including the names cdkd generates for proxies and endpoints.
+  A resource already in state keeps its recorded case, also when it is imported
+  again, until it is replaced, and a `Ref` to it gives that case. A new cluster
+  that reads such a subnet group still works, because cdkd sends the lower-case
+  name. To correct an alarm on such a resource, write the lower-case name in
+  the alarm. cdkd treats both spellings as one resource wherever it decides
+  whether another record still holds it, so a deploy, a rollback or a cleanup
+  does not delete it over a difference in case.

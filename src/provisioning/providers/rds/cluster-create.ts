@@ -1,3 +1,4 @@
+import { sentSubnetGroupName } from '../../stored-name.js';
 import {
   CreateDBClusterCommand,
   DeleteDBClusterCommand,
@@ -159,7 +160,10 @@ export async function createDBCluster(
             DatabaseName: properties['DatabaseName'] as string | undefined,
             Port: properties['Port'] != null ? Number(properties['Port']) : undefined,
             VpcSecurityGroupIds: properties['VpcSecurityGroupIds'] as string[] | undefined,
-            DBSubnetGroupName: properties['DBSubnetGroupName'] as string | undefined,
+            DBSubnetGroupName: sentSubnetGroupName(
+              'AWS::RDS::DBSubnetGroup',
+              properties['DBSubnetGroupName']
+            ),
             StorageEncrypted: properties['StorageEncrypted'] as boolean | undefined,
             KmsKeyId: properties['KmsKeyId'] as string | undefined,
             BackupRetentionPeriod:

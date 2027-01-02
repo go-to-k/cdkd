@@ -1,3 +1,4 @@
+import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import { forwardUnsettledField } from '../../../state/unsettled-properties.js';
 import { markReaderStarted } from '../../rollback-executor/started-credential-readers.js';
 import { awaitCreationSignals, refuseUnservedSignalWait } from '../signal-receiver-run.js';
@@ -257,7 +258,7 @@ export async function provisionCreateUpdateNode(
     const orphanedBy =
       replaced !== undefined &&
       replacementCreatedId !== undefined &&
-      replacementCreatedId !== replaced.physicalId
+      !samePhysicalId(change.resourceType, replacementCreatedId, replaced.physicalId)
         ? { record: replaced, createdId: replacementCreatedId }
         : undefined;
     const abandoned =
@@ -369,10 +370,13 @@ export async function provisionCreateUpdateNode(
       engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) &&
       deadRecord !== undefined
     ) {
-      const madeIdentity =
-        markedCreatedId === deadRecord.physicalId
-          ? createdResourceIdentityBeforeFailure(provisionError, logicalId, change.resourceType)
-          : undefined;
+      const madeIdentity = samePhysicalId(
+        change.resourceType,
+        markedCreatedId,
+        deadRecord.physicalId
+      )
+        ? createdResourceIdentityBeforeFailure(provisionError, logicalId, change.resourceType)
+        : undefined;
       const attributes = replaceDeadIdentity(
         deadRecord.resourceType,
         deadRecord.attributes,
@@ -382,6 +386,7 @@ export async function provisionCreateUpdateNode(
       const left = forwardCopyLeft(
         provisionError,
         logicalId,
+        change.resourceType,
         markedCreatedId,
         deadRecord.physicalId
       );

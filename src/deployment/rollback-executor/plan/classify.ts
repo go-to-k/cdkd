@@ -4,6 +4,7 @@ import { maskedValueMoved } from './masked-value-moved.js';
 import { mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import type { ResourceState } from '../../../types/state.js';
+import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import { equalIdNamesDifferentResources } from '../../type-change-guard.js';
 import { effectiveDeletionPolicy } from '../../../provisioning/final-snapshot.js';
 import { CdkdError } from '../../../utils/error-handler.js';
@@ -223,8 +224,8 @@ export function heldByAnother(
   return Object.entries(stateResources).some(
     ([id, other]) =>
       id !== logicalId &&
-      other?.physicalId === current.physicalId &&
-      other.resourceType === current.resourceType
+      other?.resourceType === current.resourceType &&
+      samePhysicalId(current.resourceType, other.physicalId, current.physicalId)
   );
 }
 
@@ -299,7 +300,7 @@ function recordIsOldType(op: CompletedOperation, current: ResourceState): boolea
 
 export function recordNamesOldCopy(op: CompletedOperation, current: ResourceState): boolean {
   return (
-    current.physicalId === op.previousState?.physicalId &&
+    samePhysicalId(op.resourceType, current.physicalId, op.previousState?.physicalId) &&
     recordIsOldType(op, current) &&
     !equalIdNamesDifferentResources({
       resourceType: op.resourceType,
@@ -331,7 +332,7 @@ export function sameIdRecreated(op: CompletedOperation): boolean {
     op.oldDeletedBeforeCreate === true &&
     op.wasReplaced !== false &&
     op.physicalId !== undefined &&
-    op.previousState?.physicalId === op.physicalId
+    samePhysicalId(op.resourceType, op.previousState?.physicalId, op.physicalId)
   );
 }
 

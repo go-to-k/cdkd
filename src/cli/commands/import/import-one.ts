@@ -1,4 +1,3 @@
-import { storedName } from '../../../provisioning/stored-name.js';
 import { boundedReadRetry, type BoundedReadRetry } from '../../../deployment/guard-read-retry.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { getLogger } from '../../../utils/logger.js';
@@ -147,7 +146,7 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       region,
       properties,
       ...(override !== undefined && {
-        knownPhysicalId: storedName(resource.Type, override),
+        knownPhysicalId: override,
       }),
       ...(override !== undefined &&
         overrideFromCloudFormation === true && { knownPhysicalIdFromCloudFormation: true }),

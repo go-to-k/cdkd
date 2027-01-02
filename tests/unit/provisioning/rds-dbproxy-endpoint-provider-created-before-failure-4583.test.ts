@@ -40,9 +40,11 @@ import {
 } from '../../../src/provisioning/created-resource-sink.js';
 
 const TYPE = 'AWS::RDS::DBProxyEndpoint';
-const EP_NAME = 'myendpoint';
+const EP_NAME = 'MyEndpoint';
+/** As AWS stores it, and so as the record holds it. */
+const EP_ID = EP_NAME.toLowerCase();
 const PROPS = {
-  DBProxyName: 'auroraproxy',
+  DBProxyName: 'AuroraProxy',
   DBProxyEndpointName: EP_NAME,
   VpcSubnetIds: ['subnet-a', 'subnet-b'],
 };
@@ -71,7 +73,7 @@ describe('RDSDBProxyEndpointProvider create marks a created-before-failure endpo
       DBProxyEndpoints: [{ Status: 'insufficient-resource-limits' }],
     });
     const error = await createError();
-    expect(createdBeforeFailure(error, 'Endpoint', TYPE)).toBe(EP_NAME);
+    expect(createdBeforeFailure(error, 'Endpoint', TYPE)).toBe(EP_ID);
   });
 
   it('marks the endpoint name when the status poll throws', async () => {
@@ -82,7 +84,7 @@ describe('RDSDBProxyEndpointProvider create marks a created-before-failure endpo
       })
     );
     const error = await createError();
-    expect(createdBeforeFailure(error, 'Endpoint', TYPE)).toBe(EP_NAME);
+    expect(createdBeforeFailure(error, 'Endpoint', TYPE)).toBe(EP_ID);
   });
 
   it('marks the endpoint name when the wait for available times out', async () => {
@@ -91,7 +93,7 @@ describe('RDSDBProxyEndpointProvider create marks a created-before-failure endpo
     mockSend.mockResolvedValueOnce({}); // CreateDBProxyEndpoint
     const error = await createError();
     expect(String(error)).toContain('Timed out');
-    expect(createdBeforeFailure(error, 'Endpoint', TYPE)).toBe(EP_NAME);
+    expect(createdBeforeFailure(error, 'Endpoint', TYPE)).toBe(EP_ID);
   });
 
   it('leaves no mark when CreateDBProxyEndpoint itself fails', async () => {
@@ -124,8 +126,8 @@ describe('RDSDBProxyEndpointProvider create marks a created-before-failure endpo
     await expect(
       collectCreatedResources(sink, () => new RDSDBProxyEndpointProvider().create('Endpoint', TYPE, PROPS))
     ).rejects.toThrow();
-    expect(reportAtPoll).toEqual({ physicalId: EP_NAME });
-    expect(sink.report).toEqual({ physicalId: EP_NAME });
+    expect(reportAtPoll).toEqual({ physicalId: EP_ID });
+    expect(sink.report).toEqual({ physicalId: EP_ID });
   });
 
   it('reports nothing when the create call itself fails (#5511)', async () => {

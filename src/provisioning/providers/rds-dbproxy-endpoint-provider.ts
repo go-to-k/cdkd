@@ -1,3 +1,4 @@
+import { samePhysicalId } from '../../deployment/replacement-name-holder/name-keys.js';
 import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import { confirmRecordedIdentity } from '../recorded-identity-read.js';
 import { RecordedIdentityError } from '../recorded-identity.js';
@@ -835,7 +836,13 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
             DBProxyEndpointName: physicalId,
           })
         );
-        return DBProxyEndpoints?.[0]?.DBProxyEndpointName === physicalId ? false : undefined;
+        return samePhysicalId(
+          'AWS::RDS::DBProxyEndpoint',
+          DBProxyEndpoints?.[0]?.DBProxyEndpointName,
+          physicalId
+        )
+          ? false
+          : undefined;
       },
       (error) => errorNamed(error, 'DBProxyEndpointNotFoundFault')
     );

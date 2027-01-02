@@ -492,6 +492,28 @@ describe('resolvePendingCloudControlRequests (#3252)', () => {
     ).resolves.toBe(true);
   });
 
+  it.each([
+    ['MyPg', undefined, 'mypg'],
+    ['MyPg', 'MyPg', undefined],
+    ['MyPg', 'mypg', undefined],
+  ])('a database name reported as %s beside a record of %s orphans %s (#9987)', async (reported, held, orphaned) => {
+    const op = { ...pendingOp('Pg', 't1'), resourceType: 'AWS::RDS::DBParameterGroup' };
+    const journal = memoryJournal(journalOf(op));
+    await resolvePendingCloudControlRequests({
+      ...base,
+      journal,
+      loaded: structuredClone(journal.current()),
+      reader: () => readerOf({ t1: { status: 'succeeded', identifier: reported } }),
+      logger: logger(),
+      ...(held !== undefined && {
+        stateResources: { Pg: { resourceType: op.resourceType, physicalId: held } },
+      }),
+    });
+    const [settled] = journal.current()!.segments[0]!.failedOperations!;
+    expect(settled?.pendingCloudControlRequest).toBeUndefined();
+    expect(settled?.physicalId).toBe(orphaned);
+  });
+
   it('a request whose resource state already records is dropped, never orphaned', async () => {
     const journal = memoryJournal(journalOf(pendingOp('Logs', 't1')));
     await resolvePendingCloudControlRequests({

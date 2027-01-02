@@ -379,7 +379,7 @@ describe('forwardCopyLeft: what a failed delete-first create journals about its 
       ['a socket reset', Object.assign(new Error('reset'), { code: 'ECONNRESET' }), undefined, undefined],
     ];
     for (const [name, error, marked, expected] of cases) {
-      expect({ name, left: forwardCopyLeft(error, 'R', marked, ID) }).toEqual({ name, left: expected });
+      expect({ name, left: forwardCopyLeft(error, 'R', 'AWS::DynamoDB::Table', marked, ID) }).toEqual({ name, left: expected });
     }
   });
 

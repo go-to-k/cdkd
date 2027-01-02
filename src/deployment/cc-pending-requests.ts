@@ -16,6 +16,7 @@ import {
 } from './secret-redaction/recorded-secrecy.js';
 import { getPrimaryIdentifierFields } from '../provisioning/cc-import-identifier.js';
 import { getTopLevelReadOnlyProperties } from '../provisioning/read-only-properties.js';
+import { storedName } from '../provisioning/stored-name.js';
 import { isNameGeneration, looksLikeCdkdGeneratedName } from '../provisioning/resource-name.js';
 import type { Logger } from '../types/config.js';
 
@@ -197,8 +198,8 @@ async function settlePending(
       case 'succeeded':
       case 'failed':
       case 'cancelled': {
-        const made = outcome.status === 'succeeded' ? outcome.identifier : outcome.remnant;
-        if (made === undefined) {
+        const reported = outcome.status === 'succeeded' ? outcome.identifier : outcome.remnant;
+        if (reported === undefined) {
           logger.info(
             safeMsg`The CREATE of ${named} ${outcome.status === 'cancelled' ? 'was cancelled' : 'failed'} ` +
               'in AWS and made nothing.'
@@ -206,11 +207,13 @@ async function settlePending(
           settlements.set(token, { kind: 'drop' });
           break;
         }
+        const made = storedName(op.resourceType, reported);
         // Mask by the op's properties: an identifier can carry a `{{resolve:...}}` value.
         const madeShown =
-          displacedPhysicalIdShown({ ...op, physicalId: made }, logger, made) ?? 'a resource';
+          displacedPhysicalIdShown({ ...op, physicalId: reported }, logger, reported) ??
+          'a resource';
         const held = params.stateResources?.[op.logicalId];
-        if (held !== undefined && held.physicalId === made) {
+        if (samePhysicalId(op.resourceType, held?.physicalId as string | undefined, made)) {
           logger.info(
             safeMsg`The CREATE of ${named} made ${madeShown}, which state already records.`
           );

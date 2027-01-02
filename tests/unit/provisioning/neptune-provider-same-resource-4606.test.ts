@@ -390,9 +390,9 @@ describe('NeptuneProvider identity reads for another type (go-to-k/cdkd#4606)', 
 // would fail a live identity read too: the create response's resource id
 // rides on the failure's mark, and the deploy engine journals it unread.
 describe('the created-before-failure mark carries the create response\'s resource id (go-to-k/cdkd#4606)', () => {
-  const CLUSTER_PROPS = { DBClusterIdentifier: 'orphan-cluster' };
+  const CLUSTER_PROPS = { DBClusterIdentifier: 'Orphan-Cluster' };
   const INSTANCE_PROPS = {
-    DBInstanceIdentifier: 'orphan-db',
+    DBInstanceIdentifier: 'Orphan-Db',
     DBInstanceClass: 'db.t3.medium',
     DBClusterIdentifier: 'base-cluster',
   };
@@ -507,7 +507,7 @@ describe('the created-before-failure mark carries the create response\'s resourc
     const provider = new NeptuneProvider();
     await failureOf(provider.create('Orphan', 'AWS::Neptune::DBInstance', INSTANCE_PROPS));
     await expect(
-      provider.resourceIdentity('orphan-db', 'AWS::Neptune::DBInstance', CTX)
+      provider.resourceIdentity('Orphan-Db', 'AWS::Neptune::DBInstance', CTX)
     ).rejects.toThrow('not authorized');
   });
 });

@@ -39,7 +39,9 @@ import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import { ReplacementRulesRegistry } from '../../../src/analyzer/replacement-rules.js';
 
 const RESOURCE_TYPE = 'AWS::RDS::DBProxyEndpoint';
-const EP_NAME = 'myendpoint';
+const EP_NAME = 'MyEndpoint';
+/** As AWS stores it, and so as the record holds it. */
+const EP_ID = EP_NAME.toLowerCase();
 const EP_ARN = 'arn:aws:rds:us-east-1:123456789012:db-proxy-endpoint:prx-EP-aaa';
 const EP_HOST = 'myendpoint.endpoint.proxy-abc.us-east-1.rds.amazonaws.com';
 
@@ -75,11 +77,11 @@ describe('RDSDBProxyEndpointProvider', () => {
 
     it('creates and polls until available', async () => {
       mockSend
-        .mockResolvedValueOnce({ DBProxyEndpoint: { DBProxyEndpointName: EP_NAME } })
+        .mockResolvedValueOnce({ DBProxyEndpoint: { DBProxyEndpointName: EP_ID } })
         .mockResolvedValueOnce({
           DBProxyEndpoints: [
             {
-              DBProxyEndpointName: EP_NAME,
+              DBProxyEndpointName: EP_ID,
               DBProxyEndpointArn: EP_ARN,
               Endpoint: EP_HOST,
               IsDefault: false,
@@ -89,7 +91,7 @@ describe('RDSDBProxyEndpointProvider', () => {
           ],
         });
       const result = await provider.create('EP', RESOURCE_TYPE, validProps);
-      expect(result.physicalId).toBe(EP_NAME);
+      expect(result.physicalId).toBe(EP_ID);
       expect(result.attributes).toEqual({
         Endpoint: EP_HOST,
         DBProxyEndpointArn: EP_ARN,
@@ -106,11 +108,11 @@ describe('RDSDBProxyEndpointProvider', () => {
     // CreateDBProxyEndpoint, so the type stays on the SDK route.
     it('sends a declared EndpointNetworkType on CreateDBProxyEndpoint', async () => {
       mockSend
-        .mockResolvedValueOnce({ DBProxyEndpoint: { DBProxyEndpointName: EP_NAME } })
+        .mockResolvedValueOnce({ DBProxyEndpoint: { DBProxyEndpointName: EP_ID } })
         .mockResolvedValueOnce({
           DBProxyEndpoints: [
             {
-              DBProxyEndpointName: EP_NAME,
+              DBProxyEndpointName: EP_ID,
               DBProxyEndpointArn: EP_ARN,
               Endpoint: EP_HOST,
               Status: 'available',
@@ -681,7 +683,7 @@ describe('RDSDBProxyEndpointProvider', () => {
         region: 'us-east-1',
         properties: { DBProxyEndpointName: EP_NAME },
       });
-      expect(result).toMatchObject({ physicalId: EP_NAME });
+      expect(result).toMatchObject({ physicalId: EP_ID });
     });
   });
 });

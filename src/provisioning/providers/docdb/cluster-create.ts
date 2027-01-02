@@ -18,7 +18,7 @@ import { coerceCfnBoolean } from '../../config-shape.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { generatedNameFor } from '../../resource-name.js';
-import { storedName } from '../../stored-name.js';
+import { sentSubnetGroupName, storedName } from '../../stored-name.js';
 import { refuseRestoreFromItself } from '../../restore-source-guard.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
@@ -162,7 +162,10 @@ export async function createDBCluster(
   const sharedInput = {
     DBClusterIdentifier: dbClusterIdentifier,
     VpcSecurityGroupIds: properties['VpcSecurityGroupIds'] as string[] | undefined,
-    DBSubnetGroupName: properties['DBSubnetGroupName'] as string | undefined,
+    DBSubnetGroupName: sentSubnetGroupName(
+      'AWS::DocDB::DBSubnetGroup',
+      properties['DBSubnetGroupName']
+    ),
     KmsKeyId: kmsKeyId,
     DeletionProtection: properties['DeletionProtection'] as boolean | undefined,
     CopyTagsToSnapshot: properties['CopyTagsToSnapshot'] as boolean | undefined,

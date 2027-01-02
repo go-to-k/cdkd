@@ -28,6 +28,7 @@ export async function deployOnce(input: {
   stackName?: string;
   template: Bag;
   resources?: StackState['resources'];
+  supersededResources?: StackState['supersededResources'];
   journalSegments?: Bag[];
   outputs?: Bag;
   options?: Bag;
@@ -47,6 +48,9 @@ export async function deployOnce(input: {
     region: 'us-east-1',
     resources: structuredClone(input.resources ?? {}),
     outputs: structuredClone(input.outputs ?? {}),
+    ...(input.supersededResources !== undefined && {
+      supersededResources: structuredClone(input.supersededResources),
+    }),
     lastModified: 0,
   } as unknown as StackState;
   const sent: Array<{ op: string; id: string; props: Bag }> = [];

@@ -13,7 +13,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { generatedNameFor } from '../../resource-name.js';
-import { storedName } from '../../stored-name.js';
+import { sentSubnetGroupName, storedName } from '../../stored-name.js';
 import { refuseRestoreFromItself } from '../../restore-source-guard.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
@@ -94,7 +94,10 @@ export async function createDBCluster(
   const sharedInput = {
     DBClusterIdentifier: dbClusterIdentifier,
     VpcSecurityGroupIds: properties['VpcSecurityGroupIds'] as string[] | undefined,
-    DBSubnetGroupName: properties['DBSubnetGroupName'] as string | undefined,
+    DBSubnetGroupName: sentSubnetGroupName(
+      'AWS::Neptune::DBSubnetGroup',
+      properties['DBSubnetGroupName']
+    ),
     DBClusterParameterGroupName: properties['DBClusterParameterGroupName'] as string | undefined,
     EnableIAMDatabaseAuthentication: properties['IamAuthEnabled'] as boolean | undefined,
     DeletionProtection: properties['DeletionProtection'] as boolean | undefined,
