@@ -65,7 +65,8 @@ export function withoutRefusedEmptyLists(
   properties: Record<string, unknown>,
   operation: 'create' | 'update'
 ): Record<string, unknown> {
-  const { create = [], createAndUpdate = [] } = REFUSED_EMPTY_LISTS[resourceType] ?? {};
+  if (!Object.hasOwn(REFUSED_EMPTY_LISTS, resourceType)) return properties;
+  const { create = [], createAndUpdate = [] } = REFUSED_EMPTY_LISTS[resourceType]!;
   const rows = operation === 'create' ? [...create, ...createAndUpdate] : createAndUpdate;
   return rows.reduce<Bag>((bag, path) => dropEmptyAt(bag, path.split('.')) as Bag, properties);
 }
