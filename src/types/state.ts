@@ -55,7 +55,9 @@ export function carriesFsxRouteEvidence(record: unknown): boolean {
   return (
     routes?.retainedFsxRouteTableIds !== undefined ||
     routes?.unsettledItems?.['OntapConfiguration.RouteTableIds'] !== undefined ||
-    routes?.unsettledItems?.['OpenZFSConfiguration.RouteTableIds'] !== undefined
+    routes?.unsettledItems?.['OpenZFSConfiguration.RouteTableIds'] !== undefined ||
+    routes?.unsettledItems?.['OntapConfiguration.UpdateMembers'] !== undefined ||
+    routes?.unsettledItems?.['OpenZFSConfiguration.UpdateMembers'] !== undefined
   );
 }
 

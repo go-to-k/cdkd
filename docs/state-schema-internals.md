@@ -578,7 +578,7 @@ region the CDK app declares.
 
 
 Writers emit `stateSchemaVersionFor(state)`. A retained FSx route list or pending
-FSx route IDs in `unsettledItems` require `version: 20`. Otherwise the writer uses `version: 19` for a state with a
+FSx route IDs or member names in `unsettledItems` require `version: 20`. Otherwise the writer uses `version: 19` for a state with a
 `supersededResources` entry held for credential readers, else `version: 18`
 for one that holds a `versionsSent` attestation, else `version: 17` for one
 that holds a `noEchoValueMacs` entry, `version: 16` otherwise. Readers accept every
@@ -2168,8 +2168,10 @@ of the previous and attempted associations remain after FSx settles.
 Before reverting an in-place update, cdkd saves the route IDs the
 rollback can restore under `OntapConfiguration.RouteTableIds` or
 `OpenZFSConfiguration.RouteTableIds` in `unsettledItems`. A forward update
-records additions under the same keys once FSx accepts the request, so a
-failed wait cannot hide an association from rollback. These candidates
+first records managed IDs whose absence the operator accepted and whose
+declaration did not change. It records additions under the same keys only
+once FSx accepts the request, so a failed wait cannot hide an association
+from rollback. These candidates
 stay with the marked file system even if another deploy fails and the
 journal changes. They count only while the corresponding configuration is
 unsettled. After FSx settles, only candidates that are still associated
@@ -2177,13 +2179,18 @@ can contribute to the managed set. A rollback of that retry also checks
 the current record for retained IDs. Other associations remain visible as
 drift and do not prevent the update from settling.
 
-Both fields can occur in resources, orphans and superseded copies.
-Either the retained list or the pending routes require version 20.
+When the update can also change sibling settings, the corresponding
+`UpdateMembers` entry in `unsettledItems` records their names, never their
+values. Recovery checks those settings after FSx settles. A route-only
+request leaves changes to unrelated settings visible as drift.
+
+This evidence can occur in resources, orphans and superseded copies.
+The retained list, pending routes and sibling marks each require version 20.
 An older writer could lose the list and remove the wrong routes.
 There is no `minReaderVersion` override. After a successful explicit
 update, the saved template holds the managed IDs again.
 
-An operation that needs the retained list, pending routes or the record of
+An operation that needs the retained list, pending routes, sibling marks or the record of
 adoption requires `journalVersion` 3 even if the state returns to version 16.
 An explicit list must match the current associations exactly to take
 control. The `fsxRouteAdoption` flag records that the operation left all

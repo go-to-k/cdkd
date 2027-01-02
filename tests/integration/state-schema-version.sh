@@ -37,7 +37,9 @@ _state_schema_version_filter() {
 | map(select(. != null and type == "object")) as $r
 | if any($r[]; .retainedFsxRouteTableIds != null or
     .unsettledItems["OntapConfiguration.RouteTableIds"]? != null or
-    .unsettledItems["OpenZFSConfiguration.RouteTableIds"]? != null) then 20
+    .unsettledItems["OpenZFSConfiguration.RouteTableIds"]? != null or
+    .unsettledItems["OntapConfiguration.UpdateMembers"]? != null or
+    .unsettledItems["OpenZFSConfiguration.UpdateMembers"]? != null) then 20
   elif any(($copies // [])[]; .heldForCredentialReaders != null) then 19
   elif any($r[]; (.referenceProvenance // {}) | type == "object" and any(.[]; type == "object" and .versionsSent != null)) then 18
   elif any($r[]; .noEchoValueMacs != null) then 17

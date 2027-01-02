@@ -1,87 +1,10 @@
-import { describe, expect, it, vi } from 'vite-plus/test';
-import { DescribeFileSystemsCommand, UpdateFileSystemCommand } from '@aws-sdk/client-fsx';
-import {
-  FSxFileSystemProvider,
-} from '../../../src/provisioning/providers/fsx-filesystem-provider.js';
-import type { ResourceState } from '../../../src/types/state.js';
+import { describe, expect, it } from 'vite-plus/test';
+import { DescribeFileSystemsCommand } from '@aws-sdk/client-fsx';
+import { a,b,external, physicalId, record,resourceType,send,routeFixture } from './_fsx-route-harness.js';
 import { deployOnce } from './_held-reference-harness.js';
-import { replayRollback, replayFailedOperations, type RollbackExecutorContext } from '../../../src/deployment/rollback-executor.js';
-
-const parameter = vi.hoisted(() => vi.fn());
-vi.mock('../../../src/utils/aws-clients.js', () => ({
-  getAwsClients: () => ({
-    sts: { send: async () => ({ Account: '1'.repeat(12) }) },
-    ssm: {send:parameter},
-    credentialConfig: {},
-    config: { region: async () => 'us-east-1' },
-  }),
-}));
-vi.mock('@aws-sdk/client-cloudformation', async (original) => ({
-  ...(await original<typeof import('@aws-sdk/client-cloudformation')>()),
-  CloudFormationClient: vi.fn(function () {
-    return { send: vi.fn().mockRejectedValue(new Error('no schema lookup')) };
-  }),
-}));
-
-const send = vi.hoisted(() => vi.fn());
-vi.mock('@aws-sdk/client-fsx', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@aws-sdk/client-fsx')>()),
-  FSxClient: vi.fn(function () {
-    return { send };
-  }),
-}));
-
-const physicalId = 'fs-0123456789abcdef0';
-const resourceType = 'AWS::FSx::FileSystem';
-const provider = () => new FSxFileSystemProvider({ pollIntervalMs: 0, maxWaitMs: 1000 });
-function record(
-  properties: Record<string, unknown>,
-  observedProperties?: Record<string, unknown>
-): ResourceState {
-  return {
-    physicalId,
-    resourceType,
-    provisionedBy: 'sdk',
-    properties,
-    observedProperties,
-    attributes: {},
-    dependencies: [],
-  };
-}
-
-const logger = {
-  debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => logger,
-} as unknown as RollbackExecutorContext['logger'];
-const a = 'rtb-aaaa';
-const b = 'rtb-bbbb';
-const external = 'rtb-cccc';
-
+import { replayRollback, replayFailedOperations } from '../../../src/deployment/rollback-executor.js';
 describe.each(['OntapConfiguration','OpenZFSConfiguration'])('replaying after drift acceptance on %s', key => {
-  const props = (routes?: string[], capacity?:number) => ({
-    FileSystemType: key.replace('Configuration', '').toUpperCase(),
-    [key]: { DeploymentType: 'MULTI_AZ_1', ...(routes && { RouteTableIds: routes }), ...(capacity !== undefined && {ThroughputCapacity:capacity}) },
-  });
-  function world(routes: string[], capacity?: number) {
-    const live = new Set(routes);
-    const writes: unknown[] = [];
-    send.mockReset().mockImplementation(async command => {
-      if (command instanceof DescribeFileSystemsCommand)
-        return {FileSystems:[{FileSystemId: physicalId, Lifecycle:'AVAILABLE', ...props([...live],capacity)}]};
-      if (!(command instanceof UpdateFileSystemCommand)) throw new Error(command.constructor.name);
-      const delta = command.input[key as 'OntapConfiguration'|'OpenZFSConfiguration']!;
-      writes.push(command.input);
-      for (const id of delta.RemoveRouteTableIds ?? []) expect(live.delete(id)).toBe(true);
-      for (const id of delta.AddRouteTableIds ?? []) live.add(id);
-      capacity = delta.ThroughputCapacity ?? capacity;
-      return {};
-    });
-    const fs = provider();
-    const ctx = {region: 'us-east-1', logger, recordEvent: vi.fn(),
-      providerRegistry: {getProviderFor: () => ({provider: fs, provisionedBy: 'sdk'})},
-    } as unknown as RollbackExecutorContext;
-    return {live, writes, fs, ctx};
-  }
-  const op = {logicalId:'Fs', changeType:'UPDATE' as const, resourceType, provisionedBy:'sdk' as const, physicalId};
+  const {world,props,op}=routeFixture(key);
   it.each([[],[b],[b,external]].map(seen=>({seen})))('reconciles the accepted read $seen after a failed A to B write', async ({seen}) => {
     const previousState = record(props([a]),props([a]));
     const resources = {Fs:record(props([a]),props(seen))};
@@ -130,6 +53,44 @@ describe.each(['OntapConfiguration','OpenZFSConfiguration'])('replaying after dr
     expect(saved.observedProperties?.[key]).toMatchObject({RouteTableIds:[b]});
     expect(saved.unsettledProperties).toBeUndefined();
     expect(saved.unsettledItems).toBeUndefined();
+  });
+  it.each(['retry','revert','automatic'])('does not add accepted-absent A after B fails to settle during %s',async mode=>{
+    const previousState=record(props([a]),props([]));
+    const {live,writes,ctx,fs}=world([]);
+    const respond=send.getMockImplementation()!;
+    let failed=false;
+    send.mockImplementation(async command=>{
+      const result=await respond(command);
+      if(!failed && writes.length===1 && command instanceof DescribeFileSystemsCommand){
+        failed=true;
+        result.FileSystems[0].AdministrativeActions=[{AdministrativeActionType:'FILE_SYSTEM_UPDATE',
+          Status:'FAILED',FailureDetails:{Message:'fixture failed after adding B'}}];
+      }
+      return result;
+    });
+    const template={Resources:{Fs:{Type:resourceType,Properties:props([a,b])}}};
+    const run=await deployOnce({resources:{Fs:previousState},provider:fs,template,options:{noRollback:mode!=='automatic'}});
+    expect(run.thrown).toBeDefined();
+    expect(writes[0]).toEqual({FileSystemId:physicalId,[key]:{AddRouteTableIds:[b]}});
+    let saved=run.after.resources;
+    if(mode!=='automatic'){
+      const marks=saved.Fs?.unsettledItems?.[key+'.RouteTableIds'];
+      expect(new Set(marks)).toEqual(new Set([a,b]));
+      const failedOp={...op,previousState,acceptedWrite:true as const,attemptedProperties:props([a,b])};
+      if(mode==='retry'){
+        const retry=await deployOnce({resources:saved,template,provider:fs,
+          journalSegments:[{timestamp:1,operations:[],failedOperations:[failedOp]}]});
+        expect(retry.thrown).toBeUndefined();
+        saved=retry.after.resources;
+      }else{
+        expect((await replayFailedOperations([failedOp],saved,'s',ctx)).failures).toBe(0);
+      }
+    }
+    const after=mode==='retry'?[b]:[];
+    expect(live).toEqual(new Set(after));
+    expect(saved.Fs?.observedProperties?.[key]).toMatchObject({RouteTableIds:after});
+    expect(saved.Fs?.unsettledProperties).toBeUndefined();
+    expect(saved.Fs?.unsettledItems).toBeUndefined();
   });
   it.each(['managed','retained','outside'].flatMap(mode=>[true,false].map(pending=>({mode,pending}))))('honors an accepted removal during $mode maintenance rollback, pending $pending',async ({mode,pending})=>{
     const capacity = key === 'OntapConfiguration' ? 256 : 320;

@@ -862,12 +862,14 @@ the model changed so that an invariant that held on main no longer does.
 | `pending-id-add/P` | `WaitFirst = TRUE` (main), with and without `--no-wait`, up to 4 updates | TypeOK, RecordIsLive | holds (CI) — #9372 fixed |
 | `pending-id-add/P-prefix` | `WaitFirst = FALSE` (main before #9372) | RecordIsLive | **violated: #9372**, pre-fix witness |
 | `force-quit-update/Q` | `Noted = TRUE`, `Waits = TRUE` (main), a deploy or a rollback next; the interrupted update ends at any time, applied or not | TypeOK, SuccessIsDeployed, NeverRefused | holds (CI) — #9940 fixed |
-| `fsx-route-ownership/F` | Recorded ownership and settled retries | OmissionKeepsRoutes, UnrelatedSurvives, RetryConverges, RollbackRestores, UnknownBlocks, SiblingSettles, DefaultsAllowRetry, RefusedSurvives, AdoptionRestores, MaskedBlocks, JournalProtected, TagKeepsSibling, DefaultCaptured, DeclaredBaseline, AcceptedSurvives, AttemptReconciled, RefreshedRetry, AcceptanceSettles | holds (CI) — #9925 fixed |
+| `fsx-route-ownership/F` | Recorded ownership and settled retries | OmissionKeepsRoutes, UnrelatedSurvives, RetryConverges, RollbackRestores, UnknownBlocks, SiblingSettles, DefaultsAllowRetry, RefusedSurvives, AdoptionRestores, MaskedBlocks, JournalProtected, TagKeepsSibling, DefaultCaptured, DeclaredBaseline, AcceptedSurvives, AttemptReconciled, RefreshedRetry, AcceptanceSettles, ForwardAbsence, OnlySent | holds (CI) — #9925 fixed |
 | `fsx-route-ownership/F-pending-prefix` | Discard an accepted association when retrying a revert | AcceptedSurvives | **violated: #9925** |
 | `fsx-route-ownership/F-removal-prefix` | Forget an accepted removal while restoring only maintenance | AcceptedSurvives | **violated: #9925** |
 | `fsx-route-ownership/F-retry-removal-prefix` | Forget an accepted removal on a second maintenance revert | AcceptedSurvives | **violated: #9925** |
 | `fsx-route-ownership/F-attempt-prefix` | Keep the accepted attempted route B after restoring A | AttemptReconciled | **violated: #9925** |
 | `fsx-route-ownership/F-refresh-prefix` | Treat a read of an interrupted revert as acceptance of a missing route | RefreshedRetry | **violated: #9925** |
+| `fsx-route-ownership/F-absent-prefix` | Lose an accepted absence after adding another association | ForwardAbsence | **violated: #9925** |
+| `fsx-route-ownership/F-throughput-prefix` | Undo external throughput drift on a route-only failure | OnlySent | **violated: #9925** |
 | `fsx-route-ownership/F-confirm-prefix` | Compare a maintenance update with a route whose removal was accepted | AcceptanceSettles | **violated: #9925** |
 | `fsx-route-ownership/F-accept-prefix` | Discard an outside association accepted before rollback | AcceptedSurvives | **violated: #9925** |
 | `fsx-route-ownership/F-declare-prefix` | Take an outside addition as a default after an explicit list | DeclaredBaseline | **violated: #9925** |

@@ -213,7 +213,37 @@ ConfirmMaintenance ==
   /\ capacity' = IF Mode = "confirmDeclared" /\ ~(managed \subseteq live) THEN 512 ELSE 256
   /\ UNCHANGED <<live, managed, target, known>>
 
-Next == RefreshRevert \/ RedeployB \/ ConfirmMaintenance \/ AcceptAttempt \/ UndoAttempt \/ InterruptMaintenance \/ CaptureList \/ AcceptChange \/ UndoMaintenance \/ CaptureDefault \/ TagFailure \/ LaggingRead \/ Adopt \/ UndoAdoption \/ (UNCHANGED capacity /\ (Refused \/ Replay)) \/ LateApplication \/ (UNCHANGED capacity /\ (RollbackRetry \/ Omit \/ Edit \/ Settle \/ Finish \/ NewerUpdate \/ PopRestored \/ InterruptRevert \/ RetryFailure \/ ResumeDeploy))
+(* A second route is added after accepting the removal of A. The pending
+   write may be retried or reverted, neither should associate A again. *)
+AddAfterAcceptance ==
+  /\ phase = "accepted" /\ managed = A /\ live = External
+  /\ phase' = "adding" /\ target' = A \cup B /\ live' = live \cup B
+  /\ managed' = IF Mode = "forgetAbsent" THEN B ELSE A \cup B
+  /\ UNCHANGED <<known, capacity>>
+
+RecoverAddition ==
+  /\ phase = "adding" /\ phase' = "recovered"
+  /\ target' \in {A, A \cup B}
+  /\ live' = (target' \ (managed \ live)) \cup External
+  /\ UNCHANGED <<known, managed, capacity>>
+
+(* An external edit changed throughput before a route-only update. *)
+RouteOnly ==
+  /\ phase = "declare" /\ known /\ target = B
+  /\ phase' = "routeOnly" /\ capacity' = 512
+  /\ live' \in {live, B \cup External}
+  /\ UNCHANGED <<known, managed, target>>
+
+UndoOrRetry ==
+  /\ phase = "routeOnly" /\ phase' = "routeDone"
+  /\ target' \in {managed, target} /\ live' = target' \cup External
+  /\ capacity' = IF Mode = "overwriteSibling" THEN 256 ELSE capacity
+  /\ UNCHANGED <<known, managed>>
+
+ForwardAbsence == phase = "recovered" => live = (target \ A) \cup External
+OnlySent == phase = "routeDone" => capacity = 512
+
+Next == AddAfterAcceptance \/ RecoverAddition \/ RouteOnly \/ UndoOrRetry \/ RefreshRevert \/ RedeployB \/ ConfirmMaintenance \/ AcceptAttempt \/ UndoAttempt \/ InterruptMaintenance \/ CaptureList \/ AcceptChange \/ UndoMaintenance \/ CaptureDefault \/ TagFailure \/ LaggingRead \/ Adopt \/ UndoAdoption \/ (UNCHANGED capacity /\ (Refused \/ Replay)) \/ LateApplication \/ (UNCHANGED capacity /\ (RollbackRetry \/ Omit \/ Edit \/ Settle \/ Finish \/ NewerUpdate \/ PopRestored \/ InterruptRevert \/ RetryFailure \/ ResumeDeploy))
 Spec == Init /\ [][Next]_vars
 RefreshedRetry == phase = "resumed" => live = B \cup External
 AcceptanceSettles == phase = "confirmed" => capacity = 256

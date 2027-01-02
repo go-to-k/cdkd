@@ -5,6 +5,7 @@
  * replay has returned nothing is in flight: `settle` puts the names of what was sent and not
  * finished on the record itself, which later segments and saves carry, and drops the rest.
  */
+import { VARIANT_MUTABLE_SUBPROPS } from '../../provisioning/providers/fsx-filesystem/shared.js';
 import { fsxRouteContext, routeKey } from '../../provisioning/fsx-route-tables.js';
 import { withUnsettledItems, withUnsettledProperties } from '../../state/unsettled-properties.js';
 import type { ResourceState } from '../../types/state.js';
@@ -73,7 +74,21 @@ export class RevertWriteMarks {
         const key = routeKey(before);
         if (key && names.includes(key) && routeKey(now) === key) {
           const ids = fsxRouteContext(previous)?.managed;
-          if (ids?.length) this.routes.set(op.logicalId, new Map([[key + '.RouteTableIds', ids]]));
+          const marks = new Map<string, readonly string[]>();
+          if (ids?.length) marks.set(key + '.RouteTableIds', ids);
+          const target = before[key] as Record<string, unknown>;
+          const from = now[key] as Record<string, unknown>;
+          if (String(target['DeploymentType']).startsWith('MULTI_AZ_')) {
+            const members = [...(VARIANT_MUTABLE_SUBPROPS[key] ?? [])].filter(
+              (member) =>
+                member !== 'RouteTableIds' &&
+                member !== 'FsxAdminPassword' &&
+                target[member] !== undefined &&
+                !deepEqual(target[member], from[member])
+            );
+            if (members.length) marks.set(key + '.UpdateMembers', members);
+          }
+          if (marks.size) this.routes.set(op.logicalId, marks);
         }
       }
     }

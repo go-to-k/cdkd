@@ -4,7 +4,11 @@ import {
   writtenFsxRoutes,
 } from '../../provisioning/fsx-route-tables.js';
 import type { Logger } from '../../types/config.js';
-import type { ReadCurrentStateContext, ResourceProvider } from '../../types/resource.js';
+import type {
+  ReadCurrentStateContext,
+  ResourceProvider,
+  ResourceUpdateResult,
+} from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import {
   HOLDS_FAILED_VALUE,
@@ -240,7 +244,7 @@ interface SentReadback {
   record: ResourceState;
   readback: Record<string, unknown>;
   tagsNotSent?: WriteNotes | undefined;
-  fsxRouteScope?: ReadonlySet<string> | undefined;
+  fsxRouteScope?: ResourceUpdateResult['fsxRouteScope'];
 }
 
 export async function unappliedSentKeys(args: SentReadback): Promise<string[]> {

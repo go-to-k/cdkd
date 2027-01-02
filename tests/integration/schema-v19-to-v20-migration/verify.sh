@@ -378,22 +378,27 @@ seed_route_retry() {
 }
 
 change_live_routes() {
-  local fs input live deadline=$((SECONDS + 900)) add="${1:-}"
+  local fs input live deadline=$((SECONDS + 900)) add="${1:-}" maintenance="${2:-}"
   echo "==> ${STACK}: move both associations to ${add:-no routes}"
   for fs in ${FS_IDS}; do
     input="$(aws fsx describe-file-systems --region "${REGION}" --file-system-ids "${fs}" --output json |
-      jq -ce --arg scope "${SCOPE}" --arg add "${add}" '.FileSystems[0] | select(any(.Tags[]; .Key == "cdkd-integ" and .Value == $scope)) |
+      jq -ce --arg scope "${SCOPE}" --arg add "${add}" --arg time "${maintenance}" '.FileSystems[0] | select(any(.Tags[]; .Key == "cdkd-integ" and .Value == $scope)) |
         (if .FileSystemType == "ONTAP" then "OntapConfiguration" else "OpenZFSConfiguration" end) as $k |
         (.[$k].RouteTableIds // []) as $old |
-        select(($old | length) == 1 or ($old == [] and $add != "")) |
-        {FileSystemId, ($k): ((if $old == [] then {} else {RemoveRouteTableIds: $old} end) +
-          (if $add == "" then {} else {AddRouteTableIds: [$add]} end))}')" || return 1
+        if $time != "" then
+          select($old == [$add]) | {FileSystemId, ($k): {WeeklyMaintenanceStartTime: $time}}
+        else
+          select(($old | length) == 1 or ($old == [] and $add != "")) |
+          {FileSystemId, ($k): ((if $old == [] then {} else {RemoveRouteTableIds: $old} end) +
+            (if $add == "" then {} else {AddRouteTableIds: [$add]} end))}
+        end')" || return 1
     aws fsx update-file-system --region "${REGION}" --cli-input-json "${input}" >/dev/null
   done
   while [ "${SECONDS}" -lt "${deadline}" ]; do
     live="$(aws fsx describe-file-systems --region "${REGION}" --file-system-ids ${FS_IDS} --output json)" || return 1
-    if jq -e --arg add "${add}" '(.FileSystems | length) == 2 and all(.FileSystems[];
+    if jq -e --arg add "${add}" --arg time "${maintenance}" '(.FileSystems | length) == 2 and all(.FileSystems[];
       .Lifecycle == "AVAILABLE" and
+      ($time == "" or (.OntapConfiguration // .OpenZFSConfiguration).WeeklyMaintenanceStartTime == $time) and
       ((.OntapConfiguration // .OpenZFSConfiguration).RouteTableIds // []) == (if $add == "" then [] else [$add] end) and
       all(.AdministrativeActions[]?; .AdministrativeActionType != "FILE_SYSTEM_UPDATE" or
         (.Status != "PENDING" and .Status != "IN_PROGRESS")))' <<<"${live}" >/dev/null; then
@@ -542,7 +547,15 @@ for retry in rollback deploy; do
   node "${LOCAL_DIST}" drift "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" --accept --yes
   check_state accepted-write RouteA 2:06:00
   if [ "${retry}" = rollback ]; then
+    # Only the association was attempted. A separate maintenance edit must survive the revert.
+    change_live_routes "${ROUTE_B}" 3:07:00
     node "${LOCAL_DIST}" rollback "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET}" --yes --revert-failed
+    aws fsx describe-file-systems --region "${REGION}" --file-system-ids ${FS_IDS} --output json |
+      jq -e --arg table "${ROUTE_A}" '(.FileSystems | length) == 2 and all(.FileSystems[];
+        (.OntapConfiguration // .OpenZFSConfiguration) |
+        .WeeklyMaintenanceStartTime == "3:07:00" and .RouteTableIds == [$table])' >/dev/null ||
+      { echo "FAIL: a route-only rollback must preserve outside maintenance changes" >&2; exit 1; }
+    change_live_routes "${ROUTE_A}" 2:06:00
     check_state omit RouteA 2:06:00
   else
     CDKD_TEST_UPDATE=adopt deploy_and_check redeclare RouteA 2:06:00

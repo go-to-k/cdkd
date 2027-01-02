@@ -1,6 +1,6 @@
 import { unsettledItemsOf, unsettledPropertiesOf } from '../state/unsettled-properties.js';
 import type { ResourceState } from '../types/state.js';
-import type { UpdateContext } from '../types/resource.js';
+import type { ResourceUpdateResult, UpdateContext } from '../types/resource.js';
 
 type Bag = Readonly<Record<string, unknown>>;
 export type FsxRouteKey = 'OntapConfiguration' | 'OpenZFSConfiguration';
@@ -153,21 +153,23 @@ export function writtenFsxRoutes(
   const after = managedIds(record, key);
   if (!before || !after) return read;
   const pending = items.get(key + '.RouteTableIds') ?? [];
-  return scopedFsxRoutes(read, new Set([...before, ...after, ...pending]));
+  return scopedFsxRoutes(read, { ids: new Set([...before, ...after, ...pending]) });
 }
 
 // A route outside the update is drift, not a pending write.
 export function scopedFsxRoutes(
   read: Record<string, unknown>,
-  scope: ReadonlySet<string>
+  scope: NonNullable<ResourceUpdateResult['fsxRouteScope']>
 ): Record<string, unknown> {
   const key = routeKey(read);
   if (!key) return read;
   const config = read[key] as Bag;
   const ids = routeIds(config['RouteTableIds']);
-  return ids
-    ? { ...read, [key]: { ...config, RouteTableIds: ids.filter((id) => scope.has(id)) } }
-    : read;
+  const scoped = { ...config };
+  for (const member of scope.untouched ?? []) delete scoped[member];
+  const included = scope.ids;
+  if (included && ids) scoped['RouteTableIds'] = ids.filter((id) => included.has(id));
+  return { ...read, [key]: scoped };
 }
 
 export function withRecreatedFsxRoutes(

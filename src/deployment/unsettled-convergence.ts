@@ -15,7 +15,11 @@ import {
 } from '../cli/commands/drift/write-only-gaps.js';
 import { alignCidrSpellings } from '../provisioning/providers/ec2/cidr-spelling.js';
 import { withoutServiceAddedEntries } from '../provisioning/cc-service-added-entries.js';
-import { IncompleteReadError, type ResourceProvider } from '../types/resource.js';
+import {
+  IncompleteReadError,
+  type ResourceProvider,
+  type ResourceUpdateResult,
+} from '../types/resource.js';
 import { refuseIncompleteRead } from './complete-live-read.js';
 import { readSaysGone } from './deleted-outside-cdkd.js';
 import { DELETED_RESOURCE_REMEDY } from './deleted-resource-remedy.js';
@@ -61,7 +65,7 @@ import { deadlineSleep } from './resource-deadline.js';
 export const MERGE_SEMANTICS_KEYS: ReadonlySet<string> = new Set(['Tags']);
 
 interface Identity {
-  fsxRouteScope?: ReadonlySet<string> | undefined;
+  fsxRouteScope?: ResourceUpdateResult['fsxRouteScope'];
   provider: ResourceProvider;
   logicalId: string;
   physicalId: string;

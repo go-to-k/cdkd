@@ -60,11 +60,13 @@ function settledPrevious(
   desired: Config,
   previous: Config,
   read: Config,
-  context: UpdateContext
+  context: UpdateContext,
+  untouched: Set<string>
 ): Config {
   // A rollback can leave no baseline for stripping AWS defaults. Keep removals
   // from a recorded or attempted configuration, never infer one from a read.
-  const recorded = context.unsettledRecordedValues?.[key];
+  const recorded =
+    context.unsettledRecordedValues?.[key] ?? (context.previousIsAttempted ? previous : undefined);
   const sides = [
     desired,
     recorded,
@@ -88,7 +90,21 @@ function settledPrevious(
       !VARIANT_MUTABLE_SUBPROPS[key]?.has(member)
     )
       continue;
-    prev[member] = settledMember(member, desired[member], read[member]);
+    // A pending route write does not make a concurrent operator edit ours to undo.
+    if (
+      recorded &&
+      typeof recorded === 'object' &&
+      !context.unsettledItems?.get(key + '.UpdateMembers')?.has(member) &&
+      sides.every(
+        (side) =>
+          !side ||
+          typeof side !== 'object' ||
+          JSON.stringify((side as Config)[member]) === JSON.stringify(desired[member])
+      )
+    ) {
+      prev[member] = desired[member];
+      untouched.add(member);
+    } else prev[member] = settledMember(member, desired[member], read[member]);
   }
   return prev;
 }
@@ -200,6 +216,7 @@ export async function update(
       ? variantInputs(variantConfigKey, desired, previous, context)
       : ([{}, {}] as [Config, Config]);
     const deadline = sdkWaitDeadline(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs));
+    let preservedAbsences: readonly string[] | undefined;
     let retained: Pick<
       ResourceUpdateResult,
       'retainedFsxRouteTableIds' | 'fsxRouteScope' | 'fsxRouteAttempts'
@@ -237,7 +254,7 @@ export async function update(
           physicalId
         );
       const attempts = history?.attempts ?? [];
-      const unchangedAbsent = history?.acceptedAbsent?.filter(
+      preservedAbsences = history?.acceptedAbsent?.filter(
         (id) => (declared ?? managed)?.includes(id) && attempts.every((ids) => ids.includes(id))
       );
       const reverting = context?.unsettledProperties?.has(key)
@@ -306,11 +323,13 @@ export async function update(
             key === 'OntapConfiguration'
               ? this.readOntapConfiguration(settled.OntapConfiguration ?? {})
               : this.readOpenZFSConfiguration(settled.OpenZFSConfiguration ?? {});
-          prev = settledPrevious(key, desired, previous, read, context);
+          const untouched = new Set<string>();
+          prev = settledPrevious(key, desired, previous, read, context, untouched);
+          if (untouched.size) retained.fsxRouteScope = { untouched };
         }
         // A sibling's pending mark does not undo an accepted removal on an unchanged route.
         const settledIds = inScope(live);
-        for (const id of unchangedAbsent ?? []) {
+        for (const id of preservedAbsences ?? []) {
           if (!settledIds.includes(id)) settledIds.push(id);
         }
         if (rollback && pending) {
@@ -325,13 +344,13 @@ export async function update(
         if (!prior && history && declared.length) refuseAmbiguousRoutes();
         if (context?.unsettledProperties?.has(key)) {
           const scope = new Set([...(prior ?? []), ...declared]);
-          for (const id of unchangedAbsent ?? []) scope.delete(id);
-          retained = { fsxRouteScope: scope };
+          for (const id of preservedAbsences ?? []) scope.delete(id);
+          retained.fsxRouteScope = { ...retained.fsxRouteScope, ids: scope };
         }
         prev = { ...prev, RouteTableIds: prior ?? [] };
       } else if (!rollback && managed && desired['RouteTableIds'] === undefined) {
         if (!managed.some((id) => context?.maskSecrets && context.maskSecrets(id) !== id))
-          retained = { retainedFsxRouteTableIds: [...managed] };
+          retained.retainedFsxRouteTableIds = [...managed];
       }
       if (retry && attempts.length) retained.fsxRouteAttempts = attempts;
     }
@@ -430,7 +449,14 @@ export async function update(
           variantConfigKey === 'OpenZFSConfiguration') &&
         (variantDiff['AddRouteTableIds'] !== undefined ||
           variantDiff['RemoveRouteTableIds'] !== undefined);
-      if (routeWrite) context?.markUnsettled?.(variantConfigKey);
+      if (routeWrite) {
+        context?.markUnsettled?.(variantConfigKey);
+        // These are already managed IDs. No new association is evidence until AWS accepts it.
+        const kept = preservedAbsences?.filter(
+          (id) => !context?.maskSecrets || context.maskSecrets(id) === id
+        );
+        if (kept?.length) context?.markAttempted?.(variantConfigKey + '.RouteTableIds', kept);
+      }
       const callTimeMs = Date.now();
       const updateResponse = await this.getClient().send(
         new UpdateFileSystemCommand({
@@ -452,7 +478,14 @@ export async function update(
       );
 
       if (routeWrite) {
-        const added = routeIds(variantDiff['AddRouteTableIds']);
+        const members = Object.keys(variantDiff).filter(
+          (member) =>
+            member !== 'FsxAdminPassword' && VARIANT_MUTABLE_SUBPROPS[variantConfigKey]?.has(member)
+        );
+        if (members.length) context?.markAttempted?.(variantConfigKey + '.UpdateMembers', members);
+        const added = routeIds(variantDiff['AddRouteTableIds'])?.filter(
+          (id) => !context?.maskSecrets || context.maskSecrets(id) === id
+        );
         if (added?.length) context?.markAttempted?.(variantConfigKey + '.RouteTableIds', added);
       }
 

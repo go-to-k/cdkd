@@ -39,8 +39,8 @@ interface ResourceUpdateResultBase
   physicalId: string;
   wasReplaced: boolean;
   retainedFsxRouteTableIds?: string[];
-  /** Compare only these associations when confirming an unsettled FSx write. */
-  fsxRouteScope?: ReadonlySet<string>;
+  /** Scope the confirmation read to the associations and settings this write could change. */
+  fsxRouteScope?: { ids?: ReadonlySet<string>; untouched?: ReadonlySet<string> };
   /** Earlier route lists reconciled by this update, for its own capture only. */
   fsxRouteAttempts?: readonly string[][];
   attributes?: Record<string, unknown>;

@@ -16,6 +16,7 @@ describe('FSx route ownership in schema v20 (#9925)', () => {
   });
 
   it.each(['OntapConfiguration','OpenZFSConfiguration'])('protects interrupted %s restores', key => {
+    expect(stateSchemaVersionFor({resources:{Fs:{unsettledProperties:[key],unsettledItems:{[key + '.UpdateMembers']:['ThroughputCapacity']}}}})).toBe(20);
     const state = {unsettledProperties:[key],unsettledItems:{[key + '.RouteTableIds']: ['rtb-aaa']}};
     expect(stateSchemaVersionFor({resources: { Fs: state }})).toBe(20);
     expect(stateSchemaVersionFor({orphans: [{state}]})).toBe(20);
