@@ -168,6 +168,7 @@ export async function forceReleaseLock(
   // Stop renewal before the delete, or the next tick re-creates the lock.
   const key = this.getLockKey(stackName, region);
   const held = this.heldLocks.get(key);
+  const hold = this.interruptHolds.get(key);
   if (held) {
     this.stopRenewal(held);
     // Marks it released so a later releaseLock cannot delete a newer lock.
@@ -183,6 +184,8 @@ export async function forceReleaseLock(
     await this.deleteLock(stackName, region);
   } finally {
     await this.purgeLockVersions(key, 'reap');
+    if (this.interruptHolds.get(key) === hold) this.interruptHolds.delete(key);
+    hold?.end();
   }
   return horizon;
 }

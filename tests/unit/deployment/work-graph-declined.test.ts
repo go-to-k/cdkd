@@ -10,7 +10,9 @@ vi.mock('../../../src/utils/logger.js', () => ({
 }));
 
 import { WorkGraph, type WorkNode } from '../../../src/deployment/work-graph.js';
+import { QUESTION_INTERRUPTED } from '../../../src/utils/interrupt-signals.js';
 import {
+  CdkdError,
   DeploymentNotApprovedError,
   isSoftAbort,
 } from '../../../src/utils/error-handler.js';
@@ -42,6 +44,21 @@ describe('WorkGraph: declined approval', () => {
       .catch((e: unknown) => e);
 
     expect(rejection).toBe(error);
+    expect(log.error).not.toHaveBeenCalled();
+  });
+
+  it('rejects with the interrupted question itself, for its exit code (#10004)', async () => {
+    const graph = new WorkGraph();
+    graph.addNode(stackNode('stack:A'));
+    graph.addNode(stackNode('stack:B'));
+    const error = Object.assign(new CdkdError('Interrupted.', QUESTION_INTERRUPTED), {
+      exitCode: 130,
+    });
+    await expect(
+      graph.execute(CONCURRENCY, async () => {
+        throw error;
+      })
+    ).rejects.toBe(error);
     expect(log.error).not.toHaveBeenCalled();
   });
 

@@ -359,13 +359,13 @@ export async function applyGlueTagDiff(
   if (toSet.size === 0 && plan.remove.length === 0) return;
   unsettled.beforeWrite();
   const arn = await resourceArn();
+  if (plan.remove.length > 0) {
+    await client.send(new UntagResourceCommand({ ResourceArn: arn, TagsToRemove: plan.remove }));
+  }
   if (toSet.size > 0) {
     await client.send(
       new TagResourceCommand({ ResourceArn: arn, TagsToAdd: Object.fromEntries(toSet) })
     );
-  }
-  if (plan.remove.length > 0) {
-    await client.send(new UntagResourceCommand({ ResourceArn: arn, TagsToRemove: plan.remove }));
   }
 }
 

@@ -1808,6 +1808,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-revert-interrupt",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-revert-nested-write-only",
       "annotated": false,
       "scenarios": []
@@ -4869,6 +4874,11 @@
       "scenarios": []
     },
     {
+      "name": "tag-only-updates",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "tags-propagation",
       "annotated": true,
       "scenarios": [
@@ -6051,6 +6061,7 @@
     "drift-revert-events-connection-basic",
     "drift-revert-exclusive-modes",
     "drift-revert-firehose",
+    "drift-revert-interrupt",
     "drift-revert-nested-write-only",
     "drift-revert-readback-placeholders",
     "drift-revert-storage-lens",
@@ -6431,6 +6442,7 @@
     "superseded-sg-destroy-order",
     "superseded-stage-equal-id",
     "synthetics-canary",
+    "tag-only-updates",
     "template-rules",
     "termination-protection",
     "unrecognized-key-autoroute",

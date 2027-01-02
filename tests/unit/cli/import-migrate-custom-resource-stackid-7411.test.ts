@@ -20,6 +20,7 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { CfnStackResourceTree } from '../../../src/cli/commands/retire-cfn-stack.js';
 
 const errorSpy = vi.hoisted(() => vi.fn());
+let beforeFirstWrite = (): void => undefined;
 vi.mock('../../../src/utils/logger.js', () => ({
   getLogger: () => ({
     setLevel: vi.fn(),
@@ -129,7 +130,10 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     verifyBucketExists: vi.fn(async () => undefined),
     getState: mockGetState,
     saveState: mockSaveState,
-    stackInstanceIdForFirstWrite: vi.fn(async () => '00000000-0000-4000-8000-000000000000'),
+    stackInstanceIdForFirstWrite: vi.fn(async () => {
+      beforeFirstWrite();
+      return '00000000-0000-4000-8000-000000000000';
+    }),
     peekStackInstanceSibling: vi.fn(async () => null),
     markRollbackJournalImported: vi.fn(async () => []),
     getRegistryMarker: vi.fn(async () => null),
@@ -174,6 +178,12 @@ vi.mock('../../../src/provisioning/provider-registry.js', () => ({
 import { createImportCommand } from '../../../src/cli/commands/import.js';
 import { getCloudFormationResourceTree } from '../../../src/cli/commands/retire-cfn-stack/resource-tree.js';
 import { resetAccountInfoCache } from '../../../src/deployment/intrinsic-function-resolver.js';
+import { deleteRetiredCloudFormationStack } from '../../../src/cli/commands/retire-cfn-stack.js';
+import {
+  holdInterrupts,
+  lockInterruptGuardTestSeam,
+  type InterruptHold,
+} from '../../../src/state/lock-interrupt-guard.js';
 
 const ROOT_ARN = 'arn:aws:cloudformation:us-east-1:123456789012:stack/Src/11111111-aaaa';
 const CHILD_ARN = 'arn:aws:cloudformation:us-east-1:123456789012:stack/Src-Child-X/22222222-bbbb';
@@ -632,5 +642,112 @@ describe('getCloudFormationResourceTree reads each stack its OWN StackId (go-to-
     }));
     const tree = await getCloudFormationResourceTree('Src', { send } as never);
     expect('stackId' in tree).toBe(false);
+  });
+});
+
+describe('one Ctrl-C during an import (go-to-k/cdkd#10004)', () => {
+  let hold: InterruptHold;
+  let delivered: string[];
+  let others: ReturnType<typeof process.listeners<'SIGINT'>>;
+  let exitSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    others = process.listeners('SIGINT');
+    process.removeAllListeners('SIGINT');
+    delivered = [];
+    lockInterruptGuardTestSeam.deliver = (signal) => void delivered.push(signal);
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit-mock');
+    }) as never);
+    mockGetState.mockResolvedValue(null);
+    mockSaveState.mockResolvedValue('"etag"');
+    mockReadDeployedTemplate.mockResolvedValue({ Resources: {} });
+    mockTryGetCfnResourceMap.mockResolvedValue(null);
+    mockPrepareRetirement.mockResolvedValue({ outcome: 'ready', templateUpdated: false });
+    cfnSend.mockRejectedValue(
+      Object.assign(new Error('Stack with id Src does not exist'), { name: 'ValidationError' })
+    );
+    resetAccountInfoCache();
+    mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', template(rootResources()))] });
+    mockGetCfnResourceTree.mockResolvedValue({
+      stackName: 'Src',
+      physicalId: 'Src',
+      stackId: ROOT_ARN,
+      resources: new Map([
+        ['Notifications', 'n'],
+        ['Generic', 'g'],
+        ['Queue', 'https://sqs/q'],
+      ]),
+      nested: new Map(),
+    });
+    // The LockManager is a mock here; the real one holds interrupts like this.
+    hold = holdInterrupts({ stackName: 'S', region: 'us-east-1' });
+  });
+  afterEach(async () => {
+    hold.end();
+    await new Promise((done) => setImmediate(done));
+    vi.restoreAllMocks();
+    delete lockInterruptGuardTestSeam.deliver;
+    for (const listener of others) process.on('SIGINT', listener);
+  });
+
+  const migrate = (): Promise<void> =>
+    runImport(['S', '--app', 'x', '--yes', '--migrate-from-cloudformation', 'Src']);
+
+  it('asks no further resource, writes no state and leaves the CloudFormation stack alone', async () => {
+    providerImport.mockImplementationOnce(async (input) => {
+      process.emit('SIGINT', 'SIGINT');
+      return { physicalId: input.knownPhysicalId ?? 'x', attributes: {} };
+    });
+    await expect(migrate()).rejects.toThrow();
+    expect(providerImport).toHaveBeenCalledTimes(1);
+    expect(mockPrepareRetirement).not.toHaveBeenCalled();
+    expect(mockSaveState).not.toHaveBeenCalled();
+    expect(deleteRetiredCloudFormationStack).not.toHaveBeenCalled();
+    expect(errorSpy.mock.calls.flat().join(' ')).toContain('Nothing was imported.');
+    hold.end();
+    await new Promise((done) => setImmediate(done));
+    expect(delivered).toEqual(['SIGINT']);
+  });
+
+  it('while the last resource is read, still writes no state', async () => {
+    let reads = 0;
+    providerImport.mockImplementation(async (input) => {
+      if (++reads === 3) process.emit('SIGINT', 'SIGINT');
+      return { physicalId: input.knownPhysicalId ?? 'x', attributes: {} };
+    });
+    await expect(runImport(['S', '--app', 'x', '--yes'])).rejects.toThrow();
+    expect(reads).toBe(3);
+    expect(mockSaveState).not.toHaveBeenCalled();
+    expect(errorSpy.mock.calls.flat().join(' ')).toContain('Nothing was imported.');
+  });
+
+  it('right before the first write, still writes no state', async () => {
+    providerImport.mockImplementation(async (input) => ({
+      physicalId: input.knownPhysicalId ?? 'x',
+      attributes: {},
+    }));
+    beforeFirstWrite = () => void process.emit('SIGINT', 'SIGINT');
+    try {
+      await expect(runImport(['S', '--app', 'x', '--yes'])).rejects.toThrow();
+    } finally {
+      beforeFirstWrite = () => undefined;
+    }
+    expect(mockSaveState).not.toHaveBeenCalled();
+    expect(errorSpy.mock.calls.flat().join(' ')).toContain('Nothing was imported.');
+  });
+
+  it('during the Retain update, still writes no state and does not delete the stack', async () => {
+    mockPrepareRetirement.mockImplementationOnce(async () => {
+      process.emit('SIGINT', 'SIGINT');
+      return { outcome: 'ready', templateUpdated: true };
+    });
+    await expect(migrate()).rejects.toThrow();
+    expect(mockSaveState).not.toHaveBeenCalled();
+    expect(deleteRetiredCloudFormationStack).not.toHaveBeenCalled();
+    expect(errorSpy.mock.calls.flat().join(' ')).toContain('cdkd state was not written');
+    expect(exitSpy).toHaveBeenCalled();
   });
 });

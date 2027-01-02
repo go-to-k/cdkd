@@ -279,8 +279,9 @@ for edit in literal swap; do
     exit 1
   fi
 done
-if ! grep -qF 'small-4479' "${WORK_DIR}/diff-literal.txt"; then
-  echo "FAIL: the literal edit did not report the Size4479 output moving to its FALSE branch" >&2
+# The condition reads a secret-fed parameter, so the diff names the output and no branch.
+if ! grep -qF '[~] Size4479' "${WORK_DIR}/diff-literal.txt"; then
+  echo "FAIL: the literal edit did not report the Size4479 output as changing" >&2
   exit 1
 fi
 if grep -qF 'small-4479' "${WORK_DIR}/diff-swap.txt"; then

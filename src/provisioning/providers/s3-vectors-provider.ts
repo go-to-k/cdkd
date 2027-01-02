@@ -318,11 +318,11 @@ export class S3VectorsProvider implements ResourceProvider {
     }
 
     try {
-      if (Object.keys(toSet).length > 0) {
-        await this.getClient().send(new TagResourceCommand({ resourceArn, tags: toSet }));
-      }
       if (toRemove.length > 0) {
         await this.getClient().send(new UntagResourceCommand({ resourceArn, tagKeys: toRemove }));
+      }
+      if (Object.keys(toSet).length > 0) {
+        await this.getClient().send(new TagResourceCommand({ resourceArn, tags: toSet }));
       }
     } catch (error) {
       const cause = error instanceof Error ? error : undefined;

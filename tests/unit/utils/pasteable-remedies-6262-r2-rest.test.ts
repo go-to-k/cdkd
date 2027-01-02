@@ -998,6 +998,7 @@ describe('state', () => {
           putLockObject: async () => {
             throw new Error('412');
           },
+          config: { bucket: 'b', prefix: 'cdkd' },
           isForeignLockError: () => true,
           isLockExpired: () => true,
           ...self,

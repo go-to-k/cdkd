@@ -134,14 +134,6 @@ export async function reconcileCreateTags(
   const mayUntag = (key: string): boolean =>
     isUserTagKey(key) && copied.get(key)?.has(live?.[key] ?? '') === true && !declared.has(key);
   const extra = Object.keys(live ?? {}).filter(mayUntag);
-  if (Object.keys(missing).length > 0) {
-    if (live !== undefined) {
-      deps.debug(
-        safeMsg`New ${subject} ${agentRuntimeId} lacks ${Object.keys(missing).length} of the tag(s) its create request was sent; setting them with TagResource`
-      );
-    }
-    await deps.send(() => deps.client.send(new TagResourceCommand({ resourceArn, tags: missing })));
-  }
   if (extra.length > 0) {
     deps.debug(
       safeMsg`New ${subject} ${agentRuntimeId} holds ${extra.length} tag(s) AWS copied from a nested ManagedVpcResource.Tags that its top-level Tags does not declare; removing them with UntagResource`
@@ -149,5 +141,13 @@ export async function reconcileCreateTags(
     await deps.send(() =>
       deps.client.send(new UntagResourceCommand({ resourceArn, tagKeys: extra }))
     );
+  }
+  if (Object.keys(missing).length > 0) {
+    if (live !== undefined) {
+      deps.debug(
+        safeMsg`New ${subject} ${agentRuntimeId} lacks ${Object.keys(missing).length} of the tag(s) its create request was sent; setting them with TagResource`
+      );
+    }
+    await deps.send(() => deps.client.send(new TagResourceCommand({ resourceArn, tags: missing })));
   }
 }

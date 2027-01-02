@@ -262,6 +262,8 @@ afterEach(() => {
   setStdinIsTty(originalIsTTY);
 });
 
+import { holdInterrupts, lockInterruptGuardTestSeam } from '../../../src/state/lock-interrupt-guard.js';
+
 describe('injectRetainPolicies', () => {
   it('adds DeletionPolicy and UpdateReplacePolicy on every resource', () => {
     // UpdateReplacePolicy: Retain keeps the copy a replacing Retain update
@@ -1721,6 +1723,36 @@ describe('retireCloudFormationStack (nested-stack-aware path)', () => {
     expect((error as { code?: string }).code).toBe('NON_INTERACTIVE_CONFIRM');
     expect(readlineQuestion).not.toHaveBeenCalled();
     expectUploadsDrained();
+  });
+
+  it('sends no UpdateStack after an interrupt, and drains the uploads (#10004)', async () => {
+    const { client, tree, calls } = buildNestedUploadFixture();
+    const others = process.listeners('SIGINT');
+    process.removeAllListeners('SIGINT');
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    lockInterruptGuardTestSeam.deliver = () => undefined;
+    const hold = holdInterrupts();
+    try {
+      process.emit('SIGINT', 'SIGINT');
+      await expect(
+        retireCloudFormationStack({
+          cfnStackName: 'Parent',
+          cfnClient: client as never,
+          yes: true,
+          stateBucket: 'state-bucket',
+          resourceTree: tree,
+        })
+      ).rejects.toThrow('The CloudFormation stack was not changed');
+      expect(calls.map((c) => c.name)).toContain('GetTemplate');
+      expect(calls.map((c) => c.name)).not.toContain('UpdateStack');
+      expectUploadsDrained();
+    } finally {
+      hold.end();
+      await new Promise((done) => setImmediate(done));
+      delete lockInterruptGuardTestSeam.deliver;
+      vi.mocked(process.stderr.write).mockRestore();
+      for (const listener of others) process.on('SIGINT', listener);
+    }
   });
 });
 
