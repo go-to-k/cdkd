@@ -1,19 +1,16 @@
 {
-  "reason": "verify.sh makes a <Stack>-* role that lacks one permission and runs cdkd under it; it also keeps API definitions in its own bucket",
+  "reason": "verify.sh makes a <Stack>-* role that lacks one permission and runs cdkd under it; it also keeps API definitions in its own bucket, which cdkd reads",
   "verifyActions": [
     "iam:CreateRole",
     "iam:DeleteRole",
     "iam:DeleteRolePolicy",
     "iam:GetRole",
-    "iam:ListAttachedRolePolicies",
-    "iam:ListRolePolicies",
     "iam:PutRolePolicy",
     "iam:TagRole",
     "s3:CreateBucket",
     "s3:DeleteBucket",
     "s3:DeleteObject",
     "s3:GetObject",
-    "s3:GetObjectVersion",
     "s3:ListBucket",
     "s3:PutObject",
     "sts:AssumeRole"

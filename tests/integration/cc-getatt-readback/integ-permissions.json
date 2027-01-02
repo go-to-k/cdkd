@@ -5,7 +5,6 @@
     "iam:DeleteRole",
     "iam:DeleteRolePolicy",
     "iam:GetRole",
-    "iam:ListAttachedRolePolicies",
     "iam:ListRolePolicies",
     "iam:PutRolePolicy",
     "iam:TagRole",
