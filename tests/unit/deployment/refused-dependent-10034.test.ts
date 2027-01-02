@@ -101,7 +101,10 @@ const NEVER_WAITS: Record<string, () => Error> = {
   'a create that named something in an earlier event only': () =>
     noteNamedEarlier(cc('not ready (Service: Ec2, Status Code: 400)', 'GeneralServiceException')),
   'an unnamed create that failed for its own reason': () =>
-    cc('broke (Service: Ec2, Status Code: 500)', 'GeneralServiceException'),
+    cc('up-id broke (Service: Ec2, Status Code: 500)', 'GeneralServiceException'),
+  'an unnamed create that names a longer id': () => cc('up-id-2 broke', 'GeneralServiceException'),
+  'an unnamed create that names another id ending alike': () =>
+    cc('group-id, startup-id broke', 'GeneralServiceException'),
   'an unnamed create that names a resource only': () =>
     cc('db-1 broke', 'GeneralServiceException'),
   'an SDK quota': () => wrapped(sdk('VpcLimitExceeded', 'The maximum number of VPCs')),

@@ -23,8 +23,8 @@ const OTHER_CAUSE_CODES: ReadonlySet<string> = new Set([
 /** `LimitExceededException`, `VpcLimitExceeded`, `TooManyTargetGroups`, a service quota. */
 const QUOTA_ERROR_NAME = /LimitExceeded|QuotaExceeded|^TooMany/;
 
-/** How a handler relays what the service itself refused. */
-const RELAYED_REFUSAL = /\bStatus Code: 4\d\d\b/;
+/** How a handler relays the answer of the service itself. */
+const RELAYED_STATUS = /\bStatus Code: (\d)\d\d\b/;
 
 /**
  * A failed create that named a resource was cleaned up, except one that ended in a conflict. A
@@ -40,10 +40,9 @@ function mayLeaveResource(
   if (mayHaveMadeResource(error)) return true;
   if (!isAmbiguousCcHandlerErrorCode(error.ccErrorCode)) return false;
   const text = handlerTextOf(error) ?? error.message;
-  return !(
-    error.ccErrorCode === 'GeneralServiceException' &&
-    (RELAYED_REFUSAL.test(text) || namesUpstream?.(text) === true)
-  );
+  const relayed = RELAYED_STATUS.exec(text)?.[1];
+  const refused = relayed === undefined ? namesUpstream?.(text) === true : relayed === '4';
+  return !(error.ccErrorCode === 'GeneralServiceException' && refused);
 }
 
 /**

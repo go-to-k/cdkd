@@ -1,3 +1,4 @@
+import { escapeRegExp } from '../utils/regexp.js';
 import {
   InterruptedWaitError,
   isInterruptedWaitError,
@@ -118,9 +119,14 @@ export class DeferredReadinessRun {
     });
   }
 
+  /** A whole name: `db-1` is not in `db-10`. */
   namedIn(text: string, logicalIds: Iterable<string>): boolean {
     return [...logicalIds].some((id) =>
-      this.entries.get(id)?.physicalIds.some((physicalId) => text.includes(physicalId))
+      this.entries
+        .get(id)
+        ?.physicalIds.some((physicalId) =>
+          new RegExp(`(?<![\\w-])${escapeRegExp(physicalId)}(?![\\w-])`).test(text)
+        )
     );
   }
 
