@@ -370,7 +370,7 @@ describe('which reverts go ahead of a failed update', () => {
 /** Runs the replay; `refuse` answers each revert, given whether the failed update was reverted. */
 async function run(
   refuse: (id: string, serviceReverted: boolean) => Error | undefined = () => undefined,
-  interruptAfter?: string,
+  interruptAfter?: string | ((call: string, calls: readonly string[]) => boolean),
   world: ReturnType<typeof service> & {
     others?: CompletedOperation[];
     only?: CompletedOperation[];
@@ -380,7 +380,7 @@ async function run(
   /** Whether the failed update's own revert succeeds. */
   lands = true,
   onDelete?: () => void
-): Promise<{ calls: string[]; most: number; failures: number; lines: string[]; state: Record<string, ResourceState> }> {
+): Promise<{ calls: string[]; most: number; failures: number; interrupted: boolean; lines: string[]; state: Record<string, ResourceState> }> {
   const { state, failed, tg, td, rule, others = [] } = world;
   let open = 0;
   let most = 0;
@@ -390,7 +390,9 @@ async function run(
   let stop = false;
   const note = (call: string): void => {
     calls.push(call);
-    if (call === interruptAfter) stop = true;
+    if (typeof interruptAfter === 'function' ? interruptAfter(call, calls) : call === interruptAfter) {
+      stop = true;
+    }
   };
   const say = (message: string): void => void lines.push(message);
   const logger = { debug: () => undefined, info: say, warn: say, error: say, setLevel: () => undefined, child: () => logger } as never;
@@ -447,7 +449,7 @@ async function run(
       },
     }
   );
-  return { calls, most, failures: result.failures, lines, state };
+  return { calls, most, failures: result.failures, interrupted: result.interrupted, lines, state };
 }
 
 describe('the replay with reverts ahead of a failed update', () => {
@@ -625,6 +627,18 @@ describe('the replay with reverts ahead of a failed update', () => {
     const counts = { failures: 0, warnings: 0, skipped: 0, interrupted: false } as never;
     expect(await withOwnCounts(counts, async () => 'not-sent')).toBe('incomplete');
     expect(await withOwnCounts(counts, async () => undefined)).toBe('done');
+  });
+
+  it('is interrupted when a Ctrl-C leaves only what waited for a refused revert', async () => {
+    const world = chained();
+    const { calls, interrupted } = await run(
+      (id, serviceReverted) => (id === 'Tg' && !serviceReverted ? new Error('ResourceInUse') : undefined),
+      (call, sent) => call === 'update Tg' && sent.includes('revert Svc'),
+      { ...world, only: [world.tg, ...world.others] }
+    );
+    expect(calls.at(-1)).toBe('update Tg');
+    expect(calls).not.toContain('update Tg2');
+    expect(interrupted).toBe(true);
   });
 
   it('names what an interrupt kept behind a refused revert', async () => {

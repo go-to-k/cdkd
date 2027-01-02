@@ -184,7 +184,11 @@ export class RevertsAheadRun {
 
   private async runRefused(ready: (op: CompletedOperation) => boolean): Promise<void> {
     for (const op of [...this.refused.keys()]) {
-      if (this.scope.interrupted()) return;
+      if (this.scope.interrupted()) {
+        // With every step done, nothing else tells the caller to keep the journal.
+        this.scope.result.interrupted = true;
+        return;
+      }
       if (!ready(op)) continue;
       this.refused.delete(op);
       await this.scope.runOp(op, this.scope.result);
