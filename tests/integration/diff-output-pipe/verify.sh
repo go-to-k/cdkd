@@ -72,7 +72,7 @@ same_through_pipe() {
     exit 1
   fi
   if ! cmp "${TMP}/${name}.file" "${TMP}/${name}.pipe" >&2; then
-    echo "FAIL: ${name}: $(wc -c <"${TMP}/${name}.pipe") of ${size} bytes came through the pipe" >&2
+    echo "FAIL: ${name}: $(wc -c <"${TMP}/${name}.pipe" | tr -d ' ') of ${size} bytes came through the pipe" >&2
     exit 1
   fi
   echo "    ${name}: ${size} bytes, the same through a pipe"
