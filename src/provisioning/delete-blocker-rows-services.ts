@@ -50,11 +50,19 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
       'scales the service to desiredCount 0 before the forced delete, which stops the same tasks',
     ],
   },
-  none(
-    'AWS::ECS::Cluster',
-    'DeleteClusterCommand',
-    perms('ecs:DeleteCluster, ecs:DescribeClusters')
-  ),
+  {
+    type: 'AWS::ECS::Cluster',
+    source: perms('ecs:DeleteCluster, ecs:DescribeClusters'),
+    blockers: [
+      handled(
+        'tasks of a deleted service that are still stopping (waited for)',
+        `${P}ecs/cluster-task-definition.ts`,
+        'ClusterContainsTasksException',
+        `${T}ecs-provider.test.ts`,
+        'waits while they are stopping, then deletes it'
+      ),
+    ],
+  },
   none(
     'AWS::ECS::TaskDefinition',
     'DeregisterTaskDefinitionCommand',

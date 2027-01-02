@@ -294,6 +294,12 @@ BUG_CONFIGS="$BUG_CONFIGS moved-id-revert/V-prefix:CommittedStays moved-id-rever
 # ecs-protection/CdkdEcsProtection.tla (#9123).
 CI_CONFIGS="$CI_CONFIGS ecs-protection/E"
 BUG_CONFIGS="$BUG_CONFIGS ecs-protection/E-prefix:NoStuckGroup ecs-protection/E-owner:NoStrippedProtection ecs-protection/E-task:NoKilledTask"
+# failed-update-order/CdkdFailedUpdateOrder.tla.
+CI_CONFIGS="$CI_CONFIGS failed-update-order/A"
+BUG_CONFIGS="$BUG_CONFIGS failed-update-order/A-prefix:RevertSettles failed-update-order/A-once-prefix:AllRestored failed-update-order/A-park-prefix:AllRestored"
+# ecs-cluster-tasks/CdkdEcsClusterTasks.tla (#10008).
+CI_CONFIGS="$CI_CONFIGS ecs-cluster-tasks/C"
+BUG_CONFIGS="$BUG_CONFIGS ecs-cluster-tasks/C-prefix:LeftOnlyForOthers"
 # ecs-drain/CdkdEcsDrain.tla (#9128).
 CI_CONFIGS="$CI_CONFIGS ecs-drain/D"
 BUG_CONFIGS="$BUG_CONFIGS ecs-drain/D-prefix:NoStuckDrain"
@@ -382,7 +388,7 @@ BUG_CONFIGS="$BUG_CONFIGS force-quit-update/Q-note-prefix:SuccessIsDeployed forc
 CI_CONFIGS="$CI_CONFIGS refused-dependent/R"
 BUG_CONFIGS="$BUG_CONFIGS refused-dependent/R-prefix:OnlyRealFailures refused-dependent/R-late:OnlyRealFailures"
 
-# busy-call/CdkdBusyCall.tla (#9924, #9927, #9994, #10035).
+# busy-call/CdkdBusyCall.tla (#9924, #9927, #9994, #10014, #10035).
 CI_CONFIGS="$CI_CONFIGS busy-call/B busy-call/B-create"
 BUG_CONFIGS="$BUG_CONFIGS busy-call/B-prefix:BusyNeverFails busy-call/B-create-prefix:BusyNeverFails busy-call/B-create-long:BusyNeverFails"
 # endpoint-change/CdkdEndpointChange.tla (#9367).
@@ -514,6 +520,8 @@ module_for() {
     nested-detach) echo CdkdNestedDetach.tla ;;
     moved-id-revert) echo CdkdMovedIdRevert.tla ;;
     kms-pending-deletion) echo CdkdKmsPendingDeletion.tla ;;
+    failed-update-order) echo CdkdFailedUpdateOrder.tla ;;
+    ecs-cluster-tasks) echo CdkdEcsClusterTasks.tla ;;
     ecs-drain) echo CdkdEcsDrain.tla ;;
     ecs-protection) echo CdkdEcsProtection.tla ;;
     response-url) echo CdkdResponseUrl.tla ;;

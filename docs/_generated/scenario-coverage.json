@@ -1556,6 +1556,11 @@
       ]
     },
     {
+      "name": "destroy-busy-eks-cluster",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "destroy-cr-provider-log-group",
       "annotated": false,
       "scenarios": []
@@ -4161,6 +4166,11 @@
       ]
     },
     {
+      "name": "rollback-failed-update-order",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-failure-injection",
       "annotated": true,
       "scenarios": [
@@ -6039,6 +6049,7 @@
     "deploy-credential-expiry",
     "deploy-first-force-quit",
     "deploy-force-quit-rollback",
+    "destroy-busy-eks-cluster",
     "destroy-cr-provider-log-group",
     "destroy-failed-delete-keeps-dependencies",
     "destroy-force-quit-inflight",
@@ -6377,6 +6388,7 @@
     "rollback-command",
     "rollback-deferred-old-gone",
     "rollback-delete-first-failed-reader",
+    "rollback-failed-update-order",
     "rollback-inplace-revert-order",
     "rollback-invalid-refusal",
     "rollback-launch-template-version",

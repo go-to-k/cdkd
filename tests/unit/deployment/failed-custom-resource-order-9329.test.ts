@@ -87,7 +87,13 @@ describe('which completed operations a failed custom resource waits for (go-to-k
 /** Deploys a bucket, optionally a change of the handler or its policy, and a custom resource whose handler fails. */
 async function deploy(
   changed: 'Fn' | 'Policy' | undefined,
-  type = CR
+  type = CR,
+  /** What the target reaches through an unchanged resource: a target group this deploy changes too. */
+  behind = false,
+  /** AWS refuses the first revert of what is behind it, as in use. */
+  inUseOnce = false,
+  /** AWS took the failed update before it failed. */
+  accepted = true
 ): Promise<{ calls: string[]; kept: boolean; savedBefore: unknown }> {
   const segments: Array<{ reason?: string; failedOperations?: Array<{ logicalId: string }> }> = [];
   const valueOf = (id: string): string => (changed === id ? 'new' : 'old');
@@ -101,8 +107,15 @@ async function deploy(
     },
     update: async (id: string, physicalId: string, _type: string, props: Record<string, unknown>) => {
       calls.push(`update ${id} ${String(props['Value'])}`);
+      if (inUseOnce && id === 'Target' && props['Value'] === 'old') {
+        inUseOnce = false;
+        throw Object.assign(new Error('the target group is in use'), {
+          name: 'ResourceInUseException',
+          $metadata: { httpStatusCode: 400 },
+        });
+      }
       if (id === 'Cr' && props['Value'] === 'new') {
-        noteAcceptedCall({ clientName: 'LambdaClient', commandName: 'InvokeCommand' });
+        if (accepted) noteAcceptedCall({ clientName: 'LambdaClient', commandName: 'InvokeCommand' });
         throw markNonRetryable(new Error('the handler reported FAILED'));
       }
       return { physicalId, attributes: {} };
@@ -124,7 +137,11 @@ async function deploy(
         ...(type !== CR && { Roles: ['role'] }),
       }),
       Fn: row('AWS::Lambda::Function', 'handler', type === CR ? ['Policy'] : [], { Value: 'old' }),
-      Cr: row(type, 'thing', type === CR ? ['Fn'] : ['Role'], { ServiceToken: FN, Value: 'old' }),
+      ...(behind && {
+        Target: row('AWS::ElasticLoadBalancingV2::TargetGroup', 'param', [], { Value: 'old' }),
+        Def: row('AWS::ECS::TaskDefinition', 'def:1', ['Target'], { Of: 'param' }),
+      }),
+      Cr: row(type, 'thing', [...(type === CR ? ['Fn'] : ['Role']), ...(behind ? ['Def'] : [])], { ServiceToken: FN, Value: 'old' }),
     },
     outputs: {},
     lastModified: 0,
@@ -138,6 +155,10 @@ async function deploy(
         Properties: { Value: valueOf('Policy'), ...(type !== CR && { Roles: ['role'] }) },
       },
       Fn: { Type: 'AWS::Lambda::Function', Properties: { Value: valueOf('Fn') } },
+      ...(behind && {
+        Target: { Type: 'AWS::ElasticLoadBalancingV2::TargetGroup', Properties: { Value: 'new' } },
+        Def: { Type: 'AWS::ECS::TaskDefinition', Properties: { Of: 'param' } },
+      }),
       Cr: {
         Type: type,
         Properties: { ServiceToken: FN, Value: 'new', Bucket: { Ref: 'Bucket' } },
@@ -168,9 +189,19 @@ async function deploy(
     { acquireLockWithRetry: async () => true, releaseLock: async () => undefined } as never,
     {
       buildGraph: () => ({}),
-      getExecutionLevels: () => [['Bucket', 'Policy'], ['Fn'], ['Cr']],
-      getDirectDependencies: (_g: unknown, id: string) => 
-        id === 'Cr' ? ['Bucket', 'Fn'] : id === 'Fn' ? ['Policy'] : [],
+      getExecutionLevels: () => [
+        ['Bucket', 'Policy', ...(behind ? ['Target'] : [])],
+        ['Fn', ...(behind ? ['Def'] : [])],
+        ['Cr'],
+      ],
+      getDirectDependencies: (_g: unknown, id: string) =>
+        id === 'Cr'
+          ? ['Bucket', 'Fn', ...(behind ? ['Def'] : [])]
+          : id === 'Fn'
+            ? ['Policy']
+            : id === 'Def'
+              ? ['Target']
+              : [],
     } as never,
     new DiffCalculator(),
     {
@@ -206,5 +237,33 @@ describe('the automatic rollback of a failed custom resource (go-to-k/cdkd#9329)
   it('restores the policy of a role a failed update reaches, then the update', async () => {
     const { calls } = await deploy('Policy', 'AWS::BedrockAgentCore::GatewayTarget');
     expect(calls).toEqual(['update Policy old', 'update Cr old', 'delete Bucket']);
+  });
+
+  it.each([
+    ['alone', undefined, ['update Target old']],
+    ["beside its role's policy", 'Policy', ['update Policy old', 'update Target old']],
+  ] as const)(
+    'restores what the failed update reaches through an unchanged resource, %s (go-to-k/cdkd#10010)',
+    async (_label, changed, first) => {
+      const { calls } = await deploy(changed, 'AWS::BedrockAgentCore::GatewayTarget', true);
+      expect(calls.slice(0, first.length).sort()).toEqual(first);
+      expect(calls.slice(first.length)).toEqual(['update Cr old', 'delete Bucket']);
+    }
+  );
+
+  it('sends nothing for an update AWS refused outright, and deletes after the other reverts', async () => {
+    const type = 'AWS::BedrockAgentCore::GatewayTarget';
+    const { calls } = await deploy(undefined, type, true, false, false);
+    expect(calls).toEqual(['update Target old', 'delete Bucket']);
+  });
+
+  it('reverts what is still in use again, right after the failed update', async () => {
+    const { calls } = await deploy(undefined, 'AWS::BedrockAgentCore::GatewayTarget', true, true);
+    expect(calls).toEqual([
+      'update Target old',
+      'update Cr old',
+      'update Target old',
+      'delete Bucket',
+    ]);
   });
 });

@@ -322,7 +322,7 @@ export async function withRetry<T>(
         ) {
           upstreamAwaited = true;
           const refusal = safeMsg`${shownId}: AWS refused it before this wait: ${message}`;
-          opts.logger?.debug(`  ${refusal}`);
+          opts.logger?.debug(safeMsg`  ${refusal}`);
           try {
             await untilStopped(awaitUpstream, opts.isInterrupted);
           } catch (waitError) {

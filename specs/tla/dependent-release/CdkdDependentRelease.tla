@@ -39,7 +39,8 @@
    Not modelled: a listener of this run beside one it does not manage (the
    wait runs its full length); --remove-protection, under which a type whose
    guard cdkd turns off gets no brief resend (unit-pinned:
-   unworded-delete-refusal-9887.test.ts); and Ctrl-C and a sibling's failure, which end it
+   unworded-delete-refusal-9887.test.ts); the resend of a Cloud Control
+   `ResourceConflict` (CdkdBusyCall.tla); and Ctrl-C and a sibling's failure, which end it
    (unit-pinned: dependent-release-class-9820.test.ts). *)
 EXTENDS Naturals
 

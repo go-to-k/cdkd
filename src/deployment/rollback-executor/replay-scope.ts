@@ -89,6 +89,25 @@ export interface NewCopyReaders {
   readonly credentialHold?: (() => HeldCredentialReaders | undefined) | undefined;
 }
 
+/** Why a reversal keeps the new copy its settled readers still use. */
+export function keptWhileRead(readers: NewCopyReaders): string {
+  const orphaned = readers.settledOrphaned ?? [];
+  if (orphaned.length > 0) {
+    return safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${orphaned.length === 1 ? 'uses' : 'use'} it`;
+  }
+  const kept = [
+    readers.settledStarted,
+    readers.settledHeldKeys,
+    readers.settledListed,
+    readers.settledKept,
+    readers.settledLeftLive,
+    readers.settledAttempting,
+  ].some((ids) => (ids?.length ?? 0) > 0);
+  return kept
+    ? safeMsg`${readers.settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${readers.settled.length === 1 ? 'uses' : 'use'} it`
+    : 'a resource that references it did not revert';
+}
+
 export function settledReadersWhy(readers: NewCopyReaders): string {
   const lost = new Set(readers.settledLost ?? []);
   const orphaned = new Set(readers.settledOrphaned ?? []);

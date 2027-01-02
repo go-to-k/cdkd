@@ -405,6 +405,8 @@ gates:
       - "src/types/rollback-journal-recreated-links.ts"
       - "src/deployment/rollback-executor/replay-completed.ts"
       - "src/deployment/rollback-executor/replay-wave.ts"
+      - "src/deployment/rollback-executor/reverts-ahead.ts"
+      - "src/deployment/rollback-executor/reverts-ahead-run.ts"
       - "src/deployment/rollback-executor/replay-completed-settle.ts"
       - "src/deployment/rollback-executor/replay-single.ts"
       - "src/deployment/rollback-executor/unrestorable-credential.ts"
@@ -478,6 +480,7 @@ gates:
       - "src/deployment/retryable-errors/transient.ts"
       - "src/deployment/old-copy-mismatch.ts"
       - "src/deployment/nested-child-journal.ts"
+      - "src/deployment/nested-child-failed-passes.ts"
       - "src/deployment/deploy-engine/rollback/perform.ts"
       - "src/deployment/rollback-executor/replay-moved-id-cleanup.ts"
       - "src/deployment/rollback-executor/copy-aliases.ts"
@@ -643,7 +646,7 @@ gates:
       # refused-dependent/CdkdRefusedDependent.tla (#10034; retry.ts is listed above).
       - "src/deployment/deferred-readiness-run.ts"
       - "src/provisioning/deferred-readiness.ts"
-      # busy-call/CdkdBusyCall.tla (#9924, #9927, #9994, #10035).
+      # busy-call/CdkdBusyCall.tla (#9924, #9927, #9994, #10014, #10035; also dependent-release-wait.ts).
       - "src/provisioning/providers/elasticache/cache-cluster.ts"
       - "src/provisioning/cloud-control/update-conflict-resend.ts"
       - "src/provisioning/providers/firehose/encryption.ts"
@@ -712,6 +715,7 @@ gates:
       - "src/provisioning/providers/ec2/security-group.ts"
       - "src/provisioning/providers/ec2-vpc-endpoint/private-dns-restore.ts"
       - "src/provisioning/providers/ecs/cluster-rollback-restore.ts"
+      - "src/provisioning/providers/ecs/cluster-task-definition.ts"
       - "src/provisioning/providers/ecs/service-removal-keep.ts"
       - "src/provisioning/providers/iam-role/delete.ts"
       - "src/provisioning/providers/iam-user-group/login-profile-restore.ts"

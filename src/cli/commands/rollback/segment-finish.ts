@@ -15,7 +15,13 @@ import {
   type SegmentHolds,
 } from '../../../deployment/rollback-executor/segment-holds.js';
 import { isNestedRecordName } from '../../../state/nested-stack-name.js';
+import { replayRunView } from '../../../deployment/rollback-executor/replay-view.js';
 import { splitDeferredReaders } from './deferred-readers.js';
+import {
+  revertsAhead,
+  type RevertsAhead,
+  withOtherWaits,
+} from '../../../deployment/rollback-executor/reverts-ahead.js';
 import type { CdkdError } from '../../../utils/error-handler.js';
 import type { FailedOperation } from '../../../deployment/rollback-executor/types.js';
 
@@ -25,6 +31,7 @@ export interface FailedPasses {
   deferred: FailedOperation[];
   late: FailedOperation[];
   awaits: Map<FailedOperation, ReadonlySet<string>>;
+  ahead?: Map<FailedOperation, RevertsAhead>;
 }
 
 export type SegmentStart =
@@ -69,7 +76,28 @@ export function startSegment(
   if (holds.hits.length > 0 && holds.held.size === 0) {
     return { kind: 'refused', refusal: newerReaderRefusal(holds.hits[0]!, stackName, false) };
   }
-  if (holds.held.size === 0) return { kind: 'run', passes, holds };
+  if (holds.held.size === 0) {
+    const ahead = withOtherWaits(
+      revertsAhead(
+        [...passes.now, ...passes.awaits.keys()],
+        args.stateResources,
+        args.operations,
+        args.orphanLogicalIds,
+        replayRunView(args.moves, () => [])
+      ),
+      passes.awaits
+    );
+    return {
+      kind: 'run',
+      passes: {
+        ...passes,
+        now: passes.now.filter((op) => !ahead.has(op)),
+        late: [...new Set([...passes.late, ...ahead.keys()])],
+        ahead,
+      },
+      holds,
+    };
+  }
   const unheld = (op: FailedOperation): boolean => !holds.held.has(op.logicalId);
   return {
     kind: 'run',

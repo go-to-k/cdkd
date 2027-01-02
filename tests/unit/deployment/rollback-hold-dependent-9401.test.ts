@@ -346,7 +346,7 @@ describe('the passes that decide a failed op before or beside T', () => {
     const seen: Array<Map<string, string>> = [];
     const run = vi.fn(async (_ops: FailedOperation[], unrestored: ReadonlyMap<string, string>) => {
       seen.push(new Map(unrestored));
-      return { interrupted: false, movedUpstreams: [] };
+      return { interrupted: false, movedUpstreams: [], reverted: [] };
     });
     await replayRollback([replacement, handler], { T: topic('t-new'), H: topic('h-1') }, 'S', ctx, {
       lateFailedOps: { ops: [custom], run, awaits: new Map([[custom, new Set(['H'])]]) },

@@ -4,6 +4,9 @@ import {
   CreateClusterCommand,
   DeleteClusterCommand,
   DescribeClustersCommand,
+  DescribeServicesCommand,
+  DescribeTasksCommand,
+  ListTasksCommand,
   PutClusterCapacityProvidersCommand,
   UpdateClusterCommand,
   RegisterTaskDefinitionCommand,
@@ -38,7 +41,9 @@ import {
   registerTaskDefinitionLatch,
   taskDefinitionsRegisteredByThisProcess,
   convertTags,
+  isEcsErrorNamed,
   markNotGoneOnNotFoundClass,
+  serviceInactiveWait,
 } from './shared.js';
 import {
   capacityProvidersChanged,
@@ -56,6 +61,10 @@ import {
   restoredServiceConnectDefaults,
 } from './cluster-rollback-restore.js';
 import { keptFields } from '../../kept-list-members.js';
+import { logicalIdShown } from '../../composite-id.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
+import { safeMsg } from '../../../utils/display-safe.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
 export function clusterCreatePreflight(
   logicalId: string,
@@ -337,6 +346,98 @@ export async function updateCluster(
   }
 }
 
+const STOPPING_TASKS_WAIT_MS = 10 * 60_000;
+const STOPPING_TASKS_POLL_MS = 5_000;
+const DESCRIBE_SERVICES_MAX = 10;
+
+/** Tasks of a deleted service hold the cluster until they stop; any other task holds it for good. */
+async function deleteClusterAfterItsTasks(
+  this: ECSProvider,
+  logicalId: string,
+  physicalId: string
+): Promise<void> {
+  const client = this.getClient();
+  const deadline =
+    serviceInactiveWait.now() + sdkWaitCapMs('AWS::ECS::Cluster', STOPPING_TASKS_WAIT_MS);
+  const noTimeLeft = (): boolean => serviceInactiveWait.now() + STOPPING_TASKS_POLL_MS > deadline;
+  let refusal: unknown;
+  for (let waited = false; ; waited = true) {
+    throwIfDeadlineExpired(refusal);
+    try {
+      await client.send(new DeleteClusterCommand({ cluster: physicalId }));
+      return;
+    } catch (error) {
+      if (
+        !isEcsErrorNamed(error, ['ClusterContainsTasksException']) ||
+        noTimeLeft() ||
+        !(await everyTaskIsStopping.call(this, physicalId, noTimeLeft)) ||
+        noTimeLeft()
+      ) {
+        throw error;
+      }
+      refusal = error;
+    }
+    if (!waited) {
+      this.logger.info(
+        safeMsg`ECS cluster ${logicalIdShown(logicalId)} still has tasks that are stopping; waiting for them before deleting it`
+      );
+    }
+    await serviceInactiveWait.sleep(STOPPING_TASKS_POLL_MS);
+    if (serviceInactiveWait.now() > deadline) throw refusal;
+  }
+}
+
+/**
+ * ECS keeps the tasks of a deleted service meant to run for minutes, so the service decides, not
+ * the task. A failed read answers false: AWS's own refusal is then reported.
+ */
+async function everyTaskIsStopping(
+  this: ECSProvider,
+  cluster: string,
+  noTimeLeft: () => boolean
+): Promise<boolean> {
+  const client = this.getClient();
+  try {
+    const services = new Set<string>();
+    let nextToken: string | undefined;
+    do {
+      const page = await client.send(
+        new ListTasksCommand({ cluster, desiredStatus: 'RUNNING', nextToken })
+      );
+      if (!Array.isArray(page.taskArns)) return false;
+      nextToken = page.nextToken;
+      if (nextToken !== undefined && noTimeLeft()) return false;
+      if (page.taskArns.length === 0) continue;
+      const { tasks = [], failures = [] } = await client.send(
+        new DescribeTasksCommand({ cluster, tasks: page.taskArns })
+      );
+      if (failures.some(({ reason }) => reason !== 'MISSING')) return false;
+      for (const { group } of tasks) {
+        if (group?.startsWith('service:') !== true) return false;
+        services.add(group.slice('service:'.length));
+      }
+    } while (nextToken !== undefined);
+    const names = [...services];
+    for (let at = 0; at < names.length; at += DESCRIBE_SERVICES_MAX) {
+      const described = await client.send(
+        new DescribeServicesCommand({
+          cluster,
+          services: names.slice(at, at + DESCRIBE_SERVICES_MAX),
+        })
+      );
+      if (!Array.isArray(described.services)) return false;
+      if (described.failures?.some(({ reason }) => reason !== 'MISSING')) return false;
+      if (described.services.some(({ status }) => status === 'ACTIVE')) return false;
+    }
+    return true;
+  } catch (error) {
+    this.logger.debug(
+      safeMsg`Could not read the tasks of an ECS cluster: ${error instanceof Error ? error.name : 'unknown error'}`
+    );
+    return false;
+  }
+}
+
 export async function deleteCluster(
   this: ECSProvider,
   logicalId: string,
@@ -348,7 +449,7 @@ export async function deleteCluster(
   const client = this.getClient();
 
   try {
-    await client.send(new DeleteClusterCommand({ cluster: physicalId }));
+    await deleteClusterAfterItsTasks.call(this, logicalId, physicalId);
     this.logger.debug(`Successfully deleted ECS cluster ${logicalId}`);
   } catch (error) {
     if (this.isClusterNotFoundException(error)) {
