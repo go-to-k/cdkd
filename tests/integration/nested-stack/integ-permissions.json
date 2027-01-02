@@ -1,0 +1,9 @@
+{
+  "reason": "verify.sh puts an object into the child stack's bucket to make its delete fail, then removes it",
+  "verifyActions": [
+    "s3:DeleteObject",
+    "s3:GetObject",
+    "s3:ListBucket",
+    "s3:PutObject"
+  ]
+}
