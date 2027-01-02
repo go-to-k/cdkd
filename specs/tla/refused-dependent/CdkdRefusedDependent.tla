@@ -20,8 +20,9 @@
    become ready in between, and the refusal is then taken as final.
 
    Not modelled: refusals a wait never clears (a malformed request, a missing
-   permission, a taken name), which `withRetry` does not wait for, and the waits
-   marked `notAfterRefusal`. *)
+   permission, a taken name), which `withRetry` does not wait for, the waits
+   marked `notAfterRefusal`, a stop during the wait, and the refused resource's
+   own deadline, which is paused meanwhile. *)
 EXTENDS Naturals
 
 CONSTANTS Resends, AtSend

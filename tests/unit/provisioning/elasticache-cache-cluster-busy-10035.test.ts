@@ -137,6 +137,55 @@ describe('a cache cluster that is not available (#10035)', () => {
     }
   });
 
+  it('does not delete a new cluster that takes the name of the one being deleted', async () => {
+    const statuses = [...Array<string>(6).fill('creating'), 'deleting', 'deleting', 'available'];
+    let deletes = 0;
+    let last = 'creating';
+    send.mockImplementation(async (cmd: { constructor: { name: string } }) => {
+      if (cmd.constructor.name === 'DeleteCacheClusterCommand') {
+        deletes++;
+        if (last === 'available') return {};
+        throw refusals.Delete(last);
+      }
+      last = statuses.shift() ?? 'gone';
+      if (last === 'gone') {
+        throw Object.assign(new Error('gone'), { name: 'CacheClusterNotFoundFault' });
+      }
+      return { CacheClusters: [{ CacheClusterStatus: last }] };
+    });
+    await provider().delete('Redis', 'c', TYPE, {});
+    expect(deletes).toBe(1);
+  });
+
+  it('does not take a foreign delete for its own when a final snapshot is owed', async () => {
+    for (const first of ['creating', 'deleting']) {
+      let deletes = 0;
+      let reads = 0;
+      let snapshotReads = 0;
+      send.mockReset();
+      send.mockImplementation(async (cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name === 'DeleteCacheClusterCommand') {
+          deletes++;
+          throw refusals.Delete(first);
+        }
+        if (cmd.constructor.name === 'DescribeSnapshotsCommand') {
+          snapshotReads++;
+          return { Snapshots: [] };
+        }
+        if (++reads > 12) {
+          throw Object.assign(new Error('gone'), { name: 'CacheClusterNotFoundFault' });
+        }
+        return { CacheClusters: [{ CacheClusterStatus: reads < 3 ? first : 'deleting' }] };
+      });
+      await expect(
+        provider().delete('Redis', 'c', TYPE, {}, { finalSnapshotIdentifier: 'snap' } as never),
+        first
+      ).rejects.toThrow('Can only delete cache clusters with state in');
+      expect(deletes, first).toBe(1);
+      expect(snapshotReads, first).toBeGreaterThan(1);
+    }
+  });
+
   it('ends on a status that does not clear by itself', async () => {
     cluster(['creating', 'incompatible-network']);
     await expect(update()).rejects.toThrow(/incompatible-network/);

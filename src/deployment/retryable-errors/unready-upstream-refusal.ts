@@ -18,17 +18,20 @@ const OTHER_CAUSE_CODES: ReadonlySet<string> = new Set([
   'ServiceLimitExceeded',
 ]);
 
-/**
- * A failed create that named a resource was cleaned up, except one that ended in a conflict.
- * GeneralServiceException without a name counts as a refusal: handlers relay EC2's own with it.
- */
+/** `LimitExceededException`, `VpcLimitExceeded`, `TooManyTargetGroups`, a service quota. */
+const QUOTA_ERROR_NAME = /LimitExceeded|QuotaExceeded|^TooMany/;
+
+/** How a handler relays what the service itself refused: EC2 on an endpoint service does. */
+const RELAYED_REFUSAL = /\bStatus Code: 4\d\d\b/;
+
+/** A failed create that named a resource was cleaned up, except one that ended in a conflict. */
 function mayLeaveResource(error: CloudControlOperationFailedError): boolean {
   if (error.ccOperation !== 'CREATE') return false;
   if (error.physicalId) return error.ccErrorCode === 'ResourceConflict';
   return (
     mayHaveMadeResource(error) ||
-    (error.ccErrorCode !== 'GeneralServiceException' &&
-      isAmbiguousCcHandlerErrorCode(error.ccErrorCode))
+    (isAmbiguousCcHandlerErrorCode(error.ccErrorCode) &&
+      !(error.ccErrorCode === 'GeneralServiceException' && RELAYED_REFUSAL.test(error.message)))
   );
 }
 
@@ -62,6 +65,7 @@ export function mayClearOnceUpstreamIsReady(error: unknown, classifyText: string
     const { name, message } = current as { name?: unknown; message?: unknown };
     if (
       NAME_COLLISION_ERROR_NAMES.has(String(name)) ||
+      QUOTA_ERROR_NAME.test(String(name)) ||
       (typeof message === 'string' && isNameCollisionError(message))
     ) {
       return false;

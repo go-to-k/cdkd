@@ -78,9 +78,9 @@ or a reference, does not wait for it unless AWS refuses its call. A resource
 that nothing needs this way costs nothing.
 
 A later deploy or destroy can also find a resource that is still being
-created. An update or delete of an RDS, DocumentDB or Neptune cluster or
-instance, or of an ElastiCache cache cluster, waits until AWS accepts the
-call, then goes on.
+created. An update of an RDS, DocumentDB or Neptune cluster or instance, and an
+update or delete of an ElastiCache cache cluster, waits until AWS accepts the
+call, for up to 30 minutes, then goes on.
 
 Each resource's wait runs once, however many references or custom resources
 need it, and is the same wait the default mode runs, bounded by that type's

@@ -59,7 +59,10 @@ function cc(message: string, code: string, physicalId?: string): CloudControlOpe
 const WAITS: Record<string, () => Error> = {
   'RDS secret attachment': () =>
     cc("Can't find the endpoint address for target with identifier db and status creating.", 'InvalidRequest'),
-  'endpoint service': () => cc('arn must be in the active state', 'GeneralServiceException'),
+  'endpoint service': () => cc(
+      'arn must be in the active state (Service: Ec2, Status Code: 400, Request ID: r) (SDK Attempt Count: 1)',
+      'GeneralServiceException'
+    ),
   route: () => wrapped(sdk('IncorrectInstanceState', 'The instance is not running')),
   'target group, its half-made copy deleted': () =>
     markAuxiliaryFailure(wrapped(sdk('InvalidTargetException', 'not in running state')), DEPENDENT),
@@ -91,7 +94,12 @@ const NEVER_WAITS: Record<string, () => Error> = {
   'a create that made something and met a conflict': () =>
     cc('another operation runs', 'ResourceConflict', 'made-id'),
   'a create that named something in an earlier event only': () =>
-    noteNamedEarlier(cc('not ready', 'GeneralServiceException')),
+    noteNamedEarlier(cc('not ready (Service: Ec2, Status Code: 400)', 'GeneralServiceException')),
+  'an unnamed create that failed for an unnamed reason': () =>
+    cc('broke (Service: Ec2, Status Code: 500)', 'GeneralServiceException'),
+  'an SDK quota': () => wrapped(sdk('VpcLimitExceeded', 'The maximum number of VPCs')),
+  'a target group quota': () => wrapped(sdk('TooManyTargetGroups', 'Too many')),
+  'a service quota': () => wrapped(sdk('ServiceQuotaExceededException', 'Quota')),
   'an unnamed create that did not stabilize': () => cc('not stable', 'NotStabilized'),
   'an unnamed create whose handler broke': () => cc('broke', 'InternalFailure'),
   'a property the handler cannot update': () => cc('no update', 'NotUpdatable'),

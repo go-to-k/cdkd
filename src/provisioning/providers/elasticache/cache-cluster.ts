@@ -30,7 +30,10 @@ import type { CreateContext, ResourceCreateResult } from '../../../types/resourc
 import { cacheDeleteWaitMs, MODIFY_DROPPED_AFTER_MS, TERMINAL_CLUSTER_STATUSES } from './shared.js';
 import { cacheClusterAttributes } from './cache-cluster-attributes.js';
 import { isTerminalDbWaitStatus } from '../deletion-protection-compensation.js';
-import { modifyDbInstanceWhenAvailable } from '../db-instance-modify-retry.js';
+import {
+  modifyDbInstanceWhenAvailable,
+  type InstanceModifyRetryOptions,
+} from '../db-instance-modify-retry.js';
 import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
 import {
   abortableSleep,
@@ -176,12 +179,30 @@ export async function deleteCacheCluster(
         if (!isCacheClusterBusy(error) || (await joinsInFlightDelete(error, finalSnapshotId, site)))
           throw error;
         let refusal: unknown = error;
-        await sendWhenCacheClusterAvailable.call(this, logicalId, physicalId, 'destroy', () => {
-          // The refusal already in hand stands for the first send.
-          const answer = refusal === undefined ? sendDelete() : Promise.reject(refusal);
-          refusal = undefined;
-          return answer;
-        });
+        let deleting = false;
+        const verdict = deleteVerdict();
+        await sendWhenCacheClusterAvailable
+          .call(
+            this,
+            logicalId,
+            physicalId,
+            'destroy',
+            () => {
+              // The refusal already in hand stands for the first send.
+              const answer = refusal === undefined ? sendDelete() : Promise.reject(refusal);
+              refusal = undefined;
+              return answer;
+            },
+            (status) => {
+              deleting = status === 'deleting';
+              return verdict(status);
+            }
+          )
+          .catch((waitError: unknown) => {
+            // The caller joins that delete, or finds that it does not take the snapshot. Sending
+            // again could delete a new cluster of the same name.
+            throw deleting ? error : waitError;
+          });
       }
     };
     try {
@@ -260,12 +281,13 @@ function isCacheClusterBusy(error: unknown): boolean {
   );
 }
 
-/** AWS deletes a cluster that ended `failed`, and one being deleted is gone in the end. */
-function deleteVerdict(): (status: string) => 'send' | 'wait' | undefined {
+/** AWS deletes a cluster that ended `failed`. */
+function deleteVerdict(): (status: string) => 'send' | undefined {
   const sentIn = new Set<string>();
   return (status) => {
-    if (status === 'deleting') return 'wait';
-    if (!isTerminalDbWaitStatus(status) || sentIn.has(status)) return undefined;
+    if (status === 'deleting' || !isTerminalDbWaitStatus(status) || sentIn.has(status)) {
+      return undefined;
+    }
     sentIn.add(status);
     return 'send';
   };
@@ -277,7 +299,8 @@ export async function sendWhenCacheClusterAvailable(
   logicalId: string,
   physicalId: string,
   command: 'deploy' | 'destroy',
-  send: () => Promise<unknown>
+  send: () => Promise<unknown>,
+  onStatus?: InstanceModifyRetryOptions['onStatus']
 ): Promise<void> {
   await modifyDbInstanceWhenAvailable({
     send,
@@ -290,7 +313,7 @@ export async function sendWhenCacheClusterAvailable(
     action: command === 'destroy' ? 'delete' : 'update',
     command,
     logicalId,
-    ...(command === 'destroy' && { onStatus: deleteVerdict() }),
+    ...(onStatus && { onStatus }),
     onInterrupt: 'ends-on-interrupt',
     remainingMs: enclosingDeadlineRemainingMs(),
   });

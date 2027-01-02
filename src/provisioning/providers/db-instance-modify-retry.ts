@@ -47,7 +47,7 @@ export interface InstanceModifyRetryOptions {
   readonly nounText?: string;
   readonly isRefusal?: (error: unknown) => boolean;
   /** For a call AWS takes in other states than `available`; undefined keeps the default. */
-  readonly onStatus?: (status: string) => 'send' | 'wait' | undefined;
+  readonly onStatus?: (status: string) => 'send' | undefined;
   readonly logicalId: string;
   readonly onInterrupt: OnInterrupt;
   readonly remainingMs: number;
@@ -125,9 +125,7 @@ export async function modifyDbInstanceWhenAvailable(
         const status = read.value;
         lastStatus = status;
         if (status === undefined || isProceedDbStatus(status)) break;
-        const verdict = opts.onStatus?.(status);
-        if (verdict === 'send') break;
-        if (verdict === 'wait') continue;
+        if (opts.onStatus?.(status) === 'send') break;
         if (isTerminalDbWaitStatus(status)) {
           throw new Error(
             `AWS refused the ${action} because ${subject} not in the 'available' state, and it reads status '${status}', which does not end on its own; re-run the ${command} once the ${noun} is 'available'`,

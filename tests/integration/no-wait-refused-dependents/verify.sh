@@ -105,7 +105,7 @@ cache_status() {
 
 echo "==> Phase 2: update it while it is creating, and add a second cluster"
 CDKD_TEST_UPDATE=true cdkd_deploy cache-2 "${CACHE_STACK}" --verbose >/dev/null \
-  || fail "the update of a creating cache cluster failed (#10035)"
+  || { tail -30 "${LOG_DIR}/cache-2.log" >&2; fail "the update of a creating cache cluster failed (#10035)"; }
 grep -q "update refused as not 'available'" "${LOG_DIR}/cache-2.log" \
   || fail "AWS did not refuse the update, so the run tests nothing"
 CACHE_STATE="$(state_json "${CACHE_STACK}")"
@@ -194,6 +194,11 @@ assert_gone "load balancer still exists after destroy" aws elbv2 describe-load-b
 assert_gone "target group still exists after destroy" aws elbv2 describe-target-groups --region "${REGION}" --target-group-arns "${GROUP_ARN}"
 assert_gone "VPC link ${LINK_ID} still exists after destroy" aws apigateway get-vpc-link --region "${REGION}" --vpc-link-id "${LINK_ID}"
 assert_gone "endpoint service ${SERVICE_ID} still exists after destroy" aws ec2 describe-vpc-endpoint-service-configurations --region "${REGION}" --service-ids "${SERVICE_ID}"
+# A force delete completes asynchronously.
+for _ in 1 2 3 4 5 6; do
+  gone_probe aws secretsmanager describe-secret --region "${REGION}" --secret-id "${SECRET_ARN}" && break
+  sleep 5
+done
 assert_gone "secret still exists after destroy" aws secretsmanager describe-secret --region "${REGION}" --secret-id "${SECRET_ARN}"
 assert_gone "VPC ${VPC_ID} still exists after destroy" aws ec2 describe-vpcs --region "${REGION}" --vpc-ids "${VPC_ID}"
 for s in "${STACK}" "${CACHE_STACK}"; do
