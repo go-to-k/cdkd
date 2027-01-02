@@ -416,7 +416,10 @@ export function predictHolds(args: {
       recordSuperseded: () => undefined,
     };
   };
-  for (const item of plan) {
+  const deletes = new Map<number, RollbackPlanItem[]>();
+  const hasFailedReader = (target: string): boolean =>
+    [...failing].some((id) => id !== target && view[id]?.dependencies?.includes(target) === true);
+  for (const [index, item] of plan.entries()) {
     const { op, action } = item;
     const current = view[op.logicalId];
     let hold: PlannedHold | undefined;
@@ -443,13 +446,17 @@ export function predictHolds(args: {
         else {
           const order = reversalOrder(op, current, readers, blockers.get(op));
           const verdict = reversalVerdict(readers, current, order.deletedFirst);
-          const failedReader =
-            !rollbackRetainsNewResource(current) &&
-            [...failing].some(
-              (id) => id !== op.logicalId && view[id]?.dependencies?.includes(op.logicalId) === true
-            );
-          const refused = failedReader && (order.deletedFirst || !canRecordSuperseded(current, {}));
-          if (failedReader && !refused && verdict.kind === 'proceed') out.failedReaders.add(item);
+          const retained = rollbackRetainsNewResource(current);
+          const failedReader = !retained && hasFailedReader(op.logicalId);
+          const canList = !order.deletedFirst && canRecordSuperseded(current, {});
+          const refused = failedReader && !canList;
+          if (!retained && canList && verdict.kind === 'proceed') {
+            // A split reversal prints once, but a reader can fail between re-creation and delete.
+            if (item.deleteNewAfter !== undefined) {
+              const at = item.deleteNewAfter;
+              deletes.set(at, [...(deletes.get(at) ?? []), item]);
+            } else if (failedReader) out.failedReaders.add(item);
+          }
           hold = refused
             ? 'in-use'
             : verdict.kind === 'proceed'
@@ -499,6 +506,9 @@ export function predictHolds(args: {
     }
     if (!NO_WRITE.has(action)) wrote.value = true;
     dropHeld();
+    for (const split of deletes.get(index + 1) ?? []) {
+      if (hasFailedReader(split.op.logicalId)) out.failedReaders.add(split);
+    }
   }
   return out;
 }

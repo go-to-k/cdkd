@@ -358,6 +358,7 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
     heldAt: hooks.heldAt,
     ranHeld: [...hooks.ranHeld].sort(),
     ...(hooks.heldStart !== undefined && { heldStart: hooks.heldStart }),
+    resourcesAfter: states['S']?.resources,
     listedAfter: (states['S']?.supersededResources ?? []).map((e) => `${e.logicalId}:${e.state.physicalId}`),
   };
 }
@@ -736,6 +737,20 @@ async function heldRunWider(s: Scenario, held: Outcome): Promise<string[]> {
   return found;
 }
 
+function keptForRefusedReader(s: Scenario, run: Outcome, id: string, row: number): boolean {
+  const block = planBlocks(run.plan)[row];
+  const copy = s.states['S']?.resources[id];
+  if (block?.stack !== 'S' || copy === undefined) return false;
+  if (!run.listedAfter?.includes(`${id}:${copy.physicalId}`)) return false;
+  return run.refused.some((failure) => {
+    const [stack, runId, code, reader] = failure.split('|') as [string, string, string, string];
+    return stack === block.stack && runId === block.runId && reader !== id &&
+      code !== 'HELD' && code !== 'ROLLBACK_SEGMENT_READ_BY_NEWER' &&
+      run.resourcesAfter?.[reader]?.dependencies?.includes(id) === true &&
+      planNamesRefusal(run.plan, { stack, runId, code, reader, target: '' });
+  });
+}
+
 /** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */
 async function findings(s: Scenario): Promise<string[]> {
   const printed = await runCommand(s, true);
@@ -931,7 +946,7 @@ async function findings(s: Scenario): Promise<string[]> {
       if (l === b[i]) return false;
       const id = /reverse-replace (\S+) \(/.exec(l)?.[1];
       return id === undefined ||
-        !printed.listedAfter?.some((copy) => copy.startsWith(id + ':')) ||
+        !keptForRefusedReader(s, printed, id, i) ||
         l.replace('(decided at run time; if not kept) ', '').replace('delete new', 'keep new listed for the next deploy, which still reads it') !== b[i];
     });
     if (at >= 0 || a.length !== b.length) {
@@ -1258,6 +1273,52 @@ describe("the walk property's parser", () => {
       'row 2 F',
     ]);
   });
+});
+
+it('labels a split reversal when the update is refused before the delete step', async () => {
+  const scenario = build({
+    stack: {
+      nSeg: 2,
+      x: { seg: 1, mode: 'create-first', recreateOld: false },
+      c: { seg: 1, vouched: false, act: 'revert', reader: false, readsX: true },
+      held: false,
+      rows: [null, null],
+    },
+    revertFailed: false,
+    sharedRun: false,
+  });
+  const d = {
+    resourceType: 'AWS::SNS::Topic',
+    physicalId: 'd-1',
+    provisionedBy: 'sdk' as const,
+    properties: { Tag: 'new' },
+    attributes: {},
+    dependencies: ['X'],
+  };
+  scenario.states['S']!.resources['D'] = d;
+  scenario.journals['S']!.segments[1]!.operations.push({
+    logicalId: 'D',
+    changeType: 'UPDATE',
+    ...d,
+    previousState: { ...d, properties: { Tag: 'old' } },
+  });
+  const run = await runCommand(scenario, true);
+  const lines = run.plan.filter((line) => /(?:reverse-replace X|revert +D|\(REFUSED\) C) \(/.test(line));
+  expect(lines).toEqual([
+    expect.stringContaining('reverse-replace X ('),
+    expect.stringMatching(/revert +D \(/),
+    expect.stringContaining('(REFUSED) C ('),
+  ]);
+  expect(run.listedAfter).toContain('X:x-new-2');
+  expect(run.refused).toContain('S|r2|ROLLBACK_UPDATE_RECORD_ELSEWHERE|C');
+  expect(lines[0]).toContain('keep new listed');
+  const row = run.plan.indexOf(lines[0]!);
+  expect(keptForRefusedReader(scenario, run, 'X', row)).toBe(true);
+  expect(keptForRefusedReader(scenario, { ...run, listedAfter: ['X:x-old-1'] }, 'X', row)).toBe(false);
+  expect(keptForRefusedReader(scenario, { ...run, refused: [] }, 'X', row)).toBe(false);
+  const unrelated = { ...run.resourcesAfter!['C']!, dependencies: ['D'] };
+  expect(keptForRefusedReader(scenario, { ...run, resourcesAfter: { C: unrelated } }, 'X', row)).toBe(false);
+  expect(await findings(scenario)).toEqual([]);
 });
 
 it.each([false, true])('keeps the copy a refused update reads with a second listed reader: %s', async (held) => {
