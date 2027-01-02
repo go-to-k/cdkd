@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHmac, randomBytes } from 'node:crypto';
 import { handlerVerdict } from '../provisioning/cloud-control/handler-settle.js';
+import { CREATE_CONFLICT_RESEND_DELAYS_MS } from '../provisioning/cloud-control/update-conflict-resend.js';
 import { isWordedAsAlreadyDeleted } from '../provisioning/already-deleted-message.js';
 import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
 import {
@@ -10,6 +11,7 @@ import {
   isRefusedByName,
   markDeleteStarted,
 } from '../provisioning/delete-started.js';
+import { deployStopCause } from '../provisioning/deferred-readiness.js';
 import { markNotGone } from '../provisioning/not-gone.js';
 import { removeProtectionTypes } from '../provisioning/remove-protection-types.js';
 import {
@@ -35,6 +37,8 @@ import {
 import {
   isMarkedNonRetryable,
   isRetryableDeleteFailure,
+  isThrottleRefusal,
+  markNonRetryable,
   retryClassificationText,
 } from './retryable-errors.js';
 import { SLOW_RELEASE_ERROR_MESSAGE_PATTERNS } from './retryable-errors/dependent-release.js';
@@ -46,6 +50,8 @@ const DELAYS_MS = [5_000, 10_000, 20_000] as const;
 const STOP_POLL_MS = 500;
 /** For a refusal in no known wording: a service sees a dropped reference within seconds. */
 const UNWORDED_DELAYS_MS = [5_000, 8_000, 15_000] as const;
+/** CloudFormation sends a delete refused with a conflict again after the same waits as a create. */
+export const DELETE_CONFLICT_RESEND_DELAYS_MS = CREATE_CONFLICT_RESEND_DELAYS_MS;
 /** A dependent that let go longer ago does not explain a refusal. */
 const UNWORDED_WINDOW_MS = 300_000;
 
@@ -182,6 +188,7 @@ interface Caller {
   readonly stopped: () => boolean;
   readonly stillOurs?: (() => Promise<boolean>) | undefined;
   readonly resends?: ((error: unknown) => boolean) | undefined;
+  readonly waitsOutConflicts: boolean;
 }
 const callers = new AsyncLocalStorage<Caller>();
 
@@ -189,14 +196,16 @@ const callers = new AsyncLocalStorage<Caller>();
  * `stopped` also ends the wait of a delete inside `fn`, e.g. once a sibling has failed.
  * `stillOurs` is asked before each re-send: a name can have been taken again meanwhile.
  * `resends` names the refusals the caller's own loop sends again.
+ * `waitsOutConflicts` is false where a later deploy sends the delete again.
  */
 export function endingReleaseWaits<T>(
   stopped: () => boolean,
   fn: () => T,
   stillOurs?: () => Promise<boolean>,
-  resends?: (error: unknown) => boolean
+  resends?: (error: unknown) => boolean,
+  waitsOutConflicts = true
 ): T {
-  return callers.run({ stopped, stillOurs, resends }, fn);
+  return callers.run({ stopped, stillOurs, resends, waitsOutConflicts }, fn);
 }
 
 /** When this run made the last dependent it knows of let go; `undefined` while a record holds on. */
@@ -260,7 +269,7 @@ function withoutNames(text: string, held: HeldResource): string {
 }
 
 /** A refusal no caller's loop sends again, whatever its wording. */
-function isUnwordedRefusal(held: HeldResource, error: unknown): boolean {
+function isUnwordedRefusal(held: HeldResource, error: unknown, conflict: boolean): boolean {
   const { logicalId, physicalId, resourceType } = held;
   return (
     !(held.removeProtection === true && removeProtectionTypes().includes(resourceType)) &&
@@ -271,11 +280,20 @@ function isUnwordedRefusal(held: HeldResource, error: unknown): boolean {
     !isMarkedNonRetryable(error) &&
     !isWaitAbandonedError(error) &&
     !isDeleteAccepted(error) &&
-    !isRetryableDeleteFailure(error) &&
+    (conflict || !isRetryableDeleteFailure(error)) &&
     callers.getStore()?.resends?.(error) !== true &&
     (isHandlerRefusal(error) || isServiceRefusal(error)) &&
     !isWordedAsAlreadyDeleted(describeAwsFailure(error).detail, [logicalId, physicalId]) &&
     !STANDING_REFUSAL.test(withoutNames(retryClassificationText(error), held))
+  );
+}
+
+/** AWS is still changing the resource, whoever started that. */
+function isDeleteConflict(error: unknown): boolean {
+  return (
+    callers.getStore()?.waitsOutConflicts !== false &&
+    handlerVerdict(error, 'DELETE')?.ccErrorCode === 'ResourceConflict' &&
+    !isThrottleRefusal(error)
   );
 }
 
@@ -292,15 +310,17 @@ function droppedSince(held: HeldResource): number | undefined {
 }
 
 /**
- * Sends a delete again while AWS still counts a dependent this run has removed. A refusal the run
- * cannot explain that way is left to the caller's own retry loop.
+ * Sends a delete again while AWS still counts a dependent this run has removed, or is still
+ * changing the resource. Any other refusal is left to the caller's own retry loop.
  */
 export async function deleteOnceReleased<T>(
   held: HeldResource,
   send: (resend: boolean) => Promise<T>
 ): Promise<T> {
   let watch: InterruptWatch | undefined;
+  let slowWaits = 0;
   let unworded = 0;
+  let conflicts = 0;
   let started = false;
   let unproven = false;
   try {
@@ -314,42 +334,55 @@ export async function deleteOnceReleased<T>(
         started ||= isDeleteStarted(error);
         unproven ||= !deleteChangedNothing(error);
         const slow = isSlowRelease(error);
-        if (!slow && !isUnwordedRefusal(held, error)) throw error;
-        if (!slow && unworded >= UNWORDED_DELAYS_MS.length) throw error;
-        const since = slow ? letGoSince(held) : droppedSince(held);
+        const conflict = !slow && isDeleteConflict(error);
+        if (!slow && !isUnwordedRefusal(held, error, conflict)) throw error;
+        const since = conflict ? Date.now() : slow ? letGoSince(held) : droppedSince(held);
         const delayMs = slow
-          ? DELAYS_MS[Math.min(waits, DELAYS_MS.length - 1)]!
-          : UNWORDED_DELAYS_MS[unworded++]!;
+          ? DELAYS_MS[Math.min(slowWaits++, DELAYS_MS.length - 1)]
+          : conflict
+            ? DELETE_CONFLICT_RESEND_DELAYS_MS[conflicts++]
+            : UNWORDED_DELAYS_MS[unworded++];
+        if (delayMs === undefined) {
+          // No loop around this one may wait for it again.
+          throw conflict && error instanceof Error ? markNonRetryable(error) : error;
+        }
         const windowMs = slow ? DEPENDENT_RELEASE_BUDGET_MS : UNWORDED_WINDOW_MS;
-        const { stopped, stillOurs } = callers.getStore() ?? {};
+        const { stopped: ended, stillOurs } = callers.getStore() ?? {};
+        const stopped = (): boolean =>
+          ended?.() === true || deployStopCause(held.logicalId, held.resourceType) !== undefined;
         if (
           since === undefined ||
           Date.now() + delayMs > since + windowMs ||
-          stopped?.() === true ||
+          stopped() ||
           !deadlineAllowsRetryAfter(delayMs)
         ) {
           throw error;
         }
         watch ??= startInterruptWatch(safeMsg`Delete of ${held.logicalId}`);
-        if (slow && waits === DELAYS_MS.length - 1) {
+        if (slow && slowWaits === DELAYS_MS.length) {
           getLogger().info(
             safeMsg`  ${held.logicalId} (${held.resourceType}): AWS still counts it as in use by a resource this run removed or changed. A Network Load Balancer takes about 5 minutes to let go; cdkd keeps trying for up to ${DEPENDENT_RELEASE_BUDGET_MS / 60_000} minutes (Ctrl-C stops the wait)`
           );
         }
-        if (!slow) {
+        if (conflict && conflicts === 1) {
+          getLogger().info(
+            safeMsg`  ${held.logicalId} (${held.resourceType}): AWS is still changing it and refused the delete (Cloud Control ResourceConflict); cdkd sends it again for about 2 minutes (Ctrl-C stops the wait)`
+          );
+        }
+        if (!slow && !conflict) {
           getLogger().debug(
             safeMsg`  ${held.logicalId} (${held.resourceType}): AWS refused the delete just after this run removed or changed a resource that used it; sending it again in ${delayMs / 1000}s`
           );
         }
         for (let left = delayMs; left > 0; left -= STOP_POLL_MS) {
           if (watch.isInterrupted()) throw watch.onInterrupted();
-          if (stopped?.() === true) throw error;
+          if (stopped()) throw error;
           await deadlineRetrySleep(Math.min(left, STOP_POLL_MS), error);
         }
         if (watch.isInterrupted()) throw watch.onInterrupted();
         if (stillOurs !== undefined && !(await stillOurs())) throw markNotGone(error);
         if (stillOurs !== undefined) throwIfDeadlineExpired(error);
-        if (stopped?.() === true) throw error;
+        if (stopped()) throw error;
       }
     }
   } finally {
