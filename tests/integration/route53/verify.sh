@@ -403,6 +403,29 @@ if [ -n "${REF_CASE_NOT_CLEAN}" ] || [ "${REF_CASE_CLEAN}" -lt 3 ]; then
   cat "${PIPE_DRIFT_JSON}" >&2
   exit 1
 fi
+
+# Without its snapshot the alias compares against the template's target, the lower-case `Ref`, and
+# Route 53 returns the same name with a trailing dot.
+NO_SNAPSHOT_DIR=$(mktemp -d)
+printf '%s' "${STATE}" >"${NO_SNAPSHOT_DIR}/state.json"
+REF_CASE_ALIAS_ID=$(jq -er '[.resources | to_entries[] | select((.key | startswith("RefCaseAlias"))
+  and .value.observedProperties != null) | .key] | if length == 1 then .[0] else empty end' "${NO_SNAPSHOT_DIR}/state.json")
+jq --arg id "${REF_CASE_ALIAS_ID}" 'del(.resources[$id].observedProperties)' \
+  "${NO_SNAPSHOT_DIR}/state.json" >"${NO_SNAPSHOT_DIR}/none.json"
+aws s3 cp "${NO_SNAPSHOT_DIR}/none.json" "s3://${STATE_BUCKET}/${STATE_KEY}" --only-show-errors
+NO_SNAPSHOT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --json >"${NO_SNAPSHOT_DIR}/drift.json" || NO_SNAPSHOT_RC=$?
+aws s3 cp "${NO_SNAPSHOT_DIR}/state.json" "s3://${STATE_BUCKET}/${STATE_KEY}" --only-show-errors
+NO_SNAPSHOT_BUCKET=$(jq -r --arg id "${REF_CASE_ALIAS_ID}" '[.. | objects | to_entries[]
+  | select((.value | type) == "array") | .key as $bucket
+  | .value[]? | objects | select(.logicalId == $id) | $bucket] | join(",")' "${NO_SNAPSHOT_DIR}/drift.json")
+if [ "${NO_SNAPSHOT_BUCKET}" != "clean" ]; then
+  echo "FAIL: without its snapshot, ${REF_CASE_ALIAS_ID} is '${NO_SNAPSHOT_BUCKET}' (rc=${NO_SNAPSHOT_RC}) (#10021):" >&2
+  cat "${NO_SNAPSHOT_DIR}/drift.json" >&2
+  exit 1
+fi
+echo "    OK: without its snapshot, the alias target compares clean (#10021)"
 if [ "${GROUP_DRIFT_BUCKET}" != "clean" ]; then
   echo "FAIL: cdkd drift did not report RecordGroup clean (bucket '${GROUP_DRIFT_BUCKET}', rc=${PIPE_DRIFT_RC}) (#6530):" >&2
   cat "${PIPE_DRIFT_JSON}" >&2

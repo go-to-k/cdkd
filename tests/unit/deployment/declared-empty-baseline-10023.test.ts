@@ -91,12 +91,63 @@ describe('a declared empty value the read leaves out', () => {
     for (const found of await paths(type, declared, changed)) expect(found).not.toEqual([]);
   });
 
+  it('pairs the elements of an unordered list whose empty member the read leaves out', async () => {
+    const type = 'AWS::EC2::SecurityGroup';
+    const rule = (FromPort: number, extra: Bag = {}) => ({ IpProtocol: 'tcp', FromPort, ToPort: FromPort, CidrIp: '10.0.0.0/8', ...extra });
+    const declared = { SecurityGroupIngress: [rule(443, { Description: 'a' }), rule(80, { Description: '' })] };
+    const read = { SecurityGroupIngress: [rule(443, { Description: 'a' }), rule(80)] };
+    expect(await paths(type, declared, read)).toEqual([[], []]);
+  });
+
+  it('reports an empty text only AWS holds in a list element, and a map key gone from one', async () => {
+    const action = (RedirectConfig: Bag) => ({ DefaultActions: [{ Type: 'redirect', RedirectConfig }] });
+    const listener = 'AWS::ElasticLoadBalancingV2::Listener';
+    const found = await paths(listener, action({ StatusCode: 'HTTP_301' }), action({ StatusCode: 'HTTP_301', Query: '' }));
+    for (const list of found) expect(list).not.toEqual([]);
+    const input = (InputPathsMap: Bag) => ({ Targets: [{ Id: 't', InputTransformer: { InputTemplate: 'x', InputPathsMap } }] });
+    const gone = await paths('AWS::Events::Rule', input({ a: '', b: 'x' }), input({ b: 'x' }));
+    for (const list of gone) expect(list).not.toEqual([]);
+  });
+
+  it('reports every member put where an empty object was sent, and no default AWS fills in a block that was sent', async () => {
+    const api = 'AWS::AppSync::GraphQLApi';
+    const by = { EnvironmentVariables: { Version: '2008-10-17', Other: 'x' } };
+    const all = ['EnvironmentVariables.Version', 'EnvironmentVariables.Other'];
+    expect(await paths(api, { EnvironmentVariables: {} }, by)).toEqual([all, all]);
+    const cluster = 'AWS::ECS::Cluster';
+    const [againstTemplate] = await paths(
+      cluster,
+      { Configuration: { ExecuteCommandConfiguration: {} } },
+      { Configuration: { ExecuteCommandConfiguration: { Logging: 'DEFAULT' } } }
+    );
+    expect(againstTemplate).toEqual([]);
+  });
+
   it('keeps an empty object compared where no measured row names it', async () => {
     const type = 'AWS::S3::Bucket';
     const declared = { NotificationConfiguration: { EventBridgeConfiguration: {} } };
     const found = await paths(type, declared, { NotificationConfiguration: {} });
     for (const list of found) expect(list).not.toEqual([]);
   });
+});
+
+/** Written out, not read from the table, so a dropped row fails. */
+const MEASURED: [type: string, declared: Bag, read: Bag][] = [
+  ['AWS::AppSync::GraphQLApi', { Name: 'a', EnvironmentVariables: {}, LambdaAuthorizerConfig: {} }, { Name: 'a' }],
+  ['AWS::ApiGateway::Stage', { StageName: 's', AccessLogSetting: {}, CanarySetting: {}, MethodSettings: [] }, { StageName: 's' }],
+  ['AWS::ApiGatewayV2::Integration', { ApiId: 'a', Description: '', RequestParameters: {}, ResponseParameters: {} }, { ApiId: 'a' }],
+  ['AWS::ApiGateway::Method', { Integration: { Type: 'MOCK', RequestParameters: {}, RequestTemplates: {}, IntegrationResponses: [] } }, { Integration: { Type: 'MOCK' } }],
+  ['AWS::DynamoDB::GlobalTable', { TableName: 't', SSESpecification: { SSEEnabled: false }, TimeToLiveSpecification: { AttributeName: 'ttl', Enabled: false } }, { TableName: 't' }],
+  ['AWS::DynamoDB::Table', { TableName: 't', OnDemandThroughput: {}, SSESpecification: { SSEEnabled: false }, TimeToLiveSpecification: { AttributeName: 'ttl', Enabled: false } }, { TableName: 't' }],
+  ['AWS::ECR::Repository', { LifecyclePolicy: {} }, {}],
+  ['AWS::ECS::Cluster', { Configuration: {} }, {}],
+  ['AWS::ECS::TaskDefinition', { Family: 'f', RuntimePlatform: {} }, { Family: 'f' }],
+  ['AWS::SNS::Subscription', { Protocol: 'sqs', FilterPolicy: {} }, { Protocol: 'sqs' }],
+  ['AWS::SSM::Parameter', { Name: 'p', Policies: [] }, { Name: 'p', Policies: [] }],
+];
+
+it.each(MEASURED)('%s: what AWS was measured to leave out is no drift', async (type, declared, read) => {
+  expect(await paths(type, declared, read)).toEqual([[], []]);
 });
 
 describe('cdkd drift against a snapshot an older cdkd seeded', () => {
@@ -157,7 +208,10 @@ describe('the snapshot taken after a failed deploy is fixed forward', () => {
     ['AWS::ApiGateway::Method', { Integration: { Type: 'MOCK', RequestParameters: {}, RequestTemplates: {}, IntegrationResponses: [] } }, { Integration: { Type: 'MOCK' } }],
     ['AWS::SSM::Parameter', { Policies: '' }, { Policies: [] }],
   ];
-  const provider = { readCurrentState: async () => undefined } as unknown as ResourceProvider;
+  const provider = {
+    readCurrentState: async () => undefined,
+    getDriftReadbackKeys: (type: string) => ROWS.filter(([t]) => t === type).flatMap(([, d]) => Object.keys(d)),
+  } as unknown as ResourceProvider;
 
   it.each(ROWS)('%s keeps what AWS holds', async (resourceType, properties, read) => {
     const record: ResourceState = { physicalId: 'id', resourceType, properties, attributes: {}, dependencies: [] };

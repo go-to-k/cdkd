@@ -122,7 +122,7 @@ receives the same value it would receive from `cdk deploy`.
 | `AWS::EC2::EIP` | The public IP |
 | `AWS::EC2::VPCGatewayAttachment` | `IGW\|<vpcId>` or `VGW\|<vpcId>` |
 | `AWS::Glue::Table` | The table name |
-| `AWS::Route53::RecordSet` | The record name |
+| `AWS::Route53::RecordSet` | The record name, in lower case and without the trailing dot |
 | `AWS::Route53::RecordSetGroup` | The group name, shaped like CloudFormation's `<StackName>-<LogicalId>-<suffix>` |
 | `AWS::S3Tables::Namespace` | The stored ID, `<tableBucketARN>\|<namespaceName>` |
 | `AWS::S3Tables::Table` | The table ARN |

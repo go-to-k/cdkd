@@ -268,7 +268,8 @@ drift either, with or without a snapshot:
   such as `SSESpecification: { SSEEnabled: false }` on a DynamoDB table.
   A value put there later is reported.
 - a property you set to an empty value that AWS reads back as its default: the
-  `EncryptionKey` of a CodeBuild project, the `ClusterSettings` of an ECS cluster
+  `EncryptionKey` of a CodeBuild project, the `ClusterSettings` of an ECS cluster,
+  the `Policies` of an SSM parameter
 - the attributes AWS adds to a Cognito user pool's `Schema`, the features it
   adds to a GuardDuty detector and the settings it adds to the MariaDB audit
   option of an RDS option group, while each holds its default

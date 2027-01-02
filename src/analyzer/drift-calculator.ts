@@ -112,6 +112,13 @@ export function calculateResourceDrift(
     awsProperties = withoutVpnTunnelDefaults(options.resourceType, stateProperties, awsProperties);
     awsProperties = alignPolicySpellings(options.resourceType, stateProperties, awsProperties);
   }
+  const schemaTypes = options?.schemaTypes ?? options?.sentScalarTypes;
+  stateProperties = Object.fromEntries(
+    Object.entries(stateProperties).map(([key, sent]) => [
+      key,
+      withoutEmptiesLeftOut(sent, [awsProperties[key]], childNode(schemaTypes, key), false),
+    ])
+  );
   stateProperties = canonicalizeUnorderedArraysAtPaths(
     canonicalizeIdArraysDeep(
       canonicalizeTagListsDeep(stateProperties, orderedIdPaths),
@@ -148,7 +155,7 @@ export function calculateResourceDrift(
       union,
       unionPaths,
       childNode(options?.sentScalarTypes, key),
-      childNode(options?.schemaTypes ?? options?.sentScalarTypes, key),
+      childNode(schemaTypes, key),
       LITERAL_STRING_TYPES.has(options?.resourceType ?? '') ? Object.is : undefined
     );
   }
@@ -201,14 +208,10 @@ function diffAt(
   }
   if (deepEqual(stateForm, awsForm, stringLeafEqual, scalarNode)) return;
   if (
+    !unionWalkObjects &&
     Array.isArray(stateForm) &&
     Array.isArray(awsForm) &&
-    deepEqual(
-      withoutEmptyMembers(stateForm, schemaNode, !unionWalkObjects),
-      withoutEmptyMembers(awsForm, schemaNode, !unionWalkObjects),
-      stringLeafEqual,
-      scalarNode
-    )
+    deepEqual(withoutEmptyLists(stateForm), withoutEmptyLists(awsForm), stringLeafEqual, scalarNode)
   ) {
     return;
   }
@@ -238,6 +241,7 @@ function diffAt(
       if (
         !unionWalkObjects &&
         stateForm[key] === undefined &&
+        Object.keys(stateForm).length > 0 &&
         isOmittedVersionDefault(childPath, awsForm[key], unionWalkPaths)
       ) {
         continue;
@@ -284,19 +288,53 @@ function isSchemaMember(node: ScalarNode, key: string): boolean {
   return typeof node === 'object' && namedMember(node, key) !== undefined;
 }
 
-function withoutEmptyMembers(value: unknown, node: ScalarNode, anyList: boolean): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => withoutEmptyMembers(item, scalarItemNode(node), anyList));
+/**
+ * A list element's empty members that no element of the read holds empty. Runs before the sorts, so
+ * both sides of an unordered list sort on the same members.
+ */
+function withoutEmptiesLeftOut(
+  sent: unknown,
+  reads: readonly unknown[],
+  node: ScalarNode,
+  inList: boolean
+): unknown {
+  if (Array.isArray(sent)) {
+    const items = reads.filter(Array.isArray).flat() as unknown[];
+    const itemNode = scalarItemNode(node);
+    return items.length === 0
+      ? sent
+      : sent.map((item) => withoutEmptiesLeftOut(item, items, itemNode, true));
   }
+  if (!isPlainObject(sent) || !hasPlainPrototype(sent)) return sent;
+  const held = reads.filter(isPlainObject);
+  return Object.fromEntries(
+    Object.entries(sent)
+      .filter(
+        ([key, member]) =>
+          !inList ||
+          !isEmptyValue(member) ||
+          !isSchemaMember(node, key) ||
+          held.some((read) => isEmptyValue(read[key]))
+      )
+      .map(([key, member]) => [
+        key,
+        withoutEmptiesLeftOut(
+          member,
+          held.map((read) => read[key]),
+          childNode(node, key),
+          inList
+        ),
+      ])
+  );
+}
+
+function withoutEmptyLists(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutEmptyLists);
   if (!isPlainObject(value)) return value;
   return Object.fromEntries(
     Object.entries(value)
-      .filter(
-        ([key, member]) =>
-          !isEmptyValue(member) ||
-          !(isSchemaMember(node, key) || (anyList && Array.isArray(member)))
-      )
-      .map(([key, member]) => [key, withoutEmptyMembers(member, childNode(node, key), anyList)])
+      .filter(([, member]) => !Array.isArray(member) || member.length > 0)
+      .map(([key, member]) => [key, withoutEmptyLists(member)])
   );
 }
 

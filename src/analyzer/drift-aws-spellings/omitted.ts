@@ -82,6 +82,13 @@ export const EMPTY_OMITTED_PATHS: Readonly<Record<string, readonly (readonly str
   'AWS::Scheduler::Schedule': [['Target', 'SqsParameters']],
 };
 
+/** Not one holding an empty block: AWS fills such a block with its defaults. */
+function isWithoutMembers(value: unknown): boolean {
+  return Array.isArray(value)
+    ? value.length === 0
+    : isPlainObject(value) && Object.keys(value).length === 0;
+}
+
 /** Those of the rows `sent` holds empty: whatever AWS holds there was not sent. */
 export function pathsSentEmpty(
   resourceType: string,
@@ -91,7 +98,7 @@ export function pathsSentEmpty(
     .filter(
       (path) =>
         !path.includes('*') &&
-        isEmptyContainer(
+        isWithoutMembers(
           path.reduce<unknown>((at, key) => (isPlainObject(at) ? at[key] : undefined), sent)
         )
     )

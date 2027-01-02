@@ -14,4 +14,4 @@ in AWS's own spelling (`RuleAction: ALLOW`).
 4. removes an environment variable set to `''`, tags the user and adds a
    filter policy by hand: drift names exactly those three, and `--revert`
    restores them;
-5. destroys the stack and checks that nothing is left.
+5. destroys the stack and checks that the state and the named resources are gone.

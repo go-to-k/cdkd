@@ -853,6 +853,7 @@ function seedAt(
 /** A service adds `Version` to a document submitted without one; that is not drift. */
 function withServiceVersion(document: unknown, held: unknown): void {
   if (!isPlainRecord(document) || !isPlainRecord(held) || hasOwnKey(document, 'Version')) return;
+  if (Object.keys(document).length === 0) return;
   if (held['Version'] === OMITTED_POLICY_VERSION) setOwn(document, 'Version', held['Version']);
 }
 
