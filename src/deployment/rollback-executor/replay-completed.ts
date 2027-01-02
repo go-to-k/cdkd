@@ -68,6 +68,7 @@ import {
   replaySteps,
   revertReferences,
 } from './plan.js';
+import { heldFailedSeeds, heldOrder, rollbackStarted, type SegmentHolds } from './segment-holds.js';
 import { isReplacementOp } from './plan/classify.js';
 import { warnOfUnmatchableMove } from './unmatchable-move-warning.js';
 import { noteJournaledDeletedCopies, warnReaderOfDeletedCopy } from './delete-first-readers.js';
@@ -154,6 +155,10 @@ export async function replayRollbackUnbound(
     revisionMoves?: RevisionMoves;
     reversalUpstreams?: readonly string[];
     heldReaders?: ReadonlySet<string>;
+    /** Ops a newer record still reads (`segmentHolds`): never stepped, so still pending. */
+    heldForNewer?: ReadonlySet<string>;
+    /** The preflight's acting ops and later failed ops, which the run's closure holds as it does. */
+    heldRun?: Pick<SegmentHolds, 'acting' | 'laterFailed' | 'inert' | 'sharesName'> | undefined;
     /** Every entry the run's saves list, loaded ones included, read live. */
     listedCopies?: () => readonly SupersededResourceRecord[];
     recordReversal?: RecordReversal | undefined;
@@ -205,7 +210,7 @@ export async function replayRollbackUnbound(
   movedIdCleanups.records = stateResources;
   seedMayBeLive(movedIdCleanups, stateResources, {
     completed: journaled,
-    alongside: options.failedOperations,
+    ...heldFailedSeeds(options.failedOperations, options.heldForNewer),
   });
   const copyStamps = copyDeletedStamps(movedIdCleanups, journaled, options.recordCopyDeleted);
   closing.push(copyStamps.close);
@@ -235,11 +240,6 @@ export async function replayRollbackUnbound(
     return result;
   }
 
-  if (!sweepOnly) {
-    ctx.logger.info(`Rolling back ${operations.length} completed operation(s)...`);
-    ctx.recordEvent?.({ eventType: 'ROLLBACK_STARTED', stackName });
-  }
-
   // ONE resolver per replay: its secret cache is per instance, so one per op would refetch every
   // secret.
   const resolver = new ReplayResolvers(ctx.region);
@@ -250,7 +250,17 @@ export async function replayRollbackUnbound(
   const { createOps } = partitionOps(operations);
   const createdInSegment = new Set(createOps.map((o) => o.logicalId));
 
-  const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger, movedView);
+  const stepArgs = [operations, stateResources, orphanLogicalIds, ctx.logger, movedView] as const;
+  const order = heldOrder(options.heldForNewer, options.heldRun, stepArgs);
+  // Nothing held: the count comes before any warning the order gives, as with no holds.
+  if (!sweepOnly && !order.holding) rollbackStarted(ctx, stackName, operations, undefined);
+  const steps = replaySteps(...stepArgs, order.onEdge);
+  const heldForNewer = order.held();
+  if (heldForNewer !== undefined) result.heldForNewer = heldForNewer;
+  // A failed op only the run holds: its copy stays live, seeded as the failed pass seeds one.
+  const newlyHeld = heldFailedSeeds(options.failedOperations, heldForNewer, options.heldForNewer);
+  if (newlyHeld.failed.length > 0) seedMayBeLive(movedIdCleanups, stateResources, newlyHeld);
+  if (!sweepOnly && order.holding) rollbackStarted(ctx, stackName, operations, heldForNewer);
   // Read before any op rewrites a record.
   const discardedProducers = discardedNoEchoProducers(operations, stateResources);
   const masked = maskedUpdatesOf(operations, ctx.forwardRecords ?? stateResources);
@@ -648,6 +658,7 @@ export async function replayRollbackUnbound(
     const leftForRerun = new Set([
       ...[...failedOps].filter((f) => !supersededSkips.has(f)).map((failed) => failed.logicalId),
       ...(options.heldReaders ?? []),
+      ...(heldForNewer ?? []),
     ]);
     const { repoint, ambiguous, nested } = readersToRepoint(
       stateResources,
@@ -710,7 +721,9 @@ export async function replayRollbackUnbound(
       }
     }
   };
-  const lateQueue = [...(options.lateFailedOps?.ops ?? [])];
+  const lateQueue = (options.lateFailedOps?.ops ?? []).filter(
+    (f) => !heldForNewer?.has(f.logicalId)
+  );
   const opIds = new Set(operations.map((o) => o.logicalId));
   // A split reversal's `recreate` part may defer to `delete-new`, so having started is not having
   // run.
@@ -762,6 +775,7 @@ export async function replayRollbackUnbound(
       result.interrupted = true;
       break;
     }
+    if (heldForNewer?.has(op.logicalId) === true) continue;
     await runReadyLate(false);
     if (result.interrupted) break;
     await sweepReaders();
@@ -943,9 +957,10 @@ export async function replayRollbackUnbound(
     ),
     leftAlone: new Set([
       ...orphanLogicalIds,
+      ...(heldForNewer ?? []),
       ...[...failedOps].map((op) => op.logicalId).filter((id) => !failedResolvers.has(id)),
     ]),
-    leaveNestedStacks: orphanLogicalIds,
+    leaveNestedStacks: new Set([...orphanLogicalIds, ...(heldForNewer ?? [])]),
     previousRecords: failedResolvers,
     unrestoredSecrets,
     stateResources,

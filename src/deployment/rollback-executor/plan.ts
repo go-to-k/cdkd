@@ -132,7 +132,8 @@ export function replaySteps(
   orphanLogicalIds: Set<string> = new Set(),
   logger?: Pick<Logger, 'warn'>,
   /** The run's view, so an op with in-run evidence is ordered as the arm it takes (#9435). */
-  moves?: ReplayMoves
+  moves?: ReplayMoves,
+  onEdge?: (first: string, then: string) => void
 ): ReplayStep[] {
   const { createOps, otherOps } = partitionOps([...operations]);
   const base = [
@@ -161,7 +162,8 @@ export function replaySteps(
     (op) =>
       renamedReverseReplacement(op, stateResources, orphanLogicalIds, new Set(), releasing, moves),
     logger,
-    moves
+    moves,
+    onEdge
   );
 }
 

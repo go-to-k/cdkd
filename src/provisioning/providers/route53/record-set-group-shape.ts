@@ -6,8 +6,9 @@ import { withoutServerErrorRetries } from '../ambiguous-create.js';
 import { neverReachedAws } from '../../never-reached-aws.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { generateResourceName } from '../../resource-name.js';
-import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import { normalizeRecordName } from './shared.js';
+
+export { recordSetKey } from './record-set-key.js';
 
 export const RECORD_SET_GROUP_TYPE = 'AWS::Route53::RecordSetGroup';
 
@@ -78,20 +79,6 @@ export function groupRecordSets(
     records.push(entry as Record<string, unknown>);
   }
   return { records };
-}
-
-export function recordSetKey(record: Record<string, unknown>): string | undefined {
-  const comparable = (value: unknown): value is string =>
-    typeof value === 'string' &&
-    value !== '' &&
-    !value.includes('{{resolve:') &&
-    !isRedactedRecordedValue(value);
-  const name = record['Name'];
-  const type = record['Type'];
-  const setIdentifier = record['SetIdentifier'];
-  if (!comparable(name) || !comparable(type)) return undefined;
-  if (setIdentifier !== undefined && !comparable(setIdentifier)) return undefined;
-  return JSON.stringify([normalizeRecordName(name), type, setIdentifier ?? '']);
 }
 
 export function groupZoneProperties(

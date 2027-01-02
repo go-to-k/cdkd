@@ -1,0 +1,512 @@
+// Test-only stand-in: the preview before segment holds, from `git show 315d78cbc9:src/cli/commands/rollback/preview.ts`, imports re-pointed.
+import { newerIdsLeftBy, newerIdsOf, NOTHING_NEWER } from '../../../../src/state/newer-ids.js';
+import { restoredByReplay } from '../../../../src/deployment/rollback-executor/restored-records.js';
+import { logicalIdShown, resourceTypeShown } from '../../../../src/provisioning/composite-id.js';
+import { plainOrDescribed } from '../../../../src/utils/pasteable-command.js';
+import {
+  createRefusedForTakenName,
+  nameTakenCreateNote,
+} from '../../../../src/deployment/rollback-executor/plan/name-taken-create.js';
+import { ProviderRegistry } from '../../../../src/provisioning/provider-registry.js';
+import { addReaderStops, linkStop, linkStopItems, resetStops } from '../../../../src/cli/commands/rollback/preview-link-stops.js';
+import { rowsAtStart } from '../../../../src/cli/commands/rollback/preview-listed-rows.js';
+import {
+  nestedChildStackName,
+  revertedNestedRowIds,
+} from '../../../../src/deployment/nested-child-journal.js';
+import { isNestedRecordName } from '../../../../src/state/nested-stack-name.js';
+import { orphanReaders } from '../../../../src/deployment/rollback-executor/plan.js';
+import {
+  type PlannedReader,
+  PlannedRepoints,
+  predictHolds,
+  repointReplacesLabel,
+  writesUnknownIds,
+} from '../../../../src/cli/commands/rollback/preview-holds.js';
+import {
+  planRollback,
+  planFailedOps,
+  recheckFailedPlan,
+} from '../../../../src/deployment/rollback-executor.js';
+import type { ResourceState, SupersededResourceRecord } from '../../../../src/types/state.js';
+import { splitImportedOps } from '../../../../src/types/rollback-journal.js';
+import { asIsMessage, safeMsg } from '../../../../src/utils/display-safe.js';
+import type { StateSetup } from '../../../../src/cli/commands/state.js';
+import type { ConsoleLogger } from '../../../../src/utils/logger.js';
+import type { LeftLiveReaderCopy, RollbackJournal } from '../../../../src/types/rollback-journal.js';
+import {
+  safe,
+  actionLabel,
+  importedOpLabel,
+  displacedOpLabel,
+  failedOpsToReplay,
+  failedActionLabel,
+  repointLabel,
+} from '../../../../src/cli/commands/rollback/render.js';
+import type { RollbackOptions } from '../../../../src/cli/commands/rollback/options.js';
+import { PlannedGate, afterCompletedPass, childNotPreviewed } from '../../../../src/cli/commands/rollback/preview-left-live.js';
+import { NO_READS, PlanWalk, newVisit, rowKeys, silentLogger } from '../../../../src/cli/commands/rollback/preview-walk.js';
+import {
+  applyFailedPlanToPreview,
+  applyPlanToPreview,
+  mayYetSettle,
+  plannedFailure,
+  proofsInDoubt,
+} from '../../../../src/cli/commands/rollback/preview-apply.js';
+
+export { previewNestedChildRevert } from '../../../../src/cli/commands/rollback/preview-child.js';
+import { previewNestedChildRevert } from '../../../../src/cli/commands/rollback/preview-child.js';
+export {
+  applyFailedPlanToPreview,
+  applyPlanToPreview,
+  planItemWillBeRefused,
+} from '../../../../src/cli/commands/rollback/preview-apply.js';
+import {
+  heldLabel,
+  holdLabel,
+  keeps,
+  keptOps,
+  markPlannedLeft,
+  MOVED_REFUSAL,
+  readersByUpstream,
+  relabels,
+  rowRepoints,
+  UNDECIDED_REFUSAL,
+  undecidedLabel,
+} from '../../../../src/cli/commands/rollback/preview-repoints.js';
+import {
+  newerReaderHit,
+  newerReaderRefusal,
+  copiesBeside,
+  newerRetainedCreates,
+} from '../../../../src/deployment/rollback-executor/newer-readers-preflight.js';
+import {
+  loadSegmentMoves,
+  replayMovesOf,
+  withRevisionReaderProperties,
+  type RevisionMoves,
+} from '../../../../src/deployment/rollback-executor/revision-readers.js';
+
+export interface RollbackPlanPreviewContext {
+  journal: RollbackJournal;
+  logger: ConsoleLogger;
+  options: RollbackOptions;
+  inSegmentScope: <T>(segment: { skipPrefix?: boolean }, fn: () => Promise<T>) => Promise<T>;
+  planStateView: Record<string, ResourceState>;
+  /** The record's `supersededResources`: a listed copy reading a new copy holds its reversal. */
+  listedCopies?: readonly SupersededResourceRecord[];
+  providerRegistry: ProviderRegistry;
+  region: string;
+  setup: StateSetup;
+  stackName: string;
+  orphanLogicalIds: Set<string>;
+}
+
+export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext): Promise<void> {
+  const tree = newVisit();
+  await printPass(
+    { ...ctx, logger: silentLogger(ctx.logger), planStateView: structuredClone(ctx.planStateView) },
+    new PlanWalk(true, tree, ctx.logger)
+  );
+  await printPass(
+    { ...ctx, setup: { ...ctx.setup, stateBackend: NO_READS } as StateSetup },
+    new PlanWalk(false, tree, ctx.logger)
+  );
+}
+
+async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promise<void> {
+  resetStops();
+  const {
+    journal,
+    logger,
+    options,
+    inSegmentScope,
+    planStateView,
+    providerRegistry,
+    region,
+    setup,
+    stackName,
+    orphanLogicalIds,
+  } = ctx;
+  const moves: RevisionMoves = new Map();
+  const repoints = new PlannedRepoints(journal.segments, moves);
+  const childViews = new Map<string, Record<string, ResourceState>>();
+  const childMoves = new Map<string, RevisionMoves>();
+  // The op ids each pop carries onto the next older segment.
+  let popped = NOTHING_NEWER;
+  const orphanedReaders = orphanReaders(journal.segments, planStateView, orphanLogicalIds);
+  // Before any restore: the record of a newer replacement's new copy carries its policy.
+  const planAtStart = structuredClone(planStateView);
+  const journalOps = journal.segments.flatMap((segment) => segment.operations);
+  // The run's listed copies, which a reversal that keeps its new copy adds to.
+  // As `recordsToReplay` before the run's first step: a copy a record holds is no longer listed.
+  const listedRows = rowsAtStart(ctx.listedCopies, planStateView);
+  const gate = new PlannedGate();
+  gate.startWith(listedRows);
+  walk.silence(repoints, gate);
+  // Set once a row the run decides at run time is planned: older segments then show every delete.
+  let undecided = false;
+  // Set once a move decides a segment's newer-reader check: the plan then walks what main never
+  // walked, so it must not ask AWS anything whose answer the run reuses.
+  let guessed = false;
+  // Main's own `undecided`, set only by a row decided at run time: where main's plan stops.
+  let mainUndecided = false;
+  const wrote = { value: false };
+  const replayedFailed = new Set<string>();
+  for (let s = journal.segments.length - 1; s >= 0; s--) {
+    const segment = journal.segments[s]!;
+    // A newer row decided at run time decides what this segment's ops meet: show their worst case.
+    let tail = undecided;
+    logger.info(
+      `\n  Segment ${s + 1}/${journal.segments.length} (${safe(segment.reason)}${segment.runId ? `, run ${safe(segment.runId)}` : ''}):`
+    );
+    const failedOps = splitImportedOps(segment.failedOperations ?? [], segment);
+    const completedOps = splitImportedOps(segment.operations, segment, orphanLogicalIds);
+    loadSegmentMoves(moves, segment);
+    repoints.nextSegment();
+    gate.noteSegment(segment);
+    const startView = { ...planStateView };
+    // As the run's pending set: only a completed op replays its moved record itself. A failed,
+    // left or displaced op's resource is swept like any other reader.
+    const segmentIds = new Set(completedOps.replay.map((op) => op.logicalId));
+    const failedToReplay = failedOpsToReplay(
+      failedOps.replay,
+      options.revertFailed === true,
+      orphanLogicalIds
+    );
+    const newerIds = newerIdsOf(segment, popped, planStateView);
+    const unsure = proofsInDoubt(
+      { ...popped.restored, ...segment.restoredRecords },
+      journal.segments.slice(s + 1),
+      planStateView
+    );
+    // What a newer segment's run keeps by policy is known only then.
+    const mayLeave = newerRetainedCreates(
+      journal.segments.slice(s + 1).map((n) => ({
+        operations: n.operations,
+        failedOperations: failedOpsToReplay(
+          n.failedOperations ?? [],
+          options.revertFailed === true,
+          orphanLogicalIds
+        ),
+      })),
+      [planAtStart, planStateView]
+    );
+    const hitBy = (ids: ReadonlySet<string>, kept: readonly LeftLiveReaderCopy[] = []) =>
+      newerReaderHit({
+        operations: completedOps.replay,
+        failedOperations: failedToReplay,
+        stateResources: planStateView,
+        newerIds: ids,
+        orphanLogicalIds,
+        moves,
+        orphanedReaders,
+        ...copiesBeside(undefined, journal, segment, kept),
+      });
+    // Only the message and this check take the ones in doubt: an older segment decides them anew.
+    const sureHit = hitBy(newerIds);
+    // A replayed failed op voids a proof only on an id a newer segment completed or this one
+    // supersedes: the run's newer ids hold no other.
+    const newerDone = new Set(
+      journal.segments.slice(s + 1).flatMap((n) => n.operations.map((op) => op.logicalId))
+    );
+    const strippable = [...replayedFailed].filter(
+      (id) => newerDone.has(id) || (segment.supersededLogicalIds ?? []).includes(id)
+    );
+    // The run strips a failed op it replays before the pop, unless that save fails: what it wrote may
+    // be newer. One it leaves stays journaled, which the sure check already reads.
+    const newerHit =
+      sureHit ??
+      hitBy(newerIds, mayLeave) ??
+      hitBy(new Set([...newerIds, ...unsure, ...strippable]), mayLeave);
+    for (const op of failedToReplay) replayedFailed.add(op.logicalId);
+    // A move may change what this segment's ops or a newer segment's resources read, and rewrite a
+    // record a proof names: show the check as possible, and from here every op's worst case.
+    const moveDecides = repoints.mayDecideNewerCheck(
+      new Set([
+        ...newerIds,
+        ...Object.keys(popped.restored),
+        ...(segment.supersededLogicalIds ?? []),
+      ]),
+      [...segment.operations, ...(segment.failedOperations ?? [])]
+    );
+    const mainStops =
+      sureHit !== undefined &&
+      !mainUndecided &&
+      !(
+        sureHit.copy === undefined &&
+        mayYetSettle(planStateView, sureHit.reader, options.revertFailed ? popped.failed : [])
+      );
+    if (newerHit !== undefined) {
+      const refusal = newerReaderRefusal(
+        newerHit,
+        stackName,
+        isNestedRecordName(stackName)
+      ).message;
+      // The run proves a reader its newer replay strips: past main's stop, the overlay says may.
+      const stops = walk.recording
+        ? mainStops
+        : mainStops &&
+          !(
+            sureHit!.copy === undefined && mayYetSettle(planStateView, sureHit!.reader, strippable)
+          );
+      if (!undecided && !moveDecides && stops) {
+        logger.info(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
+        break;
+      }
+      // What a newer segment's undecided row leaves decides whether this one runs: show its ops.
+      logger.info(safeMsg`    May be REFUSED at run time: ${asIsMessage(refusal)}`);
+    } else if (moveDecides) logger.info(MOVED_REFUSAL);
+    else if (undecided && newerIds.size > 0) logger.info(UNDECIDED_REFUSAL);
+    // Main stops at a refusal it does not hold as undecided, so it never asks AWS about this or an
+    // older segment's ops; past any other check main asks, and the run reuses what it leaves.
+    if (mainStops) guessed = true;
+    if (moveDecides && !undecided) {
+      undecided = true;
+      tail = true;
+    }
+    for (const op of [...failedOps.imported, ...completedOps.imported]) {
+      logger.info(importedOpLabel(op));
+    }
+    for (const op of [...failedOps.displaced, ...completedOps.displaced]) {
+      logger.info(displacedOpLabel(op, segment));
+    }
+    let failedPlanFails = false;
+    // The failed pass may leave a delete the registry holds: every later row is the run's.
+    let failedMoved = false;
+    // A move reaches only what `touches` names: every other row stays as the plan knows it (#9639).
+    const rowTail = (id: string) => tail || repoints.touches(id);
+    const failedReaders: PlannedReader[] = [];
+    if (failedOps.replay.length > 0) {
+      if (failedToReplay.length > 0) {
+        // Past a verdict only the run decides, the plan asks AWS nothing: the re-check notes what
+        // it proves on the op, which the run reads, and main never asks it here.
+        const planned = planFailedOps(failedToReplay, planStateView, moves);
+        const failedPlan = await inSegmentScope(segment, () =>
+          walk.recheck(
+            s,
+            planned,
+            guessed
+              ? undefined
+              : () =>
+                  recheckFailedPlan(planned, planStateView, {
+                    providerRegistry,
+                    region,
+                    logger: walk.logger,
+                  })
+          )
+        );
+        // The failed pass moves what it re-creates before the sweep meets its own skipped rows.
+        const failedReached = repoints.note(
+          failedPlan.map((item) => item.op),
+          planStateView,
+          new Set(),
+          true
+        );
+        const failedHeld = gate.held(
+          failedPlan,
+          () => false,
+          afterCompletedPass(failedToReplay, planStateView, completedOps.replay)
+        );
+        const failedRows = rowKeys(`${s}|f`, failedPlan);
+        for (const [i, item] of failedPlan.entries()) {
+          const reader = repoints.reaches(item.op, startView[item.op.logicalId]);
+          if (reader !== undefined) failedReaders.push(reader);
+          if (rowTail(item.op.logicalId) || failedHeld.has(item)) {
+            logger.info(undecidedLabel(item.op));
+            // What the plan knows of the row stays shown, bar a skip a move makes false.
+            if (reader === undefined || !repointReplacesLabel(item.action)) {
+              logger.info(failedActionLabel(item, options.skipFinalSnapshot === true, failedPlan));
+            }
+          } else if (reader === undefined || !repointReplacesLabel(item.action)) {
+            logger.info(failedActionLabel(item, options.skipFinalSnapshot === true, failedPlan));
+          }
+          if (reader !== undefined) logger.info(repointLabel(reader, reader.upstreams));
+          if (revertedNestedRowIds([item.op]).length === 0) continue;
+          const decided =
+            rowTail(item.op.logicalId) || failedHeld.has(item) || reader !== undefined;
+          const mainReads = !guessed && (tail || !item.action.startsWith('skip-'));
+          const row = failedRows[i]!;
+          const into = walk.descend(
+            row,
+            mainReads,
+            nestedChildStackName(stackName, item.op.logicalId)
+          );
+          if (into === undefined) {
+            if (decided)
+              logger.info(
+                childNotPreviewed('      ', nestedChildStackName(stackName, item.op.logicalId))
+              );
+          } else {
+            for (const line of await previewNestedChildRevert(
+              setup.stateBackend,
+              nestedChildStackName(stackName, item.op.logicalId),
+              region,
+              segment.runId,
+              options.skipFinalSnapshot === true,
+              childViews,
+              childMoves,
+              undecided || (!walk.recording && decided),
+              undecided || (!walk.recording && decided),
+              into
+            )) {
+              logger.info(line);
+            }
+          }
+        }
+        for (const reader of repoints.readers(failedReached, startView, segmentIds)) {
+          failedReaders.push(reader);
+          logger.info(repointLabel(reader, reader.upstreams));
+        }
+        if (failedHeld.size > 0) failedMoved = true;
+        applyFailedPlanToPreview(failedPlan, planStateView, options.skipFinalSnapshot === true);
+        if (writesUnknownIds(failedPlan)) wrote.value = true;
+        failedPlanFails = failedPlan.some((item) =>
+          plannedFailure(item, options.skipFinalSnapshot === true, item.op.attemptedProperties)
+        );
+      }
+      for (const fop of failedOps.replay.filter((op) => !failedToReplay.includes(op))) {
+        logger.info(
+          `  - (left as-is) ${logicalIdShown(fop.logicalId)} (${resourceTypeShown(fop.resourceType)}) ` +
+            (createRefusedForTakenName(fop)
+              ? `— its CREATE FAILED mid-deploy: ${nameTakenCreateNote(fop)}`
+              : `— its ${plainOrDescribed(fop.changeType, 'change type')} ` +
+                (orphanLogicalIds.has(fop.logicalId)
+                  ? `FAILED mid-deploy; left out by --orphan`
+                  : `FAILED mid-deploy; pass --revert-failed to attempt reverting it`))
+        );
+      }
+    }
+    // Classified against the moved values the replay substitutes (replay-completed.ts).
+    const plan = planRollback(
+      completedOps.replay.map((op) => withRevisionReaderProperties(op, moves)),
+      planStateView,
+      orphanLogicalIds,
+      replayMovesOf(moves)
+    );
+    gate.noteCompleted(planStateView, completedOps.replay, segment.failedOperations);
+    const held = predictHolds({
+      plan,
+      view: planStateView,
+      listed: listedRows,
+      journalOps,
+      // The run's delete-first guard reads every failed op, replayed or not.
+      failedOps: segment.failedOperations ?? [],
+      revertFailed: options.revertFailed === true,
+      orphanLogicalIds,
+      orphanedReaders,
+      nested: false,
+      wrote,
+    });
+    if ([...held.values()].includes('runtime')) {
+      undecided = true;
+      mainUndecided = true;
+    }
+    repoints.settleSteps();
+    const reached = repoints.note(
+      plan.map((item) => item.op),
+      startView,
+      keptOps(plan, held, (op) => rowTail(op.logicalId), startView)
+    );
+    const readersAfter = readersByUpstream(plan, repoints.readers(reached, startView, segmentIds));
+    const linkStops = linkStopItems(plan, planStateView, replayMovesOf(moves));
+    addReaderStops(linkStops, failedReaders, planStateView, replayMovesOf(moves), orphanLogicalIds);
+    const gateHeld = gate.held(
+      plan,
+      (item) => keeps(held.get(item)) || held.get(item) === 'kept-listed'
+    );
+    if (failedMoved || gateHeld.size > 0) undecided = true;
+    // Within the segment too: what follows a row decided at run time meets what it leaves.
+    let itemTail = tail || failedMoved;
+    const rowIds = rowKeys(`${s}|c`, plan);
+    for (const [i, item] of plan.entries()) {
+      const hold = held.get(item);
+      const moved = rowRepoints(startView, item, readersAfter, repoints);
+      addReaderStops(linkStops, moved, planStateView, replayMovesOf(moves), orphanLogicalIds);
+      const after = moved.map((r) => repointLabel(r, r.upstreams));
+      const touched = repoints.touches(item.op.logicalId);
+      repoints.passed(item.op.logicalId);
+      if (itemTail || gateHeld.has(item) || touched) {
+        logger.info(undecidedLabel(item.op));
+        // A refusal the plan knows stays named: the worst case does not say the rollback stops.
+        // What the plan knows of the row stays shown, bar a skip a move makes false.
+        if (hold === 'in-use' || hold === 'held') logger.info(heldLabel(item, hold));
+        else if (!relabels(item, moved)) {
+          logger.info(holdLabel(actionLabel(item, options.skipFinalSnapshot === true), hold));
+        }
+      } else if (hold !== undefined && hold !== 'runtime' && hold !== 'kept-listed') {
+        logger.info(heldLabel(item, hold));
+        for (const line of after) logger.info(line);
+        continue;
+      } else if (!relabels(item, moved)) {
+        logger.info(holdLabel(actionLabel(item, options.skipFinalSnapshot === true), hold));
+      }
+      for (const line of after) logger.info(line);
+      const thisTail = itemTail;
+      if (hold === 'runtime' || gateHeld.has(item)) itemTail = true;
+      // Only a reverted row replays its child; a moved row may revert after all: the run decides.
+      const movedRow = moved.some((r) => r.logicalId === item.op.logicalId);
+      if (revertedNestedRowIds([item.op]).length === 0) continue;
+      // As main's plan: a held row it shows outside its tail replays no child.
+      const mainReads =
+        !guessed &&
+        (thisTail ||
+          (item.action === 'revert' &&
+            (hold === undefined || hold === 'runtime' || hold === 'kept-listed')));
+      const decided = thisTail || touched || movedRow || gateHeld.has(item) || hold === 'runtime';
+      const row = rowIds[i]!;
+      const into = walk.descend(row, mainReads, nestedChildStackName(stackName, item.op.logicalId));
+      if (into === undefined) {
+        if (decided)
+          logger.info(
+            childNotPreviewed('      ', nestedChildStackName(stackName, item.op.logicalId))
+          );
+        continue;
+      }
+      for (const line of await previewNestedChildRevert(
+        setup.stateBackend,
+        nestedChildStackName(stackName, item.op.logicalId),
+        region,
+        segment.runId,
+        options.skipFinalSnapshot === true,
+        childViews,
+        childMoves,
+        undecided || touched,
+        undecided,
+        into
+      )) {
+        logger.info(line);
+      }
+    }
+    applyPlanToPreview(
+      plan.filter((item) => !keeps(held.get(item))),
+      planStateView,
+      options.skipFinalSnapshot === true
+    );
+    // Main's rows stay shown past the stop, each as the run's to decide.
+    if (
+      linkStop(
+        stackName,
+        linkStops,
+        undecided || itemTail || linkStops.sure.some((i) => repoints.touches(i.op.logicalId)),
+        walk.recording,
+        (l) => logger.info(l)
+      )
+    )
+      undecided = true;
+    // A segment the run fails is never popped: what it leaves binds no older one.
+    if (
+      !failedPlanFails &&
+      !plan.some(
+        (item) =>
+          held.get(item) === 'in-use' ||
+          plannedFailure(item, options.skipFinalSnapshot === true, item.op.properties)
+      )
+    ) {
+      markPlannedLeft(moves, plan, held, planStateView, segment);
+    }
+    // What a row the run decides leaves is not known here. Main's own verdict: a move only adds lines.
+    const restored = mainUndecided ? {} : restoredByReplay(segment, planStateView);
+    popped = newerIdsLeftBy(segment, newerIds, popped, restored);
+  }
+}

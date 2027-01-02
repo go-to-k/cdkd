@@ -63,6 +63,7 @@ runs each row through each of them against a fake AWS and asserts the cell.
 | --- | --- |
 | `deletedOutsideOps` | the skipped ops AWS reports gone: the skip already printed the remedy (the automatic rollback warns from its own read instead) |
 | `failures` | a replay call threw: every caller keeps the whole segment |
+| `heldForNewer` | the ops the replay left for a newer record that still reads them, closed over its own order: `cdkd rollback` keeps the segment and holds them |
 | `heldLogicalIds` | the automatic rollback's failed ops held behind a replacement not restored: left out of the end-of-rollback read and its `--revert-failed` remedy |
 | `heldOps` | failed ops held unsent behind a replacement the rollback did not restore: kept on the segment, and never re-created from their old record by the resolver put-back |
 | `interrupted` | a Ctrl-C stopped the replay: every caller keeps the whole segment |
