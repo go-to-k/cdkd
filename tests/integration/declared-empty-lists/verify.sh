@@ -22,6 +22,15 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
+assert_gone_eventually() { # usage: as assert_gone; a deleted secret can answer for a while
+  local desc="$1"
+  shift
+  for _ in $(seq 1 24); do
+    if gone_probe "$@"; then return 0; fi
+    sleep 5
+  done
+  assert_gone "${desc}" "$@"
+}
 cd "$(dirname "$0")"
 
 export AWS_PAGER=""
@@ -181,7 +190,7 @@ assert_gone "Cloud Map service ${SERVICE} still exists after destroy" aws servic
 assert_gone "group ${MEMBERS} still exists after destroy" aws iam get-group --group-name "${MEMBERS}"
 assert_gone "Cloud Map namespace ${NAMESPACE} still exists after destroy" aws servicediscovery get-namespace --id "${NAMESPACE}" --region "${REGION}"
 assert_gone "launch template ${TEMPLATE} still exists after destroy" aws ec2 describe-launch-templates --launch-template-ids "${TEMPLATE}" --region "${REGION}"
-assert_gone "secret ${SECRET} still exists after destroy" aws secretsmanager describe-secret --secret-id "${SECRET}" --region "${REGION}"
+assert_gone_eventually "secret ${SECRET} still exists after destroy" aws secretsmanager describe-secret --secret-id "${SECRET}" --region "${REGION}"
 expect "the number of Auto Scaling groups left" \
   "$(aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "${GROUP}" --region "${REGION}" --query 'length(AutoScalingGroups)' --output text)" "0"
 assert_gone "cache cluster ${CACHE} still exists after destroy" aws elasticache describe-cache-clusters --cache-cluster-id "${CACHE}" --region "${REGION}"

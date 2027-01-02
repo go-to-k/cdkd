@@ -662,6 +662,19 @@ function leftOutOf(properties: Record<string, unknown>): { leftOutProperties?: s
   return declared.length > 0 ? { leftOutProperties: declared } : {};
 }
 
+/** Neither side holds a record, and no setting both sides name differs. */
+function sameRecordlessDnsConfig(
+  recorded: Record<string, unknown>,
+  live: Record<string, unknown>
+): boolean {
+  if (dnsRecordsOf(recorded) !== undefined || dnsRecordsOf(live) !== undefined) return false;
+  const was = (recorded['DnsConfig'] ?? {}) as Record<string, unknown>;
+  const now = (live['DnsConfig'] ?? {}) as Record<string, unknown>;
+  return Object.keys(was).every(
+    (key) => key === 'DnsRecords' || now[key] === undefined || isDeepStrictEqual(now[key], was[key])
+  );
+}
+
 /**
  * Keep a recorded value only where AWS is seen to hold it; never copy the live value in, as it can
  * be a resolved secret.
@@ -679,9 +692,7 @@ function withServiceChangeKeysKept(
       !unsettledProperties?.has(key) &&
       live !== undefined &&
       (isDeepStrictEqual(live[key], previousProperties[key]) ||
-        (key === 'DnsConfig' &&
-          dnsRecordsOf(previousProperties) === undefined &&
-          dnsRecordsOf(live) === undefined));
+        (key === 'DnsConfig' && sameRecordlessDnsConfig(previousProperties, live)));
     if (recordedIsLive) kept[key] = structuredClone(previousProperties[key]);
     else delete kept[key];
   }
