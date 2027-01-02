@@ -110,7 +110,8 @@ export class DeclaredEmptyListsStack extends cdk.Stack {
     // The L1 drops an empty `tags`.
     trail.addPropertyOverride('Tags', []);
     trail.addPropertyOverride('InsightSelectors', [
-      { InsightType: 'ApiCallRateInsight', EventCategories: [] },
+      // Left out by the update, so the next deploy goes from omitted to empty.
+      { InsightType: 'ApiCallRateInsight', ...(updating ? {} : { EventCategories: [] }) },
       ...(updating ? [{ InsightType: 'ApiErrorRateInsight', EventCategories: [] }] : []),
     ]);
     trail.addDependency(trailPolicy);
@@ -127,7 +128,7 @@ export class DeclaredEmptyListsStack extends cdk.Stack {
     budget.addPropertyOverride('Budget.FilterExpression', {
       Not: { ...region, And: [] },
       And: [],
-      Or: [],
+      ...(updating ? {} : { Or: [] }),
     });
 
     const website = new s3.CfnBucket(this, 'WebsiteBucket');

@@ -6,7 +6,9 @@
   `FilterExpression`, `EventCategories` of a trail's insight selector,
   `NonKeyAttributes` of a DynamoDB table's vector index, and `Certificates` of a
   listener certificate, which now creates, imports and destroys with nothing in
-  it. State keeps what the template declares.
+  it. State keeps what the template declares, and where AWS omits such a list (an
+  S3 website's `RoutingRules` too) `cdkd drift` and the check after an update no
+  longer report it as a difference.
   Changed: `src/provisioning/refused-empty-lists.ts`, the budget, trail, table
   and listener certificate providers.
   Tests: the SDK wire tests, whose ledger (`sdk-wire-empty-lists.ts`) now holds

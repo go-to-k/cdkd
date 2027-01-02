@@ -216,7 +216,7 @@ VGW="$(state_field '.resources.VpcVpnGatewayB9B8A904.physicalId // ""')"
 LC_PID="$(state_field ".resources.${LC_ID}.physicalId // \"\"")"
 PROP_PID="$(state_field ".resources.${PROP_ID}.physicalId // \"\"")"
 [ -n "${LC_PID}" ] && [ -n "${PROP_PID}" ] || { echo "FAIL: phase 1: the two resources are not recorded" >&2; exit 1; }
-expect "phase 1: the empty ListenerCertificate" "$(state_field '.resources.EmptyCertificates.properties.Certificates | length')" 0
+expect "phase 1: the empty ListenerCertificate" "$(state_field '.resources.EmptyCertificates.properties.Certificates | tojson')" "[]"
 TABLES_A="$(pids "${RT_A1}" "${RT_A2}")"
 
 # Tamper only with a copy of state under a separate prefix; the real deployment must stay

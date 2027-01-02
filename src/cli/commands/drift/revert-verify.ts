@@ -10,6 +10,7 @@ import type { ResourceProvider } from '../../../types/resource.js';
 import { calculateResourceDrift } from '../../../analyzer/drift-calculator.js';
 import type { ScalarTypeTree } from '../../../provisioning/schema-scalar-coerce.js';
 import { canonicalizeIpProtocols } from '../../../analyzer/drift-protocol-normalize.js';
+import { emptyListsAsRead } from '../../../provisioning/refused-empty-lists.js';
 import { verbatimEchoDriftKeys } from '../../../analyzer/drift-verbatim-paths.js';
 import { defineOwnKey } from '../../../utils/own-keys.js';
 import { inSentOrder } from '../../../deployment/aws-own-order.js';
@@ -68,7 +69,11 @@ export function sentDiffPaths(
       Object.prototype.hasOwnProperty.call(sent, key) ? sent[key] : undefined
     );
   }
-  const protocols = canonicalizeIpProtocols(sentTargets, live, resourceType);
+  const protocols = canonicalizeIpProtocols(
+    emptyListsAsRead(resourceType, sentTargets, live),
+    live,
+    resourceType
+  );
   const perSide = provider.canonicalizeDriftProperties
     ? {
         baseline: provider.canonicalizeDriftProperties(resourceType, protocols.baseline),

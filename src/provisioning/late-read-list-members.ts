@@ -33,6 +33,10 @@ export const INSIGHT_CATEGORIES = {
     Array.isArray(value) && value.every((one) => typeof one === 'string' && /^\w+$/.test(one)),
 } as const satisfies LateReadListMember;
 
+/** An update leaves an empty list out, so AWS sets the default for it too. */
+const isUnset = (value: unknown): boolean =>
+  value === undefined || (Array.isArray(value) && value.length === 0);
+
 const LATE_READ: ReadonlyMap<string, LateReadListMember> = new Map<string, LateReadListMember>([
   ['AWS::AutoScaling::AutoScalingGroup', TAG_FLAG],
   ['AWS::CloudTrail::Trail', INSIGHT_CATEGORIES],
@@ -62,7 +66,7 @@ export function withUnsetListMember<T extends Readonly<Bag>>(
   const row = LATE_READ.get(resourceType);
   const items = row && sent[row.list];
   if (row === undefined || !Array.isArray(items)) return sent;
-  const lacks = (item: unknown): item is Bag => isRecord(item) && item[row.member] === undefined;
+  const lacks = (item: unknown): item is Bag => isRecord(item) && isUnset(item[row.member]);
   if (!items.some(lacks)) return sent;
   const held = read?.[row.list];
   const live = Array.isArray(held) ? (held as unknown[]).filter(isRecord) : [];
@@ -94,7 +98,7 @@ export function withLateReadListMember(
   const { list, id, member, unset, isKnown } = row;
   const items = baseline[list];
   const lacks = (item: unknown): item is Bag =>
-    isRecord(item) && typeof item[id] === 'string' && item[member] === undefined;
+    isRecord(item) && typeof item[id] === 'string' && isUnset(item[member]);
   if (!Array.isArray(items) || !items.some(lacks)) return baseline;
   const live = Array.isArray(aws[list]) ? (aws[list] as unknown[]) : [];
   const unread = new Set(live.filter(lacks).map((item) => item[id]));
@@ -102,7 +106,7 @@ export function withLateReadListMember(
   for (const bag of [aws, template]) {
     for (const item of Array.isArray(bag[list]) ? (bag[list] as unknown[]) : []) {
       if (!isRecord(item)) continue;
-      const value = item[member] ?? unset;
+      const value = isUnset(item[member]) ? unset : (item[member] ?? unset);
       if (isKnown(value)) held.set(item[id], value);
     }
   }

@@ -62,14 +62,65 @@ function dropEmptyAt(value: unknown, path: readonly string[]): unknown {
   return next.every((entry, i) => entry === member[i]) ? value : { ...value, [key]: next };
 }
 
+/** A budget's filter nests without limit, so no row can name its `And` / `Or`. */
+function withoutEmptyOperands(expression: unknown): unknown {
+  if (!isBag(expression)) return expression;
+  const out: Bag = {};
+  for (const [key, value] of Object.entries(expression)) {
+    if (key === 'Not') out[key] = withoutEmptyOperands(value);
+    else if ((key !== 'And' && key !== 'Or') || !Array.isArray(value)) out[key] = value;
+    else if (value.length > 0) out[key] = value.map(withoutEmptyOperands);
+  }
+  return out;
+}
+
 /** Returns the same object when nothing is dropped. What state records stays as declared. */
 export function withoutRefusedEmptyLists(
   resourceType: string,
   properties: Record<string, unknown>,
   operation: 'create' | 'update'
 ): Record<string, unknown> {
+  const budget = properties['Budget'];
+  if (
+    resourceType === 'AWS::Budgets::Budget' &&
+    isBag(budget) &&
+    isBag(budget['FilterExpression'])
+  ) {
+    const filter = withoutEmptyOperands(budget['FilterExpression']);
+    return { ...properties, Budget: { ...budget, FilterExpression: filter } };
+  }
   if (!Object.hasOwn(REFUSED_EMPTY_LISTS, resourceType)) return properties;
   const { create = [], createAndUpdate = [] } = REFUSED_EMPTY_LISTS[resourceType]!;
   const rows = operation === 'create' ? [...create, ...createAndUpdate] : createAndUpdate;
   return rows.reduce<Bag>((bag, path) => dropEmptyAt(bag, path.split('.')) as Bag, properties);
+}
+
+function keptWhereRead(sent: unknown, stripped: unknown, read: unknown): unknown {
+  if (sent === stripped) return sent;
+  if (Array.isArray(sent) && Array.isArray(stripped)) {
+    const live = Array.isArray(read) ? (read as unknown[]) : [];
+    return sent.map((entry, i) => keptWhereRead(entry, stripped[i], live[i]));
+  }
+  if (!isBag(sent) || !isBag(stripped)) return stripped;
+  const live = isBag(read) ? read : {};
+  return Object.fromEntries(
+    Object.entries(sent)
+      .filter(([key]) => Object.hasOwn(stripped, key) || live[key] != null)
+      .map(([key, value]) => [
+        key,
+        Object.hasOwn(stripped, key) ? keptWhereRead(value, stripped[key], live[key]) : value,
+      ])
+  );
+}
+
+/**
+ * For comparing only: `sent` without the empty lists an update leaves out, where `read` omits them
+ * too. One AWS still holds entries in stays, or a stale read or an edit would go unseen.
+ */
+export function emptyListsAsRead<T extends Readonly<Bag>>(
+  resourceType: string,
+  sent: T,
+  read: Readonly<Bag> | undefined
+): T {
+  return keptWhereRead(sent, withoutRefusedEmptyLists(resourceType, sent, 'update'), read) as T;
 }

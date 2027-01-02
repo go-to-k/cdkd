@@ -41,10 +41,10 @@ import {
 } from '../../deployment/retryable-errors.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { parseCfnTimestamp } from '../../utils/cfn-timestamp.js';
+import { withoutRefusedEmptyLists } from '../refused-empty-lists.js';
 import {
   canonicalizeBudgetDriftBag,
   isPlainRecord,
-  withoutEmptyOperands,
   type BudgetListKind,
 } from './budgets-budget/shared.js';
 import { create, createPreflight } from './budgets-budget/create.js';
@@ -240,12 +240,10 @@ export class BudgetsBudgetProvider implements ResourceProvider {
         logicalId
       );
     }
-    const src = raw as Record<string, unknown>;
+    const { Budget } = withoutRefusedEmptyLists(resourceType, { Budget: raw }, 'update');
+    const src = Budget as Record<string, unknown>;
     const budget: Record<string, unknown> = { ...src, BudgetName: budgetName };
 
-    if (src['FilterExpression'] !== undefined) {
-      budget['FilterExpression'] = withoutEmptyOperands(src['FilterExpression']);
-    }
     if (src['BudgetLimit'] !== undefined) {
       budget['BudgetLimit'] = this.toSdkSpend(src['BudgetLimit']);
     }

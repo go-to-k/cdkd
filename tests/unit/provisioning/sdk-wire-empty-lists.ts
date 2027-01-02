@@ -209,6 +209,7 @@ export const EMPTY_LIST_SENDS: Readonly<Record<string, Readonly<Record<string, V
     UsernameAttributes: 'accepted',
   },
   'AWS::DLM::LifecyclePolicy': {
+    'Exclusions.ExcludeTags': 'unmeasured',
     'CrossRegionCopyConfiguration.Destinations': 'cfn-schema-refuses',
     CrossRegionCopyTargets: 'accepted',
     'Exclusions.ExcludeVolumeTypes': 'unmeasured',

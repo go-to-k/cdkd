@@ -173,14 +173,20 @@ expect "the NAT gateway" "$(gateway)" "$(printf 'available\ttwo')"
 expect "the vector indexes" "$(vector_indexes)" "by-vector,by-vector-two"
 expect "the trail's insights" "$(insights)" "ApiCallRateInsight,ApiErrorRateInsight"
 expect "the budget's limit" "$(budget 'to_number(BudgetLimit.Amount)')" "2000.0"
+expect "the budget's filter" "$(budget 'FilterExpression.Not.Dimensions.Values[0]')" "us-east-1"
 expect "the NAT gateway's id" "$(pid Nat)" "${NAT}"
 expect "the Cloud Map service's id" "$(pid Service)" "${SERVICE}"
 # The update removes the cache's empty SnapshotArns, which must not replace it.
 expect "the cache's creation time" "$(cache_created)" "${CACHE_CREATED}"
 assert_settled "the update" true
 
-echo "==> Phase 3: empty the index list again"
-env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
+echo "==> Phase 3: empty the index list again, and declare omitted lists empty"
+PHASE3="$(env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes 2>&1)" || {
+  echo "${PHASE3}"; echo "FAIL: phase 3: deploy failed" >&2; exit 1; }
+echo "${PHASE3}"
+if grep -E 'still shows the previous .*(Budget|InsightSelectors)' <<<"${PHASE3}"; then
+  echo "FAIL: phase 3: an empty list was reported as not applied" >&2; exit 1
+fi
 load_state
 expect "the table's index list" "$(table Table GlobalSecondaryIndexes)" "None"
 expect "the global table's index list" "$(table GlobalTable GlobalSecondaryIndexes)" "None"

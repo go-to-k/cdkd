@@ -1,5 +1,6 @@
 import { withClassicElbMirrors } from './elb-classic-mirrors.js';
 import { withUnsetListMember } from '../late-read-list-members.js';
+import { emptyListsAsRead } from '../refused-empty-lists.js';
 import { namesAsRead } from './own-arn-spelling.js';
 
 type Bag = Readonly<Record<string, unknown>>;
@@ -29,7 +30,11 @@ export function sentAsRead<T extends Bag>(
   return withKeyIds(
     resourceType,
     physicalId,
-    withUnsetListMember(resourceType, namesAsRead(physicalId, sent, read), read),
+    withUnsetListMember(
+      resourceType,
+      emptyListsAsRead(resourceType, namesAsRead(physicalId, sent, read), read),
+      read
+    ),
     (path, id) => valueAt(read, path) === id
   );
 }
@@ -46,7 +51,7 @@ export function sentAsReadLater<T extends Bag>(
   return withKeyIds(
     resourceType,
     physicalId,
-    withUnsetListMember(resourceType, mirrored, read),
+    withUnsetListMember(resourceType, emptyListsAsRead(resourceType, mirrored, read), read),
     (path) => !KEY_ARN.test(String(valueAt(read, path)))
   );
 }

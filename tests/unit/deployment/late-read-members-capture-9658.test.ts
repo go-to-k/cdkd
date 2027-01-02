@@ -86,6 +86,11 @@ const tag = (Key: string, Value: string, flag?: unknown) => ({
   ...(flag !== undefined && { PropagateAtLaunch: flag }),
 });
 
+const BUDGET = 'AWS::Budgets::Budget';
+const BUCKET = 'AWS::S3::Bucket';
+const REGION = { Dimensions: { Key: 'REGION', Values: ['us-east-1'] } };
+const budget = (FilterExpression: Bag) => ({ BudgetType: 'COST', FilterExpression });
+
 const RATE = 'ApiCallRateInsight';
 const ERRORS = 'ApiErrorRateInsight';
 const CASES: [string, string, string, unknown, unknown, unknown, boolean][] = [
@@ -94,6 +99,13 @@ const CASES: [string, string, string, unknown, unknown, unknown, boolean][] = [
   [TRAIL, 'InsightSelectors', 'a default filled in', [insight(RATE)], [insight(RATE, ['Management'])], [], true],
   [TRAIL, 'InsightSelectors', 'both', [insight(RATE, ['Management', 'Data']), insight(ERRORS)], [insight(RATE, ['Data', 'Management']), insight(ERRORS, ['Management'])], [], true],
   [TRAIL, 'InsightSelectors', 'the replaced categories', [insight(RATE)], [insight(RATE, ['Data'])], [insight(RATE, ['Data'])], false],
+  [TRAIL, 'InsightSelectors', 'an empty list', [insight(RATE, [])], [insight(RATE, ['Management'])], [], true],
+  [TRAIL, 'InsightSelectors', 'the categories an empty list replaced', [insight(RATE, [])], [insight(RATE, ['Data'])], [insight(RATE, ['Data'])], false],
+  [BUDGET, 'Budget', 'empty operands', budget({ ...REGION, And: [], Or: [] }), budget(REGION), budget(REGION), true],
+  [BUDGET, 'Budget', 'nested empty operands', budget({ Not: { ...REGION, And: [] } }), budget({ Not: REGION }), budget(REGION), true],
+  [BUDGET, 'Budget', 'the operands an empty list replaced', budget({ And: [] }), budget({ And: [REGION, REGION] }), budget({ And: [REGION, REGION] }), false],
+  [BUCKET, 'WebsiteConfiguration', 'the entries an empty list replaced', { IndexDocument: 'i', RoutingRules: [] }, { IndexDocument: 'i', RoutingRules: [{}] }, { IndexDocument: 'i', RoutingRules: [{}] }, false],
+  [BUCKET, 'WebsiteConfiguration', 'an empty list', { IndexDocument: 'i', RoutingRules: [] }, { IndexDocument: 'i' }, { IndexDocument: 'h' }, true],
   [TRAIL, 'InsightSelectors', 'a selector less', [insight(RATE), insight(ERRORS)], [insight(RATE, ['Management'])], [insight(RATE, ['Management'])], false],
   [GROUP, 'Tags', 'another order', [tag('a', '1', true), tag('b', '2', false)], [tag('b', '2', false), tag('a', '1', true)], [], true],
   [GROUP, 'Tags', 'a default filled in', [tag('a', '1')], [tag('a', '1', false)], [], true],
@@ -251,5 +263,34 @@ describe.each(['sdk', 'cc-api'] as const)('a deploy without a baseline, route %s
       expect(await pathsAfter(edited, unset)).toEqual([]);
       expect(await pathsAfter(unset, unset)).toEqual([]);
     });
+  });
+});
+
+/** Without a captured baseline, drift compares the template, which declares the list empty. */
+describe('a template baseline that declares a list empty', () => {
+  const driftOf = async (type: string, properties: Bag, aws: Bag): Promise<string[]> =>
+    (
+      await computeDriftChanges({
+        resource: { physicalId: 'p-1', resourceType: type, provisionedBy: 'sdk', attributes: {}, dependencies: [], properties },
+        logicalId: 'R',
+        provider: realAws.getProviderFor({ resourceType: type, provisionedBy: 'sdk' }).provider,
+        aws,
+        comparisonBaseline: properties,
+        resolvePrincipalUniqueId: async () => undefined,
+      })
+    ).map(({ path }) => path.split(/[.[]/)[0]!);
+
+  it.each<[string, string, unknown, unknown, unknown]>([
+    [TRAIL, 'InsightSelectors', [insight(RATE, [])], [insight(RATE, ['Management'])], [insight(RATE, ['Data'])]],
+    [BUDGET, 'Budget', budget({ Not: { ...REGION, And: [] }, Or: [] }), budget({ Not: REGION }), budget(REGION)],
+    [BUCKET, 'WebsiteConfiguration', { IndexDocument: 'i', RoutingRules: [] }, { IndexDocument: 'i' }, { IndexDocument: 'h' }],
+  ])('%s %s: drifts only where AWS holds another value', async (type, key, declared, held, edited) => {
+    expect(await driftOf(type, { [key]: declared }, { [key]: held })).toEqual([]);
+    expect(new Set(await driftOf(type, { [key]: declared }, { [key]: edited }))).toEqual(new Set([key]));
+  });
+
+  it('drifts where AWS holds entries in the list', async () => {
+    const declared = { Budget: budget({ ...REGION, And: [] }) };
+    expect(await driftOf(BUDGET, declared, { Budget: budget({ ...REGION, And: [REGION, REGION] }) })).toEqual(['Budget']);
   });
 });
