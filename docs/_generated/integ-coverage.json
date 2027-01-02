@@ -17092,6 +17092,7 @@
         "drift-cc-read-only-props",
         "drift-dependent-readers",
         "drift-revert",
+        "drift-revert-interrupt",
         "drift-revert-readback-placeholders",
         "drift-sdk-unset-keys",
         "dynamic-ref-cross-region",
@@ -17430,6 +17431,10 @@
         ],
         "drift-revert": [
           "l1"
+        ],
+        "drift-revert-interrupt": [
+          "l2",
+          "literal"
         ],
         "drift-revert-readback-placeholders": [
           "l1"
