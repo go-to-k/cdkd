@@ -4,7 +4,7 @@
  * declared value, and the snapshot taken after a fix-forward. A key of a map stays compared.
  */
 import { describe, expect, it } from 'vite-plus/test';
-import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
+import { calculateResourceDrift, equalModuloMask } from '../../../src/analyzer/drift-calculator.js';
 import { DEFAULT_WHEN_BLANK, wholeComparedPaths } from '../../../src/analyzer/drift-aws-spellings.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { buildRevertNewProperties } from '../../../src/cli/commands/drift/revert-payload.js';
@@ -108,6 +108,19 @@ describe('a declared empty value the read leaves out', () => {
       sentScalarTypes: await scalarTypeTreeFor(resourceType),
     });
     expect(drift?.stateValue).toEqual(sent.Tags);
+  });
+
+  it('keeps a masked list in the form that equals the read but for its masks', async () => {
+    const resourceType = 'AWS::ECS::TaskDefinition';
+    const environment = (Value: string) => [{ Name: 'P', Value }];
+    const sent = { ContainerDefinitions: [{ Name: 'c', User: '', Environment: environment('***') }] };
+    const read = { ContainerDefinitions: [{ Name: 'c', Environment: environment('live') }] };
+    const [drift] = calculateResourceDrift(sent, read, {
+      resourceType,
+      unionWalkObjects: true,
+      sentScalarTypes: await scalarTypeTreeFor(resourceType),
+    });
+    expect(equalModuloMask(drift?.stateValue, drift?.awsValue, '***')).toBe(true);
   });
 
   it('reads the list of the read once, not once for each element sent', async () => {

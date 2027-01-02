@@ -63,8 +63,9 @@ delete_kept_record() { # usage: delete_kept_record <hosted zone id> [record name
     --output json
 }
 
+NO_SNAPSHOT_DIR=""
 cleanup() {
-  [ -z "${NO_SNAPSHOT_DIR:-}" ] || rm -rf "${NO_SNAPSHOT_DIR}"
+  [ -z "${NO_SNAPSHOT_DIR}" ] || rm -rf "${NO_SNAPSHOT_DIR}"
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   rm -f "${LIVE_NS_STDERR:-}" 2>/dev/null || true
   rm -f "${IMPORT_MAP:-}" "${IMPORT_STDERR:-}" "${IMPORT_STDOUT:-}" 2>/dev/null || true

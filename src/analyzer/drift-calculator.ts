@@ -1,4 +1,7 @@
-import { mentionsDynamicReference } from '../deployment/secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  mentionsDynamicReference,
+} from '../deployment/secret-redaction/recorded-secrecy.js';
 import {
   canonicalizeIdArraysDeep,
   canonicalizeTagListsDeep,
@@ -159,8 +162,9 @@ export function calculateResourceDrift(
     );
   }
   if (reported === undefined) return drifts;
+  // A masked list stays in the form that compares equal to the read but for its masks.
   return drifts.map((drift) =>
-    Array.isArray(drift.stateValue)
+    Array.isArray(drift.stateValue) && !holdsMaskLeaf(drift.stateValue)
       ? { ...drift, stateValue: memberAt(reported, drift.keys ?? drift.path.split('.')) }
       : drift
   );
