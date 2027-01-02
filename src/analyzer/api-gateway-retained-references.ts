@@ -5,13 +5,14 @@ import type { DeleteOrderingResource } from './implicit-delete-deps.js';
 function scopedId(
   resource: DeleteOrderingResource,
   parent: 'ApiId' | 'RestApiId',
-  child: string
+  child: string,
+  childPattern = /^[a-z0-9]+$/
 ): string | undefined {
   const declared = resource.properties?.[parent];
   const observed = resource.observedProperties?.[parent];
   if (declared !== undefined && observed !== undefined && declared !== observed) return undefined;
   const api = declared ?? observed;
-  if (typeof api !== 'string' || !/^[a-z0-9]+$/.test(api) || !/^[a-z0-9]+$/.test(child))
+  if (typeof api !== 'string' || !/^[a-z0-9]+$/.test(api) || !childPattern.test(child))
     return undefined;
   // Cloud Control primaryIdentifier order differs: REST Deployment is DeploymentId first,
   // WebSocket Integration ApiId first.
@@ -50,6 +51,10 @@ export function retainedApiGatewayChild(
   if (holder.resourceType === 'AWS::ApiGateway::Stage' && key === 'DeploymentId') {
     const id = scopedId(holder, 'RestApiId', value);
     if (id) return [deployment, id];
+  }
+  if (holder.resourceType === 'AWS::ApiGateway::Stage' && key === 'DocumentationVersion') {
+    const id = scopedId(holder, 'RestApiId', value, /./);
+    if (id) return ['AWS::ApiGateway::DocumentationVersion', id];
   }
   if (holder.resourceType === 'AWS::ApiGatewayV2::Stage' && key === 'DeploymentId') {
     const id = scopedId(holder, 'ApiId', value);

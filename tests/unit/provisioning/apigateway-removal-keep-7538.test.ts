@@ -47,6 +47,7 @@ vi.mock('../../../src/utils/logger.js', () => {
   };
 });
 
+import { NotFoundException } from '@aws-sdk/client-api-gateway';
 import { ApiGatewayProvider } from '../../../src/provisioning/providers/apigateway-provider.js';
 
 const AUTHORIZER = 'AWS::ApiGateway::Authorizer';
@@ -210,7 +211,64 @@ describe('API Gateway removal keep (go-to-k/cdkd#7538)', () => {
       removedInThisDeploy: (t, id) => records.find(([rt, rid]) => rt === t && rid === id)?.[2],
     });
 
+    const DOC_VERSION = 'AWS::ApiGateway::DocumentationVersion';
+    const detachDoc = { op: 'replace', path: '/documentationVersion', value: '' };
+
+    it('detaches a documentation version removed with its setting; one kept since an earlier deploy is left to its delete (#10009)', async () => {
+      const removal = removing([DOC_VERSION, 'v1|api-1', { RestApiId: 'api-1' }]);
+      mockSend.mockResolvedValue({ documentationVersion: 'v1' });
+      await provider.update('Stage', 'live', STAGE, { ...STAGE_BASE }, { ...STAGE_BASE, DocumentationVersion: 'v1' }, {
+        ...removal,
+        recordObservedProperties: { DocumentationVersion: 'v1' },
+      });
+      await provider.update('Stage', 'live', STAGE, { ...STAGE_BASE, DeploymentId: 'dep-9' }, { ...STAGE_BASE }, {
+        ...removal,
+        recordObservedProperties: { DocumentationVersion: 'v1' },
+      });
+      expect(patches('UpdateStageCommand')).toEqual([
+        [detachDoc],
+        [{ op: 'replace', path: '/deploymentId', value: 'dep-9' }],
+      ]);
+    });
+
+    it('keeps a documentation version when another version, or the same one of another API, is removed (#10009)', async () => {
+      await provider.update('Stage', 'live', STAGE, { ...STAGE_BASE }, { ...STAGE_BASE, DocumentationVersion: 'v1' },
+        removing([DOC_VERSION, 'v2|api-1', {}], [DOC_VERSION, 'v1|api-other', {}])
+      );
+      expect(patches('UpdateStageCommand')).toEqual([]);
+    });
+
+    it.each([
+      ['DocumentationVersion', 'v1', DOC_VERSION, 'v1|api-1', { documentationVersion: 'v2' }],
+      ['ClientCertificateId', 'cert-1', 'AWS::ApiGateway::ClientCertificate', 'cert-1', { clientCertificateId: 'cert-2' }],
+      ['CanarySetting', { DeploymentId: 'dep-2' }, 'AWS::ApiGateway::Deployment', 'dep-2', { canarySettings: { deploymentId: 'dep-3' } }],
+    ])('leaves a %s moved by hand to another resource, or one it cannot read (#10009)', async (key, value, type, id, moved) => {
+      const update = () =>
+        provider.update('Stage', 'live', STAGE, { ...STAGE_BASE }, { ...STAGE_BASE, [key]: value },
+          removing([type, id, { RestApiId: 'api-1' }])
+        );
+      mockSend.mockResolvedValue(moved);
+      await update();
+      mockSend.mockImplementation((command: { constructor: { name: string } }) =>
+        command.constructor.name === 'GetStageCommand' ? Promise.reject(new Error('denied')) : Promise.resolve({})
+      );
+      await update();
+      expect(patches('GetStageCommand')).toHaveLength(2);
+      expect(patches('UpdateStageCommand')).toEqual([]);
+    });
+
+    it('a stage deleted outside cdkd still fails the update that lets its setting go (#10009)', async () => {
+      mockSend.mockRejectedValue(new NotFoundException({ message: 'Invalid stage identifier specified', $metadata: {} }));
+      await expect(
+        provider.update('Stage', 'live', STAGE, { ...STAGE_BASE }, { ...STAGE_BASE, DocumentationVersion: 'v1' },
+          removing([DOC_VERSION, 'v1|api-1', { RestApiId: 'api-1' }])
+        )
+      ).rejects.toThrow();
+      expect(patches('UpdateStageCommand')).toEqual([[detachDoc]]);
+    });
+
     it('detaches a kept client certificate and canary whose referents this deploy deletes', async () => {
+      mockSend.mockResolvedValue({ clientCertificateId: 'cert-1', canarySettings: { deploymentId: 'dep-2' } });
       await provider.update(
         'Stage',
         'live',
@@ -253,7 +311,7 @@ describe('API Gateway removal keep (go-to-k/cdkd#7538)', () => {
       expect(patches('UpdateStageCommand')).toEqual([]);
     });
 
-    it('an update in the deploy deleting a referent kept since an EARLIER deploy detaches it', async () => {
+    it('an update never detaches a referent kept since an EARLIER deploy: a rollback could not restore it (#10009)', async () => {
       await provider.update(
         'Stage',
         'live',
@@ -273,8 +331,6 @@ describe('API Gateway removal keep (go-to-k/cdkd#7538)', () => {
       );
       expect(patches('UpdateStageCommand')).toEqual([
         [
-          { op: 'replace', path: '/clientCertificateId', value: '' },
-          { op: 'remove', path: '/canarySettings' },
           { op: 'replace', path: '/deploymentId', value: 'dep-9' },
         ],
       ]);
@@ -299,6 +355,8 @@ describe('API Gateway removal keep (go-to-k/cdkd#7538)', () => {
     it('a template removing all seven sends nothing for them', async () => {
       await provider.update('Stage', 'live', STAGE, { ...STAGE_BASE }, STAGE_FULL);
       expect(patches('UpdateStageCommand')).toEqual([]);
+      // An update that lets nothing go pays no extra read.
+      expect(patches('GetStageCommand')).toEqual([]);
     });
 
     it('with a companion change, the update carries only that change', async () => {
