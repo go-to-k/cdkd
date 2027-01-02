@@ -122,7 +122,7 @@ export class RevertsAheadRun {
     if (this.waitsForRefused(op)) {
       this.refused.set(op, () => {
         logger.warn(
-          safeMsg`Rollback: ${shownLogicalId(op.logicalId)} was not rolled back: it waits for a resource that could not be rolled back`
+          safeMsg`Rollback: ${shownLogicalId(op.logicalId)} was not rolled back: the rollback was interrupted before it`
         );
         where.failedOps.add(op);
         result.failures++;

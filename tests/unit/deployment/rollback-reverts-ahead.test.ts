@@ -649,7 +649,7 @@ describe('the replay with reverts ahead of a failed update', () => {
     );
     expect(calls).toEqual(['update Tg4', 'update Tg', 'revert Svc']);
     for (const id of ['Tg2', 'Tg3']) {
-      expect(lines.some((line) => line.includes(`${id} was not rolled back`))).toBe(true);
+      expect(lines.some((line) => line.includes(`${id} was not rolled back: the rollback was interrupted`))).toBe(true);
     }
   });
 
