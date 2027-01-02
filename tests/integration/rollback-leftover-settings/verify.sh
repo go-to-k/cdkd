@@ -233,7 +233,7 @@ cleanup() {
 [ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 # Cleanup finds the resources by name, so each state bucket and region has its own names.
-export NAME_SUFFIX="$(printf '%s' "${STATE_BUCKET}/${REGION}" | shasum | cut -c1-8)"
+export NAME_SUFFIX="$(printf '%s' "${STATE_BUCKET}/${REGION}" | { shasum 2>/dev/null || sha1sum; } | cut -c1-8)"
 CHECK_DOMAIN="cdkd-rb-leftover-${NAME_SUFFIX}.example.com"
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT

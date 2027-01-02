@@ -437,7 +437,8 @@ describe('cdkd rollback does not write over a record rewritten mid-run with a di
    */
   const TWO_CREATES = {
     resources: {
-      A: { physicalId: 'pa', resourceType: TYPE, properties: {} },
+      // B waits for A's delete.
+      A: { physicalId: 'pa', resourceType: TYPE, properties: {}, dependencies: ['B'] },
       B: { physicalId: 'pb', resourceType: TYPE, properties: {} },
     },
     segment: {
@@ -471,6 +472,34 @@ describe('cdkd rollback does not write over a record rewritten mid-run with a di
     expect(warned).toContain("carries a 'region' of its own (a string)");
     expect(warned).not.toContain(BODY_REGION);
     expect((thrown as Error).message).not.toContain(BODY_REGION);
+  });
+
+  it('starts no further delete after the decline while independent ones are in flight', async () => {
+    const ids = Array.from({ length: 30 }, (_, i) => `N${i}`);
+    const h = install({
+      resources: Object.fromEntries(
+        ids.map((id) => [id, { physicalId: `p${id}`, resourceType: TYPE, properties: {} }])
+      ),
+      segment: {
+        initialDeploy: true,
+        operations: ids.map((logicalId) => ({
+          logicalId,
+          changeType: 'CREATE',
+          resourceType: TYPE,
+          physicalId: `p${logicalId}`,
+        })),
+      },
+      bodyRegion: KEY_REGION,
+      rereadBodyRegion: BODY_REGION,
+    });
+    const thrown = await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
+    // Those of the first 20 whose marker was saved before the decline, and none of the last 10.
+    expect(replayProvider.delete.mock.calls.length).toBeGreaterThan(0);
+    expect(replayProvider.delete.mock.calls.length).toBeLessThanOrEqual(20);
+    expect(h.popRollbackJournalSegment).not.toHaveBeenCalled();
+    expect(h.deleteState).not.toHaveBeenCalled();
+    expect((thrown as Error).constructor.name).toBe('PartialFailureError');
+    expect((thrown as Error).message).toContain('Rollback stopped');
   });
 
   it('does not replay an OLDER segment after the decline', async () => {

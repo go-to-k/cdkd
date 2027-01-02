@@ -55,7 +55,7 @@ export interface RollbackStepHooks {
   readonly flushEvidence: () => Promise<void>;
 }
 
-/** One save per step, in order; a marker save rides the same queue. */
+/** The saves run one at a time, in order; a marker save rides the same queue. */
 export function rollbackStepHooks(
   steps: RollbackStepSaves,
   progress: RollbackProgress
@@ -63,12 +63,21 @@ export function rollbackStepHooks(
   const { reverts } = steps;
   let chain: Promise<unknown> = Promise.resolve();
   let landed = false;
+  // Steps that run together share the save that has not started yet.
+  let waiting: { save: Promise<boolean>; onStart: Array<() => void> } | undefined;
   const queue = (onStart?: () => void): Promise<boolean> => {
+    if (waiting !== undefined) {
+      if (onStart !== undefined) waiting.onStart.push(onStart);
+      return waiting.save;
+    }
+    const starts = onStart === undefined ? [] : [onStart];
     const save = chain.then(async () => {
-      onStart?.();
+      waiting = undefined;
+      for (const start of starts) start();
       await steps.saveRecreatedCopies?.(progress);
       return steps.save(progress);
     });
+    waiting = { save, onStart: starts };
     chain = save.catch(() => undefined);
     return save;
   };
@@ -88,6 +97,7 @@ export function rollbackStepHooks(
     },
     saved: () => landed,
     flushEvidence: async () => {
+      waiting = undefined;
       const flush = chain.then(async () => {
         await steps.saveRecreatedCopies?.(progress);
         await steps.flushReads?.(progress);

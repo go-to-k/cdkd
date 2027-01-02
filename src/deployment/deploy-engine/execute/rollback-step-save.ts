@@ -164,12 +164,19 @@ export function rollbackStepSaves(
       if (!(await keepDisplacedKeys(currentState, progress.orphaned))) return false;
       // The holds saved before the first step stand until the rollback's last save.
       const stepState = withPendingHolds(
-        postRollbackStateOf(engine, stackName, currentState, reverts.overlay(newResources), {
-          orphans: progress.orphaned,
-          creates: progress.rolledBackCreates,
-          superseded: progress.superseded,
-          revisionMoves: progress.revisionMoves,
-        }),
+        // A copy: another step may drop its record while this one is being written or retried.
+        postRollbackStateOf(
+          engine,
+          stackName,
+          currentState,
+          { ...reverts.overlay(newResources) },
+          {
+            orphans: progress.orphaned,
+            creates: progress.rolledBackCreates,
+            superseded: progress.superseded,
+            revisionMoves: progress.revisionMoves,
+          }
+        ),
         holds
       );
       try {

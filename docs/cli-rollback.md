@@ -475,8 +475,8 @@ subscription to the rollback's `Subscribe`).
 - **No terminal.** Reaching the prompt without a terminal is refused with
   `NON_INTERACTIVE_CONFIRM` and exit `1`. Pass `--force` or `-y`; piping `y`
   in does not work.
-- **{kbd:ctrl+c} or SIGTERM.** The rollback stops after the current operation,
-  keeps the journal and exits `2`.
+- **{kbd:ctrl+c} or SIGTERM.** The rollback starts no further operation, waits
+  for the running ones, keeps the journal and exits `2`.
 
 The full cross-command table is in the [CLI Reference](cli-reference.md).
 

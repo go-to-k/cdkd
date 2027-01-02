@@ -647,7 +647,7 @@ describe('a copy the rollback leaves live is a reader of what it reads (#9651)',
     const created = (logicalId: string): CompletedOperation =>
       ({ logicalId, changeType: 'CREATE', resourceType: SSM, provisionedBy: 'sdk', physicalId: `${logicalId}-1`, properties: {}, reads: [] }) as CompletedOperation;
     const state = {
-      P: record('P-1', {}, { resourceType: SSM }),
+      P: record('P-1', {}, { resourceType: SSM, dependencies: ['Q'] }),
       Q: record('Q-1', {}, { resourceType: SSM }),
     };
     const stamped: string[] = [];

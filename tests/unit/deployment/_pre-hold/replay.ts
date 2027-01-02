@@ -742,6 +742,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                   };
                   const failedOpOptions = {
                     afterOp: saveAfterStep,
+                    // It saves once per step, never for two at once.
+                    concurrency: 1,
                     stepSaved: () => stateSaved && !displacedUnsaved,
                     isInterrupted: () => interrupted,
                     ...cleanup,

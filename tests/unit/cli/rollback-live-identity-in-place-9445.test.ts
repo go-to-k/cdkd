@@ -92,7 +92,8 @@ const twoCarried = (): World => {
     ...createU,
     changeType: 'UPDATE',
     properties: { DisplayName: 'u1b' },
-    previousState: rec('role-ud', 'u1'),
+    // Independent reverts run together; U's is to run after T's.
+    previousState: { ...rec('role-ud', 'u1'), dependencies: ['T'] },
   } as CompletedOperation;
   const w = world();
   return {

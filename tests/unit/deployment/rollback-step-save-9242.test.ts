@@ -132,6 +132,20 @@ describe('a step save of the automatic rollback (#9242)', () => {
     expect(engine.stateBackend.saveState).toHaveBeenCalledTimes(1);
   });
 
+  it('sends again the records it began with, whatever another step drops meanwhile', async () => {
+    const ref: { records?: Record<string, ResourceState> } = {};
+    const { steps, bodies, engine, newResources } = setup(async () => {
+      // Another step's delete lands while this write is failing.
+      delete ref.records!['U'];
+      throw new Error('socket hang up');
+    });
+    ref.records = newResources;
+    steps.reverts.done('U');
+    await steps.save(progress());
+    expect(engine.stateBackend.saveState).toHaveBeenCalled();
+    for (const body of bodies()) expect(Object.keys(body.resources).sort()).toEqual(['Key', 'U']);
+  });
+
   it('stops every later step save, and keeps the journal, when a re-create link is not saved (#9741)', async () => {
     const engine = engineWith(async () => 'etag-2');
     Object.assign(engine, { options: {} });
