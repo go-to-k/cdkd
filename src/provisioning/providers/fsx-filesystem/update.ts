@@ -73,6 +73,7 @@ function settledPrevious(
     context.unsettledForwardValues?.[key],
     ...(context.sentByFailedUpdates ?? []).map((side) => side[key]),
   ];
+  const members = context.unsettledItems?.get(key + '.UpdateMembers');
   const prev = { ...previous };
   if (recorded && typeof recorded === 'object') {
     for (const member of Object.keys(previous)) {
@@ -94,13 +95,16 @@ function settledPrevious(
     if (
       recorded &&
       typeof recorded === 'object' &&
-      !context.unsettledItems?.get(key + '.UpdateMembers')?.has(member) &&
-      sides.every(
-        (side) =>
-          !side ||
-          typeof side !== 'object' ||
-          JSON.stringify((side as Config)[member]) === JSON.stringify(desired[member])
-      )
+      // Older reverts and stale reads can mark the block without saying what changed.
+      (members?.size || context.fsxRoutes?.failedDeclaration) &&
+      !members?.has(member) &&
+      (context.fsxRoutes?.failedDeclaration === 'unconfirmed' ||
+        sides.every(
+          (side) =>
+            !side ||
+            typeof side !== 'object' ||
+            JSON.stringify((side as Config)[member]) === JSON.stringify(desired[member])
+        ))
     ) {
       prev[member] = desired[member];
       untouched.add(member);
@@ -216,7 +220,7 @@ export async function update(
       ? variantInputs(variantConfigKey, desired, previous, context)
       : ([{}, {}] as [Config, Config]);
     const deadline = sdkWaitDeadline(sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs));
-    let preservedAbsences: readonly string[] | undefined;
+    let priorAbsences: readonly string[] | undefined;
     let retained: Pick<
       ResourceUpdateResult,
       'retainedFsxRouteTableIds' | 'fsxRouteScope' | 'fsxRouteAttempts'
@@ -254,9 +258,10 @@ export async function update(
           physicalId
         );
       const attempts = history?.attempts ?? [];
-      preservedAbsences = history?.acceptedAbsent?.filter(
-        (id) => (declared ?? managed)?.includes(id) && attempts.every((ids) => ids.includes(id))
+      priorAbsences = history?.acceptedAbsent?.filter((id) =>
+        attempts.every((ids) => ids.includes(id))
       );
+      const preservedAbsences = priorAbsences?.filter((id) => (declared ?? managed)?.includes(id));
       const reverting = context?.unsettledProperties?.has(key)
         ? context.unsettledItems?.get(key + '.RouteTableIds')
         : undefined;
@@ -451,8 +456,9 @@ export async function update(
           variantDiff['RemoveRouteTableIds'] !== undefined);
       if (routeWrite) {
         context?.markUnsettled?.(variantConfigKey);
-        // These are already managed IDs. No new association is evidence until AWS accepts it.
-        const kept = preservedAbsences?.filter(
+        context?.markAttempted?.(variantConfigKey + '.UpdateMembers', ['RouteTableIds']);
+        // A refusal leaves every prior absence in effect, even for IDs the request drops.
+        const kept = priorAbsences?.filter(
           (id) => !context?.maskSecrets || context.maskSecrets(id) === id
         );
         if (kept?.length) context?.markAttempted?.(variantConfigKey + '.RouteTableIds', kept);

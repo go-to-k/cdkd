@@ -56,7 +56,7 @@ export interface UpdateContext extends SecretMaskingContext {
         managed: readonly string[] | undefined;
         attempts: readonly string[][];
         unverified?: boolean;
-        failedDeclaration?: boolean;
+        failedDeclaration?: 'accepted' | 'unconfirmed';
         acceptedAbsent?: readonly string[];
         undoAdoption?: 'pending' | 'settled';
       }

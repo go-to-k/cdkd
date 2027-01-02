@@ -101,7 +101,7 @@ before, so an older cdkd that reads them today still can.
 | 17 | `noEchoValueMacs`: a KMS MAC of each `NoEcho` parameter value a property was last sent, so an unchanged value is not re-sent ([Comparing a value AWS does not report](state-management-secrets.md#how-a-deploy-compares-a-masked-value)). Written only for a record that holds one |
 | 18 | `versionsSent` in `referenceProvenance`: the recorded secret version of a reference was sent to AWS, so an update can leave an unchanged write-only value unsent. Written only for a record that holds one |
 | 19 | `heldForCredentialReaders` on a `supersededResources` entry: the old copy of a replaced credential, such as an access key, kept while a reader may still hold it. Written only for a record that holds one |
-| 20 | An [FSx file system](supported-resources-type-notes.md#fsx-file-systems) keeps its managed routes in `retainedFsxRouteTableIds` during omission and accepted additions or routes a rollback may restore in `unsettledItems` |
+| 20 | An [FSx file system](supported-resources-type-notes.md#fsx-file-systems) keeps its managed routes in `retainedFsxRouteTableIds` during omission. Pending association IDs or configuration member names in `unsettledItems` also require this version |
 
 [What a state record contains](state-management.md#what-a-state-record-contains)
 says what each field means. The contributor page

@@ -608,7 +608,7 @@ reads ([below](#minreaderversion-reading-a-newer-record-read-only)).
 | 17 | `noEchoValueMacs` on each resource; written only for a state that holds one, else 16 |
 | 18 | `referenceProvenance[token].versionsSent`; written only for a state that holds one, else 17 or 16 |
 | 19 | `heldForCredentialReaders` on a superseded entry; written only for a state that holds one, else 18, 17 or 16 |
-| 20 | Managed FSx routes retained during omission, or route IDs in `unsettledItems` during an update or rollback |
+| 20 | Managed FSx routes retained during omission, or pending route IDs or configuration member names in `unsettledItems` during an update or rollback |
 
 `version: 2` and `version: 4` have no section of their own below: the first is
 the key layout every later section assumes, and the second is described with
@@ -2168,8 +2168,9 @@ of the previous and attempted associations remain after FSx settles.
 Before reverting an in-place update, cdkd saves the route IDs the
 rollback can restore under `OntapConfiguration.RouteTableIds` or
 `OpenZFSConfiguration.RouteTableIds` in `unsettledItems`. A forward update
-first records managed IDs whose absence the operator accepted and whose
-declaration did not change. It records additions under the same keys only
+first records managed IDs whose absence the operator accepted. A rejected
+request cannot cancel that decision, even if it dropped an ID from the
+list. The update records additions under the same keys only
 once FSx accepts the request, so a failed wait cannot hide an association
 from rollback. These candidates
 stay with the marked file system even if another deploy fails and the
@@ -2179,10 +2180,12 @@ can contribute to the managed set. A rollback of that retry also checks
 the current record for retained IDs. Other associations remain visible as
 drift and do not prevent the update from settling.
 
-When the update can also change sibling settings, the corresponding
-`UpdateMembers` entry in `unsettledItems` records their names, never their
-values. Recovery checks those settings after FSx settles. A route-only
-request leaves changes to unrelated settings visible as drift.
+The corresponding `UpdateMembers` entry in `unsettledItems` names
+`RouteTableIds` for a route update and any settings written alongside it.
+It stores names only. A route-only request leaves changes to unrelated
+settings visible as drift. A pending configuration with no evidence of
+what changed, such as an interrupted rollback from an older writer, still
+requires checking the declared settings against FSx.
 
 This evidence can occur in resources, orphans and superseded copies.
 The retained list, pending routes and sibling marks each require version 20.

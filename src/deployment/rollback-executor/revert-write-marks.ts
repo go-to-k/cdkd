@@ -81,9 +81,8 @@ export class RevertWriteMarks {
           if (String(target['DeploymentType']).startsWith('MULTI_AZ_')) {
             const members = [...(VARIANT_MUTABLE_SUBPROPS[key] ?? [])].filter(
               (member) =>
-                member !== 'RouteTableIds' &&
                 member !== 'FsxAdminPassword' &&
-                target[member] !== undefined &&
+                (member === 'RouteTableIds' || target[member] !== undefined) &&
                 !deepEqual(target[member], from[member])
             );
             if (members.length) marks.set(key + '.UpdateMembers', members);

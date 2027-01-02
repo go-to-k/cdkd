@@ -243,7 +243,37 @@ UndoOrRetry ==
 ForwardAbsence == phase = "recovered" => live = (target \ A) \cup External
 OnlySent == phase = "routeDone" => capacity = 512
 
-Next == AddAfterAcceptance \/ RecoverAddition \/ RouteOnly \/ UndoOrRetry \/ RefreshRevert \/ RedeployB \/ ConfirmMaintenance \/ AcceptAttempt \/ UndoAttempt \/ InterruptMaintenance \/ CaptureList \/ AcceptChange \/ UndoMaintenance \/ CaptureDefault \/ TagFailure \/ LaggingRead \/ Adopt \/ UndoAdoption \/ (UNCHANGED capacity /\ (Refused \/ Replay)) \/ LateApplication \/ (UNCHANGED capacity /\ (RollbackRetry \/ Omit \/ Edit \/ Settle \/ Finish \/ NewerUpdate \/ PopRestored \/ InterruptRevert \/ RetryFailure \/ ResumeDeploy))
+(* Rejection leaves the pre-request decision intact even if the attempted
+   list dropped A. Neither a retry of A nor rollback may add it. *)
+RefuseAfterAcceptance ==
+  /\ phase = "accepted" /\ managed = A /\ live = External
+  /\ phase' = "denied" /\ target' \in {{}, B, A \cup B}
+  /\ managed' = IF Mode = "keepCommon" THEN managed \cap target' ELSE managed
+  /\ UNCHANGED <<live, known, capacity>>
+
+UndoDenied ==
+  /\ phase = "denied" /\ phase' = "restoredDenied" /\ target' = A
+  /\ live' = live \cup (target' \ managed)
+  /\ capacity' = IF Mode = "reverseDenied" THEN 256 ELSE capacity
+  /\ UNCHANGED <<managed, known>>
+
+DeniedPreserves == phase = "restoredDenied" => (live = External /\ capacity = 512)
+
+(* A stale read after a successful throughput update and a pre-v20
+   interrupted rollback both leave a key with no member-level evidence. *)
+UnknownWrite ==
+  /\ phase = "declare" /\ known /\ target = A
+  /\ phase' \in {"late", "oldRevert"}
+  /\ UNCHANGED <<known, managed, target, capacity, live>>
+
+RepairUnknown ==
+  /\ phase \in {"late", "oldRevert"} /\ phase' = "caughtUp"
+  /\ capacity' = IF Mode = "assumeRouteOnly" THEN capacity ELSE 512
+  /\ UNCHANGED <<known, managed, target, live>>
+
+UnknownResends == phase = "caughtUp" => capacity = 512
+
+Next == UnknownWrite \/ RepairUnknown \/ RefuseAfterAcceptance \/ UndoDenied \/ AddAfterAcceptance \/ RecoverAddition \/ RouteOnly \/ UndoOrRetry \/ RefreshRevert \/ RedeployB \/ ConfirmMaintenance \/ AcceptAttempt \/ UndoAttempt \/ InterruptMaintenance \/ CaptureList \/ AcceptChange \/ UndoMaintenance \/ CaptureDefault \/ TagFailure \/ LaggingRead \/ Adopt \/ UndoAdoption \/ (UNCHANGED capacity /\ (Refused \/ Replay)) \/ LateApplication \/ (UNCHANGED capacity /\ (RollbackRetry \/ Omit \/ Edit \/ Settle \/ Finish \/ NewerUpdate \/ PopRestored \/ InterruptRevert \/ RetryFailure \/ ResumeDeploy))
 Spec == Init /\ [][Next]_vars
 RefreshedRetry == phase = "resumed" => live = B \cup External
 AcceptanceSettles == phase = "confirmed" => capacity = 256

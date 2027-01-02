@@ -63,8 +63,8 @@ export function restoredObservedContext(
     if (attempted && Object.hasOwn(attempted, 'RouteTableIds')) {
       const ids = routeIds(attempted['RouteTableIds']);
       const prior = routes.managed;
-      routes.failedDeclaration =
-        !ids || !prior || prior.length !== ids.length || ids.some((id) => !prior.includes(id));
+      if (!ids || !prior || prior.length !== ids.length || ids.some((id) => !prior.includes(id)))
+        routes.failedDeclaration = operation?.acceptedWrite ? 'accepted' : 'unconfirmed';
     }
     if (operation?.acceptedWrite && attempted && routes.failedDeclaration) {
       const ids = routeIds(attempted['RouteTableIds']);
