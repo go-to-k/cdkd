@@ -15,17 +15,17 @@ alb-advanced	2026-11-29T14:47:59Z	PASS	145	standard	rc ok, orph clean; #7208 ful
 alb-listener-rule-update	2026-12-30T13:45:40Z	PASS	1093	verify.sh	PR 9840 at 61515fea49 (us-west-2): rc ok, orph clean
 amazonmq-rabbitmq-update	2027-01-01T11:12:40Z	PASS	3090	verify.sh	PR 9958 at 84eed4ed0b: rc ok, orph clean
 api-cognito	2026-11-29T13:01:46Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
-api-gateway-retained-references	2026-12-23T15:26:04Z	PASS	216	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
-apigateway	2026-12-26T14:57:10Z	PASS	160	verify.sh	PR 9409 at 0c826d3dd: rc ok, orph clean
+api-gateway-retained-references	2027-01-02T09:33:24Z	PASS	266	verify.sh	PR #10012 at ec76b70bdd: us-east-1, rc ok, orph clean
+apigateway	2027-01-02T09:43:19Z	PASS	176	verify.sh	PR #10012 at ec76b70bdd: us-east-1, rc ok, orph clean
 apigatewayv2-update-removal	2026-12-28T17:39:36Z	PASS	369	verify.sh	PR 9642: rc ok, orph clean
 apigw-cloudwatch-role-redeploy	2026-12-15T08:36:31Z	PASS	352	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
-apigw-deployment-stage-update	2026-12-30T22:49:00Z	PASS	376	verify.sh	PR 9843 at 39634bb196: rc ok, orph clean
+apigw-deployment-stage-update	2027-01-02T09:35:24Z	PASS	386	verify.sh	PR #10012 at ec76b70bdd: us-east-1, rc ok, orph clean
 apigw-endpoint-type-rollback	2027-01-02T03:23:19Z	PASS	217	verify.sh	PR #9988 at b07870f2f3: us-west-2, rc ok, orph clean
 apigw-gateway-response	2026-12-26T05:37:57Z	PASS	95	verify.sh	us-east-1, PR #9376; rc ok, orph clean
 apigw-parallel-deployments	2026-12-06T06:42:44Z	PASS	70	verify.sh	final sha 6ea640986, rc ok, orph clean
 apigw-restapi-spec	2026-12-26T05:53:46Z	PASS	942	verify.sh	us-east-1, PR #9376; rc ok, orph clean
-apigw-stage-api-replacement	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
-apigw-stage-props	2027-01-02T09:06:48Z	PASS	727	verify.sh	issue 10009; rc ok, orph clean
+apigw-stage-api-replacement	2027-01-02T09:30:48Z	PASS	110	verify.sh	PR #10012 at ec76b70bdd: us-east-1, rc ok, orph clean
+apigw-stage-props	2027-01-02T09:40:18Z	PASS	687	verify.sh	PR #10012 at ec76b70bdd: us-east-1, rc ok, orph clean
 apigw-stage-throttling	2026-12-30T14:56:10Z	PASS	321	verify.sh	PR 9850 at b45741d697: rc ok, orph clean (API Gateway re-created the access log group by a late write; deleted)
 apigw-usage-plan-key	2026-11-29T12:35:07Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-vpclink-integration-target	2026-11-29T10:45:48Z	PASS	282	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -64,8 +64,8 @@ budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 f
 cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
 cc-abandoned-create-resume	2026-12-22T11:03:00Z	PASS	596	verify.sh	#8872 5b73b5517 rc ok, orph clean, us-east-1, step G ok
 cc-aoss-index-refresh-interval	2026-12-23T05:08:24Z	PASS	315	verify.sh	PR 8978 at 7e151573; rc ok, orph clean; own bucket
-cc-api-fallback	2027-01-02T06:57:40Z	PASS	325	verify.sh	us-east-1, VM rx --integ --scoped: rc ok, orph clean
-cc-api-fallback-transitions	2027-01-02T02:12:13Z	PASS	74	verify.sh	PR #9988 at e9116cc1ab: us-west-2, rc ok, orph clean
+cc-api-fallback	2027-01-02T09:35:09Z	PASS	371	verify.sh	PR #10012 at ec76b70bdd: us-east-1, rc ok, orph clean
+cc-api-fallback-transitions	2027-01-02T09:31:15Z	PASS	140	verify.sh	PR #10012 at ec76b70bdd: us-east-1, rc ok, orph clean
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-capacity-reservation-end-date	2026-12-20T14:59:54Z	PASS	85	verify.sh	rc ok, orph clean (batch11 #8741)
 cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
@@ -467,7 +467,7 @@ kms-pending-deletion	2026-12-21T04:28:46Z	PASS	85	verify.sh	rc ok, orph clean
 kvs-import-source-replace	2026-12-22T05:46:07Z	PASS	73	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 lakeformation-data-lake-settings	2026-12-23T16:42:00Z	PASS	171	verify.sh	PR 9012 (part of 9018 at d67336d29)
 lakeformation-role-switch	2027-01-01T06:19:46Z	PASS	215	verify.sh	us-east-1, #9940 / #9944 at 914c60b664; rc ok, orph clean
-lambda	2027-01-02T03:28:01Z	PASS	98	verify.sh	PR #9988 at b07870f2f3: us-west-2, rc ok, orph clean
+lambda	2027-01-02T09:45:56Z	PASS	156	verify.sh	PR #10012 at ec76b70bdd: us-east-1, rc ok, orph clean
 lambda-accelerator-config	2026-12-24T12:16:52Z	PASS	1083	verify.sh	PR #9136; rc ok, orph clean
 lambda-alias-provisioned-concurrency	2026-12-15T12:28:41Z	PASS	261	verify.sh	67ae2269a rc ok, orph clean
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -645,7 +645,7 @@ recreate-renamed-logs-delivery	2026-12-29T19:34:12Z	PASS	155	verify.sh	PR 9718: 
 recreate-sdk-generated-name-readers	2026-12-24T12:09:00Z	PASS	150	verify.sh	rc ok, orph clean
 recreate-sns-topic-subscriptions	2026-12-30T10:34:39Z	PASS	216	verify.sh	rc ok, orph clean (#9802)
 recreate-target-readers	2026-12-28T18:46:18Z	PASS	100	verify.sh	#9643: rc ok, orph clean
-recreate-via-cc-api	2027-01-02T06:57:40Z	PASS	257	verify.sh	us-east-1, VM rx --integ --scoped: rc ok, orph clean
+recreate-via-cc-api	2027-01-02T09:32:10Z	PASS	195	verify.sh	PR #10012 at ec76b70bdd: us-east-1, rc ok, orph clean
 recreate-via-sdk-provider	2026-12-28T18:46:18Z	PASS	130	verify.sh	#9643: rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-12-23T16:51:30Z	PASS	863	verify.sh	PR 9012
