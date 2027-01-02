@@ -14,8 +14,6 @@ interface EarlyRead<R> {
   outcome: { value: R } | { error: unknown };
   /** A provider can swallow a throttle and answer without the keys it could not read. */
   throttled: boolean;
-  /** The SDK sent a call again, as it does first when a service throttles. */
-  slowed: boolean;
   /** Reading again can answer better. */
   unsettled: boolean;
   warnings: string[];
@@ -23,7 +21,6 @@ interface EarlyRead<R> {
 
 interface StartedRead<R> {
   service: string;
-  limit: number;
   read: Promise<EarlyRead<R>>;
 }
 
@@ -41,23 +38,26 @@ const isAnswer = (error: unknown): boolean =>
   error instanceof IncompleteReadError ||
   isNoReadHandlerError(error);
 
-async function readEarly<R>(read: () => Promise<R>): Promise<EarlyRead<R>> {
+/** `onSlowed`: the SDK sent a call again, as it does first when a service throttles, or gave up. */
+async function readEarly<R>(
+  read: () => Promise<R>,
+  onSlowed: () => void = () => {}
+): Promise<EarlyRead<R>> {
   const warnings: string[] = [];
   let throttled = false;
-  let slowed = false;
   let unsettled = false;
   const failed = (error: unknown): void => {
-    throttled ||= isThrottlingError(error);
+    if (isThrottlingError(error)) {
+      throttled = true;
+      onSlowed();
+    }
     unsettled ||= throttled || isTransientReadFailure(error);
-  };
-  const resent = (): void => {
-    slowed = true;
   };
   let outcome: EarlyRead<R>['outcome'];
   try {
     const value = await withWarningSink(
       ({ message }) => warnings.push(message),
-      () => withCallNotes({ failed, resent }, async () => read())
+      () => withCallNotes({ failed, resent: onSlowed }, async () => read())
     );
     outcome = { value };
   } catch (error) {
@@ -65,7 +65,7 @@ async function readEarly<R>(read: () => Promise<R>): Promise<EarlyRead<R>> {
     unsettled ||= !isAnswer(error);
     outcome = { error };
   }
-  return { outcome, throttled, slowed: slowed || throttled, unsettled, warnings };
+  return { outcome, throttled, unsettled, warnings };
 }
 
 /**
@@ -84,12 +84,19 @@ export function createReadAhead<R>(
   const limitOf = (service: string): number => serviceLimits.get(service) ?? DRIFT_READS_AT_ONCE;
   let atOnce = 1;
   let next = 0;
+  let running = 0;
 
-  const start = (service: string, read: () => Promise<R>): StartedRead<R> => ({
-    service,
-    limit: limitOf(service),
-    read: readEarly(read),
-  });
+  const start = (service: string, read: () => Promise<R>): StartedRead<R> => {
+    const limit = limitOf(service);
+    // Reads started under the same limit met the same throttle: they lower it once.
+    const onSlowed = (): void => {
+      if (running > 1 && limit === limitOf(service)) {
+        serviceLimits.set(service, Math.max(1, Math.floor(limit / 2)));
+      }
+    };
+    running++;
+    return { service, read: readEarly(read, onSlowed).finally(() => running--) };
+  };
 
   const startNext = (current: number, currentService: string): void => {
     for (const [logicalId, { read }] of early) {
@@ -100,10 +107,10 @@ export function createReadAhead<R>(
     for (; early.size < atOnce - 1 && next < order.length; next++) {
       const [logicalId, resource] = order[next]!;
       const service = serviceOf(resource.resourceType);
-      const running =
+      const ofService =
         [...early.values()].filter((other) => other.service === service).length +
         (service === currentService ? 1 : 0);
-      if (running >= limitOf(service)) return;
+      if (ofService >= limitOf(service)) return;
       const read = readOf(logicalId, resource);
       if (read !== undefined) early.set(logicalId, start(service, read));
     }
@@ -133,17 +140,16 @@ export function createReadAhead<R>(
       const alone = startedEarly === undefined && early.size === 0;
       let answer = await started.read;
       if (answer.throttled) atOnce = 1;
-      // Reads started under the same limit met the same throttle: they lower it once.
-      if (answer.slowed && !alone && started.limit === limitOf(service)) {
-        serviceLimits.set(service, Math.max(1, Math.floor(started.limit / 2)));
-      }
       if (answer.unsettled && !alone) {
         // The read sent again must not meet the throttle the early ones cause.
         await idle();
         const again = await readEarly(readNow);
         // A provider that warns once per cause said it in the first read.
         if (again.unsettled && again.warnings.length === 0) again.warnings.push(...answer.warnings);
-        if ('value' in again.outcome || 'error' in answer.outcome) answer = again;
+        // A throttle goes to the walk, which waits and reads again.
+        if ('value' in again.outcome || 'error' in answer.outcome || again.throttled) {
+          answer = again;
+        }
       }
       for (const warning of answer.warnings) getLogger().warn(warning);
       return settled(answer);

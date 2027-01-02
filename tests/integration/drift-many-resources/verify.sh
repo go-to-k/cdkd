@@ -108,6 +108,13 @@ expect_drift "|0|${RESOURCES}" "no drift after --revert"
 
 echo "==> Destroy and verify nothing is left"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
+# The list can show a deleted queue for up to a minute.
+for _ in $(seq 1 18); do
+  LEFT=$(aws sqs list-queues --region "${REGION}" --queue-name-prefix "${STACK}-Queue" --query 'length(QueueUrls || `[]`)' --output text)
+  [ "${LEFT}" = 0 ] && break
+  sleep 5
+done
+[ "${LEFT}" = 0 ] || { echo "FAIL: ${LEFT} queues ${STACK}-Queue* still exist" >&2; exit 1; }
 for url in "${FIRST_URL}" "${SECOND_URL}"; do
   assert_gone "queue ${url##*/} still exists" aws sqs get-queue-attributes --region "${REGION}" --queue-url "${url}" --attribute-names QueueArn
 done

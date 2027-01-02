@@ -65,6 +65,7 @@ type Behavior =
   | 'busyCut'
   | 'warnsOnce'
   | 'busyPartly'
+  | 'busyPartlyThenThrottled'
   | 'busySlow';
 
 const BEHAVIORS: readonly Behavior[] = [
@@ -83,6 +84,7 @@ const BEHAVIORS: readonly Behavior[] = [
   'busyCut',
   'warnsOnce',
   'busyPartly',
+  'busyPartlyThenThrottled',
   'busySlow',
 ];
 
@@ -153,6 +155,15 @@ function world(rows: readonly Row[]) {
             cutOnce.add(logicalId);
             noteAcceptedCall({ clientName: 'X', commandName: 'DescribeX', error: throttle() });
           }
+          return answer;
+        case 'busyPartlyThenThrottled':
+          if (others > 0) {
+            noteAcceptedCall({ clientName: 'X', commandName: 'DescribeX', error: throttle() });
+            context?.unreadKeys?.add('Mode');
+            cutOnce.add(logicalId);
+            return { Size: 1 };
+          }
+          if (cutOnce.delete(logicalId)) throw throttle();
           return answer;
         case 'busySlow':
           if (others > 0) {
@@ -280,7 +291,7 @@ describe('drift reads ahead (#10020)', () => {
     expect(new Set(run.started).size).toBe(60);
   });
 
-  it.each(['busyThrows', 'busySwallows'] as const)(
+  it.each(['busyThrows', 'busySwallows', 'busyPartlyThenThrottled'] as const)(
     'compares every resource of a service that throttles parallel reads (%s)',
     async (behavior) => {
       const run = await drift(rowsOf(40, behavior), false);
