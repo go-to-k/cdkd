@@ -3638,6 +3638,11 @@
       "scenarios": []
     },
     {
+      "name": "no-wait-refused-dependents",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "nodejs-function",
       "annotated": false,
       "scenarios": []
@@ -6299,6 +6304,7 @@
     "no-wait-agentcore-runtime-v2",
     "no-wait-cr-nat-egress",
     "no-wait-getatt-rds-endpoint",
+    "no-wait-refused-dependents",
     "nodejs-function",
     "noecho-named-producer",
     "noecho-parameter-masking",

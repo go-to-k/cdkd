@@ -65,8 +65,9 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     reason: 'one bounded wait for another stack\'s write; the caller checks the deadline right after it',
   },
   'src/deployment/retry.ts': {
-    count: 1,
-    reason: "withRetry's default sleep; stopAtResourceDeadline slices it",
+    count: 2,
+    reason:
+      "withRetry's default sleep; stopAtResourceDeadline slices it. untilStopped's interrupt poll, cleared when its wait ends",
   },
   'src/deployment/diagnosis/run.ts': {
     count: 3,
@@ -299,6 +300,10 @@ const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
 };
 
 const RESTORE_NOT_KEPT_GOING: Record<string, { count: number; reason: string }> = {
+  'src/provisioning/providers/elasticache/cache-cluster.ts': {
+    count: 1,
+    reason: "the refused delete's own resend, not a compensation; it must stop at the deadline",
+  },
   'src/deployment/deploy-engine/create-over-leftover.ts': { count: 1, reason: "re-sends the refused create once this resource's own leftover is deleted; nothing undone" },
   'src/deployment/deploy-engine/signal-receiver.ts': { count: 3, reason: "engine-level, not under a per-resource deadline" },
   'src/deployment/refused-undo.ts': { count: 1, reason: "re-sends the refused update with less to undo; checks the deadline first" },

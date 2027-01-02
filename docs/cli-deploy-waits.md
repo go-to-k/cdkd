@@ -38,14 +38,25 @@ A skipped wait still runs, later in the same deploy, in three cases:
   the internet through a NAT gateway, which the CDK expresses only through
   the subnet's default route.
 
-- **A call AWS refuses until the resource is ready.** This case is added per
-  type, only where AWS was measured to refuse the call:
+- **A call AWS refuses until the resource is ready.** When AWS refuses to
+  create or update a resource and something it depends on directly is not
+  ready, cdkd waits for that resource and sends the call once more. The
+  refused resource can be of any type. Examples are the secret attachment of an RDS instance
+  that is still `creating`, a target group or a route that points at an EC2
+  instance that is still `pending`, and a VPC endpoint service on a Network
+  Load Balancer that is still `provisioning`. A refusal that waiting cannot
+  clear (a malformed request, a missing permission, a name already taken)
+  fails at once, and so does a second refusal.
+
+  For three calls cdkd waits before it sends the first one:
   - associating an Elastic IP with an instance this deploy launched or
     restarted (an update that stopped and started it) waits for the instance
     to be `running`;
   - creating or updating an `AWS::BedrockAgentCore::RuntimeEndpoint` waits for
     its runtime to be `READY`. AWS refuses it before then: `Agent version 1
     must be in READY status. Current status: CREATING.`
+  - creating or updating an `AWS::ApiGateway::VpcLink` waits for its Network
+    Load Balancer to be `active`. A link created before then ends `FAILED`.
 
   Measured and not waited for, because AWS accepts the call or no resource
   makes it:
@@ -58,11 +69,18 @@ A skipped wait still runs, later in the same deploy, in three cases:
     not waited for, even by the CloudFront distribution or listener that
     uses it. That is deliberate: `--no-wait` exists to keep such a
     certificate while you add its DNS validation records, and waiting for
-    `ISSUED` would remove that.
+    `ISSUED` would remove that;
+  - an `AWS::ECS::Service` that has not reached a steady state is not waited
+    for after a refusal: AWS accepts references to it as soon as it exists.
 
 A resource that only depends on a skipped-wait resource, through `DependsOn`
-or a reference, does not wait for it. A resource that nothing needs this way
-costs nothing.
+or a reference, does not wait for it unless AWS refuses its call. A resource
+that nothing needs this way costs nothing.
+
+A later deploy or destroy can also find a resource that is still being
+created. An update of an RDS, DocumentDB or Neptune cluster or instance, and an
+update or delete of an ElastiCache cache cluster, waits until AWS accepts the
+call, for up to 30 minutes, then goes on.
 
 Each resource's wait runs once, however many references or custom resources
 need it, and is the same wait the default mode runs, bounded by that type's

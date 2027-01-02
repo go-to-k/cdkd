@@ -157,6 +157,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'queued-reader-hold/CdkdQueuedReaderHold.tla',
       'reboot-busy/CdkdRebootBusy.tla',
       'recorded-cycle/CdkdRecordedCycle.tla',
+      'refused-dependent/CdkdRefusedDependent.tla',
       'regenerated-secret/CdkdRegeneratedSecret.tla',
       'remnant-settle/CdkdRemnantSettle.tla',
       'replacement-holder/CdkdReplacementHolder.tla',

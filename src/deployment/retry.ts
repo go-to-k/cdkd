@@ -37,6 +37,8 @@ import {
   mayHaveMadeUnnamed,
   speaksOfPermission,
 } from './retryable-errors/fresh-principal-provenance.js';
+import type { UpstreamWait } from '../provisioning/deferred-readiness.js';
+import { mayClearOnceUpstreamIsReady } from './retryable-errors/unready-upstream-refusal.js';
 import {
   LATE_ROLE_REFUSAL_INITIAL_DELAY_MS,
   LATE_ROLE_REFUSAL_MAX_DELAY_MS,
@@ -47,7 +49,7 @@ import {
 } from './retryable-errors/late-role-refusal.js';
 import { isNeverClearingRoleRefusal } from './retryable-errors/fresh-role-patterns.js';
 import { isNameCollisionError } from './retryable-errors/name-collision.js';
-import { enclosingDeadlineExpired } from './resource-deadline.js';
+import { enclosingDeadlineExpired, whileEnclosingDeadlinesPaused } from './resource-deadline.js';
 
 export interface RetryLogger {
   debug(message: string): void;
@@ -112,6 +114,11 @@ export interface WithRetryOptions {
   freshPrincipalAtMs?: FreshPrincipalAtMs;
   /** When this run last wrote the role AWS says it could not assume. Read at each failure. */
   freshRoleAtMs?: (role: UnassumedRole) => number | undefined;
+  /**
+   * Read before each attempt: what this resource depends on and AWS has not finished (--no-wait).
+   * After a refusal the returned wait runs, and the call is sent once more.
+   */
+  unreadyUpstream?: () => UpstreamWait | undefined;
   now?: () => number;
 }
 
@@ -124,6 +131,29 @@ export type FreshPrincipalAtMs = (options: {
 
 const defaultSleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
+
+const STOP_POLL_MS = 500;
+
+/**
+ * The wait has its own time limit, so this resource's deadline is paused. In a nested stack it
+ * can wait for the stack around it, which does not hear that this stack has failed.
+ */
+async function untilStopped(
+  wait: () => Promise<void>,
+  isInterrupted: (() => boolean) | undefined
+): Promise<void> {
+  let poll: NodeJS.Timeout | undefined;
+  const stopped = new Promise<void>((resolve) => {
+    poll = setInterval(() => {
+      if (isInterrupted?.() === true) resolve();
+    }, STOP_POLL_MS);
+  });
+  try {
+    await whileEnclosingDeadlinesPaused(() => Promise.race([wait(), stopped]));
+  } finally {
+    clearInterval(poll);
+  }
+}
 
 export async function withRetry<T>(
   operation: () => Promise<T>,
@@ -172,7 +202,10 @@ export async function withRetry<T>(
       ? markReplayMayCollide(markAuxiliaryFailure(error, RETRY_AUXILIARY_OWNER))
       : error;
 
+  let upstreamAwaited = false;
+
   for (let attempt = 0; attempt <= attemptCeiling; attempt++) {
+    const awaitUpstream = upstreamAwaited ? undefined : opts.unreadyUpstream?.();
     try {
       return await operation();
     } catch (error) {
@@ -279,6 +312,34 @@ export async function withRetry<T>(
       if (freshPrincipalOpaque && mayHaveMadeUnnamed(error)) replayMayCollide = true;
       const attemptLimit = sawPropagation ? IAM_PROPAGATION_MAX_RETRIES : maxRetries;
       if ((!retryable && !freshPrincipalOpaque && !lateRoleRetry) || attempt >= attemptLimit) {
+        if (
+          awaitUpstream !== undefined &&
+          !shapeRefused &&
+          mayClearOnceUpstreamIsReady(error, classifyText, awaitUpstream.names) &&
+          !hasCreatedBeforeFailure(error) &&
+          !(opts.stopAtResourceDeadline === true && enclosingDeadlineExpired()) &&
+          opts.isInterrupted?.() !== true
+        ) {
+          upstreamAwaited = true;
+          const refusal = safeMsg`${shownId}: AWS refused it before this wait: ${message}`;
+          opts.logger?.debug(safeMsg`  ${refusal}`);
+          try {
+            await untilStopped(awaitUpstream, opts.isInterrupted);
+          } catch (waitError) {
+            // The wait's own error is thrown, and it does not hold what AWS said.
+            opts.logger?.warn?.(refusal);
+            throw waitError;
+          }
+          if (opts.isInterrupted?.() === true) {
+            throw carryCreatedBeforeFailure(
+              previousError,
+              opts.onInterrupted ? opts.onInterrupted() : new Error('Interrupted')
+            );
+          }
+          // Send once more, even when the schedule is used up.
+          attempt -= 1;
+          continue;
+        }
         if (
           propagationRetries > 0 ||
           serverErrorRetries > 0 ||

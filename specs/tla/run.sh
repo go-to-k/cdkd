@@ -384,7 +384,11 @@ BUG_CONFIGS="$BUG_CONFIGS pending-id-add/P-prefix:RecordIsLive"
 # force-quit-update/CdkdForceQuitUpdate.tla (#9940).
 CI_CONFIGS="$CI_CONFIGS force-quit-update/Q"
 BUG_CONFIGS="$BUG_CONFIGS force-quit-update/Q-note-prefix:SuccessIsDeployed force-quit-update/Q-wait-prefix:NeverRefused"
-# busy-call/CdkdBusyCall.tla (#9924, #9927, #9994, #10014).
+# refused-dependent/CdkdRefusedDependent.tla (#10034).
+CI_CONFIGS="$CI_CONFIGS refused-dependent/R"
+BUG_CONFIGS="$BUG_CONFIGS refused-dependent/R-prefix:OnlyRealFailures refused-dependent/R-late:OnlyRealFailures"
+
+# busy-call/CdkdBusyCall.tla (#9924, #9927, #9994, #10014, #10035).
 CI_CONFIGS="$CI_CONFIGS busy-call/B busy-call/B-create"
 BUG_CONFIGS="$BUG_CONFIGS busy-call/B-prefix:BusyNeverFails busy-call/B-create-prefix:BusyNeverFails busy-call/B-create-long:BusyNeverFails"
 # endpoint-change/CdkdEndpointChange.tla (#9367).
@@ -548,6 +552,7 @@ module_for() {
     throttled-destroy) echo CdkdThrottledDestroy.tla ;;
     force-quit-update) echo CdkdForceQuitUpdate.tla ;;
     busy-call) echo CdkdBusyCall.tla ;;
+    refused-dependent) echo CdkdRefusedDependent.tla ;;
     endpoint-change) echo CdkdEndpointChange.tla ;;
     pending-id-add) echo CdkdPendingIdAdd.tla ;;
     reverted-version) echo CdkdRevertedVersion.tla ;;

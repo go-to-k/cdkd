@@ -29,6 +29,12 @@ import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { cacheDeleteWaitMs, MODIFY_DROPPED_AFTER_MS, TERMINAL_CLUSTER_STATUSES } from './shared.js';
 import { cacheClusterAttributes } from './cache-cluster-attributes.js';
+import { isTerminalDbWaitStatus } from '../deletion-protection-compensation.js';
+import {
+  modifyDbInstanceWhenAvailable,
+  type InstanceModifyRetryOptions,
+} from '../db-instance-modify-retry.js';
+import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
 import {
   abortableSleep,
   deferReadiness,
@@ -158,17 +164,52 @@ export async function deleteCacheCluster(
     // Memcached rejects a final snapshot; surface that error, matching CloudFormation's
     // DELETE_FAILED.
     const finalSnapshotId = context?.finalSnapshotIdentifier;
-    try {
-      await this.getClient().send(
+    const sendDelete = (): Promise<unknown> =>
+      this.getClient().send(
         new DeleteCacheClusterCommand({
           CacheClusterId: physicalId,
           ...(finalSnapshotId ? { FinalSnapshotIdentifier: finalSnapshotId } : {}),
         })
       );
+    const site = cacheClusterInFlightSite.call(this, physicalId, resourceType);
+    const sendSettled = async (): Promise<void> => {
+      try {
+        await sendDelete();
+      } catch (error) {
+        if (!isCacheClusterBusy(error) || (await joinsInFlightDelete(error, finalSnapshotId, site)))
+          throw error;
+        let refusal: unknown = error;
+        let deleting = false;
+        const verdict = deleteVerdict();
+        await sendWhenCacheClusterAvailable
+          .call(
+            this,
+            logicalId,
+            physicalId,
+            'destroy',
+            () => {
+              // The refusal already in hand stands for the first send.
+              const answer = refusal === undefined ? sendDelete() : Promise.reject(refusal);
+              refusal = undefined;
+              return answer;
+            },
+            (status) => {
+              deleting = status === 'deleting';
+              return verdict(status);
+            }
+          )
+          .catch((waitError: unknown) => {
+            // The caller joins that delete, or finds that it does not take the snapshot. Sending
+            // again could delete a new cluster of the same name.
+            throw deleting ? error : waitError;
+          });
+      }
+    };
+    try {
+      await sendSettled();
     } catch (deleteError) {
       // Wait on a delete already under way. Confirm it by cluster STATUS or, under a final
       // snapshot, by the snapshot it is taking, never by the error message.
-      const site = cacheClusterInFlightSite.call(this, physicalId, resourceType);
       if (isCacheClusterGone(deleteError)) {
         await joinUnlessDatabaseGone(
           this,
@@ -229,6 +270,53 @@ export async function deleteCacheCluster(
         )
     );
   }
+}
+
+/** Match the wording: the same fault class can carry a refusal that no wait ends. */
+function isCacheClusterBusy(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.name === 'InvalidCacheClusterStateFault' &&
+    /not in available state|can only delete cache clusters with state in/i.test(error.message)
+  );
+}
+
+/** AWS deletes a cluster that ended `failed`. */
+function deleteVerdict(): (status: string) => 'send' | undefined {
+  const sentIn = new Set<string>();
+  return (status) => {
+    if (status === 'deleting' || !isTerminalDbWaitStatus(status) || sentIn.has(status)) {
+      return undefined;
+    }
+    sentIn.add(status);
+    return 'send';
+  };
+}
+
+/** A `--no-wait` deploy, a console change or a snapshot can leave the cluster not `available`. */
+export async function sendWhenCacheClusterAvailable(
+  this: ElastiCacheProvider,
+  logicalId: string,
+  physicalId: string,
+  command: 'deploy' | 'destroy',
+  send: () => Promise<unknown>,
+  onStatus?: InstanceModifyRetryOptions['onStatus']
+): Promise<void> {
+  await modifyDbInstanceWhenAvailable({
+    send,
+    isRefusal: isCacheClusterBusy,
+    readStatus: async () => (await this.describeCacheCluster(physicalId))?.CacheClusterStatus,
+    sleep: (ms) => this.sleep(ms),
+    logger: this.logger,
+    label: 'CacheCluster',
+    nounText: 'cache cluster',
+    action: command === 'destroy' ? 'delete' : 'update',
+    command,
+    logicalId,
+    ...(onStatus && { onStatus }),
+    onInterrupt: 'ends-on-interrupt',
+    remainingMs: enclosingDeadlineRemainingMs(),
+  });
 }
 
 function cacheClusterInFlightSite(

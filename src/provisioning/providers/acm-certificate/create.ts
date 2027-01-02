@@ -151,8 +151,14 @@ export async function create(
           `Downstream consumers (CloudFront / ALB) will fail until the cert reaches ISSUED.`
       );
       const zones = dnsValidationZones(properties);
-      deferReadiness(logicalId, resourceType, certificateArn, (signal) =>
-        this.waitForCertificateIssued(certificateArn, logicalId, resourceType, zones, signal)
+      // --no-wait keeps a pending certificate while its DNS records are added by hand.
+      deferReadiness(
+        logicalId,
+        resourceType,
+        certificateArn,
+        (signal) =>
+          this.waitForCertificateIssued(certificateArn, logicalId, resourceType, zones, signal),
+        { notAfterRefusal: true }
       );
     }
 

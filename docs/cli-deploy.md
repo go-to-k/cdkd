@@ -302,7 +302,8 @@ needs the resource. A `Fn::GetAtt` of a value that exists only once the
 resource is ready, such as an RDS or ElastiCache endpoint or an EC2 instance's
 IP address, waits for it. A custom resource waits, before its handler is
 invoked, for each such resource upstream of it through `DependsOn`, `Ref` or
-`Fn::GetAtt`. A resource that only depends on one does not wait. See
+`Fn::GetAtt`. A resource that only depends on one does not wait, unless
+AWS refuses its call until the other is ready. See
 [When the deploy needs a resource it did not wait for](cli-deploy-waits.md#when-the-deploy-needs-a-resource-it-did-not-wait-for).
 
 [cdkd deploy: wait mode details](cli-deploy-waits.md) explains what each early

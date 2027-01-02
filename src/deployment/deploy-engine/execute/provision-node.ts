@@ -160,7 +160,30 @@ export async function provisionCreateUpdateNode(
     },
     awaitDeferredResource: (physicalId, reason) => {
       const owner = engine.deferredReadiness.logicalIdOf(physicalId);
-      return owner === undefined ? undefined : engine.deferredReadiness.awaitReady(owner, reason);
+      // A nested stack can receive the id of a resource of the stack around it.
+      return owner === undefined
+        ? parentScope?.awaitDeferredResource(physicalId, reason)
+        : engine.deferredReadiness.awaitReady(owner, reason);
+    },
+    unreadyUpstream: () => {
+      const inParent = parentScope?.unreadyUpstream?.();
+      const ids = engine.deferredReadiness.isEmpty
+        ? []
+        : engine.deferredReadiness.unreadyAmong(
+            engine.dagBuilder.getDirectDependencies(run.dag, logicalId)
+          );
+      if (ids.length === 0) return inParent;
+      const wait = async (): Promise<void> => {
+        await engine.deferredReadiness.awaitAll(
+          ids,
+          `AWS refused ${logicalId}, which depends on it; cdkd sends it again once it is ready`
+        );
+        await inParent?.();
+      };
+      return Object.assign(wait, {
+        names: (text: string) =>
+          engine.deferredReadiness.namedIn(text, ids) || inParent?.names?.(text) === true,
+      });
     },
     // Not the parent stack's failure: a child that stopped for it would skip its own rollback.
     stoppedBy: () => {
