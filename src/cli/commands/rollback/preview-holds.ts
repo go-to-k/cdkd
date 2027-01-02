@@ -432,24 +432,31 @@ export function predictHolds(args: {
         // An old copy that may survive is read from AWS first, and may be re-adopted.
         if (op.oldResourceMaySurvive !== undefined) hold = 'runtime';
         else {
-          const order = reversalOrder(op, current, readers, blockers.get(op));
-          const verdict = reversalVerdict(readers, current, order.deletedFirst);
-          // A row the run fails still reads the new copy: refused before a delete-first or an
-          // unrecordable keep (delete-first-readers.ts `refuseRemovingFailedReadersCopy`).
-          const refused =
-            !rollbackRetainsNewResource(current) &&
-            (order.deletedFirst || !canRecordSuperseded(current, {})) &&
-            [...failing].some(
-              (id) => id !== op.logicalId && view[id]?.dependencies?.includes(op.logicalId) === true
-            );
-          hold = refused
-            ? 'in-use'
-            : verdict.kind === 'proceed'
-              ? verdict.keptListed
-                ? // The run asks again after its re-create (replay-reverse-replacement/finish.ts).
-                  'runtime'
-                : undefined
-              : verdict.kind;
+          const blocker = blockers.get(op);
+          const holdWhen = (blockedBy: typeof blocker): PlannedHold | undefined => {
+            const order = reversalOrder(op, current, readers, blockedBy);
+            const verdict = reversalVerdict(readers, current, order.deletedFirst);
+            // A row the run fails still reads the new copy: refused before a delete-first or an
+            // unrecordable keep (delete-first-readers.ts `refuseRemovingFailedReadersCopy`).
+            const refused =
+              !rollbackRetainsNewResource(current) &&
+              (order.deletedFirst || !canRecordSuperseded(current, {})) &&
+              [...failing].some(
+                (id) =>
+                  id !== op.logicalId && view[id]?.dependencies?.includes(op.logicalId) === true
+              );
+            return refused
+              ? 'in-use'
+              : verdict.kind === 'proceed'
+                ? verdict.keptListed
+                  ? // The run asks again after its re-create (replay-reverse-replacement/finish.ts).
+                    'runtime'
+                  : undefined
+                : verdict.kind;
+          };
+          hold = holdWhen(blocker);
+          // The run reads AWS for the old copies before it picks the order.
+          if (blocker?.maySurvive !== undefined && holdWhen(undefined) !== hold) hold = 'runtime';
         }
       } else if (action === 'reverse-replacement-readopt') {
         const verdict = readoptVerdict(readers, current);

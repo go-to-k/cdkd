@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as route53profiles from 'aws-cdk-lib/aws-route53profiles';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 /**
@@ -29,6 +30,7 @@ export class Ec2AssociationReplaceStack extends cdk.Stack {
     const failAtt = modes.has('failatt');
     const failAssoc = modes.has('failassoc');
     const eip = modes.has('eip');
+    const failNet = modes.has('failnet');
 
     const vpcA = new ec2.CfnVPC(this, 'VpcA', { cidrBlock: '10.60.0.0/16' });
     vpcA.overrideLogicalId('VpcA');
@@ -117,12 +119,24 @@ export class Ec2AssociationReplaceStack extends cdk.Stack {
     eipAssoc.overrideLogicalId('EipAssoc');
 
     const net = new ec2.Vpc(this, 'Net', {
-      ipAddresses: ec2.IpAddresses.cidr(cidr ? '10.63.0.0/16' : '10.62.0.0/16'),
+      ipAddresses: ec2.IpAddresses.cidr(
+        failNet ? '10.65.0.0/16' : cidr ? '10.63.0.0/16' : '10.62.0.0/16'
+      ),
       maxAzs: 1,
       natGateways: 0,
       restrictDefaultSecurityGroup: false,
       subnetConfiguration: [{ name: 'public', subnetType: ec2.SubnetType.PUBLIC, cidrMask: 24 }],
     });
+
+    if (failNet) {
+      // SSM refuses the value, after all of Net was replaced.
+      const boom = new ssm.CfnParameter(this, 'Boom', {
+        type: 'String',
+        value: 'nope',
+        allowedPattern: '^[0-9]+$',
+      });
+      boom.node.addDependency(net);
+    }
 
     const out = (name: string, value: string): void => {
       new cdk.CfnOutput(this, name, { value });

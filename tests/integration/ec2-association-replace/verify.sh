@@ -402,6 +402,70 @@ ASSOC_ID_4="$(physical_id RtAssoc)"
 expect_eq "state's RtAssoc record after cdkd rollback" "${ASSOC_ID_4}" "$(subnet_association_id "${SUBNET}")"
 echo "    cdkd rollback re-created the association: the subnet is on ${RT_B} again (${ASSOC_ID_4})"
 
+echo "==> Phase 6c: deploy failnet (Net's CIDR changes, then a parameter is refused; go-to-k/cdkd#10046)"
+net_vpcs() { # the VPCs named as Net's, space-joined
+  aws ec2 describe-vpcs --filters "Name=tag:Name,Values=${STACK}/Net" --region "${REGION}" \
+    --query "join(' ', sort(Vpcs[].VpcId || \`[]\`))" --output text || return 1
+}
+expect_net_restored() { # $1 = after what
+  expect_eq "Net's gateway's attached VPCs after $1" "$(igw_vpcs "${NET_IGW}")" "${NET_VPC_NEW}"
+  expect_eq "Net's default route after $1" "$(default_route_state "${NET_SUBNET_NEW}")" "active"
+  expect_eq "Net's VPCs after $1" "$(net_vpcs)" "${NET_VPC_NEW}"
+  expect_eq "state's NetVpcId after $1" "$(output NetVpcId)" "${NET_VPC_NEW}"
+}
+expect_eq "Net's VPCs before the failnet deploy" "$(net_vpcs)" "${NET_VPC_NEW}"
+set +e
+fail_out=$(CDKD_TEST_UPDATE=move,cidr,eip,failnet node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes </dev/null 2>&1)
+fail_rc=$?
+set -e
+if [ "${fail_rc}" -eq 0 ]; then
+  echo "FAIL: the failnet deploy succeeded; SSM should refuse Boom's value" >&2
+  echo "${fail_out}" >&2
+  exit 1
+fi
+if ! grep -q "allows one copy at a time — deleting old NetVPCGW" <<<"${fail_out}"; then
+  echo "FAIL: the failnet deploy did not replace Net's gateway attachment delete-first" >&2
+  echo "${fail_out}" >&2
+  exit 1
+fi
+if grep -q "not deleting the new NetVPCGW" <<<"${fail_out}"; then
+  echo "FAIL: the rollback kept the new gateway attachment although Net's old VPC exists (go-to-k/cdkd#10046)" >&2
+  echo "${fail_out}" >&2
+  exit 1
+fi
+expect_net_restored "the rolled-back failnet deploy"
+echo "    the failed CIDR change was rolled back: ${NET_IGW} is attached to ${NET_VPC_NEW} again"
+
+echo "==> Phase 6d: deploy failnet --no-rollback, then cdkd rollback (go-to-k/cdkd#10046)"
+set +e
+fail_out=$(CDKD_TEST_UPDATE=move,cidr,eip,failnet node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback </dev/null 2>&1)
+fail_rc=$?
+set -e
+if [ "${fail_rc}" -eq 0 ]; then
+  echo "FAIL: the failnet --no-rollback deploy succeeded" >&2
+  echo "${fail_out}" >&2
+  exit 1
+fi
+if [ "$(igw_vpcs "${NET_IGW}")" = "${NET_VPC_NEW}" ]; then
+  echo "FAIL: the failnet --no-rollback deploy did not move Net's gateway, so its rollback is not exercised" >&2
+  echo "${fail_out}" >&2
+  exit 1
+fi
+set +e
+rb_out=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force </dev/null 2>&1)
+rb_rc=$?
+set -e
+if [ "${rb_rc}" -ne 0 ]; then
+  echo "FAIL: cdkd rollback after the failnet deploy exited ${rb_rc} (go-to-k/cdkd#10046)" >&2
+  echo "${rb_out}" >&2
+  exit 1
+fi
+expect_net_restored "cdkd rollback"
+echo "    cdkd rollback moved ${NET_IGW} back to ${NET_VPC_NEW}"
+
 echo "==> Phase 7: cdkd diff --fail and cdkd drift after the rollbacks"
 set +e
 diff_out=$(CDKD_TEST_UPDATE=move,cidr,eip node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -445,4 +509,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 trap - EXIT INT TERM
-echo "[verify] PASS — gateway attachment and route table association replaced delete-first (move), Net's VPC replaced on a CIDR change with its gateway re-attached, an instance replaced with its Elastic IP association re-created delete-first, refused re-attach and re-association rolled back to the old links, destroyed clean"
+echo "[verify] PASS — gateway attachment and route table association replaced delete-first (move), Net's VPC replaced on a CIDR change with its gateway re-attached, an instance replaced with its Elastic IP association re-created delete-first, refused re-attach and re-association rolled back to the old links, a failed CIDR change rolled back with the gateway on the old VPC, destroyed clean"

@@ -5,10 +5,17 @@ import { movedIdLeftForCleanup } from './classify.js';
  * No delete-first if old properties name a resource another op removed: a failed re-create would
  * lose the new one. Never journaled.
  */
-const deleteFirstBlockedBy = new WeakMap<
-  CompletedOperation,
-  { logicalId: string; physicalId: string }
->();
+const deleteFirstBlockedBy = new WeakMap<CompletedOperation, DeleteFirstBlocker>();
+
+export interface DeleteFirstBlocker {
+  logicalId: string;
+  physicalId: string;
+  /**
+   * Set when every old copy the op names may still exist: the ops that replaced them. AWS showing
+   * all of them lifts the block.
+   */
+  maySurvive?: readonly CompletedOperation[];
+}
 
 /**
  * Needles are identities only: a missed match can lose a resource, a false block can stop a
@@ -27,19 +34,26 @@ export function markDeleteFirstBlocked(
 export function deleteFirstBlockers(
   operations: readonly CompletedOperation[],
   failedOperations: readonly FailedOperation[] = []
-): Map<CompletedOperation, { logicalId: string; physicalId: string }> {
-  const blocked = new Map<CompletedOperation, { logicalId: string; physicalId: string }>();
-  const gone: Array<{ logicalId: string; physicalId: string; needles: string[] }> = [];
+): Map<CompletedOperation, DeleteFirstBlocker> {
+  const blocked = new Map<CompletedOperation, DeleteFirstBlocker>();
+  const gone: Array<{
+    logicalId: string;
+    physicalId: string;
+    needles: string[];
+    survivor: CompletedOperation | undefined;
+  }> = [];
   const add = (
     logicalId: string,
     physicalId: unknown,
-    attributes: Record<string, unknown> | undefined
+    attributes: Record<string, unknown> | undefined,
+    survivor?: CompletedOperation
   ): void => {
     if (typeof physicalId !== 'string' || physicalId === '') return;
     gone.push({
       logicalId,
       physicalId,
       needles: [physicalId, ...identityAttributeValues(physicalId, attributes)],
+      survivor,
     });
   };
   for (const f of failedOperations) {
@@ -59,19 +73,28 @@ export function deleteFirstBlockers(
         op.wasReplaced !== false &&
         op.oldResourceRetained !== true &&
         !movedIdLeftForCleanup(op));
-    if (replacedAway) add(op.logicalId, prev, op.previousState?.attributes);
+    if (replacedAway) {
+      const whole = op.oldResourceMaySurvive === 'deferred' || op.oldResourceMaySurvive === 'kept';
+      add(op.logicalId, prev, op.previousState?.attributes, whole ? op : undefined);
+    }
   }
   if (gone.length === 0) return blocked;
   for (const op of operations) {
     if (op.oldDeletedBeforeCreate !== true) continue;
     const props = op.previousState?.properties;
     if (props === undefined) continue;
-    const hit = gone.find(
+    const hits = gone.filter(
       (g) =>
         g.logicalId !== op.logicalId &&
         someStringLeaf(props, (leaf) => g.needles.some((n) => namesResource(leaf, n)))
     );
-    if (hit) blocked.set(op, { logicalId: hit.logicalId, physicalId: hit.physicalId });
+    const hit = hits.find((g) => g.survivor === undefined) ?? hits[0];
+    if (hit === undefined) continue;
+    blocked.set(op, {
+      logicalId: hit.logicalId,
+      physicalId: hit.physicalId,
+      ...(hit.survivor !== undefined && { maySurvive: hits.map((g) => g.survivor!) }),
+    });
   }
   return blocked;
 }
@@ -131,9 +154,7 @@ export function keptAfterHandled(
   );
 }
 
-export function deleteFirstBlocker(
-  op: CompletedOperation
-): { logicalId: string; physicalId: string } | undefined {
+export function deleteFirstBlocker(op: CompletedOperation): DeleteFirstBlocker | undefined {
   return deleteFirstBlockedBy.get(op);
 }
 

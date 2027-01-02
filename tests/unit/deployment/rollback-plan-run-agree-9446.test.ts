@@ -1081,6 +1081,24 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     expect(holds(ops, view, [], { orphanLogicalIds: new Set(['O']) }).R).toBe('in-use');
   });
 
+  it('a delete-first reversal naming an old copy that may still exist is decided at run time (#10046)', () => {
+    const replacedP = (mark?: string) =>
+      op('P', 'UPDATE', 'p', { previousState: record('p0', [], 'old'), wasReplaced: true, oldResourceRetained: false, ...(mark && { oldResourceMaySurvive: mark }) });
+    const previousState = { ...record('r0', [], 'old'), properties: { TopicName: 'r0', Parent: 'p0' } };
+    const view = { P: record('p'), R: record('r'), F: record('f', ['R']), O: record('o', ['F']) };
+    // F's reversal is refused (an --orphan reader), and its record keeps reading R.
+    const ops = (mark?: string) => [
+      replacedP(mark),
+      reversal('R', { previousState, oldDeletedBeforeCreate: true }),
+      reversal('F'),
+      op('O', 'UPDATE', 'o', { previousState: record('o', ['F'], 'old') }),
+    ];
+    const held = (mark?: string) => holds(ops(mark), view, [], { orphanLogicalIds: new Set(['O']) });
+    expect(held('deferred')).toMatchObject({ F: 'in-use', R: 'runtime' });
+    expect(held().R).not.toBe('runtime');
+    expect(held('unconfirmed').R).toBe(held().R);
+  });
+
   it('what depends on a row decided at run time is decided then too', () => {
     const view = { R: record('r'), D: record('d', ['R']) };
     const ops = [

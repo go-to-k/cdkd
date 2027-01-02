@@ -196,6 +196,27 @@ export async function probeReplacedSurvivor(
   }
 }
 
+const WHOLE_SURVIVOR_VERDICTS: ReadonlySet<ReplacedSurvivorVerdict> = new Set([
+  'exists',
+  'identity-unverified',
+  'identity-uncompared',
+  'identity-unread',
+]);
+
+/** True only when AWS answers every one of these ops' old copies; an unanswered read is false. */
+export async function oldCopiesExist(
+  s: Pick<ReplayOpScope, 'ctx' | 'secrets' | 'isInterrupted'>,
+  ops: readonly CompletedOperation[]
+): Promise<boolean> {
+  const verdicts = await Promise.all(
+    ops.map(async (op) => {
+      const oldType = resolveReplacementOldType(op);
+      return oldType.ok ? await probeReplacedSurvivor({ ...s, op }, oldType.oldType) : 'unknown';
+    })
+  );
+  return verdicts.every((verdict) => WHOLE_SURVIVOR_VERDICTS.has(verdict));
+}
+
 async function readSurvivor(
   s: Pick<ReplayOpScope, 'op' | 'ctx' | 'secrets'>,
   oldType: string,
