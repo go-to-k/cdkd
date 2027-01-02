@@ -168,12 +168,18 @@ describe('an interrupt while a stack lock is held', () => {
     expect(process.listenerCount('SIGINT')).toBe(0);
   });
 
-  it('a second signal force-quits and names the unlock command', async () => {
-    await locks.acquireLock('A', 'us-east-1');
+  it.each([
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+  ] as const)('a second %s force-quits and names the unlock command', async (signal, code) => {
+    await locks.acquireLock('A', 'us-east-1', 'me', 'import');
     process.emit('SIGINT', 'SIGINT');
-    process.emit('SIGINT', 'SIGINT');
-    expect(exits).toEqual([130]);
+    process.emit(signal, signal);
+    expect(exits).toEqual([code]);
     expect(stderr).toContain('cdkd force-unlock A --stack-region us-east-1');
+    expect(stderr).toMatch(/--state-bucket '?b\b/);
+    // Not released: an AWS call may still be in flight.
+    expect(s3.objects.has(key('A'))).toBe(true);
     await locks.releaseLock('A', 'us-east-1');
   });
 
@@ -187,7 +193,17 @@ describe('an interrupt while a stack lock is held', () => {
     expect(delivered).toHaveLength(1);
   });
 
-  it('leaves a command that handles its own interrupts alone', async () => {
+  it('leaves a command that handles its own interrupts alone, and notes its lock (#10006)', async () => {
+    vi.resetModules();
+    const fresh = await import('../../../src/state/lock-interrupt-guard.js');
+    const flag = await import('../../../src/utils/stack-lock-taken.js');
+    const listener = vi.fn();
+    process.on('SIGINT', listener);
+    expect(flag.stackLockTaken()).toBe(false);
+    fresh.holdInterrupts({ stackName: 'A', region: 'us-east-1' }).end();
+    expect(flag.stackLockTaken()).toBe(true);
+    process.removeListener('SIGINT', listener);
+
     const own = vi.fn();
     process.on('SIGINT', own);
     await locks.acquireLock('A', 'us-east-1');
@@ -282,9 +298,29 @@ it('only the lock manager writes a lock object', () => {
     'src/state/lock-manager/acquire.ts',
     'src/state/lock-manager/renewal.ts',
   ]);
-  const namesKey = files.filter((file) => /\blockKey\(/.test(readFileSync(file, 'utf8')));
-  for (const file of namesKey) {
-    if (file.startsWith('src/state/lock-manager')) continue;
-    expect(readFileSync(file, 'utf8'), file).not.toMatch(/Key: lockKey\([^)]*\),[^}]*Body:/);
+  // Whoever can name a lock object, however it spells the key. A new file here must not write one.
+  const namesKey = (text: string): boolean =>
+    /\b(getLockKey|lockKey)\(|lock\.json|\bLOCK_FILE_SUFFIX\b/.test(text);
+  for (const sample of [
+    'const key = lockKey(p, s, r); put({ Key: key, Body });',
+    'put({ Key: locks.getLockKey(s, r), Body });',
+    'put({ Key: `${p}/${s}/lock.json`, Body });',
+  ]) {
+    expect(namesKey(sample), sample).toBe(true);
   }
+  expect(
+    files
+      .filter((file) => !file.startsWith('src/state/lock-manager'))
+      .filter((file) => namesKey(readFileSync(file, 'utf8')))
+      .sort()
+  ).toEqual([
+    'src/cli/commands/bootstrap-destroy.ts', // counts the locks that are held
+    'src/cli/commands/gc/command.ts', // prints them
+    'src/cli/commands/refactor-move.ts', // a sort key of the same name
+    'src/cli/commands/state-bucket-ownership.ts', // a policy's resource patterns
+    'src/cli/commands/state-file-keys.ts', // classifies keys
+    'src/cli/commands/state-migrate.ts', // refuses while one exists
+    'src/state/s3-state-backend/listing.ts', // reads whether one exists
+    'src/state/state-key-layout.ts', // builds the key
+  ]);
 });

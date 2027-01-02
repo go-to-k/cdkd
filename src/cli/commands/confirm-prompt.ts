@@ -2,6 +2,7 @@
 import * as readline from 'node:readline/promises';
 import { terminalSafe } from '../../utils/display-safe.js';
 import { CdkdError } from '../../utils/error-handler.js';
+import { questionListeners } from '../../utils/interrupt-signals.js';
 import { throwIfInterruptHeld } from '../../state/lock-interrupt-guard.js';
 
 let promptQueue: Promise<unknown> = Promise.resolve();
@@ -9,7 +10,11 @@ let promptQueue: Promise<unknown> = Promise.resolve();
 /** Serialize prompts: concurrent stacks share one stdin, and two open questions take the same line. */
 export function serializePrompt<T>(ask: () => Promise<T>): Promise<T> {
   const asked = promptQueue.then(ask);
-  promptQueue = asked.catch(() => undefined);
+  // Ctrl-C at one question also answers the ones behind it.
+  promptQueue = asked.catch((error: unknown) => {
+    if (error instanceof CdkdError && error.code === 'QUESTION_INTERRUPTED') throw error;
+  });
+  promptQueue.catch(() => undefined);
   return asked;
 }
 
@@ -23,18 +28,37 @@ export async function askQuestion(
 ): Promise<string> {
   throwIfInterruptHeld('Nothing was confirmed.');
   const shown = terminalSafe(text);
-  if (process.listenerCount('SIGINT') + process.listenerCount('SIGTERM') === 0) {
-    return rl.question(shown);
-  }
   const stop = new AbortController();
-  const abort = (): void => stop.abort();
-  process.once('SIGINT', abort);
-  process.once('SIGTERM', abort);
+  let exitCode = 130;
+  const onSigint = (): void => stop.abort();
+  const onSigterm = (): void => {
+    exitCode = 143;
+    stop.abort();
+  };
+  const listening =
+    process.listenerCount('SIGINT') + process.listenerCount('SIGTERM') > 0
+      ? ([
+          ['SIGINT', onSigint],
+          ['SIGTERM', onSigterm],
+        ] as const)
+      : [];
+  for (const [signal, listener] of listening) {
+    questionListeners.add(listener);
+    process.on(signal, listener);
+  }
   try {
-    return await rl.question(shown, { signal: stop.signal });
+    return await (listening.length > 0
+      ? rl.question(shown, { signal: stop.signal })
+      : rl.question(shown));
+  } catch (error) {
+    // Readline rejects like this too when it takes Ctrl-C itself, at a terminal.
+    if (!(error instanceof Error) || error.name !== 'AbortError') throw error;
+    throw Object.assign(
+      new CdkdError('Interrupted. Nothing was confirmed.', 'QUESTION_INTERRUPTED'),
+      { exitCode }
+    );
   } finally {
-    process.removeListener('SIGINT', abort);
-    process.removeListener('SIGTERM', abort);
+    for (const [signal, listener] of listening) process.removeListener(signal, listener);
   }
 }
 

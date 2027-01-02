@@ -20,6 +20,7 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { CfnStackResourceTree } from '../../../src/cli/commands/retire-cfn-stack.js';
 
 const errorSpy = vi.hoisted(() => vi.fn());
+let beforeFirstWrite = (): void => undefined;
 vi.mock('../../../src/utils/logger.js', () => ({
   getLogger: () => ({
     setLevel: vi.fn(),
@@ -129,7 +130,10 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     verifyBucketExists: vi.fn(async () => undefined),
     getState: mockGetState,
     saveState: mockSaveState,
-    stackInstanceIdForFirstWrite: vi.fn(async () => '00000000-0000-4000-8000-000000000000'),
+    stackInstanceIdForFirstWrite: vi.fn(async () => {
+      beforeFirstWrite();
+      return '00000000-0000-4000-8000-000000000000';
+    }),
     peekStackInstanceSibling: vi.fn(async () => null),
     markRollbackJournalImported: vi.fn(async () => []),
     getRegistryMarker: vi.fn(async () => null),
@@ -698,6 +702,7 @@ describe('one Ctrl-C during an import (go-to-k/cdkd#10004)', () => {
       return { physicalId: input.knownPhysicalId ?? 'x', attributes: {} };
     });
     await expect(migrate()).rejects.toThrow();
+    expect(providerImport).toHaveBeenCalledTimes(1);
     expect(mockPrepareRetirement).not.toHaveBeenCalled();
     expect(mockSaveState).not.toHaveBeenCalled();
     expect(deleteRetiredCloudFormationStack).not.toHaveBeenCalled();
@@ -715,6 +720,21 @@ describe('one Ctrl-C during an import (go-to-k/cdkd#10004)', () => {
     });
     await expect(runImport(['S', '--app', 'x', '--yes'])).rejects.toThrow();
     expect(reads).toBe(3);
+    expect(mockSaveState).not.toHaveBeenCalled();
+    expect(errorSpy.mock.calls.flat().join(' ')).toContain('Nothing was imported.');
+  });
+
+  it('right before the first write, still writes no state', async () => {
+    providerImport.mockImplementation(async (input) => ({
+      physicalId: input.knownPhysicalId ?? 'x',
+      attributes: {},
+    }));
+    beforeFirstWrite = () => void process.emit('SIGINT', 'SIGINT');
+    try {
+      await expect(runImport(['S', '--app', 'x', '--yes'])).rejects.toThrow();
+    } finally {
+      beforeFirstWrite = () => undefined;
+    }
     expect(mockSaveState).not.toHaveBeenCalled();
     expect(errorSpy.mock.calls.flat().join(' ')).toContain('Nothing was imported.');
   });

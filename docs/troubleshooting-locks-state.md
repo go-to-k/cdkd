@@ -100,8 +100,8 @@ Two variants of the lock error do not say who holds the lock.
 Pressing {kbd:ctrl+c} once does not leave a lock. During `cdkd deploy`,
 `cdkd destroy`, `cdkd state destroy` or `cdkd rollback`, the first
 {kbd:ctrl+c} lets the operations already in flight finish, saves state and
-releases the lock, so a re-run starts at once. The other commands that take
-the lock (`cdkd drift --revert` and `--accept`, `cdkd import`, `cdkd orphan`,
+releases the lock, so a re-run starts at once. `cdkd export` and `cdkd refactor`
+stop after the step in progress. The other commands that take the lock (`cdkd drift --revert` and `--accept`, `cdkd import`, `cdkd orphan`,
 `cdkd scrub`, `cdkd state orphan` and `cdkd state refresh-observed`) finish what
 they have begun, release the lock and then end. A stopped `--revert` starts no
 further resource and keeps what it already reverted; `cdkd drift` shows the rest.

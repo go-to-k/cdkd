@@ -53,8 +53,7 @@ cleanup() {
       echo "WARN: state destroy failed: s3://${STATE_BUCKET}/${STATE_KEY} is kept, and resources of ${STACK} may remain" >&2
   fi
   # What a deploy that lost its state created.
-  aws ssm get-parameters-by-path --path "/${STACK}" --region "${REGION}" --query 'Parameters[].Name' --output json |
-    jq -r '.[]' | xargs -n 10 aws ssm delete-parameters --region "${REGION}" --names >/dev/null 2>&1
+  seq -f "/${STACK}/setting-%g" 0 $((COUNT - 1)) | xargs -n 10 aws ssm delete-parameters --region "${REGION}" --names >/dev/null 2>&1
   set -eu
 }
 trap cleanup EXIT

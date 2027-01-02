@@ -9,6 +9,10 @@
    (main); FALSE is the code before the fix. A second signal force-quits and
    may strand the lock, with the unlock command printed.
 
+   Assumption: a run-wide hold is not modelled. `drift --revert` holds from its
+   first lock to its last note in a parent, so after a signal it takes further
+   locks, each released before the hold ends.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/state/lock-interrupt-guard.ts
      src/state/lock-manager.ts
@@ -23,7 +27,8 @@
               none once lock-interrupt-guard.ts#interruptHeld)
      Save     the state write of what was done
      Release  lock-manager.ts#releaseLock: deletes the object, then ends the
-              hold (#uninstall delivers the waiting signal)
+              hold (#uninstall delivers the waiting signal just after,
+              #holdInterrupts before another lock is taken)
      Signal   lock-interrupt-guard.ts#onSignal, or Node's default *)
 EXTENDS Naturals
 

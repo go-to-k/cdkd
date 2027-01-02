@@ -134,10 +134,10 @@ export interface LockedImportContext {
   exportIndexStore?: ExportIndexStore;
 }
 
-/** Must be called inside the try whose finally releases the stack lock. */
 const MIGRATION_STOPPED =
   'cdkd state was not written and the CloudFormation stack was not deleted.';
 
+/** Must be called inside the try whose finally releases the stack lock. */
 export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   const {
     options,
@@ -692,9 +692,6 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     captureOptions
   );
 
-  throwIfInterruptHeld(
-    migrationCfnStackName === undefined ? 'Nothing was imported.' : MIGRATION_STOPPED
-  );
   const saveOptions: { expectedEtag?: string; migrateLegacy?: boolean } = {};
   if (existingEtag) {
     saveOptions.expectedEtag = existingEtag;
@@ -733,6 +730,9 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     childWalk !== undefined &&
     outputsMayReadNestedStacks(recordTemplate, childWalk.tree.nested.keys());
   const importedOutputs = outputsAfterChildren ? undefined : await recordOutputs();
+  throwIfInterruptHeld(
+    migrationCfnStackName === undefined ? 'Nothing was imported.' : MIGRATION_STOPPED
+  );
   await recordImportOnRollbackJournal(
     stateBackend,
     stackInfo.stackName,

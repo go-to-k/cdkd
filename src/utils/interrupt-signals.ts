@@ -48,6 +48,9 @@ function installSigtermForwarder(): () => void {
   };
 }
 
+/** A question's own listeners: they end the question, and own no run. */
+export const questionListeners = new WeakSet<(...args: unknown[]) => void>();
+
 export interface CommandInterruptWatch {
   interrupted(): boolean;
   runStack<T>(fn: () => Promise<T>): Promise<T>;
@@ -76,6 +79,7 @@ export function watchCommandInterrupt(opts: { command: string }): CommandInterru
         (l) =>
           l !== handler &&
           !postCleanupListeners.has(l as (...args: unknown[]) => void) &&
+          !questionListeners.has(l as (...args: unknown[]) => void) &&
           !isInterruptWatchSigintListener(l)
       );
   }

@@ -127,7 +127,7 @@ const RAW: Readonly<Record<string, { readonly sites: number; readonly why: strin
   'src/cli/commands/destroy-runner/under-lock.ts': { sites: 1, why: 'Constant interrupt notice.' },
   'src/cli/commands/confirm-prompt.ts': {
     sites: 2,
-    why: '`askQuestion` sanitizes its text first; the second call also takes an options argument.',
+    why: '`askQuestion` sanitizes its text before either call.',
   },
   'src/state/lock-interrupt-guard.ts': {
     sites: 2,

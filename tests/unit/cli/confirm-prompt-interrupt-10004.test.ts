@@ -8,10 +8,17 @@ import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { askQuestion } from '../../../src/cli/commands/confirm-prompt.js';
+import { watchCommandInterrupt } from '../../../src/utils/interrupt-signals.js';
 import {
   holdInterrupts,
   lockInterruptGuardTestSeam,
 } from '../../../src/state/lock-interrupt-guard.js';
+
+/** An interrupted question closes the queue for good, so it gets a module of its own. */
+async function freshPrompts() {
+  vi.resetModules();
+  return import('../../../src/cli/commands/confirm-prompt.js');
+}
 
 const settled = (): Promise<void> => new Promise((done) => setImmediate(done));
 
@@ -34,13 +41,51 @@ describe('a question while an interrupt waits for the lock', () => {
     const rl = readline.createInterface({ input: new PassThrough(), output: new PassThrough() });
     const asked = askQuestion(rl, 'Continue? ');
     process.emit(signal, signal);
-    await expect(asked).rejects.toThrow(/abort/i);
+    await expect(asked).rejects.toMatchObject({
+      message: 'Interrupted. Nothing was confirmed.',
+      exitCode: signal === 'SIGINT' ? 130 : 143,
+    });
     await expect(askQuestion(rl, 'Continue? ')).rejects.toThrow('Nothing was confirmed.');
     rl.close();
     expect(process.listenerCount(signal)).toBe(before);
     hold.end();
     await settled();
     expect(delivered).toHaveBeenCalledWith(signal);
+  });
+
+  it('leaves the signal to a destroy that has not armed its teardown', async () => {
+    process.removeAllListeners('SIGINT');
+    let stderr = '';
+    vi.spyOn(process.stderr, 'write').mockImplementation((text) => {
+      stderr += String(text);
+      return true;
+    });
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const watch = watchCommandInterrupt({ command: 'cdkd destroy' });
+    const rl = readline.createInterface({ input: new PassThrough(), output: new PassThrough() });
+    const asked = watch.runStack(() => askQuestion(rl, 'Continue? '));
+    process.emit('SIGINT', 'SIGINT');
+    await expect(asked).rejects.toThrow();
+    rl.close();
+    watch.dispose();
+    expect(exit).toHaveBeenCalledWith(130);
+    expect(stderr).toContain('No delete was issued');
+  });
+
+  it('asks no further question of another stack', async () => {
+    const own = vi.fn();
+    process.on('SIGINT', own);
+    const { askQuestion: ask, serializePrompt } = await freshPrompts();
+    const rl = readline.createInterface({ input: new PassThrough(), output: new PassThrough() });
+    const first = serializePrompt(() => ask(rl, 'A? '));
+    const second = vi.fn(async () => 'y');
+    const queued = serializePrompt(second);
+    const rejected = [expect(first).rejects.toThrow(), expect(queued).rejects.toThrow()];
+    await settled();
+    process.emit('SIGINT', 'SIGINT');
+    await Promise.all(rejected);
+    rl.close();
+    expect(second).not.toHaveBeenCalled();
   });
 
   it('takes the answer, and leaves no listener', async () => {

@@ -7,7 +7,7 @@ import { forceQuitRecoveryClause, type LockRecoveryContext } from './lock-conten
  * lock. A command that owns its interrupts must register before it takes a lock.
  */
 export interface InterruptHold {
-  /** `stranded`: the release failed, and a waiting signal ends the process before the caller says so. */
+  /** `stranded`: the release failed; the caller's warning names no unlock command. */
   end(stranded?: boolean): void;
 }
 
