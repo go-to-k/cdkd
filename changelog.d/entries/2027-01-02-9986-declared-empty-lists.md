@@ -1,5 +1,4 @@
-- **A list the template declares empty no longer fails the deploy when the AWS
-  call refuses an empty list** (issue
+- **A declared empty list that AWS refuses no longer fails the deploy** (issue
   [#9986](https://github.com/go-to-k/cdkd/issues/9986), recurrence of
   [#8631](https://github.com/go-to-k/cdkd/issues/8631)). A construct that passes
   `props.indexes ?? []` to an L1 puts `[]` in the template. CloudFormation

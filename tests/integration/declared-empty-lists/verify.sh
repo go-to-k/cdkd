@@ -63,7 +63,7 @@ cleanup() {
   set +eu
   if STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" 2>/dev/null)"; then
     empty_trail_bucket
-    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes ||
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes ||
       echo "WARN: state destroy failed: s3://${STATE_BUCKET}/${STATE_KEY} is kept, and resources of ${STACK} may remain" >&2
   fi
   aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -84,9 +84,9 @@ expect() { # usage: expect "<what>" "<actual>" "<expected>"
 }
 assert_settled() { # usage: assert_settled <phase> <CDKD_TEST_UPDATE value>
   local out
-  out="$(CDKD_TEST_UPDATE="$2" node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail 2>&1)" ||
+  out="$(CDKD_TEST_UPDATE="$2" node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --fail 2>&1)" ||
     { echo "${out}"; echo "FAIL: diff after $1 reports a change" >&2; exit 1; }
-  out="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" ||
+  out="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" 2>&1)" ||
     { echo "${out}"; echo "FAIL: drift after $1 is not clean" >&2; exit 1; }
 }
 table() { # usage: table <logical id> <query under Table>
@@ -103,7 +103,7 @@ retained() {
 }
 
 echo "==> Phase 1: deploy every list empty"
-env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
 load_state
 TABLE_CREATED="$(table Table CreationDateTime)"
 GLOBAL_CREATED="$(table GlobalTable CreationDateTime)"
@@ -122,7 +122,7 @@ expect "the recorded index list" "$(read_state "s['resources']['Table']['propert
 assert_settled "the create" false
 
 echo "==> Phase 2: update beside the empty lists, and add an index with an empty NonKeyAttributes"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
 load_state
 expect "the table's index" "$(table Table 'GlobalSecondaryIndexes[0].IndexName')" "by-owner"
 expect "the global table's index" "$(table GlobalTable 'GlobalSecondaryIndexes[0].IndexName')" "by-owner"
@@ -132,7 +132,7 @@ expect "the policy's retention" "$(retained)" "2"
 assert_settled "the update" true
 
 echo "==> Phase 3: empty the index list again"
-env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
 load_state
 expect "the table's index list" "$(table Table GlobalSecondaryIndexes)" "None"
 expect "the global table's index list" "$(table GlobalTable GlobalSecondaryIndexes)" "None"
@@ -143,7 +143,7 @@ assert_settled "emptying the list" false
 echo "==> Phase 4: destroy"
 TABLE_NAME="$(pid Table)"; GLOBAL_NAME="$(pid GlobalTable)"; WEBSITE="$(pid WebsiteBucket)"; POLICY="$(pid Policy)"; CACHE="$(pid Cache)"
 empty_trail_bucket
-env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force
 assert_gone "table ${TABLE_NAME} still exists after destroy" aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}"
 assert_gone "global table ${GLOBAL_NAME} still exists after destroy" aws dynamodb describe-table --table-name "${GLOBAL_NAME}" --region "${REGION}"
 assert_gone "bucket ${WEBSITE} still exists after destroy" aws s3api head-bucket --bucket "${WEBSITE}" --region "${REGION}"
