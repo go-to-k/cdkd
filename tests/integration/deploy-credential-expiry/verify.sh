@@ -91,7 +91,13 @@ cleanup() {
       aws iam delete-role --role-name "${ROLE_NAME}" && break
       sleep 5
     done
-    if ! aws iam get-role --role-name "${ROLE_NAME}" 2>&1 >/dev/null | grep -qiE 'NoSuchEntity|cannot be found'; then
+    local role_gone=0
+    # IAM can still show a role for some seconds after its delete.
+    for _ in 1 2 3 4 5 6; do
+      aws iam get-role --role-name "${ROLE_NAME}" 2>&1 >/dev/null | grep -qiE 'NoSuchEntity|cannot be found' && role_gone=1 && break
+      sleep 5
+    done
+    if [ "${role_gone}" -ne 1 ]; then
       echo "FAIL: IAM role ${ROLE_NAME} (AdministratorAccess, trusts this account) was not deleted" >&2
       rc=1
     fi
@@ -170,7 +176,8 @@ deploy_under_session() { # usage: deploy_under_session <stack> <log> [extra env]
   ) >"$2" 2>&1
 }
 
-WAIT=$((EXPIRES - 130 - $(date +%s)))
+# A NAT gateway becomes available in about 100 s.
+WAIT=$((EXPIRES - 75 - $(date +%s)))
 [ "${WAIT}" -gt 0 ] || fail "the session has too little time left"
 echo "==> Waiting ${WAIT} s, so that the session expires during the creates"
 sleep "${WAIT}"
