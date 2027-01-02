@@ -1,3 +1,4 @@
+import { noteFailedCall } from '../../utils/accepted-writes.js';
 import { isTransientReadFailure } from '../status-read-again.js';
 import { GetCloudFrontOriginAccessIdentityCommand } from '@aws-sdk/client-cloudfront';
 import type { ReadCurrentStateContext } from '../../types/resource.js';
@@ -71,35 +72,44 @@ export function hasTemplateMatchedUniqueId(
   });
 }
 
-const oaiCanonicalUserIdCache = new Map<string, Promise<string | null>>();
+interface OaiLookup {
+  canonical: string | null;
+  failure?: unknown;
+}
+
+const oaiCanonicalUserIdCache = new Map<string, Promise<OaiLookup>>();
 
 export function clearOaiCanonicalUserIdCacheForTest(): void {
   oaiCanonicalUserIdCache.clear();
 }
 
 /** Two reads at once share one lookup; a passing failure is not remembered. */
-export function resolveOaiCanonicalUserId(
+export async function resolveOaiCanonicalUserId(
   oaiId: string,
   debug: (message: string) => void
 ): Promise<string | null> {
-  const cached = oaiCanonicalUserIdCache.get(oaiId);
-  if (cached !== undefined) return cached;
-  const lookup = (async (): Promise<string | null> => {
+  const shared = oaiCanonicalUserIdCache.get(oaiId);
+  if (shared !== undefined) {
+    const { canonical, failure } = await shared;
+    if (failure !== undefined) noteFailedCall(failure);
+    return canonical;
+  }
+  const lookup = (async (): Promise<OaiLookup> => {
     try {
       const resp = await getAwsClients().cloudFront.send(
         new GetCloudFrontOriginAccessIdentityCommand({ Id: oaiId })
       );
-      return resp.CloudFrontOriginAccessIdentity?.S3CanonicalUserId ?? null;
-    } catch (err) {
-      if (isTransientReadFailure(err)) oaiCanonicalUserIdCache.delete(oaiId);
+      return { canonical: resp.CloudFrontOriginAccessIdentity?.S3CanonicalUserId ?? null };
+    } catch (failure) {
+      if (isTransientReadFailure(failure)) oaiCanonicalUserIdCache.delete(oaiId);
       debug(
         `Could not resolve CloudFront OAI ${oaiId} canonical user id for bucket-policy drift normalization: ${
-          describeAwsFailure(err).detail
+          describeAwsFailure(failure).detail
         } — leaving the principal unchanged.`
       );
-      return null;
+      return { canonical: null, failure };
     }
   })();
   oaiCanonicalUserIdCache.set(oaiId, lookup);
-  return lookup;
+  return (await lookup).canonical;
 }

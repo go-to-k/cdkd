@@ -16194,6 +16194,7 @@
         "diff-unreadable-condition-parameter",
         "dlm-lifecycle-policy",
         "drift-cross-stack-writers",
+        "drift-many-resources",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
@@ -16538,6 +16539,9 @@
           "l1"
         ],
         "drift-cross-stack-writers": [
+          "l2"
+        ],
+        "drift-many-resources": [
           "l2"
         ],
         "drift-nested-unset-members": [
@@ -17258,7 +17262,6 @@
         "docdb-neptune",
         "drift-cc-read-only-props",
         "drift-dependent-readers",
-        "drift-many-resources",
         "drift-revert",
         "drift-revert-interrupt",
         "drift-revert-readback-placeholders",
@@ -17597,9 +17600,6 @@
         "drift-dependent-readers": [
           "l2",
           "literal"
-        ],
-        "drift-many-resources": [
-          "l2"
         ],
         "drift-revert": [
           "l1"

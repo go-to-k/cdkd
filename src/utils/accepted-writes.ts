@@ -28,11 +28,22 @@ export function withAcceptedWrites<T>(onWrite: OnWrite | undefined, fn: () => T)
   return scope.run(onWrite, fn);
 }
 
-const failedCalls = new AsyncLocalStorage<(error: unknown) => void>();
+export interface CallNotes {
+  /** A call the SDK gave up on, swallowed by its caller or not. */
+  failed: (error: unknown) => void;
+  /** A call the SDK had to send more than once. */
+  resent?: () => void;
+}
 
-/** Hands `onFailed` each call under `fn` the SDK gave up on, swallowed by its caller or not. */
-export function withFailedCallNotes<T>(onFailed: (error: unknown) => void, fn: () => T): T {
-  return failedCalls.run(onFailed, fn);
+const callNotes = new AsyncLocalStorage<CallNotes>();
+
+export function withCallNotes<T>(notes: CallNotes, fn: () => T): T {
+  return callNotes.run(notes, fn);
+}
+
+/** For a reader that waited on another reader's call: that failure is its own too. */
+export function noteFailedCall(error: unknown): void {
+  callNotes.getStore()?.failed(error);
 }
 
 export function isWriteCommand(clientName: unknown, commandName: unknown): boolean {
@@ -43,10 +54,11 @@ export function isWriteCommand(clientName: unknown, commandName: unknown): boole
 /** The SDK logs an accepted call with `info` and a failed one with `error`. */
 export function noteAcceptedCall(entry: unknown): void {
   const onWrite = scope.getStore();
-  const onFailed = failedCalls.getStore();
-  if (onFailed !== undefined && entry !== null && typeof entry === 'object') {
-    const { error } = entry as Record<string, unknown>;
-    if (error !== undefined) onFailed(error);
+  if (entry !== null && typeof entry === 'object') {
+    const { error, metadata } = entry as Record<string, unknown>;
+    if (error !== undefined) noteFailedCall(error);
+    const attempts = (metadata as { attempts?: unknown } | undefined)?.attempts;
+    if (typeof attempts === 'number' && attempts > 1) callNotes.getStore()?.resent?.();
   }
   if (onWrite === undefined || entry === null || typeof entry !== 'object') return;
   const { clientName, commandName, error } = entry as Record<string, unknown>;

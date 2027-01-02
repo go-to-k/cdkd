@@ -26,10 +26,9 @@ STACK="CdkdDriftManyResourcesExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-PARAMETER_PATH="/cdkd-integ-drift-many"
 TEMPLATE_PREFIX="cdkd-integ-drift-many-"
 RESOURCES=132
-# One read at a time takes over 45 s on this stack.
+# One read at a time takes about 60 s on this stack.
 MAX_DRIFT_SECONDS=35
 CLEANED_UP=0
 cleanup() {
@@ -54,11 +53,12 @@ if [ ! -d node_modules ]; then pnpm install --ignore-workspace --prefer-offline;
 state_json() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors
 }
-parameter() { # number
-  aws ssm get-parameter --region "${REGION}" --name "${PARAMETER_PATH}/$1" --query Parameter.Value --output text
+queue_url() { # logical id
+  state_json | jq -er --arg id "$1" '.resources[$id].physicalId'
 }
-set_parameter() { # number, value
-  aws ssm put-parameter --region "${REGION}" --name "${PARAMETER_PATH}/$1" --value "$2" --overwrite >/dev/null
+timeout_of() { # queue url
+  aws sqs get-queue-attributes --region "${REGION}" --queue-url "$1" --attribute-names VisibilityTimeout \
+    --query Attributes.VisibilityTimeout --output text
 }
 logical_id() { # construct id
   state_json | jq -er --arg p "${STACK}/$1" '.resources | to_entries[] | select(.value.constructPath | startswith($p + "/") or . == $p) | .key'
@@ -87,26 +87,30 @@ echo "==> Deploy ${RESOURCES} resources"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 [ "$(state_json | jq '.resources | length')" = "${RESOURCES}" ] ||
   { echo "FAIL: state does not hold ${RESOURCES} resources" >&2; exit 1; }
-FIRST=$(logical_id Parameter7)
-SECOND=$(logical_id Parameter101)
+FIRST=$(logical_id Queue7)
+SECOND=$(logical_id Queue101)
+FIRST_URL=$(queue_url "${FIRST}")
+SECOND_URL=$(queue_url "${SECOND}")
 DRIFTED=$(printf '%s\n' "${FIRST}" "${SECOND}" | LC_ALL=C sort | paste -sd, -)
 
 echo "==> drift reads several resources at once and compares every one (#10020)"
 expect_drift "|0|${RESOURCES}" "no drift after deploy"
 
-echo "==> Edit two parameters by hand: drift reports those two, --revert puts them back"
-set_parameter 7 edited-7
-set_parameter 101 edited-101
+echo "==> Edit two queues by hand: drift reports those two, --revert puts them back"
+for url in "${FIRST_URL}" "${SECOND_URL}"; do
+  aws sqs set-queue-attributes --region "${REGION}" --queue-url "${url}" --attributes VisibilityTimeout=300
+done
 expect_drift "${DRIFTED}|0|$((RESOURCES - 2))" "the two edits are the only drift"
 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
-[ "$(parameter 7)|$(parameter 101)" = "value-7|value-101" ] ||
-  { echo "FAIL: --revert left '$(parameter 7)' and '$(parameter 101)'" >&2; exit 1; }
+LIVE="$(timeout_of "${FIRST_URL}")|$(timeout_of "${SECOND_URL}")"
+[ "${LIVE}" = "37|131" ] || { echo "FAIL: --revert left timeouts ${LIVE}, expected 37|131" >&2; exit 1; }
 expect_drift "|0|${RESOURCES}" "no drift after --revert"
 
 echo "==> Destroy and verify nothing is left"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
-[ "$(aws ssm get-parameters-by-path --region "${REGION}" --path "${PARAMETER_PATH}" --query 'length(Parameters)' --output text | sort -u)" = 0 ] ||
-  { echo "FAIL: parameters under ${PARAMETER_PATH} still exist" >&2; exit 1; }
+for url in "${FIRST_URL}" "${SECOND_URL}"; do
+  assert_gone "queue ${url##*/} still exists" aws sqs get-queue-attributes --region "${REGION}" --queue-url "${url}" --attribute-names QueueArn
+done
 [ -z "$(aws ses list-templates --region "${REGION}" --max-items 1000 --query "TemplatesMetadata[?starts_with(Name, '${TEMPLATE_PREFIX}')].Name" --output text | grep -v '^None$' || true)" ] ||
   { echo "FAIL: SES templates ${TEMPLATE_PREFIX}* still exist" >&2; exit 1; }
 assert_gone "state still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"

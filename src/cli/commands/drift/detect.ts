@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { withOneModeRecorded } from '../../../provisioning/exclusive-modes.js';
 import { defineOwnKey } from '../../../utils/own-keys.js';
 import { boundedReadRetry, type BoundedReadRetry } from '../../../deployment/guard-read-retry.js';
@@ -119,6 +120,7 @@ export async function runDriftForStack(
     stackInstanceIdOf(result.state, displayStackName(stackName)),
     result.state
   );
+  const outsideAnyRead = AsyncLocalStorage.snapshot();
   const inScope = (run: () => Promise<StackDriftReport>): Promise<StackDriftReport> =>
     withStackScope(namingScope, () =>
       withJournaledBaselines(
@@ -129,8 +131,11 @@ export async function runDriftForStack(
           } catch (err) {
             // --accept and --revert write what this finds.
             if (malformedRecordMode === 'refuse') throw err;
-            getLogger().warn(
-              safeMsg`${displayStackName(stackName)}: the rollback journal could not be read (${describeAwsFailure(err).summary}), so a resource without a recorded baseline is compared with its template values alone.`
+            // Loaded once, by the first read that needs it: an early read keeps its warnings back.
+            outsideAnyRead(() =>
+              getLogger().warn(
+                safeMsg`${displayStackName(stackName)}: the rollback journal could not be read (${describeAwsFailure(err).summary}), so a resource without a recorded baseline is compared with its template values alone.`
+              )
             );
             return null;
           }
@@ -568,6 +573,7 @@ export async function runDriftForStack(
       });
     }
     flushPolicyReads(Number.POSITIVE_INFINITY);
+    await readAhead.idle();
     restoreEntryOrder(outcomes, walkStart, entries);
 
     const warnings = [

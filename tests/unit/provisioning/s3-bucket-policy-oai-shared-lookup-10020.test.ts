@@ -5,6 +5,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({ cloudFront: { send } }),
 }));
 
+import { withCallNotes } from '../../../src/utils/accepted-writes.js';
 import {
   clearOaiCanonicalUserIdCacheForTest,
   resolveOaiCanonicalUserId,
@@ -24,6 +25,19 @@ it('two reads at once share one lookup', async () => {
     await Promise.all([resolveOaiCanonicalUserId('E1', debug), resolveOaiCanonicalUserId('E1', debug)])
   ).toEqual(['canonical', 'canonical']);
   expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('tells every read that waited on a failed lookup', async () => {
+  const cut = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+  send.mockRejectedValueOnce(cut);
+  const told: unknown[] = [];
+  const first = resolveOaiCanonicalUserId('E1', debug);
+  const waiting = withCallNotes(
+    { failed: (error) => told.push(error) },
+    () => resolveOaiCanonicalUserId('E1', debug)
+  );
+  expect(await Promise.all([first, waiting])).toEqual([null, null]);
+  expect(told).toEqual([cut]);
 });
 
 it('asks again after a cut connection, not after a refusal', async () => {

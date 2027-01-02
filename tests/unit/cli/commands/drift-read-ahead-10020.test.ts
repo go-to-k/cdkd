@@ -26,7 +26,10 @@ vi.mock('../../../../src/cli/commands/drift/read-ahead.js', async (importOrigina
     ...actual,
     createReadAhead: (...args: Parameters<typeof actual.createReadAhead>) =>
       inTurn.value
-        ? { read: (_id: string, _type: string, readNow: () => Promise<unknown>) => readNow() }
+        ? {
+            read: (_id: string, _type: string, readNow: () => Promise<unknown>) => readNow(),
+            idle: async () => {},
+          }
         : actual.createReadAhead(...args),
   };
 });
@@ -60,7 +63,9 @@ type Behavior =
   | 'busyThrows'
   | 'busySwallows'
   | 'busyCut'
-  | 'warnsOnce';
+  | 'warnsOnce'
+  | 'busyPartly'
+  | 'busySlow';
 
 const BEHAVIORS: readonly Behavior[] = [
   'clean',
@@ -77,6 +82,8 @@ const BEHAVIORS: readonly Behavior[] = [
   'busySwallows',
   'busyCut',
   'warnsOnce',
+  'busyPartly',
+  'busySlow',
 ];
 
 interface Row {
@@ -94,6 +101,8 @@ function world(rows: readonly Row[]) {
   const started: string[] = [];
   const perService = new Map<string, number>();
   const warnedOnce = new Set<string>();
+  const cutOnce = new Set<string>();
+  let slow = 0;
   let running = 0;
   let most = 0;
   const read = async (
@@ -137,6 +146,20 @@ function world(rows: readonly Row[]) {
         case 'busyThrows':
           if (others > 0) throw throttle();
           return answer;
+        case 'busyPartly':
+          // Partly read beside others, and refused when read again.
+          if (others > 0 || cutOnce.has(logicalId)) {
+            if (cutOnce.has(logicalId)) throw cut();
+            cutOnce.add(logicalId);
+            noteAcceptedCall({ clientName: 'X', commandName: 'DescribeX', error: throttle() });
+          }
+          return answer;
+        case 'busySlow':
+          if (others > 0) {
+            slow++;
+            noteAcceptedCall({ clientName: 'X', commandName: 'GetX', metadata: { attempts: 3 } });
+          }
+          return answer;
         case 'busyCut':
           if (others > 0) throw cut();
           return answer;
@@ -159,13 +182,13 @@ function world(rows: readonly Row[]) {
       perService.set(service, perService.get(service)! - 1);
     }
   };
-  return { read, started, most: () => most };
+  return { read, started, most: () => most, slow: () => slow, running: () => running };
 }
 
 async function drift(rows: readonly Row[], readInTurn: boolean) {
   inTurn.value = readInTurn;
   warn.mockClear();
-  const { read, started, most } = world(rows);
+  const { read, started, most, slow, running } = world(rows);
   const resources: Record<string, ResourceState> = {};
   rows.forEach((row, i) => {
     resources[`R${String(i).padStart(3, '0')}`] = {
@@ -207,6 +230,8 @@ async function drift(rows: readonly Row[], readInTurn: boolean) {
     warnings: warn.mock.calls.map(([line]) => line),
     started,
     most: most(),
+    slow: slow(),
+    left: running(),
   };
 }
 
@@ -291,6 +316,23 @@ describe('drift reads ahead (#10020)', () => {
       ...rowsOf(10, 'clean').map((row) => ({ ...row, ms: 60 })),
       ...rowsOf(30, 'clean', 'AWS::Other::Thing'),
     ];
-    expect((await drift(rows, false)).most).toBeLessThanOrEqual(DRIFT_READS_AT_ONCE);
+    const run = await drift(rows, false);
+    expect(run.most).toBeLessThanOrEqual(DRIFT_READS_AT_ONCE);
+    expect(run.left).toBe(0);
+  });
+
+  it('leaves no read running behind a stack whose reads all stopped', async () => {
+    const rows = [
+      ...rowsOf(5, 'clean'),
+      ...rowsOf(5, 'denied'),
+      ...rowsOf(10, 'clean').map((row) => ({ ...row, ms: 60 })),
+    ];
+    expect((await drift(rows, false)).left).toBe(0);
+  });
+
+  it('reads a service less at once as soon as its calls need a second attempt', async () => {
+    const run = await drift(rowsOf(100, 'busySlow'), false);
+    expect(run.started).toHaveLength(100);
+    expect(run.slow).toBeLessThan(3 * DRIFT_READS_AT_ONCE);
   });
 });
