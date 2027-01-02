@@ -39,7 +39,7 @@ UNREAD_STACK="CdkdCcGetattUnreadExample"
 UNREAD_STATE_KEY="cdkd/${UNREAD_STACK}/${REGION}/state.json"
 REG_NAME="cdkd-ccgar-reg"
 READER_PARAM="/cdkd-ccgar/registry-name"
-NOREAD_ROLE="cdkd-ccgar-no-read"
+NOREAD_ROLE="${STACK}-no-read"
 
 # A deleted input or group stays listed as DELETED for a while.
 input_ids() {

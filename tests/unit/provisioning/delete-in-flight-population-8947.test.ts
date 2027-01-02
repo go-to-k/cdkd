@@ -60,6 +60,7 @@ const WAITS: Record<string, WaitClass> = {
       '../deployment/intrinsic-resolver/dynamic-ref-lookups.ts#sendWithThrottleRetry',
       'cloud-control/handler-settle.ts#waitUnlessInterrupted',
       'final-snapshot/in-flight-delete.ts#sendDeleteOrJoin',
+      `${P}acm-certificate/shared.ts#sendCertificateDelete`,
       `${P}agentcore-evaluator-provider.ts#sendDelete`,
       `${P}dynamodb-globaltable/autoscaling.ts#applyAutoScalingDiff`,
       `${P}dynamodb-globaltable/autoscaling.ts#deregisterRemovedReplicaScalableTargets`,

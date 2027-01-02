@@ -638,9 +638,10 @@ gates:
       - "src/deployment/deploy-engine/deploy-flow/no-change.ts"
       # force-quit-update/CdkdForceQuitUpdate.tla (#9940).
       - "src/provisioning/cloud-control/running-operation.ts"
-      # busy-call/CdkdBusyCall.tla (#9924, #9927).
+      # busy-call/CdkdBusyCall.tla (#9924, #9927, #9994).
       - "src/provisioning/cloud-control/update-conflict-resend.ts"
       - "src/provisioning/providers/firehose/encryption.ts"
+      - "src/provisioning/providers/acm-certificate/shared.ts"
       # endpoint-change/CdkdEndpointChange.tla (#9367).
       - "src/provisioning/providers/apigateway/rest-api-endpoint-change.ts"
       - "src/provisioning/providers/apigateway/rest-api.ts"
