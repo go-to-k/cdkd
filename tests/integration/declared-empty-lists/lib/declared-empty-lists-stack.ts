@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as autoscaling from 'aws-cdk-lib/aws-autoscaling';
+import * as budgets from 'aws-cdk-lib/aws-budgets';
 import * as cloudtrail from 'aws-cdk-lib/aws-cloudtrail';
 import * as dlm from 'aws-cdk-lib/aws-dlm';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
@@ -25,6 +26,7 @@ import type { Construct } from 'constructs';
  * covers: AWS::EC2::NatGateway
  * covers: AWS::IAM::UserToGroupAddition
  * covers: AWS::ServiceDiscovery::Service
+ * covers: AWS::Budgets::Budget
  */
 export class DeclaredEmptyListsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -55,12 +57,23 @@ export class DeclaredEmptyListsStack extends cdk.Stack {
       globalSecondaryIndexes: updating ? [index] : [],
       localSecondaryIndexes: [],
     });
-    new dynamodb.CfnTable(this, 'IndexedTable', {
+    const indexed = new dynamodb.CfnTable(this, 'IndexedTable', {
       ...base,
       attributeDefinitions: [text('pk'), text('sk'), text('owner')],
       globalSecondaryIndexes: [index],
       localSecondaryIndexes: [local],
     });
+    const vectorIndex = (name: string) => ({
+      IndexName: name,
+      VectorAttribute: { AttributeName: 'embedding' },
+      Dimensions: 8,
+      DistanceFunction: 'COSINE',
+      Projection: { ProjectionType: 'ALL', NonKeyAttributes: [] },
+    });
+    indexed.addPropertyOverride('VectorIndexes', [
+      vectorIndex('by-vector'),
+      ...(updating ? [vectorIndex('by-vector-two')] : []),
+    ]);
     new dynamodb.CfnGlobalTable(this, 'GlobalTable', {
       ...base,
       replicas: [{ region: this.region }],
@@ -96,7 +109,27 @@ export class DeclaredEmptyListsStack extends cdk.Stack {
     });
     // The L1 drops an empty `tags`.
     trail.addPropertyOverride('Tags', []);
+    trail.addPropertyOverride('InsightSelectors', [
+      // Left out by the update, so the next deploy goes from omitted to empty.
+      { InsightType: 'ApiCallRateInsight', ...(updating ? {} : { EventCategories: [] }) },
+      ...(updating ? [{ InsightType: 'ApiErrorRateInsight', EventCategories: [] }] : []),
+    ]);
     trail.addDependency(trailPolicy);
+
+    const region = { Dimensions: { Key: 'REGION', Values: ['us-east-1'] } };
+    const budget = new budgets.CfnBudget(this, 'Budget', {
+      budget: {
+        budgetType: 'COST',
+        timeUnit: 'MONTHLY',
+        budgetLimit: { amount: updating ? 2000 : 1000, unit: 'USD' },
+      },
+    });
+    budget.addPropertyOverride('Budget.Metrics', ['UnblendedCost']);
+    budget.addPropertyOverride('Budget.FilterExpression', {
+      Not: { ...region, And: [] },
+      And: [],
+      ...(updating ? {} : { Or: [] }),
+    });
 
     const website = new s3.CfnBucket(this, 'WebsiteBucket');
     website.addPropertyOverride('WebsiteConfiguration', {

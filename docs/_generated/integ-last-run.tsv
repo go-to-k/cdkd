@@ -209,7 +209,7 @@ database-name-case	2027-01-02T08:57:33Z	PASS	1931	verify.sh	PR #9997 at 1d1a48b6
 datasync-location-role	2026-12-12T02:52:30Z	PASS	170	verify.sh	rc 0, destroy 0 errors, orph clean (#8108 fresh-role retry classifier)
 db-cluster-major-upgrade	2026-12-31T15:58:11Z	PASS	2315	verify.sh	#9906 at bdf069d4f6: rc ok, orph clean
 declared-default-in-place	2026-12-25T19:54:52Z	PASS	325	verify.sh	rc ok, orph clean (#9342)
-declared-empty-lists	2027-01-02T03:25:27Z	PASS	1439	verify.sh	PR 9989 at 1ec6149d8a (us-east-1): rc ok, orph clean
+declared-empty-lists	2027-01-02T12:25:32Z	PASS	1670	verify.sh	PR 10018 at 8d998c54ec (us-west-2): rc ok, orph clean
 deep-getatt-chains	2026-12-29T12:48:47Z	PASS	85	verify.sh	PR 9671 at 7b1feefa20: rc ok, orph clean
 deletion-ordering-complex	2026-11-29T11:18:33Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
 deletion-policy-retain	2026-12-31T10:29:53Z	PASS	43	verify.sh	PR 9903: rc ok, orph clean
@@ -257,7 +257,7 @@ drift-mirrored-values	2026-12-30T11:20:05Z	PASS	436	verify.sh	PR 9799 at 0d3b5ce
 drift-nested-unset-members	2027-01-01T01:14:33Z	PASS	601	verify.sh	PR 9923 at ec76251772: rc ok, orph clean
 drift-no-snapshot-spellings	2027-01-01T01:29:36Z	PASS	1523	verify.sh	PR 9923 at ec76251772: rc ok, orph clean
 drift-older-release-baseline	2027-01-01T01:16:16Z	PASS	496	verify.sh	PR 9923 at ec76251772: rc ok, orph clean
-drift-revert	2027-01-02T10:00:00Z	PASS	1268	verify.sh	PR 10011 at 2ba1d5a458, us-east-1: rc ok, orph clean
+drift-revert	2027-01-02T12:38:27Z	PASS	993	verify.sh	PR 10018 at 8d998c54ec (eu-central-1, own bucket): rc ok, orph clean
 drift-revert-arrays	2026-12-31T02:35:29Z	PASS	331	verify.sh	rc ok, orph clean (#9858), us-east-1
 drift-revert-autoscaling	2027-01-01T13:30:31Z	PASS	295	verify.sh	us-east-1, PR 9966; rc ok, orph clean
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -502,7 +502,7 @@ legacy-state-migration	2026-11-29T13:02:31Z	PASS	22	standard	rc ok, orph clean; 
 legacy-synthesizer-assets	2026-12-24T02:04:00Z	PASS	85	verify.sh	#9072 us-east-1; rc 0, orph clean
 lightsail-alarm-throttle	2026-12-23T10:55:00Z	PASS	246	verify.sh	PR 9009 at 257b126ea1; rc ok, orph clean; own bucket
 list-parameters	2026-12-26T18:27:06Z	PASS	130	verify.sh	us-east-1, PR 9414 ddb9b59c0; rc ok, orph clean
-listener-cert-vgw-propagation	2026-12-31T06:08:50Z	PASS	853	verify.sh	PR 9893 at d5bd00b904: rc ok, orph clean
+listener-cert-vgw-propagation	2027-01-02T12:25:32Z	PASS	838	verify.sh	PR 10018 at 8d998c54ec (us-east-2): rc ok, orph clean
 local-aws-emulator	2027-01-02T00:01:37Z	PASS	150	verify.sh	#9942 at 619c6086ef, local Docker, --no-pull on invoke and start-api, one runtime pull during deploy, Docker inventory unchanged
 local-ecs-service-connect	2026-12-23T06:57:43Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
 local-engine-role-identity	2026-12-23T07:11:20Z	PASS	86	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump

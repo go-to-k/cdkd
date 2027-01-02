@@ -540,6 +540,8 @@ export function sentValueUnheld(
   );
   if (verdict !== undefined) return !verdict;
   const sent = sentAsRead(cmp.resourceType, cmp.physicalId, sentDesired, live);
+  // An empty list AWS answers with a value of its own.
+  if (sent[name] === undefined) return false;
   const differs = (value: unknown, read: unknown): boolean =>
     calculateResourceDrift(
       cmp.canonical(
