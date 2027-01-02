@@ -120,6 +120,7 @@ describe('a declared empty value the read leaves out', () => {
       unionWalkObjects: true,
       sentScalarTypes: await scalarTypeTreeFor(resourceType),
     });
+    expect(drift?.path).toBe('ContainerDefinitions');
     expect(equalModuloMask(drift?.stateValue, drift?.awsValue, '***')).toBe(true);
   });
 
