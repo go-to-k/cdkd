@@ -46,6 +46,8 @@ CACHE_NAME="cdkd-integ-9977-cache"
 DB_NAME="cdkd-integ-9977-db"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 ROLE_CREATED=0
+# The DB and the cache have fixed names: delete them only once this run has asked for them.
+SLOW_STARTED=0
 LOG_DIR=""
 PIDS=()
 
@@ -76,7 +78,7 @@ cleanup() {
   for stack in "${KNOWN}" "${UNKNOWN}" "${ROLE_STACK}"; do
     [[ " ${DEPLOYED} " == *" ${stack} "* ]] || continue
     cdkd force-unlock "${stack}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --yes >/dev/null 2>&1
-    if [ "${stack}" = "${KNOWN}" ]; then
+    if [ "${stack}" = "${KNOWN}" ] && [ "${SLOW_STARTED}" -eq 1 ]; then
       aws rds delete-db-instance --db-instance-identifier "${DB_NAME}" --skip-final-snapshot --region "${REGION}" >/dev/null 2>&1
       aws elasticache delete-serverless-cache --serverless-cache-name "${CACHE_NAME}" --region "${REGION}" >/dev/null 2>&1
       aws rds wait db-instance-deleted --db-instance-identifier "${DB_NAME}" --region "${REGION}" 2>/dev/null
@@ -122,6 +124,10 @@ for stack in "${KNOWN}" "${UNKNOWN}" "${ROLE_STACK}"; do
   assert_gone "a state record of ${stack} exists: a prior run's leftover or a live peer" \
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${stack}/${REGION}/state.json"
 done
+assert_gone "DB instance ${DB_NAME} exists: a prior run's leftover or a live peer" \
+  aws rds describe-db-instances --db-instance-identifier "${DB_NAME}" --region "${REGION}"
+assert_gone "serverless cache ${CACHE_NAME} exists: a prior run's leftover or a live peer" \
+  aws elasticache describe-serverless-caches --serverless-cache-name "${CACHE_NAME}" --region "${REGION}"
 assert_gone "role ${ROLE_NAME} exists: a prior run's leftover or a live peer" \
   aws iam get-role --role-name "${ROLE_NAME}"
 
@@ -129,9 +135,9 @@ echo "==> Role for the short session"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 export CDK_DEFAULT_ACCOUNT="${ACCOUNT_ID}" CDK_DEFAULT_REGION="${REGION}"
 TRUST="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::${ACCOUNT_ID}:root\"},\"Action\":\"sts:AssumeRole\"}]}"
-ROLE_CREATED=1
 ROLE_ARN="$(aws iam create-role --role-name "${ROLE_NAME}" --assume-role-policy-document "${TRUST}" \
   --description "cdkd integ deploy-credential-expiry; deleted by the fixture" --query 'Role.Arn' --output text)"
+ROLE_CREATED=1
 aws iam attach-role-policy --role-name "${ROLE_NAME}" --policy-arn "arn:aws:iam::aws:policy/AdministratorAccess"
 
 if [ "${ROLE_HOUR:-}" = "1" ]; then
@@ -187,6 +193,7 @@ echo "==> Waiting ${WAIT} s, so that the session expires during the creates"
 sleep "${WAIT}"
 KNOWN_LOG="${LOG_DIR}/known.log"
 UNKNOWN_LOG="${LOG_DIR}/unknown.log"
+SLOW_STARTED=1
 deploy_under_session "${KNOWN}" "${KNOWN_LOG}" "AWS_CREDENTIAL_EXPIRATION=${EXPIRES_ISO}" &
 KNOWN_PID=$!
 deploy_under_session "${UNKNOWN}" "${UNKNOWN_LOG}" &
@@ -220,6 +227,11 @@ if grep -q "cdkd import" "${KNOWN_LOG}"; then fail "known: it asks for an import
 echo "==> Arm known: the same deploy again"
 cdkd force-unlock "${KNOWN}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --yes
 AGAIN_LOG="${LOG_DIR}/again.log"
+cache_created() {
+  aws elasticache describe-serverless-caches --serverless-cache-name "${CACHE_NAME}" --region "${REGION}" \
+    --query 'ServerlessCaches[0].CreateTime' --output text
+}
+CACHE_CREATED="$(cache_created)"
 FIXTURE_SLOW=true cdkd deploy "${KNOWN}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
   >"${AGAIN_LOG}" 2>&1 || fail "known: the second deploy failed" "${AGAIN_LOG}"
 cat "${AGAIN_LOG}"
@@ -231,6 +243,8 @@ assert_one_nat() { # usage: assert_one_nat <stack> <vpc>
   echo "    OK: $1: one NAT gateway, the recorded one"
 }
 assert_one_nat "${KNOWN}" "${KNOWN_VPC}"
+[ "$(cache_created)" = "${CACHE_CREATED}" ] || fail "known: the cache the first deploy made was created again" "${AGAIN_LOG}"
+echo "    OK: the cache is the one the first deploy made"
 assert_gone "known: the rollback journal is still there after the deploy succeeded" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${KNOWN}/${REGION}/rollback-journal.json"
 
@@ -262,4 +276,5 @@ STACK_VPCS=""
 DEPLOYED=""
 
 echo ""
+[ "${ROLE_HOUR:-}" = "1" ] || echo "[verify] SKIPPED: the --role-arn renewal arm (set ROLE_HOUR=1 to run it)"
 echo "[verify] PASS"

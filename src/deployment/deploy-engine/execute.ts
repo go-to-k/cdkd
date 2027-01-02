@@ -619,6 +619,8 @@ async function executeDeploymentBody(
       await resave;
     } catch (saveError) {
       if (!(await forceQuit.takeOver())) throw new InterruptedError('user');
+      const expired = isExpiredCredentialsError(saveError);
+      if (expired) reportExpiredCredentials(run, savedResources);
       warnUnretriedReplacedDeletes(engine.replacementRun, engine.replacementDeps(), 'failed');
       nestedCleanups?.abandon('failed');
       pruneStoppedSiblingMembersBestEffort(
@@ -641,7 +643,9 @@ async function executeDeploymentBody(
         safeMsg`State could not be saved after every resource was provisioned: ${asIsMessage(describeAwsFailure(saveError).detail)}. ` +
           (journaled
             ? safeMsg`This deploy's operations are recorded in the rollback journal; run ${rollback} to revert them before the next deploy, which does not know the resources this one created and would create them again.`
-            : safeMsg`Writing the rollback journal failed too, so the resources this deploy created are recorded nowhere: check AWS for them before the next deploy, which would create them again.`),
+            : expired
+              ? 'The message above says what to run next.'
+              : safeMsg`Writing the rollback journal failed too, so the resources this deploy created are recorded nowhere: check AWS for them before the next deploy, which would create them again.`),
         saveError instanceof Error ? saveError : undefined
       );
     }

@@ -31,7 +31,7 @@ export async function resumeAbandonedCreate(
   if (args.createdVia !== 'cc-api' || typeof reader.resumeCreatedResource !== 'function') {
     return undefined;
   }
-  // Only a proven-unique identifier is taken over: a NAME may now belong to someone else.
+  // Only a resource proven to be that CREATE's gets here: a NAME may now belong to someone else.
   const probe: FailedOperation = {
     logicalId,
     changeType: 'CREATE',

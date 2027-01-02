@@ -193,8 +193,11 @@ export async function createInIdLogScope(
       `Create request submitted for ${logicalId}, token: ${createResponse.ProgressEvent.RequestToken}`
     );
     requestToken = createResponse.ProgressEvent.RequestToken;
-    reportCreateRequest(logicalId, resourceType, requestToken);
     acceptedAt = createResponse.ProgressEvent.EventTime;
+    reportCreateRequest(logicalId, resourceType, {
+      requestToken,
+      ...(acceptedAt instanceof Date && { acceptedAt: acceptedAt.getTime() }),
+    });
 
     let progressEvent: {
       Identifier?: string | undefined;

@@ -1,4 +1,4 @@
-import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
+import type { RollbackJournal, RollbackJournalSegment } from '../../../types/rollback-journal.js';
 
 /** The checkpoint segments this deploy may have written; its final segment replaces them. */
 export class JournalCheckpoint {
@@ -21,15 +21,31 @@ export function isCheckpointSegment(
     timestamps.has(segment.timestamp);
 }
 
+/** What earlier attempts left: a deploy's own checkpoint is none of them. */
+export function withoutOwnCheckpoint(
+  journal: RollbackJournal | null,
+  checkpoint: JournalCheckpoint | undefined,
+  runId: string | undefined
+): RollbackJournal | null {
+  const own = isCheckpointSegment(checkpoint, runId);
+  return journal && own
+    ? { ...journal, segments: journal.segments.filter((segment) => !own(segment)) }
+    : journal;
+}
+
 /** With the checkpoint: its drop after a success can fail once the session has expired. */
 export function segmentsToSupersede(engine: {
   journalSegmentsAtStart: readonly RollbackJournalSegment[] | undefined;
   journalCheckpoint: JournalCheckpoint;
-  options: { eventRecorder?: { runId?: string | undefined } | undefined };
+  options: {
+    eventRecorder?: { runId?: string | undefined } | undefined;
+    parentStackInfo?: unknown;
+  };
 }): readonly RollbackJournalSegment[] | undefined {
   const { journalSegmentsAtStart: atStart, journalCheckpoint } = engine;
   const runId = engine.options.eventRecorder?.runId;
-  if (atStart === undefined || journalCheckpoint.timestamps.size === 0) return atStart;
+  if (engine.options.parentStackInfo !== undefined || journalCheckpoint.timestamps.size === 0)
+    return atStart;
   const own = [...journalCheckpoint.timestamps].map((timestamp): RollbackJournalSegment => ({
     ...(runId !== undefined && { runId }),
     timestamp,
@@ -37,5 +53,5 @@ export function segmentsToSupersede(engine: {
     initialDeploy: false,
     operations: [],
   }));
-  return [...atStart, ...own];
+  return [...(atStart ?? []), ...own];
 }

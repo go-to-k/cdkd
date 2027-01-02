@@ -26,7 +26,8 @@
                its session end right after (phase "cleaned")
      Expire    AWS refuses the session from here on
      Next      a later deploy deletes what the journal names, unless a record
-               holds it (RecordCheck)
+               holds it (RecordCheck); a Cloud Control create proven to be this
+               request's is taken over instead, which deletes less
 
    Per create: idle, flight (AWS accepted it, its id or request token is
    known), recorded (its state save landed).

@@ -89,6 +89,20 @@ describe('CloudControlProvider.resumeAbandonedRequest (#3252)', () => {
     expect(mockCloudControlSend.mock.calls[0]![0].input).toEqual({ RequestToken: TOKEN });
   });
 
+  it('reports the time a succeeded create ended', async () => {
+    const ended = new Date('2027-01-02T00:38:10Z');
+    mockCloudControlSend.mockResolvedValueOnce(
+      event('SUCCESS', { Identifier: 'my-log-group', EventTime: ended })
+    );
+    await expect(
+      provider.resumeAbandonedRequest(TOKEN, 'Logs', 'AWS::Logs::LogGroup')
+    ).resolves.toEqual({
+      status: 'succeeded',
+      identifier: 'my-log-group',
+      completedAt: ended.getTime(),
+    });
+  });
+
   it('waits on a create still in progress, re-polling the SAME token, never re-creating', async () => {
     mockCloudControlSend
       .mockResolvedValueOnce(event('IN_PROGRESS'))

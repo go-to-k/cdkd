@@ -194,6 +194,20 @@ describe('applyRoleArnIfSet', () => {
       expect((await resolve()).accessKeyId).toBe('ASIA-2');
     });
 
+    it('warns once about a renewal that keeps failing', async () => {
+      answer('ASIA-1', 60);
+      await assume();
+      vi.setSystemTime(Date.now() + 55 * MINUTE);
+      mockStsSend.mockRejectedValue(new Error('denied'));
+      for (let i = 0; i < 3; i++) {
+        await resolve();
+        vi.setSystemTime(Date.now() + MINUTE);
+      }
+      expect(mockStsSend).toHaveBeenCalledTimes(4);
+      expect(roleArnLogger.warn).toHaveBeenCalledOnce();
+      mockStsSend.mockReset();
+    });
+
     it('stays static when the caller opts out, as cdkd local does', async () => {
       answer('ASIA-1', 60);
       await assume(false);

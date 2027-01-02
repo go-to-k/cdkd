@@ -6,13 +6,18 @@ export interface CreatedResourceReport {
   readonly createdResourceIdentity?: string;
 }
 
+export interface AcceptedCreateRequest {
+  readonly requestToken: string;
+  readonly acceptedAt?: number;
+}
+
 export class CreatedResourceSink {
   readonly logicalId: string;
   readonly resourceType: string;
   readonly nameGeneration: number | undefined;
   private readonly reports: CreatedResourceReport[] = [];
   /** The latest Cloud Control create request AWS accepted. */
-  requestToken: string | undefined;
+  request: AcceptedCreateRequest | undefined;
 
   constructor(logicalId: string, resourceType: string, nameGeneration?: number) {
     this.logicalId = logicalId;
@@ -32,7 +37,7 @@ export class CreatedResourceSink {
   /** @internal */
   clear(): void {
     this.reports.length = 0;
-    this.requestToken = undefined;
+    this.request = undefined;
   }
 
   /** @internal Every report of `physicalId`: that resource is gone. */
@@ -95,10 +100,10 @@ export function reportCreatedResource(
 export function reportCreateRequest(
   ownerLogicalId: string,
   resourceType: string,
-  requestToken: string
+  request: AcceptedCreateRequest
 ): void {
   const sink = anchoredSink(ownerLogicalId, resourceType);
-  if (sink !== undefined) sink.requestToken = requestToken;
+  if (sink !== undefined) sink.request = request;
 }
 
 /**

@@ -341,6 +341,7 @@ export async function applyRoleArnIfSet(opts: {
   // credentials, never the assumed role.
   setPreAssumeEnvCredentials(readEnvCredentials());
   exportRoleEnv(credentials);
+  let warned = false;
   setAssumedRoleCredentials(
     credentials,
     opts.refresh === false
@@ -349,6 +350,7 @@ export async function applyRoleArnIfSet(opts: {
           try {
             const next = await assumeDeployRole(roleArn, region, displayRoleArn);
             exportRoleEnv(next);
+            warned = false;
             // cdkd-raw-beside-safe: an STS-returned `Date` in ISO-8601 form.
             logger.debug(
               safeMsg`Renewed the session of role ${displayRoleArn} (expires ${next.expiration?.toISOString() ?? 'unknown'})`
@@ -356,11 +358,12 @@ export async function applyRoleArnIfSet(opts: {
             return next;
           } catch (error) {
             // cdkd-raw-beside-safe: an STS-returned `Date` in ISO-8601 form.
-            logger.warn(
+            logger[warned ? 'debug' : 'warn'](
               safeMsg`Could not renew the session of role ${displayRoleArn}, which ends at ` +
                 safeMsg`${getAssumedRoleCredentials()?.expiration?.toISOString() ?? 'an unknown time'}: ` +
                 safeMsg`${displayAwsMessage(error instanceof Error ? error.message : String(error))}`
             );
+            warned = true;
             throw error;
           }
         }

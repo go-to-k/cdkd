@@ -15,7 +15,7 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { CreatedResourceSink } from '../../../provisioning/created-resource-sink.js';
 import { isJournalRequestToken } from '../../../types/rollback-journal-pending-replacement.js';
 import { extractTemplateAttributes } from '../record-shape.js';
-import { pendingReplacementOpFor } from './provision-node.js';
+import { pendingReplacementOpFor, pendingRequestField } from './provision-node.js';
 import type { DeployRun } from './run.js';
 import { stampOwnUpdateMarks } from './own-update-marks.js';
 import {
@@ -213,9 +213,7 @@ export async function journaledFailedOperations(
   >,
   inFlight: readonly FailedOperation[],
   persisted: ReadonlySet<string>,
-  caughtIds: ReadonlySet<string> = new Set(inFlight.map((op) => op.logicalId)),
-  /** Off for a force-quit: the read can outlast its exit budget. */
-  readIdentity = false
+  caughtIds: ReadonlySet<string> = new Set(inFlight.map((op) => op.logicalId))
 ): Promise<FailedOperation[]> {
   const copies = new Map<FailedOperation, FailedOperation>();
   for (const op of run.failedOperations) copies.set(op, { ...op });
@@ -234,11 +232,12 @@ export async function journaledFailedOperations(
     pending.push({ ...entry, failedOp: copy });
   }
   if (pending.length > 0) {
-    await settleReportedCreates(run.engine, run.template, engineFailed, pending, readIdentity);
+    // No identity read: it can outlast the force-quit's exit budget.
+    await settleReportedCreates(run.engine, run.template, engineFailed, pending, false);
   }
   const engineIds = new Set([...copies.keys()].map((op) => op.logicalId));
   const caught = inFlight.filter((op) => !engineIds.has(op.logicalId)).map((op) => ({ ...op }));
-  await settleInFlightCreates(run, caught, persisted, readIdentity);
+  await settleInFlightCreates(run, caught, persisted);
   const journaled = [...engineFailed, ...caught];
   stampOwnUpdateMarks(run.engine, journaled);
   // Read here, not when the operation was caught: AWS can accept it during the journal write.
@@ -316,8 +315,7 @@ export function resourceKeyOf(op: FailedOperation): string[] {
 export async function settleInFlightCreates(
   run: Pick<DeployRun, 'engine' | 'template' | 'newResources' | 'inFlightCreatedSinks'>,
   inFlight: FailedOperation[],
-  persisted: ReadonlySet<string> = new Set(),
-  readIdentity = false
+  persisted: ReadonlySet<string> = new Set()
 ): Promise<void> {
   const pending: ReportedCreateToSettle[] = [];
   const oldGone: Array<{ op: FailedOperation; replacedPhysicalId: string }> = [];
@@ -374,7 +372,8 @@ export async function settleInFlightCreates(
   }
   inFlight.push(...running);
   if (pending.length === 0) return;
-  await settleReportedCreates(run.engine, run.template, inFlight, pending, readIdentity);
+  // No identity read: it can outlast the force-quit's exit budget.
+  await settleReportedCreates(run.engine, run.template, inFlight, pending, false);
   for (const { op, replacedPhysicalId } of oldGone) {
     op.oldDeletedBeforeCreate = true;
     op.recreateToken ??= recreateTokenField().recreateToken;
@@ -397,11 +396,11 @@ function runningRequestOps(
   op: FailedOperation,
   sink: CreatedResourceSink
 ): FailedOperation[] {
-  const { requestToken } = sink;
+  const requestToken = sink.request?.requestToken;
   if (requestToken === undefined || !isJournalRequestToken(requestToken)) return [];
   if (op.changeType === 'CREATE') {
     op.provisionedBy = 'cc-api';
-    op.pendingCloudControlRequest = { requestToken, abandonedAt: Date.now() };
+    op.pendingCloudControlRequest = pendingRequestField(sink.request, requestToken);
     op.deletionPolicy = journaledOrphanPolicy(
       extractTemplateAttributes(run.template, op.logicalId).deletionPolicy
     );
@@ -419,7 +418,8 @@ function runningRequestOps(
       replaced,
       requestToken,
       false,
-      run.engine.replacementRun.attemptedNameGeneration.get(op.logicalId)
+      run.engine.replacementRun.attemptedNameGeneration.get(op.logicalId),
+      sink.request
     ),
   ];
 }

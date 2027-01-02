@@ -986,4 +986,56 @@ describe('resolvePendingCloudControlRequests: what it prints and settles (#3252)
     expect(op!.physicalId).toBe('my-group');
     expect(op!.createdIdentifierUnique).toBeUndefined();
   });
+
+  const named = async (
+    answer: boolean,
+    over: { acceptedAt?: number; completedAt?: number; secret?: boolean } = {}
+  ) => {
+    const { acceptedAt = 100, completedAt = 200, secret = false } = over;
+    const op = pendingOp('Logs', 't1');
+    op.pendingCloudControlRequest = {
+      requestToken: 't1',
+      abandonedAt: 1,
+      ...(acceptedAt > 0 && { acceptedAt }),
+    };
+    if (secret) op.attemptedProperties = { Name: '{{resolve:secretsmanager:s}}' };
+    const journal = memoryJournal(journalOf(op));
+    const resume = vi.fn(() => true);
+    const createdByRequest = vi.fn(async () => answer);
+    await resolvePendingCloudControlRequests({
+      ...base,
+      identifierUnique: () => Promise.resolve(false),
+      journal,
+      loaded: structuredClone(journal.current()),
+      stateResources: {},
+      resume,
+      reader: () => ({
+        ...readerOf({
+          t1: {
+            status: 'succeeded',
+            identifier: 'my-group',
+            ...(completedAt > 0 && { completedAt }),
+          },
+        }),
+        createdByRequest,
+      }),
+      logger: logger(),
+    });
+    return { resume, createdByRequest };
+  };
+
+  it('resumes a named create whose creation time proves it is the request’s (#9977)', async () => {
+    const { resume, createdByRequest } = await named(true);
+    expect(createdByRequest).toHaveBeenCalledExactlyOnceWith('AWS::Logs::LogGroup', 'my-group', 100, 200);
+    expect(resume).toHaveBeenCalledOnce();
+  });
+
+  it('never resumes a named create without that proof (#9977)', async () => {
+    expect((await named(false)).resume).not.toHaveBeenCalled();
+    for (const over of [{ acceptedAt: 0 }, { completedAt: 0 }, { secret: true }]) {
+      const { resume, createdByRequest } = await named(true, over);
+      expect(createdByRequest).not.toHaveBeenCalled();
+      expect(resume).not.toHaveBeenCalled();
+    }
+  });
 });

@@ -7,11 +7,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { startForceQuitFlushes } from '../../../src/deployment/force-quit-journal.js';
 import {
+  CreatedResourceSink,
   reportCreatedResource,
   reportCreateRequest,
 } from '../../../src/provisioning/created-resource-sink.js';
 import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
-import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import { CloudControlWaitAbandonedError } from '../../../src/provisioning/cloud-control/shared.js';
+import { withoutReaderMarks } from '../../../src/deployment/deploy-engine/execute/expiry-checkpoint.js';
+import { reportExpiredCredentials } from '../../../src/deployment/deploy-engine/execute/expired-credentials-report.js';
+import {
+  recordLogOnlyValue,
+  type RecordedSecretValues,
+} from '../../../src/deployment/secret-redaction.js';
+import { settleInFlightCreates } from '../../../src/deployment/deploy-engine/execute/force-quit-flush.js';
+import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
+import { startedCredentialReaders } from '../../../src/deployment/credential-rotation-marks.js';
+import { ProvisioningError, StateError } from '../../../src/utils/error-handler.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
@@ -47,6 +58,19 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
   CloudControlProvider: { isSupportedResourceType: vi.fn(() => true) },
 }));
 
+const schema = vi.hoisted(() => ({
+  fields: undefined as readonly string[] | undefined,
+  readOnly: undefined as ReadonlySet<string> | undefined,
+}));
+vi.mock('../../../src/provisioning/cc-import-identifier.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/provisioning/cc-import-identifier.js')>()),
+  getPrimaryIdentifierFields: () => Promise.resolve(schema.fields),
+}));
+vi.mock('../../../src/provisioning/read-only-properties.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/provisioning/read-only-properties.js')>()),
+  getTopLevelReadOnlyProperties: () => Promise.resolve(schema.readOnly),
+}));
+
 const TYPE = 'AWS::AppSync::Resolver';
 const STACK = 'expiry-checkpoint-test';
 const FAST = 'Fast';
@@ -58,6 +82,22 @@ const expired = (): Error =>
     name: 'ExpiredToken',
     $metadata: { httpStatusCode: 400 },
   });
+
+const alreadyExists = (): Error =>
+  Object.assign(new Error('Slow already exists'), {
+    name: 'ResourceAlreadyExistsException',
+    $metadata: { httpStatusCode: 409 },
+  });
+
+/** The state backend's own error, with AWS's as its cause. */
+const unsaved = (): Error => new StateError('Failed to save state', expired());
+
+interface Before {
+  resources?: StackState['resources'];
+  segment?: RollbackJournalSegment;
+  create?: string[];
+  remove?: string[];
+}
 
 interface Session {
   sessionToken?: string;
@@ -73,12 +113,15 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
   let sessionDead: boolean;
   /** What AWS answers for the slow create's identity; without one the next deploy deletes nothing. */
   let identity: string | undefined;
+  let provider: Record<'create' | 'update' | 'delete' | 'resourceIdentity', ReturnType<typeof vi.fn>>;
   let settleSlow: { resolve: () => void; fail: (error: Error) => void } | undefined;
 
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     sessionDead = false;
+    schema.fields = undefined;
+    schema.readOnly = undefined;
     identity = 'identity-1';
     identityRead = async () => identity;
     settleSlow = undefined;
@@ -88,9 +131,10 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
   function deploy(
     session: () => Session | undefined,
     report: (logicalId: string) => void = (id) => reportCreatedResource(id, TYPE, 'phys-slow'),
-    options: Record<string, unknown> = {}
+    options: Record<string, unknown> = {},
+    before: Before = {}
   ): Promise<unknown> {
-    const provider = {
+    provider = {
       create: vi.fn((logicalId: string) => {
         if (logicalId !== SLOW) return Promise.resolve({ physicalId: 'phys-fast', attributes: {} });
         report(logicalId);
@@ -102,18 +146,18 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
         });
       }),
       update: vi.fn(),
-      delete: vi.fn().mockResolvedValue(undefined),
+      delete: vi.fn(async (..._args: unknown[]) => undefined),
       resourceIdentity: vi.fn(() => identityRead()),
     };
     const state: StackState = {
       version: 8,
       stackName: STACK,
       region: 'us-east-1',
-      resources: {},
+      resources: before.resources ?? {},
       outputs: {},
       lastModified: Date.now(),
     };
-    append = vi.fn(() => (sessionDead ? Promise.reject(expired()) : Promise.resolve()));
+    append = vi.fn(() => (sessionDead ? Promise.reject(unsaved()) : Promise.resolve()));
     drop = vi.fn().mockResolvedValue(1);
     readSession = vi.fn(async () => session());
     const create = (logicalId: string): [string, ResourceChange] => [
@@ -126,13 +170,22 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
         propertyChanges: [],
       } as unknown as ResourceChange,
     ];
-    const changes = new Map([create(FAST), create(SLOW)]);
+    const changes = new Map((before.create ?? [FAST, SLOW]).map(create));
+    for (const logicalId of before.remove ?? []) {
+      changes.set(logicalId, {
+        logicalId,
+        changeType: 'DELETE',
+        resourceType: TYPE,
+        currentProperties: {},
+        propertyChanges: [],
+      } as unknown as ResourceChange);
+    }
     const template: CloudFormationTemplate = {
       Resources: { [FAST]: { Type: TYPE, Properties: {} }, [SLOW]: { Type: TYPE, Properties: {} } },
     };
     let etag = 0;
     saveState = vi.fn(() =>
-      sessionDead ? Promise.reject(expired()) : Promise.resolve(`e${++etag}`)
+      sessionDead ? Promise.reject(unsaved()) : Promise.resolve(`e${++etag}`)
     );
     const deploying = new DeployEngine(
       {
@@ -146,10 +199,21 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
         appendRollbackJournalSegment: append,
         dropRollbackJournalSegments: drop,
         deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
-        loadRollbackJournal: vi.fn().mockResolvedValue(null),
+        loadRollbackJournal: vi.fn(async () =>
+          before.segment === undefined
+            ? null
+            : {
+                journalVersion: 1,
+                stackName: STACK,
+                region: 'us-east-1',
+                segments: [structuredClone(before.segment)],
+              }
+        ),
         purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
         rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
         warmConnections: vi.fn().mockResolvedValue(undefined),
+        stackRef: (stack: string) => stack,
+        readOwnStateWrite: vi.fn().mockRejectedValue(unsaved()),
         popRollbackJournalSegment: vi.fn().mockResolvedValue(0),
       } as never,
       {
@@ -163,7 +227,7 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
       } as never,
       {
         calculateDiff: vi.fn().mockResolvedValue(changes),
-        hasChanges: vi.fn().mockReturnValue(true),
+        hasChanges: vi.fn().mockReturnValue(changes.size > 0),
         filterByType: vi.fn((all: Map<string, ResourceChange>, type: string) =>
           [...all.values()].filter((c) => c.changeType === type)
         ),
@@ -185,7 +249,8 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
 
   const slowInFlight = async (): Promise<void> => {
     // The engine's first lazy imports take real time, which fake timers do not pass.
-    for (let i = 0; i < 5000 && settleSlow === undefined; i++) {
+    const giveUpAt = performance.now() + 20_000;
+    for (let i = 0; settleSlow === undefined && performance.now() < giveUpAt; i++) {
       await new Promise((resolve) => setImmediate(resolve));
       if (i % 50 === 0) await vi.advanceTimersByTimeAsync(1);
     }
@@ -254,13 +319,15 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
   });
 
   it('journals the request token of a Cloud Control create, which has no id yet', async () => {
-    const deploying = deploy(in20Minutes(), (id) => reportCreateRequest(id, TYPE, 'token-1'));
+    const deploying = deploy(in20Minutes(), (id) => 
+      reportCreateRequest(id, TYPE, { requestToken: 'token-1', acceptedAt: 1_700_000_000_000 })
+    );
     await slowInFlight();
     await vi.advanceTimersByTimeAsync(19 * MINUTE);
     const op = segmentOf(0).failedOperations!.find((o) => o.logicalId === SLOW)!;
     expect(op).toMatchObject({
       provisionedBy: 'cc-api',
-      pendingCloudControlRequest: { requestToken: 'token-1' },
+      pendingCloudControlRequest: { requestToken: 'token-1', acceptedAt: 1_700_000_000_000 },
     });
     expect(op.physicalId).toBeUndefined();
     settleSlow!.resolve();
@@ -311,6 +378,152 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
     await expect(deploying).rejects.toThrow();
   });
 
+  it('asks AWS for an identity once, and keeps the answer in every later checkpoint', async () => {
+    const read = vi.fn(async () => identity);
+    identityRead = read;
+    const deploying = deploy(in20Minutes());
+    append.mockRejectedValueOnce(new Error('503'));
+    await slowInFlight();
+    await vi.advanceTimersByTimeAsync(19 * MINUTE);
+    expect(append).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledOnce();
+    expect(segmentOf(1).failedOperations![0]).toMatchObject({
+      createdResourceIdentity: 'identity-1',
+    });
+    settleSlow!.resolve();
+    await deploying;
+  });
+
+  it.each<[string, readonly string[] | undefined, ReadonlySet<string> | undefined, boolean]>([
+    ['a generated id', ['Id'], new Set(['Id']), true],
+    ['a creation time', ['Name'], new Set(['CreateTime']), true],
+    ['neither, only an ARN', ['Arn'], new Set(['Arn']), false],
+    ['no schema', undefined, undefined, false],
+  ])('a Cloud Control create whose type has %s', async (_what, fields, readOnly, takenOver) => {
+    schema.fields = fields;
+    schema.readOnly = readOnly;
+    const deploying = deploy(in20Minutes(), (id) =>
+      reportCreateRequest(id, TYPE, { requestToken: 'token-1', acceptedAt: Date.now() })
+    );
+    await slowInFlight();
+    await vi.advanceTimersByTimeAsync(19 * MINUTE);
+    sessionDead = true;
+    settleSlow!.fail(
+      new CloudControlWaitAbandonedError(
+        'stopped waiting',
+        TYPE,
+        SLOW,
+        'token-1',
+        'CREATE',
+        undefined,
+        expired()
+      )
+    );
+    await expect(deploying).rejects.toThrow();
+    expect(errors().includes('next deploy picks up the creates')).toBe(takenOver);
+    expect(errors().includes('cannot pick them up by itself')).toBe(!takenOver);
+  });
+
+  it('writes the checkpoint again when an operation only finishes', async () => {
+    let finishFast!: () => void;
+    const deploying = deploy(in20Minutes());
+    provider.create.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishFast = () => resolve({ physicalId: 'phys-fast', attributes: {} });
+        })
+    );
+    await slowInFlight();
+    await vi.advanceTimersByTimeAsync(18.6 * MINUTE);
+    expect(append).toHaveBeenCalledOnce();
+    expect(segmentOf(0).operations).toEqual([]);
+    finishFast();
+    await vi.advanceTimersByTimeAsync(0.5 * MINUTE);
+    expect(append).toHaveBeenCalledTimes(2);
+    expect(segmentOf(1).operations).toEqual([expect.objectContaining({ logicalId: FAST })]);
+    settleSlow!.resolve();
+    await deploying;
+  });
+
+  it('waits for a checkpoint already sent before it ends', async () => {
+    let landed!: () => void;
+    const deploying = deploy(in20Minutes());
+    append.mockImplementationOnce(() => new Promise<void>((resolve) => (landed = resolve)));
+    await slowInFlight();
+    await vi.advanceTimersByTimeAsync(18.6 * MINUTE);
+    expect(append).toHaveBeenCalledOnce();
+    let ended = false;
+    void deploying.then(() => (ended = true));
+    settleSlow!.resolve();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ended).toBe(false);
+    expect(drop).not.toHaveBeenCalled();
+    landed();
+    await deploying;
+    expect(drop).toHaveBeenCalledOnce();
+  });
+
+  it('drops the checkpoint before the cleanup deletes', async () => {
+    const old = { physicalId: 'phys-old', resourceType: TYPE, properties: {} };
+    const deploying = deploy(in20Minutes(), undefined, {}, {
+      resources: { Old: old },
+      remove: ['Old'],
+    });
+    await slowInFlight();
+    await vi.advanceTimersByTimeAsync(19 * MINUTE);
+    settleSlow!.resolve();
+    await deploying;
+    expect(provider.delete).toHaveBeenCalledOnce();
+    expect(drop.mock.invocationCallOrder[0]).toBeLessThan(
+      provider.delete.mock.invocationCallOrder[0]!
+    );
+  });
+
+  describe('the next deploy reads the checkpoint', () => {
+    const written = async (): Promise<RollbackJournalSegment> => {
+      const deploying = deploy(in20Minutes());
+      await slowInFlight();
+      await vi.advanceTimersByTimeAsync(19 * MINUTE);
+      const segment = structuredClone(segmentOf(0));
+      settleSlow!.resolve();
+      await deploying;
+      settleSlow = undefined;
+      return segment;
+    };
+
+    it('deletes the resource no state records, then creates it', async () => {
+      const segment = await written();
+      const deploying = deploy(() => ({}), undefined, {}, { segment, create: [SLOW] });
+      provider.create.mockRejectedValueOnce(
+        new ProvisioningError('Failed to create Slow', TYPE, SLOW, undefined, alreadyExists())
+      );
+      await slowInFlight();
+      expect(provider.delete.mock.calls.map((call) => call[1])).toEqual(['phys-slow']);
+      settleSlow!.resolve();
+      await deploying;
+      expect(provider.delete).toHaveBeenCalledOnce();
+    });
+
+    it('deletes nothing when the state records the resource', async () => {
+      const segment = await written();
+      await deploy(() => ({}), undefined, {}, {
+        segment,
+        create: [FAST],
+        resources: { [SLOW]: { physicalId: 'phys-slow', resourceType: TYPE, properties: {} } },
+      });
+      expect(provider.delete).not.toHaveBeenCalled();
+    });
+  });
+
+  it('imports a finished create whose save failed', async () => {
+    const deploying = deploy(() => ({ sessionToken: 't' }));
+    await slowInFlight();
+    sessionDead = true;
+    settleSlow!.resolve();
+    await expect(deploying).rejects.toThrow();
+    expect(errors()).toMatch(/cdkd import \S+ .*Slow=phys-slow/);
+  });
+
   const failExpired = (): void => {
     sessionDead = true;
     settleSlow!.fail(
@@ -330,7 +543,7 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
     failExpired();
     await expect(deploying).rejects.toThrow();
     expect(append).toHaveBeenCalledOnce();
-    expect(errors()).toContain('picked up by the next deploy');
+    expect(errors()).toContain('next deploy picks up the creates');
     expect(errors()).toContain(`cdkd deploy ${STACK}`);
     expect(errors()).not.toContain('cdkd import');
   });
@@ -353,7 +566,153 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
     await expect(deploying).rejects.toThrow();
     expect(append).not.toHaveBeenCalled();
     expect(errors()).toMatch(
-      new RegExp(`cdkd import ${STACK} --resource '?Slow=phys-slow'?\\n  cdkd deploy ${STACK}`)
+      new RegExp(`cdkd force-unlock ${STACK}\\n  cdkd import ${STACK} --resource '?Slow=phys-slow'?\\n  cdkd deploy ${STACK}`)
     );
+  });
+});
+
+it('a journaled key rotation keeps the new key: a reader can start after the checkpoint', () => {
+  const rotation = {
+    logicalId: 'Key',
+    changeType: 'UPDATE',
+    resourceType: 'AWS::IAM::AccessKey',
+    physicalId: 'AKIA-NEW',
+    previousState: { physicalId: 'AKIA-OLD' },
+    readersPresent: true,
+    readerStarted: false,
+  } as never;
+  expect(startedCredentialReaders(rotation, false)).toEqual([]);
+  expect(startedCredentialReaders(withoutReaderMarks(rotation), false)).not.toEqual([]);
+});
+
+it('tells to delete a replacement’s unsaved new copy, and never to import it', () => {
+  const error = vi.fn();
+  const saved = { Rep: { physicalId: 'old', resourceType: TYPE, properties: {} } };
+  reportExpiredCredentials(
+    {
+      engine: {
+        logger: { error },
+        options: {},
+        secretsRun: { perResourceSecrets: new Map(), secretNameNeedles: new Map() },
+        journalCheckpoint: { recorded: new Set(), timestamps: new Set() },
+      },
+      stackName: STACK,
+      newResources: saved,
+      failedOperations: [],
+      completedOperations: [
+        {
+          logicalId: 'Rep',
+          changeType: 'UPDATE',
+          resourceType: TYPE,
+          physicalId: 'new',
+          previousState: saved.Rep,
+        },
+      ],
+    } as never,
+    saved as never
+  );
+  const text = error.mock.calls.flat().join('\n');
+  expect(text).toContain('new, the new copy of a replacement');
+  expect(text).toContain('Delete the listed copy in AWS');
+  expect(text).not.toContain('cdkd import');
+});
+
+const reportOf = (physicalId: string, over: Record<string, unknown> = {}): string => {
+  const secrets: RecordedSecretValues = new Map();
+  recordLogOnlyValue(secrets, 's3cr3t-value');
+  const error = vi.fn();
+  reportExpiredCredentials(
+    {
+      engine: {
+        logger: { error },
+        options: {},
+        secretsRun: {
+          perResourceSecrets: new Map([['R', secrets]]),
+          secretNameNeedles: new Map(),
+        },
+        journalCheckpoint: { recorded: new Set(), timestamps: new Set() },
+        ...over,
+      },
+      stackName: 'Root~Child',
+      failedOperations: [],
+      completedOperations: [{ logicalId: 'R', changeType: 'CREATE', resourceType: TYPE, physicalId }],
+    } as never,
+    {}
+  );
+  return error.mock.calls.flat().join('\n');
+};
+
+it('never prints an id that holds a secret', () => {
+  const text = reportOf('name-s3cr3t-value');
+  expect(text).toContain("--resource '<logical-id=physical-id>'");
+  expect(text).not.toContain('s3cr3t-value');
+});
+
+it('offers no import inside a nested stack, and names the root', () => {
+  const text = reportOf('plain', { options: { parentStackInfo: { parentStack: 'Root' } } });
+  expect(text).toContain('cdkd deploy Root');
+  expect(text).toContain('delete that resource in AWS');
+  expect(text).not.toContain('cdkd import');
+});
+
+describe('a Cloud Control request still running at the checkpoint', () => {
+  const settle = async (op: FailedOperation, policy?: string): Promise<FailedOperation[]> => {
+    const sink = new CreatedResourceSink(op.logicalId, TYPE, 2);
+    sink.request = { requestToken: 'token-1', acceptedAt: 5 };
+    const ops = [op];
+    await settleInFlightCreates(
+      {
+        engine: {
+          attemptedResolvedProps: new Map([[op.logicalId, { Name: 'n' }]]),
+          replacementRun: {
+            attemptedNameGeneration: new Map([[op.logicalId, 3]]),
+            oldDeletedBeforeCreate: new Map(),
+          },
+        },
+        template: {
+          Resources: {
+            [op.logicalId]: { Type: TYPE, ...(policy !== undefined && { DeletionPolicy: policy }) },
+          },
+        },
+        newResources: {},
+        inFlightCreatedSinks: new Map([[op.logicalId, sink]]),
+      } as never,
+      ops
+    );
+    return ops;
+  };
+  const pendingCloudControlRequest = expect.objectContaining({
+    requestToken: 'token-1',
+    acceptedAt: 5,
+  });
+
+  it('a create keeps its policy and its name generation', async () => {
+    const [op] = await settle(
+      { logicalId: 'R', changeType: 'CREATE', resourceType: TYPE } as FailedOperation,
+      'Retain'
+    );
+    expect(op).toMatchObject({
+      pendingCloudControlRequest,
+      deletionPolicy: 'Retain',
+      nameGeneration: 2,
+    });
+  });
+
+  it('a replacement adds the create of its new copy beside the update', async () => {
+    const previousState = { physicalId: 'old', resourceType: TYPE, properties: {} };
+    const ops = await settle({
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: TYPE,
+      previousState,
+    } as FailedOperation);
+    expect(ops).toHaveLength(2);
+    expect(ops[1]).toMatchObject({
+      changeType: 'CREATE',
+      pendingCloudControlRequest,
+      pendingReplacementOf: { physicalId: 'old', resourceType: TYPE },
+      attemptedProperties: { Name: 'n' },
+      nameGeneration: 3,
+    });
   });
 });

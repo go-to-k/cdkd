@@ -97,6 +97,7 @@ export async function writeRollbackJournalSegment(
     };
     const cleared = deps.clearedLeftovers?.() ?? [];
     const replaces = ownCheckpoint(deps);
+    if (replaces !== undefined) noteChildProgress(stackName, 'replaced');
     onSend?.();
     const append = deps.stateBackend.appendRollbackJournalSegment(
       stackName,
@@ -131,8 +132,11 @@ export async function dropJournalCheckpoint(deps: RollbackDeps, stackName: strin
   const drop = ownCheckpoint(deps);
   if (drop === undefined) return;
   try {
-    await deps.stateBackend.dropRollbackJournalSegments(stackName, deps.stackRegion, drop);
+    const { stateBackend, stackRegion } = deps;
+    if ((await stateBackend.dropRollbackJournalSegments(stackName, stackRegion, drop)) === 0)
+      return;
     deps.journalCheckpoint?.().timestamps.clear();
+    noteChildProgress(stackName, 'replaced');
   } catch (error) {
     deps.logger.debug(
       safeMsg`Could not drop the journal entry written before the credentials expire: ${describeAwsFailure(error).summary}`

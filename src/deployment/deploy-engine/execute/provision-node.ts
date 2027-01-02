@@ -1,3 +1,4 @@
+import type { PendingCloudControlRequest } from '../../rollback-executor/types.js';
 import { forwardUnsettledField } from '../../../state/unsettled-properties.js';
 import { markReaderStarted } from '../../rollback-executor/started-credential-readers.js';
 import { awaitCreationSignals, refuseUnservedSignalWait } from '../signal-receiver-run.js';
@@ -31,6 +32,7 @@ import {
 } from '../../../provisioning/auxiliary-failure.js';
 import {
   CreatedResourceSink,
+  type AcceptedCreateRequest,
   collectCreatedResources,
 } from '../../../provisioning/created-resource-sink.js';
 import { provisionResource } from '../provision.js';
@@ -274,7 +276,7 @@ export async function provisionCreateUpdateNode(
     // entry.
     const pendingRequest =
       abandoned?.operation === 'CREATE' && /^[-A-Za-z0-9+/=]{1,128}$/.test(abandoned.requestToken)
-        ? { requestToken: abandoned.requestToken, abandonedAt: Date.now() }
+        ? pendingRequestField(createdSink.request, abandoned.requestToken)
         : undefined;
     // At the deadline the provider still waits, and its marks come after this record.
     if (deadlineFiredFor(provisionError, logicalId)) {
@@ -646,6 +648,18 @@ function notInvokedError(
   );
 }
 
+export function pendingRequestField(
+  request: AcceptedCreateRequest | undefined,
+  requestToken: string
+): PendingCloudControlRequest {
+  const acceptedAt = request?.requestToken === requestToken ? request.acceptedAt : undefined;
+  return {
+    requestToken,
+    abandonedAt: Date.now(),
+    ...(acceptedAt !== undefined && { acceptedAt }),
+  };
+}
+
 export function pendingReplacementOpFor(
   engine: DeployRun['engine'],
   template: CloudFormationTemplate,
@@ -654,14 +668,15 @@ export function pendingReplacementOpFor(
   record: ResourceState,
   requestToken: string,
   refused: boolean,
-  nameGeneration: number | undefined
+  nameGeneration: number | undefined,
+  request?: AcceptedCreateRequest
 ): FailedOperation {
   return {
     logicalId,
     changeType: 'CREATE',
     resourceType,
     provisionedBy: 'cc-api',
-    pendingCloudControlRequest: { requestToken, abandonedAt: Date.now() },
+    pendingCloudControlRequest: pendingRequestField(request, requestToken),
     ...journaledReads(template, logicalId),
     pendingReplacementOf: {
       physicalId: record.physicalId,

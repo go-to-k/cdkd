@@ -477,6 +477,7 @@ describe.each(cases)('$label readiness under --no-wait (#6940)', (c) => {
     const controller = new AbortController();
     await scope.deferred.get(c.id)!.wait(controller.signal);
     expect(waitCalls()).toHaveLength(1);
+    expect(carriesSignal(waitCalls()[0]!, controller.signal)).toBe(true);
     controller.abort();
     expect(carriesSignal(waitCalls()[0]!, controller.signal)).toBe(true);
   });

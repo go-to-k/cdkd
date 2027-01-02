@@ -127,8 +127,8 @@ The value must be a role ARN of the form
 cdkd refuses anything else, including `--role-arn ""`, before it sends any
 request.
 
-cdkd assumes the role once, at command start. The session is named
-`cdkd-<unix-ms>` and lasts 1 hour.
+cdkd assumes the role at command start, and again shortly before the session
+ends. A session is named `cdkd-<unix-ms>` and lasts 1 hour.
 
 ### Which calls run as the role
 
@@ -137,7 +137,7 @@ cdkd assumes the role once, at command start. The session is named
   (--profile, AWS_PROFILE, default chain)
                    |
                    v
-            STS AssumeRole            once, at command start; 1-hour session
+            STS AssumeRole            at command start, then before each hour ends
                    |
         +----------+-----------------------+
         | passed to each client            | exported as AWS_* variables

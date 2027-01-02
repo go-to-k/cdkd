@@ -1,3 +1,4 @@
+import { withoutOwnCheckpoint } from './execute/journal-checkpoint.js';
 import { withCreateTokens } from '../create-token-scope.js';
 import { warnUnwaitedCreationPolicy } from './signal-receiver-run.js';
 import { markCreateNameTaken } from './execute/name-taken-create.js';
@@ -421,7 +422,12 @@ export async function provisionResourceBody(
   counts?: ProvisionCounts,
   progress?: { current: number; total: number }
 ): Promise<ResourceOutcomeSignal | void> {
-  const loadJournal = () => engine.stateBackend.loadRollbackJournal(stackName, engine.stackRegion);
+  const loadJournal = async () =>
+    withoutOwnCheckpoint(
+      await engine.stateBackend.loadRollbackJournal(stackName, engine.stackRegion),
+      engine.journalCheckpoint,
+      engine.options.eventRecorder?.runId
+    );
   const priorAttempts = priorAttemptLookup(
     logicalId,
     async () => priorAttemptsInJournal(await loadJournal(), logicalId, change.resourceType),

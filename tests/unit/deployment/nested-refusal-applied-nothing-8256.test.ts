@@ -44,6 +44,8 @@ describe('withChildJournalProbe (go-to-k/cdkd#8256)', () => {
     ['wrote a segment it kept (--no-rollback, a partial rollback)', ['recorded', 'written'], false],
     ['rolled itself back cleanly and popped its segment', ['recorded', 'written', 'popped'], true],
     ['popped its segment and kept a failed-only one', ['recorded', 'written', 'popped', 'written'], false],
+    ['replaced its checkpoint and popped the last segment', ['recorded', 'written', 'written', 'replaced', 'popped'], true],
+    ['replaced its checkpoint with a segment it kept', ['recorded', 'written', 'written', 'replaced'], false],
     ['wrote two segments and popped one', ['recorded', 'written', 'written', 'popped'], false],
   ])('a child that %s: leftNothing is %s', async (_name, steps, leftNothing) => {
     expect(await run(steps)).toMatchObject({ leftNothing });

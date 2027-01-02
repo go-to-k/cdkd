@@ -104,6 +104,7 @@ import {
   ccClientRegion,
   getResourceState,
 } from './cloud-control/protection.js';
+import { createdByRequest } from './cloud-control/created-by-request.js';
 import {
   waitForOperation,
   resumeCreatedResource,
@@ -752,6 +753,10 @@ export class CloudControlProvider implements ResourceProvider {
     resourceType: string
   ): Promise<AbandonedRequestOutcome> {
     return resumeAbandonedRequest.call(this, requestToken, logicalId, resourceType);
+  }
+
+  createdByRequest(...args: Parameters<typeof createdByRequest>): Promise<boolean> {
+    return createdByRequest.call(this, ...args);
   }
 
   abandonWait(

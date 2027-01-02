@@ -645,8 +645,8 @@ export async function dropRollbackJournalSegments(
   settleCopiesVersion(journal);
   await keepLeavingKeys(this, stackName, region, held, journal);
   if (kept.length === 0) {
-    await this.deleteRollbackJournal(stackName, region, { keysKept: true });
-    return removed;
+    const gone = await this.deleteRollbackJournal(stackName, region, { keysKept: true });
+    return gone ? removed : 0;
   }
   await putJournal(this, stackName, region, journal);
   return removed;

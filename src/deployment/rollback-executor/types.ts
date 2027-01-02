@@ -125,6 +125,8 @@ export interface CompletedOperation {
 export interface PendingCloudControlRequest {
   requestToken: string;
   abandonedAt: number;
+  /** AWS's clock, when it accepted the request; absent in an older journal. */
+  acceptedAt?: number;
 }
 
 export interface PendingReplacementOf {

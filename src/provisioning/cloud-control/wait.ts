@@ -433,7 +433,12 @@ async function readAbandonedRequest(
   switch (event?.OperationStatus) {
     case 'SUCCESS':
       return event.Identifier
-        ? { status: 'succeeded', identifier: event.Identifier }
+        ? {
+            status: 'succeeded',
+            identifier: event.Identifier,
+            // Once a request has ended, Cloud Control answers the time it ended.
+            ...(event.EventTime instanceof Date && { completedAt: event.EventTime.getTime() }),
+          }
         : { status: 'unresolved', error: new Error('the SUCCESS event named no Identifier') };
     case 'FAILED':
       return failedOutcome(event.ErrorCode, event.Identifier);

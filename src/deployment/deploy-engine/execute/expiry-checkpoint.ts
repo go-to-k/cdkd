@@ -2,7 +2,8 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DagExecutor } from '../../dag-executor.js';
 import type { ResourceChange } from '../../../types/state.js';
-import type { FailedOperation } from '../../rollback-executor.js';
+import type { CompletedOperation, FailedOperation } from '../../rollback-executor.js';
+import { nextDeployTakesOver } from '../../cc-pending-requests.js';
 import { nextCreateClearsIt } from '../create-over-leftover.js';
 import { writeRollbackJournalSegment } from '../rollback/journal-write.js';
 import {
@@ -10,6 +11,7 @@ import {
   journaledFailedOperations,
   resourceKeyOf,
 } from './force-quit-flush.js';
+import { journalOrphanIdentity } from './helpers.js';
 import type { DeployRun } from './run.js';
 
 /** Long enough for the journal's read and write before AWS refuses the session. */
@@ -40,6 +42,7 @@ export class ExpiryCheckpointer {
   private readonly startedAt = Date.now();
   private journaledOps = 0;
   private journaledCreates: ReadonlySet<string> = new Set();
+  private readonly identities = new Map<string, string>();
 
   private readonly run: DeployRun;
   private readonly live: LiveDeploy;
@@ -110,16 +113,21 @@ export class ExpiryCheckpointer {
     const { run } = this;
     const { engine } = run;
     await this.live.saveChain().catch(() => undefined);
+    // Both in one tick: an operation that ends in between would be in both lists.
+    const completed = run.completedOperations.map(withoutReaderMarks);
     const inFlight = inFlightOperationsAsFailed(run, this.live.executors());
-    const failed = await journaledFailedOperations(run, inFlight, new Set(), undefined, true);
+    const failed = await journaledFailedOperations(run, inFlight, new Set());
     const creates = new Set(failed.filter(isKnownCreate).flatMap(resourceKeyOf));
-    const ops = run.completedOperations.length + failed.length;
+    const ops = completed.length + failed.length;
     const gained =
       [...creates].some((key) => !this.journaledCreates.has(key)) ||
-      (everyOperation && ops > 0 && run.completedOperations.length !== this.journaledOps);
+      (everyOperation && ops > 0 && completed.length !== this.journaledOps);
     if (!gained || this.stopped) return;
+    await Promise.all(failed.map((op) => this.addIdentity(op)));
+    if (this.stopped) return;
+    // Only the report reads it, so its schema lookups must not hold the write back.
+    const takesOver = Promise.all(failed.map((op) => nextDeployTakesOver(op).catch(() => false)));
     const timestamp = Date.now();
-    const completed = [...run.completedOperations];
     const { logger } = engine;
     this.sending = writeRollbackJournalSegment(
       {
@@ -142,13 +150,30 @@ export class ExpiryCheckpointer {
     );
     if (!(await this.sending)) return;
     this.journaledCreates = creates;
+    this.journaledOps = completed.length;
+    const takenOver = await takesOver;
     engine.journalCheckpoint.recorded = new Set(
       failed
-        .filter((op) => op.pendingCloudControlRequest !== undefined || nextCreateClearsIt(op))
+        .filter((op, i) => takenOver[i] === true || nextCreateClearsIt(op))
         .flatMap(resourceKeyOf)
     );
-    this.journaledOps = completed.length;
   }
+
+  /** Read once per resource: a rewrite must neither ask AWS again nor lose what it answered. */
+  private async addIdentity(op: FailedOperation): Promise<void> {
+    if (op.physicalIdRecoveredFromError !== true) return;
+    const key = JSON.stringify([op.resourceType, op.physicalId]);
+    const known = op.createdResourceIdentity ?? this.identities.get(key);
+    await journalOrphanIdentity(this.run.engine, op, known);
+    if (op.createdResourceIdentity !== undefined)
+      this.identities.set(key, op.createdResourceIdentity);
+  }
+}
+
+/** A reader of a rotated key can start after this write; without the marks a rollback keeps it. */
+export function withoutReaderMarks(op: CompletedOperation): CompletedOperation {
+  const { readersPresent: _present, readerStarted: _started, ...rest } = op;
+  return rest;
 }
 
 function isKnownCreate(op: FailedOperation): boolean {
