@@ -1,4 +1,5 @@
 import type { ResourceState } from '../../../types/state.js';
+import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { asIsMessage, displayIdent, safeMsg } from '../../../utils/display-safe.js';
 import { pasteableCommand, type CommandArg } from '../../../utils/pasteable-command.js';
 import { maskForResource } from '../masking.js';
@@ -32,7 +33,7 @@ export function reportExpiredCredentials(
   if (unrecorded.length > 0) {
     lines.push('AWS accepted these creates, and the next deploy cannot pick them up by itself:');
     for (const r of unrecorded) {
-      const id = r.physicalId === undefined ? undefined : shownId(run, r.logicalId, r.physicalId);
+      const id = shownId(run, r);
       lines.push(
         safeMsg`  ${displayIdent(r.logicalId)} (${displayIdent(r.resourceType)})${id === undefined ? '' : safeMsg`: ${displayIdent(id)}`}`
       );
@@ -44,11 +45,11 @@ export function reportExpiredCredentials(
   if (importable.length > 0 && !nested) {
     const args: CommandArg[] = [{ value: stackName, hole: 'stack' }];
     for (const r of importable) {
-      const pair = `${r.logicalId}=${r.physicalId}`;
+      const id = shownId(run, r);
       // A masked id is a secret: print a hole, never the value.
       args.push(
-        shownId(run, r.logicalId, r.physicalId!) === r.physicalId
-          ? { flag: '--resource', value: pair, hole: `${r.logicalId}=id` }
+        id === r.physicalId
+          ? { flag: '--resource', value: `${r.logicalId}=${id}`, hole: `${r.logicalId}=id` }
           : { flag: '--resource', hole: `${r.logicalId}=id` }
       );
     }
@@ -65,8 +66,10 @@ export function reportExpiredCredentials(
   engine.logger.error(safeMsg`${asIsMessage(lines.join('\n'))}`);
 }
 
-function shownId(run: DeployRun, logicalId: string, physicalId: string): string {
-  return maskForResource(run.engine.secretsRun, logicalId, physicalId);
+function shownId(run: DeployRun, r: Unrecorded): string | undefined {
+  if (r.physicalId === undefined) return undefined;
+  const id = displayPhysicalId(r.resourceType, r.physicalId);
+  return maskForResource(run.engine.secretsRun, r.logicalId, id);
 }
 
 function unrecordedCreates(
@@ -84,7 +87,7 @@ function unrecordedCreates(
   for (const op of run.completedOperations) {
     if (op.changeType !== 'CREATE' || op.physicalId === undefined) continue;
     if (saved[op.logicalId]?.physicalId === op.physicalId) continue;
-    if (known.has(`${op.logicalId}\u0000id\u0000${op.physicalId}`)) continue;
+    if (resourceKeyOf(op).some((key) => known.has(key))) continue;
     found.set(op.logicalId, op);
   }
   return [...found.values()];

@@ -44,17 +44,18 @@ ROLE_STACK="CdkdCredentialExpiryRole"
 ROLE_NAME="cdkd-integ-9977-credential-expiry"
 CACHE_NAME="cdkd-integ-9977-cache"
 DB_NAME="cdkd-integ-9977-db"
-DIST="${PWD}/../../../dist/cli.js"
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
 ROLE_CREATED=0
 LOG_DIR=""
 PIDS=()
 
 [ -n "${STATE_BUCKET:-}" ] || { echo "FAIL: STATE_BUCKET env var is required" >&2; exit 1; }
-[ -f "${DIST}" ] || { echo "FAIL: no build at ${DIST}; run 'vp run build' first" >&2; exit 1; }
+[ -f "${LOCAL_DIST}" ] || { echo "FAIL: no build at ${LOCAL_DIST}; run 'vp run build' first" >&2; exit 1; }
 
-cdkd() { node "${DIST}" "$@"; }
+cdkd() { node "${LOCAL_DIST}" "$@"; }
 
 STACK_VPCS=""
+DEPLOYED=""
 # The NAT gateways no state record names are what this fixture is about, so find them by VPC.
 live_nats() { # usage: live_nats <vpc id>
   aws ec2 describe-nat-gateways --region "${REGION}" --filter "Name=vpc-id,Values=$1" \
@@ -73,14 +74,14 @@ cleanup() {
     done
   done
   for stack in "${KNOWN}" "${UNKNOWN}" "${ROLE_STACK}"; do
-    aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${stack}/${REGION}/state.json" >/dev/null 2>&1 || continue
+    [[ " ${DEPLOYED} " == *" ${stack} "* ]] || continue
     cdkd force-unlock "${stack}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --yes >/dev/null 2>&1
     if [ "${stack}" = "${KNOWN}" ]; then
       aws rds delete-db-instance --db-instance-identifier "${DB_NAME}" --skip-final-snapshot --region "${REGION}" >/dev/null 2>&1
       aws elasticache delete-serverless-cache --serverless-cache-name "${CACHE_NAME}" --region "${REGION}" >/dev/null 2>&1
       aws rds wait db-instance-deleted --db-instance-identifier "${DB_NAME}" --region "${REGION}" 2>/dev/null
     fi
-    cdkd state destroy "${stack}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --yes || rc=1
+    node "${LOCAL_DIST}" state destroy "${stack}" --state-bucket "${STATE_BUCKET:-}" --stack-region "${REGION}" --yes || rc=1
   done
   sweep_stack_lambda_log_groups "${ROLE_STACK}" "${REGION}"
   if [ "${ROLE_CREATED}" -eq 1 ]; then
@@ -138,16 +139,19 @@ if [ "${ROLE_HOUR:-}" = "1" ]; then
   sleep 20 # IAM propagation
   ROLE_LOG="${LOG_DIR}/role.log"
   ROLE_START="$(date +%s)"
+  DEPLOYED="${ROLE_STACK}"
   cdkd deploy "${ROLE_STACK}" --role-arn "${ROLE_ARN}" --state-bucket "${STATE_BUCKET}" \
     --region "${REGION}" --yes --verbose >"${ROLE_LOG}" 2>&1 || fail "role: the deploy failed" "${ROLE_LOG}"
   ROLE_TOOK=$(($(date +%s) - ROLE_START))
   [ "${ROLE_TOOK}" -gt 3660 ] || fail "role: the deploy took ${ROLE_TOOK} s, so it did not outlast its session"
   grep -q "Renewed the session of role" "${ROLE_LOG}" || fail "role: the session was not renewed" "${ROLE_LOG}"
   cdkd destroy "${ROLE_STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+  DEPLOYED=""
   echo "    OK: role: the deploy ran ${ROLE_TOOK} s and renewed its session"
 fi
 
 echo "==> Base deploy of both stacks"
+DEPLOYED="${KNOWN} ${UNKNOWN}"
 cdkd deploy "${KNOWN}" "${UNKNOWN}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 vpc_of() { # usage: vpc_of <stack>
   aws s3 cp "s3://${STATE_BUCKET}/cdkd/$1/${REGION}/state.json" - --region "${REGION}" | jq -r '.outputs.VpcId'
@@ -172,7 +176,7 @@ deploy_under_session() { # usage: deploy_under_session <stack> <log> [extra env]
     AWS_SESSION_TOKEN="$(jq -r '.SessionToken' <<<"${SESSION}")"
     export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
     [ -z "${3:-}" ] || export "${3?}"
-    exec node "${DIST}" deploy "$1" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose
+    exec node "${LOCAL_DIST}" deploy "$1" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose
   ) >"$2" 2>&1
 }
 
@@ -255,6 +259,7 @@ assert_gone "DB instance ${DB_NAME} still exists after destroy" \
 assert_gone "serverless cache ${CACHE_NAME} still exists after destroy" \
   aws elasticache describe-serverless-caches --serverless-cache-name "${CACHE_NAME}" --region "${REGION}"
 STACK_VPCS=""
+DEPLOYED=""
 
 echo ""
 echo "[verify] PASS"

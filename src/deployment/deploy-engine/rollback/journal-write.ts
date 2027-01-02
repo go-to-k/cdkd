@@ -45,14 +45,10 @@ export async function writeRollbackJournalSegment(
   /** Runs before the write is sent: a write whose answer is lost can still have landed. */
   onSend?: () => void
 ): Promise<boolean> {
-  const replaces = isCheckpointSegment(
-    deps.journalCheckpoint?.(),
-    deps.options.eventRecorder?.runId
-  );
   // An empty clean segment is written for a first deploy only: see `proveRolledBackFirstDeploy`.
   const proof = reason === 'auto-rollback-clean' && initialDeploy;
   if (!nestedPending && !proof && completedOperations.length + failedOperations.length === 0) {
-    if (replaces !== undefined) await dropJournalCheckpoint(deps, stackName);
+    await dropJournalCheckpoint(deps, stackName);
     return false;
   }
   noteChildProgress(stackName, 'written');
@@ -100,6 +96,7 @@ export async function writeRollbackJournalSegment(
       }),
     };
     const cleared = deps.clearedLeftovers?.() ?? [];
+    const replaces = ownCheckpoint(deps);
     onSend?.();
     const append = deps.stateBackend.appendRollbackJournalSegment(
       stackName,
@@ -124,9 +121,14 @@ export async function writeRollbackJournalSegment(
   }
 }
 
+function ownCheckpoint(deps: RollbackDeps): ReturnType<typeof isCheckpointSegment> {
+  const checkpoint = deps.journalCheckpoint?.();
+  return checkpoint && isCheckpointSegment(checkpoint, deps.options.eventRecorder?.runId);
+}
+
 /** Best-effort: one that stays is still named by the checkpoint, and the state save supersedes it. */
 export async function dropJournalCheckpoint(deps: RollbackDeps, stackName: string): Promise<void> {
-  const drop = isCheckpointSegment(deps.journalCheckpoint?.(), deps.options.eventRecorder?.runId);
+  const drop = ownCheckpoint(deps);
   if (drop === undefined) return;
   try {
     await deps.stateBackend.dropRollbackJournalSegments(stackName, deps.stackRegion, drop);

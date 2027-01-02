@@ -349,11 +349,13 @@ export async function applyRoleArnIfSet(opts: {
           try {
             const next = await assumeDeployRole(roleArn, region, displayRoleArn);
             exportRoleEnv(next);
+            // cdkd-raw-beside-safe: an STS-returned `Date` in ISO-8601 form.
             logger.debug(
               safeMsg`Renewed the session of role ${displayRoleArn} (expires ${next.expiration?.toISOString() ?? 'unknown'})`
             );
             return next;
           } catch (error) {
+            // cdkd-raw-beside-safe: an STS-returned `Date` in ISO-8601 form.
             logger.warn(
               safeMsg`Could not renew the session of role ${displayRoleArn}, which ends at ` +
                 safeMsg`${getAssumedRoleCredentials()?.expiration?.toISOString() ?? 'an unknown time'}: ` +

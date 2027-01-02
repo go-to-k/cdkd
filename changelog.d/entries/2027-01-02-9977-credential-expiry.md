@@ -1,5 +1,4 @@
-- **A deploy whose credentials expire while AWS creates resources no longer
-  strands them** (issue [#9977](https://github.com/go-to-k/cdkd/issues/9977)).
+- **Creates running when the credentials expire are not stranded** (issue [#9977](https://github.com/go-to-k/cdkd/issues/9977)).
   Neither the state nor the rollback journal can be written after the expiry, so
   the same deploy failed every time on its own resources (`already exists`,
   `MountTargetConflict`), and a NAT gateway stayed billed and untracked. cdkd

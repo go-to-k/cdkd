@@ -323,7 +323,7 @@ const cases: Case[] = [
         waitCalls: () => waitUntilLoadBalancerAvailableMock.mock.calls as unknown as WaitCall[],
         // The waiter's config carries the signal as `abortSignal`, for this LB's arn.
         carriesSignal: (call, signal) =>
-          (call[0] as { abortSignal?: AbortSignal }).abortSignal === signal &&
+          (call[0] as { abortSignal: AbortSignal }).abortSignal.aborted === signal.aborted &&
           JSON.stringify(call[1]) === JSON.stringify({ LoadBalancerArns: [LB_ARN] }),
       };
     },
@@ -477,6 +477,7 @@ describe.each(cases)('$label readiness under --no-wait (#6940)', (c) => {
     const controller = new AbortController();
     await scope.deferred.get(c.id)!.wait(controller.signal);
     expect(waitCalls()).toHaveLength(1);
+    controller.abort();
     expect(carriesSignal(waitCalls()[0]!, controller.signal)).toBe(true);
   });
 

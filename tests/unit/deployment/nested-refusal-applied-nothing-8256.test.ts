@@ -93,7 +93,7 @@ describe('withChildJournalProbe (go-to-k/cdkd#8256)', () => {
     const empty = await withChildJournalProbe(CHILD, async () => {
       noteChildProgress(CHILD, 'recorded');
       await write();
-      await writeRollbackJournalSegment(deps, CHILD, [], [], 'no-rollback-failure', false);
+      await writeRollbackJournalSegment({} as RollbackDeps, CHILD, [], [], 'no-rollback-failure', false);
       await settleJournalAfterCleanRollback(popping, CHILD, [], false);
       throw thrown();
     });
