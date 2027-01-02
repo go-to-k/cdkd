@@ -73,6 +73,39 @@ if [ -z "${ID}" ] || [ "${ID}" = "None" ]; then
 fi
 echo "    OK: identity pool reached AWS (id: ${ID})"
 
+UP=$(up_id)
+PROVIDER="cognito-idp.${REGION}.amazonaws.com/${UP}"
+principal_tags() {
+  aws cognito-identity get-principal-tag-attribute-map --identity-pool-id "${ID}" \
+    --identity-provider-name "${PROVIDER}" --region "${REGION}" --output json | jq -cS "$1"
+}
+assert_mapping() { # usage: assert_mapping <step> <jq filter> <expected>
+  local held; held=$(principal_tags "$2")
+  [ "${held}" = "$3" ] || { echo "FAIL: $1: the mapping is ${held}, expected $3" >&2; exit 1; }
+  echo "    OK: $1: the mapping is ${held}"
+}
+assert_drift() { # usage: assert_drift <step> <expected exit code> [text the report holds]
+  local rc=0 out
+  out=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1) || rc=$?
+  echo "${out}"
+  [ -z "${3:-}" ] || grep -qF "$3" <<<"${out}" || { echo "FAIL: $1: drift does not report $3" >&2; exit 1; }
+  [ "${rc}" -eq "$2" ] || { echo "FAIL: $1: drift exited ${rc}, expected $2" >&2; exit 1; }
+  echo "    OK: $1: drift exited ${rc}"
+}
+assert_mapping "custom mapping" '[.UseDefaults, .PrincipalTags]' '[false,{"dept":"custom:dept","n":"sub"}]'
+assert_drift "custom mapping" 0
+
+echo "==> Update: to the mapping Cognito fills in itself"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_mapping "default mapping" '[.UseDefaults, .PrincipalTags]' '[true,{"client":"aud","username":"sub"}]'
+CDKD_TEST_UPDATE=true assert_drift "default mapping" 0
+
+echo "==> A tag added to the mapping outside cdkd is drift"
+aws cognito-identity set-principal-tag-attribute-map --identity-pool-id "${ID}" \
+  --identity-provider-name "${PROVIDER}" --no-use-defaults \
+  --principal-tags client=aud,username=sub,hand=email --region "${REGION}" >/dev/null
+CDKD_TEST_UPDATE=true assert_drift "tag added outside cdkd" 1 "PrincipalTags.hand"
+
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

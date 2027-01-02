@@ -82,6 +82,41 @@ describe('settleJournaledOrphansOnSuccess (go-to-k/cdkd#4600)', () => {
     expect(t.stateBackend.reduceRollbackJournalToFailedOperations).toHaveBeenCalledTimes(1);
   });
 
+  it('deletes only in its turn, and answers after it (#10038)', async () => {
+    const t = setup(journalOf(failedSeg([orphan()])));
+    let isItsTurn = false;
+    const inTurn = vi.fn(async (act: () => Promise<void>) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(t.provider.delete).not.toHaveBeenCalled();
+      isItsTurn = true;
+      await act();
+      isItsTurn = false;
+    });
+    t.provider.delete.mockImplementation(async () => {
+      expect(isItsTurn).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(isItsTurn).toBe(true);
+    });
+
+    const left = await settleJournaledOrphansOnSuccess({
+      stackInstanceId: undefined,
+      stateBackend: t.stateBackend as never,
+      stackName: 'S',
+      region: REGION,
+      stateResources: {},
+      rollbackOrphans: undefined,
+      newerOperations: [],
+      foreignHolder: async () => undefined,
+      ctx: t.ctx,
+      logger: t.logger as never,
+      inTurn,
+    });
+
+    expect(inTurn).toHaveBeenCalledTimes(1);
+    expect(t.provider.delete).toHaveBeenCalledTimes(1);
+    expect(left).toMatchObject({ unaddressed: 0, keepJournal: false });
+  });
+
   it('a throw while acting on the orphans fails closed: kept and counted', async () => {
     const t = setup(journalOf(failedSeg([orphan()])));
     const throwing = new Proxy(

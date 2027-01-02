@@ -27,6 +27,7 @@ import {
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
 import { resolvedChildStackName, resolvedParentStackNameOf } from '../state/nested-stack-name.js';
+import { createConcurrencyLimiter, type ConcurrencyLimiter } from '../utils/concurrency-limiter.js';
 /**
  * A child's journal segments match the parent's by runId, not position: a self-rolled-back child
  * leaves segments the parent never reverts.
@@ -218,9 +219,12 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const NESTED_JOURNAL_SWEEP_CONCURRENCY = 10;
+
 /**
  * Delete without loading first, so an unparseable journal is removed too. Never throws; each
- * delete takes the child's lock.
+ * delete takes the child's lock. A nested stack never holds a slot while it waits for the ones
+ * below it, or a deep tree would deadlock. `beforeDelete` runs for several nested stacks at once.
  */
 export async function dropNestedChildJournals(args: {
   stateBackend: S3StateBackend;
@@ -232,16 +236,17 @@ export async function dropNestedChildJournals(args: {
   beforeDelete?: (child: string, state: StackState | undefined, etag?: string) => Promise<boolean>;
   onDeleteFailed?: (child: string) => Promise<void>;
   depth?: number;
+  limiter?: ConcurrencyLimiter;
 }): Promise<void> {
   const { stateBackend, parentStackName, region, resources, logger } = args;
   const depth = args.depth ?? 0;
+  const limiter = args.limiter ?? createConcurrencyLimiter(NESTED_JOURNAL_SWEEP_CONCURRENCY);
   if (!isPlainRecord(resources)) return;
   if (depthExceeded(depth, parentStackName, logger)) return;
-  for (const [logicalId, record] of Object.entries(resources)) {
-    if (!isPlainRecord(record) || record['resourceType'] !== NESTED_STACK_TYPE) continue;
+  const dropChild = async (logicalId: string): Promise<void> => {
     const child = nestedChildStackName(parentStackName, logicalId);
     try {
-      const data = await stateBackend.getState(child, region);
+      const data = await limiter.schedule(() => stateBackend.getState(child, region)).promise;
       if (
         data &&
         isPlainRecord(data.state) &&
@@ -253,6 +258,7 @@ export async function dropNestedChildJournals(args: {
           parentStackName: child,
           resources: data.state.resources,
           depth: depth + 1,
+          limiter,
         });
       }
     } catch (error) {
@@ -260,7 +266,7 @@ export async function dropNestedChildJournals(args: {
     }
     // Outside the state read's try: a child with unreadable state still has its journal deleted.
     try {
-      const deleted = await withChildLock(args.lockManager, child, region, logger, async () => {
+      const clear = async (): Promise<boolean> => {
         if (args.beforeDelete) {
           const own = await readOwnRecord(stateBackend, child, region);
           if (!(await args.beforeDelete(child, own?.state, own?.etag))) return false;
@@ -277,14 +283,22 @@ export async function dropNestedChildJournals(args: {
           return false;
         }
         return true;
-      });
+      };
+      const deleted = await limiter.schedule(() =>
+        withChildLock(args.lockManager, child, region, logger, clear)
+      ).promise;
       if (deleted) {
         logger.debug(safeMsg`Deleted the rollback journal of nested stack ${displaySafe(child)}`);
       }
     } catch (error) {
       warnUncleared(logger, child, error);
     }
-  }
+  };
+  await Promise.all(
+    Object.entries(resources)
+      .filter(([, record]) => isPlainRecord(record) && record['resourceType'] === NESTED_STACK_TYPE)
+      .map(([logicalId]) => dropChild(logicalId))
+  );
 }
 
 export async function recordChildTemplateDependencies(args: {
@@ -363,14 +377,16 @@ export async function dropSettledNestedJournals(args: {
   runId: string | undefined;
   logger: Pick<Logger, 'debug' | 'warn'>;
   depth?: number;
+  limiter?: ConcurrencyLimiter;
 }): Promise<void> {
   const { stateBackend, parentStackName, region, runId, logger } = args;
   const depth = args.depth ?? 0;
+  const limiter = args.limiter ?? createConcurrencyLimiter(NESTED_JOURNAL_SWEEP_CONCURRENCY);
   if (runId === undefined) return;
   if (depthExceeded(depth, parentStackName, logger)) return;
   const isSettled = (segment: RollbackJournalSegment): boolean =>
     segment.runId === runId && segment.reason === NESTED_PENDING_PARENT_REASON;
-  for (const [logicalId, grandchildren] of args.settled) {
+  const dropChild = async (logicalId: string, grandchildren: SettledNestedRows): Promise<void> => {
     const child = nestedChildStackName(parentStackName, logicalId);
     if (grandchildren.size > 0) {
       await dropSettledNestedJournals({
@@ -378,12 +394,15 @@ export async function dropSettledNestedJournals(args: {
         parentStackName: child,
         settled: grandchildren,
         depth: depth + 1,
+        limiter,
       });
     }
     try {
-      const removed = await withChildLock(args.lockManager, child, region, logger, () =>
-        stateBackend.dropRollbackJournalSegments(child, region, isSettled)
-      );
+      const removed = await limiter.schedule(() =>
+        withChildLock(args.lockManager, child, region, logger, () =>
+          stateBackend.dropRollbackJournalSegments(child, region, isSettled)
+        )
+      ).promise;
       if (removed > 0) {
         logger.debug(
           safeMsg`Dropped ${removed} settled rollback journal segment(s) of ${displaySafe(child)}`
@@ -392,7 +411,10 @@ export async function dropSettledNestedJournals(args: {
     } catch (error) {
       warnUncleared(logger, child, error);
     }
-  }
+  };
+  await Promise.all(
+    [...args.settled].map(([logicalId, grandchildren]) => dropChild(logicalId, grandchildren))
+  );
 }
 
 export type JournalLock = Pick<LockManager, 'acquireLockWithRetry' | 'releaseLock'>;

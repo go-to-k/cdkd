@@ -3551,6 +3551,11 @@
       "scenarios": []
     },
     {
+      "name": "nested-stack-many",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "nested-stack-move-holder",
       "annotated": false,
       "scenarios": []
@@ -6274,6 +6279,7 @@
     "nested-retained-child",
     "nested-stack",
     "nested-stack-deep",
+    "nested-stack-many",
     "nested-stack-move-holder",
     "nested-stack-replace-guard",
     "nested-stack-rollback",

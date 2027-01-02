@@ -17325,6 +17325,7 @@
         "nested-stack",
         "nested-stack-3level",
         "nested-stack-deep",
+        "nested-stack-many",
         "nested-stack-replace-guard",
         "nested-stack-rollback",
         "nested-stack-secret",
@@ -17810,6 +17811,10 @@
           "l2"
         ],
         "nested-stack-deep": [
+          "l2"
+        ],
+        "nested-stack-many": [
+          "l1",
           "l2"
         ],
         "nested-stack-replace-guard": [
@@ -18749,6 +18754,7 @@
     "AWS::CodeStarConnections::Connection",
     "AWS::CodeStarNotifications::NotificationRule",
     "AWS::Cognito::IdentityPool",
+    "AWS::Cognito::IdentityPoolPrincipalTag",
     "AWS::Cognito::IdentityPoolRoleAttachment",
     "AWS::Cognito::ManagedLoginBranding",
     "AWS::Cognito::UserPoolClient",

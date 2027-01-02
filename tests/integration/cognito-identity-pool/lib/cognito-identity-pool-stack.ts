@@ -23,6 +23,15 @@ export class CognitoIdentityPoolStack extends cdk.Stack {
       ],
     });
 
+    // CDKD_TEST_UPDATE=true goes from a custom mapping to the one Cognito fills in itself (#10040).
+    const isUpdate = process.env.CDKD_TEST_UPDATE === 'true';
+    new cognito.CfnIdentityPoolPrincipalTag(this, 'PrincipalTag', {
+      identityPoolId: idPool.ref,
+      identityProviderName: userPool.userPoolProviderName,
+      useDefaults: isUpdate,
+      ...(!isUpdate && { principalTags: { dept: 'custom:dept', n: 'sub' } }),
+    });
+
     new cdk.CfnOutput(this, 'IdentityPoolId', { value: idPool.ref });
   }
 }

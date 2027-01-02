@@ -320,6 +320,8 @@ export async function settleJournaledOrphansOnSuccess(args: {
   isInterrupted?: () => boolean;
   logger: Logger;
   onSegments?: (segments: readonly RollbackJournalSegment[]) => void;
+  /** Runs the deletes one stack at a time where several stacks settle at once. */
+  inTurn?: (act: () => Promise<void>) => Promise<void>;
 }): Promise<SuccessSettleOutcome> {
   const { stateBackend, stackName, region, stateResources, newerOperations, ctx, logger } = args;
   const stack = displayIdent(stackName);
@@ -390,60 +392,66 @@ export async function settleJournaledOrphansOnSuccess(args: {
         `created, but the stack's state cannot be read, so whether a record now owns them is unknown: none is deleted.`
     );
   } else {
-    logger.info(
-      safeMsg`The rollback journal of stack ${stack} records ${all.length} resource(s) a failed deploy ` +
-        `created that no state record holds; acting on them per their DeletionPolicy before the journal is removed:`
-    );
-    for (const line of journaledOrphanLines(orphans, logger)) logger.info(line);
-    try {
-      const { unreadable, tracked, proven } = await applySuccessRule(
-        orphans,
-        stateResources,
-        orphans.deployLogicalIds ?? new Set(),
-        args.foreignHolder,
-        stack,
-        logger,
-        args.isInterrupted,
-        ctx
+    const act = async (): Promise<void> => {
+      logger.info(
+        safeMsg`The rollback journal of stack ${stack} records ${all.length} resource(s) a failed deploy ` +
+          `created that no state record holds; acting on them per their DeletionPolicy before the journal is removed:`
       );
-      const acting: JournaledOrphans = {
-        segments: orphans.segments
-          .map(({ segment, ops }) => ({
-            segment,
-            ops: ops.filter((op) => !unreadable.has(op) && !tracked.has(op)),
-          }))
-          .filter(({ ops }) => ops.length > 0),
-        count: orphans.count - unreadable.size - tracked.size,
-      };
-      // What this deploy just wrote; a delete comparing live content must not read it back yet.
-      const writtenThisRun = [...(orphans.deployLogicalIds ?? [])]
-        .filter((id) => Object.prototype.hasOwnProperty.call(stateResources, id))
-        .map((id) => stateResources[id])
-        .filter((r): r is ResourceState => r !== undefined && r !== null && typeof r === 'object');
-      const outcome = await deleteJournaledOrphans(
-        acting,
-        { ...stateResources },
-        stackName,
-        args.stackInstanceId,
-        { ...ctx, writtenThisRun, foreignHolder: args.foreignHolder, orphanDeleteProven: proven },
-        {
-          pointAtDrop: false,
-          ownDeadline: true,
-          ...(args.isInterrupted && { isInterrupted: args.isInterrupted }),
-          retiredNameGenerations: args.retiredNameGenerations,
-        }
-      );
-      leftInPlace = outcome.leftInPlace;
-      failedDeletes = outcome.failedLogicalIds;
-      kept = all.filter(
-        ({ segment, op }) =>
-          unreadable.has(op) || (!tracked.has(op) && !isHandledOrphan(outcome.handled, segment, op))
-      );
-    } catch (err) {
-      logger.warn(
-        safeMsg`Acting on the journaled resources of stack ${stack} failed: ${errorDetail(err)}`
-      );
-    }
+      for (const line of journaledOrphanLines(orphans, logger)) logger.info(line);
+      try {
+        const { unreadable, tracked, proven } = await applySuccessRule(
+          orphans,
+          stateResources,
+          orphans.deployLogicalIds ?? new Set(),
+          args.foreignHolder,
+          stack,
+          logger,
+          args.isInterrupted,
+          ctx
+        );
+        const acting: JournaledOrphans = {
+          segments: orphans.segments
+            .map(({ segment, ops }) => ({
+              segment,
+              ops: ops.filter((op) => !unreadable.has(op) && !tracked.has(op)),
+            }))
+            .filter(({ ops }) => ops.length > 0),
+          count: orphans.count - unreadable.size - tracked.size,
+        };
+        // What this deploy just wrote; a delete comparing live content must not read it back yet.
+        const writtenThisRun = [...(orphans.deployLogicalIds ?? [])]
+          .filter((id) => Object.prototype.hasOwnProperty.call(stateResources, id))
+          .map((id) => stateResources[id])
+          .filter(
+            (r): r is ResourceState => r !== undefined && r !== null && typeof r === 'object'
+          );
+        const outcome = await deleteJournaledOrphans(
+          acting,
+          { ...stateResources },
+          stackName,
+          args.stackInstanceId,
+          { ...ctx, writtenThisRun, foreignHolder: args.foreignHolder, orphanDeleteProven: proven },
+          {
+            pointAtDrop: false,
+            ownDeadline: true,
+            ...(args.isInterrupted && { isInterrupted: args.isInterrupted }),
+            retiredNameGenerations: args.retiredNameGenerations,
+          }
+        );
+        leftInPlace = outcome.leftInPlace;
+        failedDeletes = outcome.failedLogicalIds;
+        kept = all.filter(
+          ({ segment, op }) =>
+            unreadable.has(op) ||
+            (!tracked.has(op) && !isHandledOrphan(outcome.handled, segment, op))
+        );
+      } catch (err) {
+        logger.warn(
+          safeMsg`Acting on the journaled resources of stack ${stack} failed: ${errorDetail(err)}`
+        );
+      }
+    };
+    await (args.inTurn ? args.inTurn(act) : act());
   }
   const keptOps = new Set(kept.map(({ op }) => op));
   const skipped = all.filter(
