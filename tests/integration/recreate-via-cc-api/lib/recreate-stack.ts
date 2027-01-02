@@ -44,7 +44,7 @@ export class RecreateViaCcApiStack extends cdk.Stack {
 
     // No auto-delete: its custom resource would confound the `provisionedBy` assertions.
     const bucket = new s3.CfnBucket(this, 'RecreateProbeBucket', {
-      bucketName: `cdkd-recreate-via-cc-api-probe-${cdk.Aws.ACCOUNT_ID}`,
+      bucketName: `cdkdrecreateviaccapi-probe-${cdk.Aws.ACCOUNT_ID}`,
     });
     bucket.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
   }
