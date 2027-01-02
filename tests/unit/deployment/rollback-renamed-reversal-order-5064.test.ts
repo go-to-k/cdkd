@@ -181,7 +181,8 @@ describe('reversing a renamed replacement before its dependents revert (go-to-k/
   it('a dependent recording no dependencies keeps its slot, as before', async () => {
     // Nothing says it names Role, so no other order is overridden (#4821).
     const m = iamModel();
-    const result = await replayRollback(e1Ops(null), e1State(null), 'App', m.ctx);
+    // One at a time: a step refused beside another would be sent again.
+    const result = await replayRollback(e1Ops(null), e1State(null), 'App', m.ctx, { concurrency: 1 });
     expect(m.calls).toEqual([
       `update Managed -> ${OLD_ROLE}`,
       `update RoleDefaultPolicy -> ${OLD_ROLE}`,
@@ -407,7 +408,11 @@ describe('reversing a renamed replacement before its dependents revert (go-to-k/
         return { physicalId, wasReplaced: false };
       }
     );
-    const first = await replayRollback(e1Ops(), state, 'App', m.ctx, records ? r : {});
+    const first = await replayRollback(e1Ops(), state, 'App', m.ctx, {
+      ...(records && r),
+      // A step refused beside another would be sent again.
+      concurrency: 1,
+    });
     expect(first.failures).toBe(1);
     if (records) {
       expect(m.calls.some((c) => c.startsWith('delete'))).toBe(false);

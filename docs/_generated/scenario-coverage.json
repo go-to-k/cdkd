@@ -4216,6 +4216,11 @@
       "scenarios": []
     },
     {
+      "name": "rollback-parallel",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-recreate-marker-types",
       "annotated": false,
       "scenarios": []
@@ -6367,6 +6372,7 @@
     "rollback-masked-user-data",
     "rollback-minted-id-survivor",
     "rollback-orphan-reader-keep",
+    "rollback-parallel",
     "rollback-recreate-marker-types",
     "rollback-recreated-connection-readers",
     "rollback-regenerated-secret",

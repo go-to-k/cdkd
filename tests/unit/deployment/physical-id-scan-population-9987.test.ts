@@ -180,7 +180,7 @@ const EXACT: Record<string, string[]> = {
     'deployment/rollback-executor/plan/new-copy-readers.ts#restoredRecordsOf',
     'deployment/rollback-executor/plan/replay-order.ts#orderReplaySteps',
     'deployment/rollback-executor/replay-completed-settle.ts#restoredHere',
-    'deployment/rollback-executor/replay-completed.ts#replayRollbackUnbound',
+    'deployment/rollback-executor/reversal-stamp.ts#journalCopyDeletedStamp',
     'deployment/rollback-executor/revision-readers.ts#leftNewCopies',
     'deployment/stack-records-scope.ts#replayStackRecordsView',
   ],

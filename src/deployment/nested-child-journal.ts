@@ -1,3 +1,4 @@
+import { sharedSaves } from './rollback-executor/shared-saves.js';
 import {
   carriedCopyAt,
   recreatedCopyAt,
@@ -612,7 +613,7 @@ async function revertNestedChildScoped(args: {
     );
     let readsUnsaved = false;
     let linksUnsaved = false;
-    const save = async (): Promise<void> => {
+    const writeState = async (): Promise<void> => {
       displacedUnsaved = !(await keepDisplacedKeys(base, mintedOrphans));
       if (displacedUnsaved) return;
       readsUnsaved = false;
@@ -625,6 +626,12 @@ async function revertNestedChildScoped(args: {
       if ((displacedUnsaved = readsUnsaved)) return;
       await saver.save();
     };
+    // Steps run together: each waits for a save, which answers for itself whether it landed.
+    const saveLanded = sharedSaves(async () => {
+      await writeState();
+      return !displacedUnsaved && saver.persisted();
+    });
+    const save = async (): Promise<void> => void (await saveLanded());
 
     const producerRegions = inheritProducerRegions(
       producerRegionsFromState({
@@ -689,15 +696,10 @@ async function revertNestedChildScoped(args: {
       base,
       async (onStart) => {
         onStart();
-        await save();
-        if (displacedUnsaved || !saver.persisted()) throw new Error('the state was not saved');
+        if (!(await saveLanded())) throw new Error('the state was not saved');
       },
       childStackName
     );
-    const saveLanded = async (): Promise<boolean> => {
-      await save();
-      return !displacedUnsaved && saver.persisted();
-    };
     Object.assign(
       execCtx,
       revertGate(() => reverts, saveLanded, childStackName)
@@ -796,6 +798,7 @@ async function revertNestedChildScoped(args: {
                   const failed = failedOps.replay.get(segment);
                   const options = {
                     afterOp: saveAfterStep,
+                    concurrency: ctx.options?.concurrency,
                     stepSaved: () => !displacedUnsaved && saver.persisted(),
                     onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),
                     onRolledBackCreate: (create: RolledBackCreate) =>

@@ -21,6 +21,7 @@ export {
 } from './inline-policy-claims/other-stacks.js';
 export { orderInlinePolicyWriters } from './inline-policy-claims/order-writers.js';
 export {
+  inlinePolicyRecordsCollide,
   orderInlinePolicyReversals,
   recordInlinePolicyKeys,
 } from './inline-policy-claims/order-reversals.js';

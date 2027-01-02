@@ -90,6 +90,11 @@ export class RevertWriteMarks {
     return id !== undefined && this.carried(logicalId, id);
   }
 
+  /** The save after `admit` failed: a second try must save again. */
+  unadmit(logicalId: string): void {
+    this.admitted.delete(logicalId);
+  }
+
   /** Only after the replay returned. True when the bodies on disk do not say so yet. */
   settle(resources: Record<string, ResourceState>): boolean {
     const written = new Set(this.written);
