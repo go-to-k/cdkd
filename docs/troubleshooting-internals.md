@@ -343,10 +343,14 @@ retry, which first looks for what the failed attempt may have made.
 
 `CreateDistribution` is handled through `CallerReference`, CloudFront's
 idempotency key. cdkd sends a value that is stable across every attempt of
-one logical create, so CloudFront refuses the replay. The first attempt's
-distribution cannot be adopted: `ListDistributions` returns `Comment` but not
-`CallerReference`, and `GetDistribution` needs the `Id` the lost response
-carried.
+one logical create, so CloudFront refuses the replay. `ListDistributions`
+returns `Comment` but not `CallerReference`, so cdkd reads the configuration of
+each distribution with the same `Comment` and uses the one that has the
+reference it sent.
+
+An AppConfig environment has neither a token nor a creation date. After a
+refused replay cdkd uses the existing environment only when this run of the
+same stack created its application.
 
 ## Proxy handling
 

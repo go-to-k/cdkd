@@ -338,6 +338,9 @@ BUG_CONFIGS="$BUG_CONFIGS shared-create/N-prefix:RecordedIsLive shared-create/N-
 # created-replay/CdkdCreatedReplay.tla (#9344).
 CI_CONFIGS="$CI_CONFIGS created-replay/R"
 BUG_CONFIGS="$BUG_CONFIGS created-replay/R-prefix:NoResendOverOwn"
+# lost-create-answer/CdkdLostCreateAnswer.tla (#9992).
+CI_CONFIGS="$CI_CONFIGS lost-create-answer/L"
+BUG_CONFIGS="$BUG_CONFIGS lost-create-answer/L-prefix:OwnNotRefused lost-create-answer/L-alike:HeldFirstNotAdopted"
 # generated-name-order/CdkdGeneratedNameOrder.tla (#9017, #9133, #9704).
 CI_CONFIGS="$CI_CONFIGS generated-name-order/N"
 BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-strategy-prefix:FailsOnlyWhenTaken generated-name-order/N-slot-moved-prefix:RefusedCreateKeepsOld generated-name-order/N-prefix:RefusedCreateKeepsOld generated-name-order/N-order-prefix:RefusedCreateKeepsOld generated-name-order/N-holder-prefix:RefusedCreateKeepsOld generated-name-order/N-inuse-prefix:FailsOnlyWhenTaken generated-name-order/N-slot-prefix:FailsOnlyWhenTaken"
@@ -520,6 +523,7 @@ module_for() {
     expiry-checkpoint) echo CdkdExpiryCheckpoint.tla ;;
     shared-create) echo CdkdSharedCreate.tla ;;
     created-replay) echo CdkdCreatedReplay.tla ;;
+    lost-create-answer) echo CdkdLostCreateAnswer.tla ;;
     generated-name-order) echo CdkdGeneratedNameOrder.tla ;;
     create-intent) echo CdkdCreateIntent.tla ;;
     unfinished-child) echo CdkdUnfinishedChild.tla ;;

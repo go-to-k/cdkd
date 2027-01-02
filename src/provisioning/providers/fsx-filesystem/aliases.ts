@@ -264,10 +264,10 @@ export async function applyTagDiff(
   const toSet: Tag[] = [...plan.set].map(([Key, Value]) => ({ Key, Value }));
   const toRemove = plan.remove;
 
-  if (toSet.length > 0) {
-    await this.getClient().send(new TagResourceCommand({ ResourceARN: arn, Tags: toSet }));
-  }
   if (toRemove.length > 0) {
     await this.getClient().send(new UntagResourceCommand({ ResourceARN: arn, TagKeys: toRemove }));
+  }
+  if (toSet.length > 0) {
+    await this.getClient().send(new TagResourceCommand({ ResourceARN: arn, Tags: toSet }));
   }
 }

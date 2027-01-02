@@ -1075,6 +1075,7 @@
       "integs": [
         "appconfig",
         "appconfig-environment-delete-protection",
+        "create-lost-answer",
         "drift-older-release-baseline",
         "export-composite-identifiers",
         "force-delete-options",
@@ -1085,6 +1086,9 @@
           "literal"
         ],
         "appconfig-environment-delete-protection": [
+          "literal"
+        ],
+        "create-lost-answer": [
           "literal"
         ],
         "drift-older-release-baseline": [
@@ -1674,6 +1678,7 @@
         "cc-update-read-back-defaults",
         "cloudfront-continuous-deployment",
         "cloudfront-function-url",
+        "create-lost-answer",
         "drift-revert-cloudfront-dependents",
         "local-engine-role-identity",
         "local-start-cloudfront",
@@ -1698,6 +1703,10 @@
         ],
         "cloudfront-function-url": [
           "l2"
+        ],
+        "create-lost-answer": [
+          "l2",
+          "literal"
         ],
         "drift-revert-cloudfront-dependents": [
           "l2"
@@ -2896,6 +2905,7 @@
         "sgw-file-share-encryption-removal",
         "stack-copy-create-tokens",
         "superseded-sg-destroy-order",
+        "tag-only-updates",
         "tags-propagation",
         "vpc-lambda",
         "vpc-lambda-cr-race",
@@ -3343,6 +3353,9 @@
         "superseded-sg-destroy-order": [
           "l2"
         ],
+        "tag-only-updates": [
+          "l2"
+        ],
         "tags-propagation": [
           "l1"
         ],
@@ -3501,6 +3514,7 @@
         "sgw-file-share-encryption-removal",
         "stack-copy-create-tokens",
         "superseded-sg-destroy-order",
+        "tag-only-updates",
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
@@ -3918,6 +3932,9 @@
         "superseded-sg-destroy-order": [
           "l2"
         ],
+        "tag-only-updates": [
+          "l2"
+        ],
         "vpc-lambda": [
           "l2"
         ],
@@ -4184,6 +4201,7 @@
         "sgw-file-share-encryption-removal",
         "stack-copy-create-tokens",
         "superseded-sg-destroy-order",
+        "tag-only-updates",
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
@@ -4607,6 +4625,9 @@
         "superseded-sg-destroy-order": [
           "l2"
         ],
+        "tag-only-updates": [
+          "l2"
+        ],
         "vpc-lambda": [
           "l2"
         ],
@@ -4769,6 +4790,7 @@
         "sgw-file-share-encryption-removal",
         "stack-copy-create-tokens",
         "superseded-sg-destroy-order",
+        "tag-only-updates",
         "tags-propagation",
         "vpc-lambda",
         "vpc-lambda-cr-race",
@@ -5208,6 +5230,9 @@
         "superseded-sg-destroy-order": [
           "l2"
         ],
+        "tag-only-updates": [
+          "l2"
+        ],
         "tags-propagation": [
           "l1"
         ],
@@ -5329,6 +5354,7 @@
         "sgw-file-share-encryption-removal",
         "stack-copy-create-tokens",
         "superseded-sg-destroy-order",
+        "tag-only-updates",
         "tags-propagation",
         "unrecognized-key-autoroute",
         "update-replace",
@@ -5664,6 +5690,9 @@
           "l2",
           "literal"
         ],
+        "tag-only-updates": [
+          "l2"
+        ],
         "tags-propagation": [
           "l1"
         ],
@@ -5942,6 +5971,7 @@
         "stack-copy-create-tokens",
         "subnet-mappublicip-removal",
         "superseded-sg-destroy-order",
+        "tag-only-updates",
         "tags-propagation",
         "verified-access-endpoint-policy",
         "vpc-ipv6-block-reader",
@@ -6502,6 +6532,9 @@
           "l2",
           "literal"
         ],
+        "tag-only-updates": [
+          "l2"
+        ],
         "tags-propagation": [
           "l1"
         ],
@@ -6691,6 +6724,7 @@
         "sgw-file-share-encryption-removal",
         "stack-copy-create-tokens",
         "superseded-sg-destroy-order",
+        "tag-only-updates",
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
@@ -7110,6 +7144,9 @@
         "superseded-sg-destroy-order": [
           "l2"
         ],
+        "tag-only-updates": [
+          "l2"
+        ],
         "vpc-lambda": [
           "l2"
         ],
@@ -7342,6 +7379,7 @@
         "stack-copy-create-tokens",
         "subnet-mappublicip-removal",
         "superseded-sg-destroy-order",
+        "tag-only-updates",
         "tags-propagation",
         "verified-access-endpoint-policy",
         "vpc-ipv6-block-reader",
@@ -7998,6 +8036,9 @@
           "l2",
           "literal"
         ],
+        "tag-only-updates": [
+          "l2"
+        ],
         "tags-propagation": [
           "l1"
         ],
@@ -8204,6 +8245,7 @@
         "sgw-file-share-encryption-removal",
         "stack-copy-create-tokens",
         "superseded-sg-destroy-order",
+        "tag-only-updates",
         "vpc-lambda",
         "vpc-lambda-cr-race",
         "vpc-nat-gateway",
@@ -8647,6 +8689,9 @@
           "l2"
         ],
         "superseded-sg-destroy-order": [
+          "l2"
+        ],
+        "tag-only-updates": [
           "l2"
         ],
         "vpc-lambda": [
@@ -9437,7 +9482,8 @@
         "drift-no-snapshot-spellings",
         "elasticache-replicationgroup-getatt",
         "elasticache-snapshot-arns",
-        "getatt-cache-kinesis-lambda-ec2"
+        "getatt-cache-kinesis-lambda-ec2",
+        "tag-only-updates"
       ],
       "signals": {
         "cache-streaming": [
@@ -9467,6 +9513,11 @@
         "getatt-cache-kinesis-lambda-ec2": [
           "l1",
           "l2"
+        ],
+        "tag-only-updates": [
+          "l1",
+          "l2",
+          "literal"
         ]
       }
     },
@@ -10064,7 +10115,8 @@
         "fsx-ontap",
         "fsx-openzfs",
         "fsx-windows",
-        "stack-copy-create-tokens"
+        "stack-copy-create-tokens",
+        "tag-only-updates"
       ],
       "signals": {
         "fsx-lustre": [
@@ -10080,6 +10132,9 @@
           "literal"
         ],
         "stack-copy-create-tokens": [
+          "literal"
+        ],
+        "tag-only-updates": [
           "literal"
         ]
       }
@@ -10186,7 +10241,8 @@
         "drift-unread-properties",
         "glue-update-hardening",
         "identical-create-rename",
-        "schema-scalar-coerce"
+        "schema-scalar-coerce",
+        "tag-only-updates"
       ],
       "signals": {
         "cc-removal-read-back-groups": [
@@ -10214,6 +10270,10 @@
         ],
         "schema-scalar-coerce": [
           "l1"
+        ],
+        "tag-only-updates": [
+          "l1",
+          "literal"
         ]
       }
     },
@@ -10985,6 +11045,7 @@
         "stepfunctions-s3-definition",
         "stream-delete-redeploy",
         "synthetics-canary",
+        "tag-only-updates",
         "tags-propagation",
         "throttle-wide-dag",
         "update-replace",
@@ -11744,6 +11805,9 @@
           "l2"
         ],
         "synthetics-canary": [
+          "l2"
+        ],
+        "tag-only-updates": [
           "l2"
         ],
         "tags-propagation": [
@@ -15289,7 +15353,8 @@
         "getatt-iam-waf-s3vectors-evaluator",
         "import-attribute-readback-final",
         "ref-shape-vector-namespace-attachment",
-        "s3-vectors"
+        "s3-vectors",
+        "tag-only-updates"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-8": [
@@ -15308,6 +15373,10 @@
         ],
         "s3-vectors": [
           "l1"
+        ],
+        "tag-only-updates": [
+          "l1",
+          "literal"
         ]
       }
     },

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
+  CreateConnectionCommand,
   CreateCrawlerCommand,
   CreateJobCommand,
   CreateTriggerCommand,
@@ -48,6 +49,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import {
+  GlueConnectionProvider,
   GlueCrawlerProvider,
   GlueJobProvider,
   GlueTriggerProvider,
@@ -71,8 +73,7 @@ interface GlueCase {
 
 const NAME = 'issue4073-glue';
 
-// Every Glue type that declares `Tags`. `AWS::Glue::Database` / `Table` /
-// `Connection` / `SecurityConfiguration` declare none.
+// Every Glue type cdkd writes `Tags` for.
 const CASES: GlueCase[] = [
   {
     type: 'AWS::Glue::Workflow',
@@ -109,6 +110,15 @@ const CASES: GlueCase[] = [
     make: () => new GlueTriggerProvider(),
     base: { Name: NAME, Type: 'ON_DEMAND', Actions: [{ JobName: 'j' }] },
     createCommand: CreateTriggerCommand,
+  },
+  {
+    type: 'AWS::Glue::Connection',
+    segment: 'connection',
+    make: () => new GlueConnectionProvider(),
+    base: {
+      ConnectionInput: { Name: NAME, ConnectionType: 'NETWORK', ConnectionProperties: {} },
+    },
+    createCommand: CreateConnectionCommand,
   },
 ];
 
@@ -225,8 +235,8 @@ describe.each(CASES)('$type Tags (go-to-k/cdkd#4073)', (c) => {
   it('diffs a valid map pair into exact Tag / Untag calls', async () => {
     await provider.update('G', NAME, c.type, { ...c.base, Tags: DESIRED }, { ...c.base, Tags: RECORDED });
     expect(tagCalls()).toEqual([
-      ['TagResourceCommand', { ResourceArn: arnOf(c), TagsToAdd: { add: '' } }],
       ['UntagResourceCommand', { ResourceArn: arnOf(c), TagsToRemove: ['drop'] }],
+      ['TagResourceCommand', { ResourceArn: arnOf(c), TagsToAdd: { add: '' } }],
     ]);
     expect(warn).not.toHaveBeenCalled();
   });
@@ -246,8 +256,8 @@ describe.each(CASES)('$type Tags (go-to-k/cdkd#4073)', (c) => {
       }
     );
     expect(tagCalls()).toEqual([
-      ['TagResourceCommand', { ResourceArn: arnOf(c), TagsToAdd: { add: '' } }],
       ['UntagResourceCommand', { ResourceArn: arnOf(c), TagsToRemove: ['drop'] }],
+      ['TagResourceCommand', { ResourceArn: arnOf(c), TagsToAdd: { add: '' } }],
     ]);
   });
 
