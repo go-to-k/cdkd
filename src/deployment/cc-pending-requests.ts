@@ -1,6 +1,6 @@
 import type { FailedOperation } from './rollback-executor.js';
 import { type CcCreateHistory, CcCreateKeys } from './cc-create-keys.js';
-import { samePhysicalId } from './replacement-name-holder/name-keys.js';
+import { sameRecordedId } from './replacement-name-holder/name-keys.js';
 import type { RollbackJournal, RollbackJournalSegment } from '../types/rollback-journal.js';
 import type { AbandonedRequestOutcome } from '../provisioning/cloud-control-provider.js';
 import { logicalIdShown, resourceTypeShown } from '../provisioning/composite-id.js';
@@ -16,7 +16,7 @@ import {
 } from './secret-redaction/recorded-secrecy.js';
 import { getPrimaryIdentifierFields } from '../provisioning/cc-import-identifier.js';
 import { getTopLevelReadOnlyProperties } from '../provisioning/read-only-properties.js';
-import { storedName } from '../provisioning/stored-name.js';
+import { storedName, type RecordedId } from '../provisioning/stored-name.js';
 import { isNameGeneration, looksLikeCdkdGeneratedName } from '../provisioning/resource-name.js';
 import type { Logger } from '../types/config.js';
 
@@ -212,8 +212,9 @@ async function settlePending(
         const madeShown =
           displacedPhysicalIdShown({ ...op, physicalId: reported }, logger, reported) ??
           'a resource';
+        const madeCopy = { resourceType: op.resourceType, physicalId: made };
         const held = params.stateResources?.[op.logicalId];
-        if (samePhysicalId(op.resourceType, held?.physicalId as string | undefined, made)) {
+        if (held !== undefined && sameRecordedId(held as RecordedId, madeCopy)) {
           logger.info(
             safeMsg`The CREATE of ${named} made ${madeShown}, which state already records.`
           );
@@ -221,10 +222,7 @@ async function settlePending(
           break;
         }
         const replacing = op.pendingReplacementOf;
-        if (
-          replacing !== undefined &&
-          samePhysicalId(replacing.resourceType, replacing.physicalId, made)
-        ) {
+        if (replacing !== undefined && sameRecordedId(replacing, madeCopy)) {
           // A new copy with the replaced copy's id cannot be told apart, and the journal parser
           // refuses an orphan that names itself as replaced.
           logger.warn(

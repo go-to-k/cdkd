@@ -1,4 +1,4 @@
-import { LOWER_CASE_NAME_TYPES } from '../../provisioning/stored-name.js';
+import { LOWER_CASE_NAME_TYPES, type RecordedId } from '../../provisioning/stored-name.js';
 
 /**
  * `name` lists alternative paths, first hit wins; a differing `scope` means another resource; an
@@ -340,6 +340,13 @@ export function samePhysicalId(
 ): boolean {
   if (typeof a !== 'string' || typeof b !== 'string') return a === b;
   return physicalIdKey(resourceType, a) === physicalIdKey(resourceType, b);
+}
+
+/** `samePhysicalId` of two records; across types only an equal id counts. */
+export function sameRecordedId(a: RecordedId, b: RecordedId): boolean {
+  return a.resourceType !== undefined && a.resourceType === b.resourceType
+    ? samePhysicalId(a.resourceType, a.physicalId, b.physicalId)
+    : a.physicalId === b.physicalId;
 }
 
 /** A `<database>|<table>` id proves no name, since either part may contain `|`. */

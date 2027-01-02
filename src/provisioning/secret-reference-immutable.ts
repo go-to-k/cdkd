@@ -5,10 +5,10 @@
 
 import { getCreateOnlyPropertyPaths } from './create-only-properties.js';
 import { ReplacementRulesRegistry } from '../analyzer/replacement-rules.js';
-import { samePhysicalId } from '../deployment/replacement-name-holder/name-keys.js';
 import { dynamicReferenceTokens } from '../deployment/secret-redaction.js';
 import { textsBetween } from '../utils/regexp.js';
 import { isSecretDerivedValue, maskerOrIdentity, type MaskerFn } from './masked-retry-logger.js';
+import { sameStoredName } from './stored-name.js';
 
 const IDENTITY: MaskerFn = maskerOrIdentity(undefined);
 
@@ -29,7 +29,7 @@ export async function unchangedBehindSecretReference(
     return (
       isSecretDerivedValue(previous, IDENTITY) &&
       typeof desired === 'string' &&
-      samePhysicalId(resourceType, desired, physicalName)
+      sameStoredName(resourceType, desired, physicalName)
     );
   }
   if (!onlySecretReferencesDiffer(desired, previous, maskSecrets)) return false;

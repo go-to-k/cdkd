@@ -1,4 +1,4 @@
-import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
+import { sameRecordedId } from '../../replacement-name-holder/name-keys.js';
 import { leavingSharedIds } from '../../same-id-holder.js';
 import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import {
@@ -580,7 +580,9 @@ function oldIdHeldByAnotherRecord(
   return Object.entries(deps.deployStateResources()).some(
     ([id, record]) =>
       id !== logicalId &&
-      samePhysicalId(oldResource.resourceType, record?.physicalId, oldResource.physicalId)
+      typeof record === 'object' &&
+      record !== null &&
+      sameRecordedId(record, oldResource)
   );
 }
 

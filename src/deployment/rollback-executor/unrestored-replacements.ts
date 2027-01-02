@@ -2,13 +2,13 @@
  * A revert writing an old configuration that names a replaced resource's old copy waits for that
  * replacement's reversal: while its record stays on the new copy, the old copy is not back (#9401).
  */
-import { samePhysicalId } from '../replacement-name-holder/name-keys.js';
+import { sameStoredId } from '../../provisioning/stored-name.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import type { ResourceState } from '../../types/state.js';
-import { classifyRollbackOp, isReplacementOp } from './plan/classify.js';
+import { classifyRollbackOp, isReplacementOp, oldCopyOf } from './plan/classify.js';
 import { orphanRemedy, rerunRollbackPhrase, shownLogicalId } from './messages.js';
 import type {
   CompletedOperation,
@@ -66,11 +66,8 @@ export function orphanedReplacements(
   // old id itself: a third id with equal properties is another copy, whose move is not rebuilt.
   const backOnOld = (op: CompletedOperation): boolean =>
     op.previousState !== undefined &&
-    samePhysicalId(
-      op.resourceType,
-      stateResources[op.logicalId]?.physicalId,
-      op.previousState.physicalId
-    ) &&
+    stateResources[op.logicalId] !== undefined &&
+    sameStoredId(stateResources[op.logicalId]!, oldCopyOf(op)) &&
     classifyRollbackOp(op, stateResources, new Set()) === 'skip-already-done';
   return new Map(
     operations

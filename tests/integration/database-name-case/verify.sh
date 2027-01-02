@@ -193,10 +193,26 @@ aws elasticache add-tags-to-resource --resource-name "${CACHE_GROUP_ARN}" --tags
 export CDKD_TEST_UPDATE=true CDKD_TEST_RENAME=true
 node "${LOCAL_DIST}" import "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes \
   --resource CacheGroupRenamed=cdkdnamecase-cachegroup --resource DaxGroupRenamed=cdkdnamecase-daxgroup
-node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
 load_state
 for group in CacheGroup DaxGroup; do
-  expect "the record of ${group}Renamed" "$(pid "${group}Renamed")" "CdkdNameCase-${group}"
+  expect "the imported record of ${group}Renamed" "$(pid "${group}Renamed")" "CdkdNameCase-${group}"
+done
+# The old DaxGroup row stays in the declared case, so only a match that ignores case keeps the group.
+printf '%s' "${STATE_JSON}" | python3 -c "
+import json, sys
+s = json.load(sys.stdin)
+row = s['resources']['DaxGroupRenamed']
+row['physicalId'] = row['physicalId'].lower()
+row['attributes'] = {k: v.lower() if v == 'CdkdNameCase-DaxGroup' else v for k, v in (row.get('attributes') or {}).items()}
+json.dump(s, sys.stdout)
+" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --content-type application/json --only-show-errors
+load_state
+expect "the two records of one DAX subnet group" "$(pid DaxGroup) $(pid DaxGroupRenamed)" "CdkdNameCase-DaxGroup cdkdnamecase-daxgroup"
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
+load_state
+expect "the record of CacheGroupRenamed" "$(pid CacheGroupRenamed)" "CdkdNameCase-CacheGroup"
+expect "the record of DaxGroupRenamed" "$(pid DaxGroupRenamed)" "cdkdnamecase-daxgroup"
+for group in CacheGroup DaxGroup; do
   expect "whether state still has ${group}" "$(read_state "'${group}' in s['resources']")" "False"
 done
 expect "the tag of the cache subnet group" \

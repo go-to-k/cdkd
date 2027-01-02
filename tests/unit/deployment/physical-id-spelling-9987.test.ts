@@ -29,7 +29,6 @@ import {
   planOrphanAdoption,
 } from '../../../src/deployment/orphan-adoption.js';
 import {
-  forwardCopyLeft,
   settleReportedCreates,
 } from '../../../src/deployment/deploy-engine/execute/helpers.js';
 import { deleteReplacedAfterCreate } from '../../../src/deployment/deploy-engine/replacement/delete-replaced.js';
@@ -39,6 +38,8 @@ import type { RollbackExecutorContext } from '../../../src/deployment/rollback-e
 import {
   classifyRollbackOp,
   heldByAnother,
+  sameIdRecreated,
+  sameIdReversalUndecidable,
 } from '../../../src/deployment/rollback-executor/plan/classify.js';
 import { orphanedReplacements } from '../../../src/deployment/rollback-executor/unrestored-replacements.js';
 import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
@@ -61,6 +62,8 @@ const INSTANCE = 'AWS::RDS::DBInstance';
 const PROXY = 'AWS::RDS::DBProxy';
 const GROUP = 'AWS::RDS::DBSubnetGroup';
 const TABLE = 'AWS::DynamoDB::Table';
+const ROLE = 'AWS::IAM::Role';
+const LOG_GROUP = 'AWS::Logs::LogGroup';
 
 const record = (
   resourceType: string,
@@ -173,9 +176,13 @@ describe('a deploy', () => {
     expect(after.supersededResources ?? []).toEqual([]);
   });
 
-  it('replacing a row whose old id another row names never deletes it inline', async () => {
+  it.each([
+    ['another copy of it', GROUP, 0],
+    ['a resource of another type', TABLE, 1],
+  ])('replacing a row whose old id names %s (%s) sends %i inline deletes', async (_, holder, sent) => {
     const run = new ReplacementRunState();
-    run.supersededHost = {};
+    // Without a list to record the old copy in, only a holder defers its delete.
+    run.supersededHost = undefined;
     run.deferredReplacedDeletes = new Map();
     const old = record(GROUP, OLD, groupProps('d'));
     const provider = { delete: vi.fn(async () => undefined) };
@@ -186,8 +193,9 @@ describe('a deploy', () => {
         providerRegistry: () => ({}),
         stackRegion: 'us-east-1',
         logger: { debug() {}, info() {}, warn() {}, error() {} },
-        deployStateResources: () => ({ Db: record(GROUP, 'another'), Holder: record(GROUP, NEW) }),
+        deployStateResources: () => ({ Db: record(GROUP, 'another'), Holder: record(holder, NEW) }),
         interrupted: () => false,
+        secretsRun: () => ({ secretNameNeedles: new Map() }),
       } as never,
       'Db',
       GROUP,
@@ -199,9 +207,8 @@ describe('a deploy', () => {
       new Map(),
       'sdk'
     );
-    expect(provider.delete).not.toHaveBeenCalled();
-    expect([...run.deferredReplacedDeletes.keys()]).toEqual(['Db']);
-    expect(run.supersededHost).toEqual({});
+    expect(provider.delete).toHaveBeenCalledTimes(sent);
+    expect([...run.deferredReplacedDeletes.keys()]).toEqual(sent === 0 ? ['Db'] : []);
   });
 });
 
@@ -255,8 +262,6 @@ describe('a delete-first replacement whose create left its own copy under the na
   });
 
   it('whose copy is reported after its deadline is too', async () => {
-    expect(forwardCopyLeft(new Error('x'), 'Db', PROXY, NEW, OLD)).toBe(true);
-    expect(forwardCopyLeft(new Error('x'), 'Db', TABLE, NEW, OLD)).toBe(false);
     const failedOp = { logicalId: 'Db', changeType: 'UPDATE', resourceType: PROXY } as never;
     const failedOperations = [failedOp];
     await settleReportedCreates(
@@ -273,6 +278,171 @@ describe('a delete-first replacement whose create left its own copy under the na
       ]
     );
     expect(failedOperations).toEqual([expect.objectContaining({ forwardCopyLeft: true })]);
+  });
+});
+
+describe('a create that failed after it made a copy beside an old one of another kind', () => {
+  const made = 's-myrole';
+  const was = 's-MyRole';
+  const journaledOf = (journal: unknown): Bag[] =>
+    ((journal as unknown[][]).flat().find(
+      (arg): arg is { failedOperations: Bag[] } =>
+        typeof arg === 'object' && arg !== null && 'failedOperations' in arg
+    )?.failedOperations ?? []);
+
+  it.each([
+    [ROLE, { RoleName: made, AssumeRolePolicyDocument: {} }],
+    [PROXY, { DBProxyName: made, EngineFamily: 'MYSQL', RoleArn: 'r', VpcSubnetIds: ['a', 'b'] }],
+  ])('journals the %s a log group of that name was replaced with', async (type, properties) => {
+    const provider = {
+      create: vi.fn(async () => {
+        throw markCreatedBeforeFailure(new Error('the wait failed'), 'R', type, made, 'id-1');
+      }),
+      update: vi.fn(),
+      delete: vi.fn(async () => undefined),
+      getAttribute: vi.fn(),
+      readCurrentState: vi.fn(async () => undefined),
+    };
+    const { thrown, journal } = await deployOnce({
+      template: { Resources: { R: { Type: type, Properties: properties } } },
+      resources: { R: record(LOG_GROUP, was, { LogGroupName: was }) },
+      options: { replace: true, forceStatefulRecreation: true, noRollback: true },
+      provider,
+    });
+    expect(thrown).toBeInstanceOf(Error);
+    expect(provider.create).toHaveBeenCalled();
+    expect(journaledOf(journal)).toContainEqual(
+      expect.objectContaining({ resourceType: type, physicalId: made, physicalIdRecoveredFromError: true })
+    );
+  });
+
+  it('journals a Neptune instance made in place of an RDS one as its own, not as the old copy', async () => {
+    const neptune = 'AWS::Neptune::DBInstance';
+    const provider = {
+      create: vi
+        .fn()
+        .mockRejectedValueOnce(
+          awsSdkError(`DB instance: ${made} already exists`, 'DBInstanceAlreadyExistsFault')
+        )
+        .mockImplementation(async () => {
+          throw markCreatedBeforeFailure(new Error('the wait failed'), 'R', neptune, made, 'db-new');
+        }),
+      update: vi.fn(),
+      delete: vi.fn(async () => undefined),
+      getAttribute: vi.fn(),
+      readCurrentState: vi.fn(async () => undefined),
+    };
+    const { journal } = await deployOnce({
+      template: {
+        Resources: {
+          R: {
+            Type: neptune,
+            Properties: { DBInstanceIdentifier: was, DBInstanceClass: 'db.t4g.medium' },
+          },
+        },
+      },
+      resources: { R: record(INSTANCE, was, { DBInstanceIdentifier: was }) },
+      options: { replace: true, forceStatefulRecreation: true, noRollback: true },
+      provider,
+    });
+    expect(provider.delete).toHaveBeenCalledTimes(1);
+    const ops = journaledOf(journal);
+    expect(ops).toContainEqual(expect.objectContaining({ resourceType: neptune, physicalId: made }));
+    expect(ops.find((op) => op['changeType'] === 'UPDATE')).toMatchObject({ forwardCopyLeft: false });
+  });
+
+  // IAM keeps a role name as declared, so the copy is not the one the record names.
+  it.each([
+    [LOG_GROUP, ROLE],
+    [LOG_GROUP, PROXY],
+    [ROLE, ROLE],
+  ])('journals one reported late, replacing a %s with a %s', async (oldType, type) => {
+    const failedOp = { logicalId: 'R', changeType: 'UPDATE', resourceType: type } as never;
+    const failedOperations = [failedOp];
+    await settleReportedCreates(
+      {
+        replacementRun: {
+          oldDeletedBeforeCreate: new Set(['R']),
+          sentCustomRequests: new Map(),
+        },
+        attemptedResolvedProps: new Map(),
+        options: {},
+      } as never,
+      { Resources: {} } as never,
+      failedOperations,
+      [
+        {
+          sink: { report: { physicalId: made } },
+          failedOp,
+          replaced: record(oldType, was),
+          refused: false,
+        } as never,
+      ]
+    );
+    expect(failedOperations).toHaveLength(2);
+    expect(failedOperations[1]).toMatchObject({ physicalId: made });
+    expect(failedOp).not.toHaveProperty('forwardCopyLeft');
+  });
+});
+
+describe('a replacement that changed the case of a name', () => {
+  const bag = (name: string, value: number): Bag => ({ Name: name, Value: value });
+  const renamed = (resourceType: string, oldDeletedBeforeCreate?: boolean): CompletedOperation => ({
+    logicalId: 'R',
+    changeType: 'UPDATE',
+    resourceType,
+    provisionedBy: 'sdk',
+    physicalId: NEW,
+    properties: bag(NEW, 2),
+    previousState: record(resourceType, OLD, bag(OLD, 1)),
+    oldResourceRetained: false,
+    ...(oldDeletedBeforeCreate !== undefined && { oldDeletedBeforeCreate }),
+  });
+  const DONE = 'skip-already-done';
+  const REVERSE = 'reverse-replacement';
+  // Only a delete-first reversal of a name AWS stores in lower case ends on the new copy's spelling.
+  describe.each([
+    [ROLE, true, REVERSE],
+    [ROLE, false, REVERSE],
+    [ROLE, undefined, REVERSE],
+    [INSTANCE, true, DONE],
+    [INSTANCE, false, REVERSE],
+    [INSTANCE, undefined, REVERSE],
+  ] as const)('%s, oldDeletedBeforeCreate %s', (type, deleteFirst, oldBagOnNewName) => {
+    it.each([
+      ['the new copy', NEW, bag(NEW, 2), REVERSE],
+      ['the old copy', OLD, bag(OLD, 1), DONE],
+      ['the old copy, changed since', OLD, bag(OLD, 3), DONE],
+      ['the old properties under the new spelling', NEW, bag(OLD, 1), oldBagOnNewName],
+    ] as const)('with %s in state', (_, id, properties, expected) => {
+      const state = { R: record(type, id, properties) };
+      expect(classifyRollbackOp(renamed(type, deleteFirst), state, new Set())).toBe(expected);
+    });
+
+    it('reverses a new copy whose journal kept no properties, unless it may be the old one', () => {
+      const op = renamed(type, deleteFirst);
+      delete (op as Partial<CompletedOperation>).properties;
+      const state = record(type, NEW, bag(NEW, 2));
+      expect(sameIdReversalUndecidable(op, state)).toBe(type === INSTANCE && deleteFirst === true);
+      expect(sameIdReversalUndecidable(op, record(type, OLD, bag(OLD, 1)))).toBe(false);
+    });
+  });
+
+  it('compares across a type change only an equal id', () => {
+    const toRole = { ...renamed(ROLE, true), previousState: record(LOG_GROUP, OLD) };
+    const toProxy = { ...renamed(PROXY, true), previousState: record(LOG_GROUP, OLD) };
+    expect(sameIdRecreated(toRole)).toBe(false);
+    expect(sameIdRecreated(toProxy)).toBe(false);
+    expect(sameIdRecreated({ ...toProxy, physicalId: OLD })).toBe(true);
+    expect(sameIdRecreated(renamed(PROXY, true))).toBe(true);
+  });
+
+  it('finds the old copy of a type change back under the name AWS stores', () => {
+    const op = { ...renamed(LOG_GROUP), physicalId: 'logs', previousState: record(GROUP, OLD) };
+    const back = { R: record(GROUP, NEW) };
+    expect(classifyRollbackOp(op, back, new Set())).toBe(DONE);
+    expect(orphanedReplacements([op], back, new Set(['R'])).size).toBe(0);
+    expect(classifyRollbackOp(op, { R: record(TABLE, NEW) }, new Set())).not.toBe(DONE);
   });
 });
 
@@ -366,18 +536,24 @@ describe('an orphan record', () => {
 });
 
 describe('a name read from a secret', () => {
-  const unchanged = (resourceType: string, desired: unknown): Promise<boolean> =>
+  const unchanged = (resourceType: string, desired: unknown, physicalName = NEW): Promise<boolean> =>
     unchangedBehindSecretReference({
       resourceType,
       key: 'DBProxyName',
       desired,
       previous: '{{resolve:secretsmanager:app:SecretString:name::}}',
-      physicalName: NEW,
+      physicalName,
     });
-  it('is unchanged in any case AWS folds', async () => {
+  it('is unchanged in any case where AWS stores it in lower case', async () => {
     expect(await unchanged(PROXY, OLD)).toBe(true);
     expect(await unchanged(PROXY, 'other')).toBe(false);
     expect(await unchanged(PROXY, { Ref: 'X' })).toBe(false);
     expect(await unchanged(TABLE, OLD)).toBe(false);
+  });
+  it('is changed by its case where AWS keeps that, as in the path of a managed policy', async () => {
+    const policy = 'AWS::IAM::ManagedPolicy';
+    expect(await unchanged(policy, '/team/', '/Team/')).toBe(false);
+    expect(await unchanged(policy, '/Team/', '/Team/')).toBe(true);
+    expect(await unchanged(ROLE, OLD)).toBe(false);
   });
 });

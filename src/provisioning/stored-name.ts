@@ -39,6 +39,28 @@ export function storedName(resourceType: string, declared: string): string {
     : declared;
 }
 
+/** One name as AWS stores it. Unlike `samePhysicalId`, a name AWS keeps as declared is compared exactly. */
+export function sameStoredName(
+  resourceType: string,
+  a: string | undefined,
+  b: string | undefined
+): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string') return a === b;
+  return storedName(resourceType, a) === storedName(resourceType, b);
+}
+
+export interface RecordedId {
+  readonly resourceType?: string | undefined;
+  readonly physicalId?: string | undefined;
+}
+
+/** `sameStoredName` of two records' ids; across types only an equal id counts. */
+export function sameStoredId(a: RecordedId, b: RecordedId): boolean {
+  return a.resourceType !== undefined && a.resourceType === b.resourceType
+    ? sameStoredName(a.resourceType, a.physicalId, b.physicalId)
+    : a.physicalId === b.physicalId;
+}
+
 /**
  * The subnet group a cluster create sends. Those creates find no group in another case than the
  * stored one, which a `Ref` to an older record can give.
