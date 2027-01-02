@@ -90,12 +90,12 @@ export class RefusedDependentsStack extends cdk.Stack {
 }
 
 /**
- * The update changes the first cluster while it is creating and adds a second one, which is still
- * creating when the destroy starts.
+ * The update changes the first cluster while it is creating. A later deploy adds a second one, which
+ * is still creating when the destroy starts.
  * covers: AWS::ElastiCache::CacheCluster
  */
 export class BusyCacheStack extends cdk.Stack {
-  constructor(scope: Construct, id: string, props: cdk.StackProps & { update: boolean }) {
+  constructor(scope: Construct, id: string, props: cdk.StackProps & { update: boolean; second: boolean }) {
     super(scope, id, props);
     const vpc = isolatedVpc(this, '10.45.0.0/16');
     const subnets = new elasticache.CfnSubnetGroup(this, 'Subnets', {
@@ -111,7 +111,7 @@ export class BusyCacheStack extends cdk.Stack {
         snapshotRetentionLimit,
       });
     new cdk.CfnOutput(this, 'FirstId', { value: cluster('First', props.update ? 1 : 0).ref });
-    if (props.update) new cdk.CfnOutput(this, 'SecondId', { value: cluster('Second', 0).ref });
+    if (props.second) new cdk.CfnOutput(this, 'SecondId', { value: cluster('Second', 0).ref });
     new cdk.CfnOutput(this, 'VpcId', { value: vpc.vpcId });
   }
 }

@@ -118,6 +118,12 @@ export class DeferredReadinessRun {
     });
   }
 
+  namedIn(text: string, logicalIds: Iterable<string>): boolean {
+    return [...logicalIds].some((id) =>
+      this.entries.get(id)?.physicalIds.some((physicalId) => text.includes(physicalId))
+    );
+  }
+
   async awaitAll(logicalIds: Iterable<string>, reason: string): Promise<void> {
     const ids = [...logicalIds];
     const startingSettles = ids.filter((id) => {

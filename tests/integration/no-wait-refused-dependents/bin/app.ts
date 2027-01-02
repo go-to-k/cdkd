@@ -8,4 +8,5 @@ new RefusedDependentsStack(app, 'CdkdNoWaitRefusedDependentsExample', { env });
 new BusyCacheStack(app, 'CdkdNoWaitBusyCacheExample', {
   env,
   update: process.env.CDKD_TEST_UPDATE === 'true',
+  second: process.env.CDKD_TEST_SECOND === 'true',
 });

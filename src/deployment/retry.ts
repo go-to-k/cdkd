@@ -37,6 +37,7 @@ import {
   mayHaveMadeUnnamed,
   speaksOfPermission,
 } from './retryable-errors/fresh-principal-provenance.js';
+import type { UpstreamWait } from '../provisioning/deferred-readiness.js';
 import { mayClearOnceUpstreamIsReady } from './retryable-errors/unready-upstream-refusal.js';
 import {
   LATE_ROLE_REFUSAL_INITIAL_DELAY_MS,
@@ -117,7 +118,7 @@ export interface WithRetryOptions {
    * Read before each attempt: what this resource depends on and AWS has not finished (--no-wait).
    * After a refusal the returned wait runs, and the call is sent once more.
    */
-  unreadyUpstream?: () => (() => Promise<void>) | undefined;
+  unreadyUpstream?: () => UpstreamWait | undefined;
   now?: () => number;
 }
 
@@ -314,7 +315,7 @@ export async function withRetry<T>(
         if (
           awaitUpstream !== undefined &&
           !shapeRefused &&
-          mayClearOnceUpstreamIsReady(error, classifyText) &&
+          mayClearOnceUpstreamIsReady(error, classifyText, awaitUpstream.names) &&
           !hasCreatedBeforeFailure(error) &&
           !(opts.stopAtResourceDeadline === true && enclosingDeadlineExpired()) &&
           opts.isInterrupted?.() !== true

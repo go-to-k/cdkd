@@ -103,7 +103,7 @@ cache_status() {
 }
 [ "$(cache_status "${FIRST_ID}")" = "creating" ] || fail "${FIRST_ID} is not creating, so the update below tests nothing"
 
-echo "==> Phase 2: update it while it is creating, and add a second cluster"
+echo "==> Phase 2: update it while it is creating"
 CDKD_TEST_UPDATE=true cdkd_deploy cache-2 "${CACHE_STACK}" --verbose >/dev/null \
   || { tail -30 "${LOG_DIR}/cache-2.log" >&2; fail "the update of a creating cache cluster failed (#10035)"; }
 grep -q "update refused as not 'available'" "${LOG_DIR}/cache-2.log" \
@@ -115,25 +115,14 @@ RETENTION="$(aws elasticache describe-cache-clusters --region "${REGION}" --cach
 [ "${RETENTION}" = "1" ] || fail "SnapshotRetentionLimit is '${RETENTION}', expected 1"
 echo "    OK: the update waited for the cluster and applied"
 
-echo "==> Phase 3: a second cluster that is creating, then destroy"
+echo "==> Phase 3: add a second cluster, then destroy it while it is creating"
+# Its own deploy: made beside the update, it would be ready when that update is.
+CDKD_TEST_UPDATE=true CDKD_TEST_SECOND=true cdkd_deploy cache-3 "${CACHE_STACK}" \
+  || fail "the deploy that adds the second cluster failed"
+CACHE_STATE="$(state_json "${CACHE_STACK}")"
 SECOND_ID="$(output_of "${CACHE_STATE}" SecondId)"
 CACHE_VPC="$(output_of "${CACHE_STATE}" VpcId)"
-if [ "$(cache_status "${SECOND_ID}")" != "creating" ]; then
-  # The two clusters are made side by side, so the second can be ready with the first's update.
-  echo "    the second cluster is ready already: destroying and deploying again"
-  node "${LOCAL_DIST}" destroy "${CACHE_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force || fail "the cache destroy failed"
-  CDKD_TEST_UPDATE=false cdkd_deploy cache-3b "${CACHE_STACK}" || fail "the cache redeploy failed"
-  CACHE_STATE="$(state_json "${CACHE_STACK}")"
-  OLD_IDS=("${FIRST_ID}" "${SECOND_ID}")
-  FIRST_ID="$(output_of "${CACHE_STATE}" FirstId)"
-  SECOND_ID="${FIRST_ID}"
-  for id in "${OLD_IDS[@]}"; do
-    assert_gone "cache cluster ${id} still exists after the first destroy" \
-      aws elasticache describe-cache-clusters --region "${REGION}" --cache-cluster-id "${id}"
-  done
-  CACHE_VPC="$(output_of "${CACHE_STATE}" VpcId)"
-  [ "$(cache_status "${FIRST_ID}")" = "creating" ] || fail "${FIRST_ID} is not creating, so the destroy below tests nothing"
-fi
+[ "$(cache_status "${SECOND_ID}")" = "creating" ] || fail "${SECOND_ID} is not creating, so the destroy below tests nothing"
 node "${LOCAL_DIST}" destroy "${CACHE_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force \
   --verbose >"${LOG_DIR}/cache-destroy.log" 2>&1 \
   || { tail -30 "${LOG_DIR}/cache-destroy.log" >&2; fail "the destroy of a creating cache cluster failed (#10035)"; }

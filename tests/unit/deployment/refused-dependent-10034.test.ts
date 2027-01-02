@@ -58,10 +58,13 @@ function cc(message: string, code: string, physicalId?: string): CloudControlOpe
 /** Measured refusals, then wordings nobody has measured. */
 const WAITS: Record<string, () => Error> = {
   'RDS secret attachment': () =>
-    cc("Can't find the endpoint address for target with identifier db and status creating.", 'InvalidRequest'),
+    cc(
+      "Can't find the endpoint address for target with identifier up-id and status creating.",
+      'GeneralServiceException'
+    ),
   'endpoint service': () => cc(
       'arn must be in the active state (Service: Ec2, Status Code: 400, Request ID: r) (SDK Attempt Count: 1)',
-      'GeneralServiceException'
+      'InvalidRequest'
     ),
   route: () => wrapped(sdk('IncorrectInstanceState', 'The instance is not running')),
   'target group, its half-made copy deleted': () =>
@@ -77,6 +80,8 @@ const WAITS: Record<string, () => Error> = {
       'ResourceConflict',
       'UPDATE'
     ),
+  'a refusal the handler relays under its general code': () =>
+    cc('not ready (Service: Ec2, Status Code: 400)', 'GeneralServiceException'),
   'an unmeasured refusal': () => wrapped(sdk('SomethingNewException', 'come back later', 409)),
 };
 const NEVER_WAITS: Record<string, () => Error> = {
@@ -95,8 +100,10 @@ const NEVER_WAITS: Record<string, () => Error> = {
     cc('another operation runs', 'ResourceConflict', 'made-id'),
   'a create that named something in an earlier event only': () =>
     noteNamedEarlier(cc('not ready (Service: Ec2, Status Code: 400)', 'GeneralServiceException')),
-  'an unnamed create that failed for an unnamed reason': () =>
+  'an unnamed create that failed for its own reason': () =>
     cc('broke (Service: Ec2, Status Code: 500)', 'GeneralServiceException'),
+  'an unnamed create that names a resource only': () =>
+    cc('db-1 broke', 'GeneralServiceException'),
   'an SDK quota': () => wrapped(sdk('VpcLimitExceeded', 'The maximum number of VPCs')),
   'a target group quota': () => wrapped(sdk('TooManyTargetGroups', 'Too many')),
   'a service quota': () => wrapped(sdk('ServiceQuotaExceededException', 'Quota')),
@@ -305,6 +312,20 @@ describe('the upstream is read before the call, not after its refusal', () => {
       { sleep: async () => undefined, unreadyUpstream: () => (open ? awaited : undefined) }
     );
     expect([sent, awaited.mock.calls.length]).toEqual([2, 1]);
+  });
+
+  it("takes the name of a resource in the stack around a nested one for the upstream's", async () => {
+    const error = (): Error => cc('parent-id is creating', 'GeneralServiceException');
+    for (const upstream of ['none', 'pending'] as const) {
+      const parent = Object.assign(vi.fn(async () => undefined), {
+        names: (text: string) => text.includes('parent-id'),
+      });
+      const result = await withDeferredReadinessScope(
+        { logicalId: 'Nested', unreadyUpstream: () => parent } as never,
+        () => deploy(upstream, error)
+      );
+      expect([result.sent, parent.mock.calls.length], upstream).toEqual([2, 1]);
+    }
   });
 
   it('waits once, even while the upstream still reads as not ready', async () => {

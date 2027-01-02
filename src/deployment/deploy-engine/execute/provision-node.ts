@@ -173,13 +173,17 @@ export async function provisionCreateUpdateNode(
             engine.dagBuilder.getDirectDependencies(run.dag, logicalId)
           );
       if (ids.length === 0) return inParent;
-      return async () => {
+      const wait = async (): Promise<void> => {
         await engine.deferredReadiness.awaitAll(
           ids,
           `AWS refused ${logicalId}, which depends on it; cdkd sends it again once it is ready`
         );
         await inParent?.();
       };
+      return Object.assign(wait, {
+        names: (text: string) =>
+          engine.deferredReadiness.namedIn(text, ids) || inParent?.names?.(text) === true,
+      });
     },
     // Not the parent stack's failure: a child that stopped for it would skip its own rollback.
     stoppedBy: () => {

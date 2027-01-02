@@ -53,6 +53,13 @@ export function abortableSleep(
   });
 }
 
+/** Waits for the resources a refused call depends on. */
+export interface UpstreamWait {
+  (): Promise<void>;
+  /** Whether AWS's text holds the physical id of one of them. */
+  readonly names?: (text: string) => boolean;
+}
+
 export interface DeferredReadinessScope {
   readonly logicalId: string;
   readonly resourceType: string;
@@ -65,7 +72,7 @@ export interface DeferredReadinessScope {
    * The waits still open for the resources this one depends on directly, read as its call is sent.
    * Undefined when there is none. Running it resolves once they are ready.
    */
-  readonly unreadyUpstream?: () => (() => Promise<void>) | undefined;
+  readonly unreadyUpstream?: () => UpstreamWait | undefined;
   /** Why the deploy starts nothing more, or undefined while it goes on. */
   readonly stoppedBy?: () => 'user' | 'sibling-failure' | undefined;
   /** A replacement has deleted the old resource, so its create is all that puts one back. */
@@ -134,7 +141,7 @@ export function createRestoresDeleted(logicalId: string, resourceType: string): 
   return anchoredScope(logicalId, resourceType)?.oldDeleted?.() === true;
 }
 
-export function unreadyUpstreamOf(logicalId: string): (() => Promise<void>) | undefined {
+export function unreadyUpstreamOf(logicalId: string): UpstreamWait | undefined {
   const scope = storage.getStore();
   return scope?.logicalId === logicalId ? scope.unreadyUpstream?.() : undefined;
 }

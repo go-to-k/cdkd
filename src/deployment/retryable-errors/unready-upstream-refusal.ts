@@ -1,7 +1,9 @@
 import {
   CloudControlOperationFailedError,
+  handlerTextOf,
   mayHaveMadeResource,
 } from '../../provisioning/cloud-control/shared.js';
+import type { UpstreamWait } from '../../provisioning/deferred-readiness.js';
 import { isWaitAbandonedError } from '../../provisioning/wait-abandoned.js';
 import { speaksOfPermission } from './fresh-principal-provenance.js';
 import { isNameCollisionError, NAME_COLLISION_ERROR_NAMES } from './name-collision.js';
@@ -21,17 +23,26 @@ const OTHER_CAUSE_CODES: ReadonlySet<string> = new Set([
 /** `LimitExceededException`, `VpcLimitExceeded`, `TooManyTargetGroups`, a service quota. */
 const QUOTA_ERROR_NAME = /LimitExceeded|QuotaExceeded|^TooMany/;
 
-/** How a handler relays what the service itself refused: EC2 on an endpoint service does. */
+/** How a handler relays what the service itself refused. */
 const RELAYED_REFUSAL = /\bStatus Code: 4\d\d\b/;
 
-/** A failed create that named a resource was cleaned up, except one that ended in a conflict. */
-function mayLeaveResource(error: CloudControlOperationFailedError): boolean {
+/**
+ * A failed create that named a resource was cleaned up, except one that ended in a conflict. A
+ * handler can report GeneralServiceException after it made something, so without a name it is a
+ * refusal only when it says so, or names what is not ready (the secret attachment does).
+ */
+function mayLeaveResource(
+  error: CloudControlOperationFailedError,
+  namesUpstream: UpstreamWait['names']
+): boolean {
   if (error.ccOperation !== 'CREATE') return false;
   if (error.physicalId) return error.ccErrorCode === 'ResourceConflict';
-  return (
-    mayHaveMadeResource(error) ||
-    (isAmbiguousCcHandlerErrorCode(error.ccErrorCode) &&
-      !(error.ccErrorCode === 'GeneralServiceException' && RELAYED_REFUSAL.test(error.message)))
+  if (mayHaveMadeResource(error)) return true;
+  if (!isAmbiguousCcHandlerErrorCode(error.ccErrorCode)) return false;
+  const text = handlerTextOf(error) ?? error.message;
+  return !(
+    error.ccErrorCode === 'GeneralServiceException' &&
+    (RELAYED_REFUSAL.test(text) || namesUpstream?.(text) === true)
   );
 }
 
@@ -40,7 +51,11 @@ function mayLeaveResource(error: CloudControlOperationFailedError): boolean {
  * another resource cannot explain. The wording is not read for a type or a state: no list of them
  * would be complete.
  */
-export function mayClearOnceUpstreamIsReady(error: unknown, classifyText: string): boolean {
+export function mayClearOnceUpstreamIsReady(
+  error: unknown,
+  classifyText: string,
+  namesUpstream?: UpstreamWait['names']
+): boolean {
   if (
     isWaitAbandonedError(error) ||
     isThrottleRefusal(error) ||
@@ -57,7 +72,10 @@ export function mayClearOnceUpstreamIsReady(error: unknown, classifyText: string
     depth++
   ) {
     if (current instanceof CloudControlOperationFailedError) {
-      if (OTHER_CAUSE_CODES.has(current.ccErrorCode ?? '') || mayLeaveResource(current)) {
+      if (
+        OTHER_CAUSE_CODES.has(current.ccErrorCode ?? '') ||
+        mayLeaveResource(current, namesUpstream)
+      ) {
         return false;
       }
       refused = true;
