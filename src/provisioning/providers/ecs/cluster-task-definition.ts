@@ -62,6 +62,7 @@ import {
 } from './cluster-rollback-restore.js';
 import { keptFields } from '../../kept-list-members.js';
 import { logicalIdShown } from '../../composite-id.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
@@ -359,8 +360,9 @@ async function deleteClusterAfterItsTasks(
   const deadline =
     serviceInactiveWait.now() + sdkWaitCapMs('AWS::ECS::Cluster', STOPPING_TASKS_WAIT_MS);
   const noTimeLeft = (): boolean => serviceInactiveWait.now() + STOPPING_TASKS_POLL_MS > deadline;
+  let refusal: unknown;
   for (let waited = false; ; waited = true) {
-    let refusal: unknown;
+    throwIfDeadlineExpired(refusal);
     try {
       await client.send(new DeleteClusterCommand({ cluster: physicalId }));
       return;
