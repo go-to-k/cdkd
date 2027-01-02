@@ -1,7 +1,7 @@
 import type { ResourceState } from '../../../types/state.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { asIsMessage, displayIdent, safeMsg } from '../../../utils/display-safe.js';
-import { pasteableCommand, type CommandArg } from '../../../utils/pasteable-command.js';
+import { cdkdRemedy, pasteableCommand, type CommandArg } from '../../../utils/pasteable-command.js';
 import { maskForResource } from '../masking.js';
 import { resourceKeyOf } from './force-quit-flush.js';
 import type { DeployRun } from './run.js';
@@ -69,7 +69,7 @@ export function reportExpiredCredentials(
     lines.push(
       nested
         ? 'If that deploy fails because a resource listed above already exists, delete that resource in AWS and run it again.'
-        : 'If that deploy fails because a resource listed above already exists, import it with cdkd import or delete it in AWS, and run it again.'
+        : `If that deploy fails because a resource listed above already exists, import it with ${cdkdRemedy('cdkd import')} or delete it in AWS, and run it again.`
     );
   }
   if (copies.length > 0) {

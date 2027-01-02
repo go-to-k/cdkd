@@ -1,3 +1,4 @@
+import { cdkdRemedy } from '../../utils/pasteable-command.js';
 import { isDeepStrictEqual } from 'node:util';
 import { refuseHeldCreateKey } from '../../provisioning/cloud-control/create-held-key.js';
 import type { CloudControlProvider } from '../../provisioning/cloud-control-provider.js';
@@ -51,7 +52,7 @@ export async function resumeAbandonedCreate(
         'journal as a resource the failed deploy created.' +
         (resumed.createdWithin === undefined
           ? ''
-          : ' If this create fails because the name is taken, import that resource with cdkd import or delete it in AWS, and run it again.')
+          : ` If this create fails because the name is taken, import that resource with ${cdkdRemedy('cdkd import')} or delete it in AWS, and run it again.`)
     );
     return undefined;
   }
