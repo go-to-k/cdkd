@@ -163,7 +163,7 @@ describe('a reader that leaves while the command runs', () => {
     process.exitCode = before;
   });
 
-  for (const set of [undefined, 0, 1]) {
+  for (const set of [undefined, 0, 1, 70]) {
     it(`exits ${set ?? 0} when process.exitCode is ${set}`, () => {
       process.exitCode = set;
       const exit = vi.fn();
