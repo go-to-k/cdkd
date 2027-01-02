@@ -104,6 +104,8 @@ import {
   ccClientRegion,
   getResourceState,
 } from './cloud-control/protection.js';
+import type { RequestRun } from '../deployment/cc-pending-requests.js';
+import { createdByRequest } from './cloud-control/created-by-request.js';
 import {
   waitForOperation,
   resumeCreatedResource,
@@ -733,7 +735,7 @@ export class CloudControlProvider implements ResourceProvider {
     resourceType: string,
     identifier: string,
     properties: Record<string, unknown>,
-    context?: CreateContext
+    ...rest: [context?: CreateContext, createdWithin?: RequestRun]
   ): Promise<ResourceCreateResult> {
     return withCreateSideSteps(
       this,
@@ -741,7 +743,7 @@ export class CloudControlProvider implements ResourceProvider {
       resourceType,
       properties,
       () =>
-        resumeCreatedResource.call(this, logicalId, resourceType, identifier, properties, context),
+        resumeCreatedResource.call(this, logicalId, resourceType, identifier, properties, ...rest),
       true
     );
   }
@@ -752,6 +754,12 @@ export class CloudControlProvider implements ResourceProvider {
     resourceType: string
   ): Promise<AbandonedRequestOutcome> {
     return resumeAbandonedRequest.call(this, requestToken, logicalId, resourceType);
+  }
+
+  createdByRequest(
+    ...args: Parameters<typeof createdByRequest>
+  ): ReturnType<typeof createdByRequest> {
+    return createdByRequest.call(this, ...args);
   }
 
   abandonWait(

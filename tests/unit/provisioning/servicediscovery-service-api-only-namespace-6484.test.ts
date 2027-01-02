@@ -101,6 +101,47 @@ describe('ServiceDiscovery Service update in an HTTP namespace (#6484)', () => {
     expect(result.effectiveProperties).toEqual({ Name: 'svc', NamespaceId: 'ns-1' });
   });
 
+  it('keeps a recorded empty DnsRecords list, which AWS never received (#9986)', async () => {
+    mockSend.mockImplementation(async (cmd: unknown) => {
+      if (cmd instanceof UpdateServiceCommand) throw apiOnlyRefusal();
+      if (cmd instanceof GetServiceCommand) return { Service: { DnsConfig: {} } };
+      return {};
+    });
+    const previous = { Name: 'svc', NamespaceId: 'ns-1', DnsConfig: { DnsRecords: [] } };
+    const result = await new ServiceDiscoveryProvider().update(
+      'Svc',
+      'srv-1',
+      TYPE,
+      { ...previous, Description: 'new' },
+      previous
+    );
+    expect(result.effectiveProperties).toEqual(previous);
+  });
+
+  it.each([
+    ['RoutingPolicy', 'WEIGHTED', 'MULTIVALUE'],
+    ['NamespaceId', 'ns-2', 'ns-1'],
+  ])('drops a recorded empty DnsConfig whose %s AWS does not hold (#9986)', async (key, was, now) => {
+    mockSend.mockImplementation(async (cmd: unknown) => {
+      if (cmd instanceof UpdateServiceCommand) throw apiOnlyRefusal();
+      if (cmd instanceof GetServiceCommand) return { Service: { DnsConfig: { [key]: now } } };
+      return {};
+    });
+    const previous = {
+      Name: 'svc',
+      NamespaceId: 'ns-1',
+      DnsConfig: { DnsRecords: [], [key]: was },
+    };
+    const result = await new ServiceDiscoveryProvider().update(
+      'Svc',
+      'srv-1',
+      TYPE,
+      { ...previous, Description: 'new' },
+      previous
+    );
+    expect(result.effectiveProperties).toEqual({ Name: 'svc', NamespaceId: 'ns-1' });
+  });
+
   it('puts HealthCheckConfig back too, and drops an UNSETTLED key instead of copying its readback', async () => {
     mockSend.mockImplementation(async (cmd: unknown) => {
       if (cmd instanceof UpdateServiceCommand) throw apiOnlyRefusal();

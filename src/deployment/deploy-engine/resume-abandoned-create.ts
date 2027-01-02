@@ -1,3 +1,4 @@
+import { cdkdRemedy } from '../../utils/pasteable-command.js';
 import { isDeepStrictEqual } from 'node:util';
 import { refuseHeldCreateKey } from '../../provisioning/cloud-control/create-held-key.js';
 import type { CloudControlProvider } from '../../provisioning/cloud-control-provider.js';
@@ -31,7 +32,7 @@ export async function resumeAbandonedCreate(
   if (args.createdVia !== 'cc-api' || typeof reader.resumeCreatedResource !== 'function') {
     return undefined;
   }
-  // Only a proven-unique identifier is taken over: a NAME may now belong to someone else.
+  // Only a resource proven to be that CREATE's gets here: a NAME may now belong to someone else.
   const probe: FailedOperation = {
     logicalId,
     changeType: 'CREATE',
@@ -48,7 +49,10 @@ export async function resumeAbandonedCreate(
     engine.logger.warn(
       safeMsg`${logicalId}: the template changed since the CREATE cdkd stopped waiting for, so ` +
         'this deploy creates the resource again; the one that CREATE made is kept in the rollback ' +
-        'journal as a resource the failed deploy created.'
+        'journal as a resource the failed deploy created.' +
+        (resumed.createdWithin === undefined
+          ? ''
+          : safeMsg` If this create fails because the name is taken, import that resource with ${cdkdRemedy('cdkd import')} or delete it in AWS, and run it again.`)
     );
     return undefined;
   }
@@ -62,9 +66,8 @@ export async function resumeAbandonedCreate(
           resourceType,
           resumed.identifier,
           args.createProps,
-          {
-            maskSecrets: args.maskSecrets,
-          }
+          { maskSecrets: args.maskSecrets },
+          resumed.createdWithin
         ),
       logicalId,
       undefined,
@@ -72,10 +75,18 @@ export async function resumeAbandonedCreate(
       args.createProvider
     );
   } catch (error) {
-    if ((error as { resumedResourceGone?: unknown }).resumedResourceGone !== true) throw error;
+    const { resumedResourceGone: gone, resumedResourceUnproven: unproven } = error as {
+      resumedResourceGone?: unknown;
+      resumedResourceUnproven?: unknown;
+    };
+    if (gone !== true && unproven !== true) throw error;
     resumed.gone = true;
     engine.logger.warn(
-      safeMsg`${logicalId}: the resource the earlier CREATE made no longer exists; creating it as usual.`
+      unproven === true
+        ? safeMsg`${logicalId}: the resource under this name is no longer proven to be the one the ` +
+            'earlier CREATE made, so cdkd does not take it over; creating it as usual. ' +
+            safeMsg`If that fails because the name is taken, check the resource, and import it with ${cdkdRemedy('cdkd import')} if it is yours.`
+        : safeMsg`${logicalId}: the resource the earlier CREATE made no longer exists; creating it as usual.`
     );
     return undefined;
   }

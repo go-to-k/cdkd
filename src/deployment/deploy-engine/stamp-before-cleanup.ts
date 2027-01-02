@@ -11,12 +11,14 @@ import { movedIdLeftForCleanup } from '../rollback-executor/plan/classify.js';
  * and the final save would let `cdkd rollback` take back a deleted id and delete the live one.
  */
 export function stampsJournalBeforeCleanup(
-  engine: Pick<DeployEngine, 'options' | 'journalSegmentsAtStart'>,
+  engine: Pick<DeployEngine, 'options' | 'journalSegmentsAtStart' | 'journalCheckpoint'>,
   state: Pick<StackState, 'supersededJournalSegments'>
 ): boolean {
+  if (engine.options.parentStackInfo !== undefined) return false;
+  // This deploy's own checkpoint, where its drop failed.
+  if (engine.journalCheckpoint.timestamps.size > 0) return true;
   const segments = engine.journalSegmentsAtStart;
   return (
-    engine.options.parentStackInfo === undefined &&
     supersededJournalStampPending(state, segments) &&
     segments!.some((segment) =>
       [...(segment.operations ?? []), ...(segment.failedOperations ?? [])].some(

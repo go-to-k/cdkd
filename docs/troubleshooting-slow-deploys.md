@@ -399,12 +399,12 @@ running:
 
 | How the create ended | What cdkd does |
 | --- | --- |
-| It made the resource, the next `cdkd deploy` still declares it with the same properties (none of them a secret), and AWS minted its id (it is not a name) | The deploy takes the resource over instead of creating another, and records it in state as if the create had returned |
+| It made the resource, the next `cdkd deploy` still declares it with the same properties (none of them a secret), and cdkd can prove the resource is that create's: AWS minted its id, or its creation time falls inside the request's run | The deploy takes the resource over instead of creating another, and records it in state as if the create had returned |
 | It made the resource, and AWS minted its id, in any other case | Records it as a resource the failed deploy created, and prints its physical id. `cdkd destroy`, `cdkd rollback --revert-failed` and the next successful deploy delete it as its `DeletionPolicy` directs |
-| It made the resource, and its id is a name (one you or cdkd chose, or an ARN built from one) | Records it the same way, but cdkd cannot prove the resource under that name is still the one the create made, so every command names it in a warning instead of deleting or taking it over. A deploy that creates the resource again asks for the same name: [`cdkd import`](import.md) it (`--resource <LogicalId>=<id>`) or delete it in AWS, then re-run |
+| It made the resource, its id is a name (one you or cdkd chose, or an ARN built from one), and the row above does not apply | Records it the same way, but cdkd cannot prove the resource under that name is still the one the create made, so every command names it in a warning instead of deleting or taking it over. A deploy that creates the resource again asks for the same name: [`cdkd import`](import.md) it (`--resource <LogicalId>=<id>`) or delete it in AWS, then re-run |
 | It made nothing | Forgets the request; the deploy creates the resource again |
 | Cloud Control no longer has the request | Warns and forgets it. Requests expire after seven days, and a request is not visible from another account or region. Look for the resource in the console, then import or delete it |
-| Still running, or its status cannot be read | Refuses the command and prints the status command. Re-run once the request has finished |
+| Still running, or its status cannot be read for now (for `cdkd deploy`, also the resource it made under a fixed name) | Refuses the command, and prints the status command for a request. Re-run once the request has finished |
 
 A replacement's new copy is a create too: when cdkd stopped waiting for it, the
 request is recorded beside the resource it was replacing, whose state record

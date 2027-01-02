@@ -1293,6 +1293,7 @@
         "cc-refused-update-shapes",
         "cc-scheduled-action-rhp-revert",
         "cc-update-read-back-defaults",
+        "declared-empty-lists",
         "drift-nested-unset-members",
         "drift-no-snapshot-spellings",
         "drift-revert-vpc",
@@ -1330,6 +1331,10 @@
           "l2"
         ],
         "cc-update-read-back-defaults": [
+          "l1",
+          "literal"
+        ],
+        "declared-empty-lists": [
           "l1",
           "literal"
         ],
@@ -1738,6 +1743,7 @@
       "resourceType": "AWS::CloudTrail::Trail",
       "integs": [
         "cloudtrail-trail",
+        "declared-empty-lists",
         "drift-dependent-readers",
         "getatt-cloudtrail-appsync",
         "infra-security"
@@ -1745,6 +1751,10 @@
       "signals": {
         "cloudtrail-trail": [
           "l1"
+        ],
+        "declared-empty-lists": [
+          "l1",
+          "literal"
         ],
         "drift-dependent-readers": [
           "l1",
@@ -2095,9 +2105,13 @@
     {
       "resourceType": "AWS::DLM::LifecyclePolicy",
       "integs": [
+        "declared-empty-lists",
         "dlm-lifecycle-policy"
       ],
       "signals": {
+        "declared-empty-lists": [
+          "literal"
+        ],
         "dlm-lifecycle-policy": [
           "literal"
         ]
@@ -2234,6 +2248,7 @@
       "integs": [
         "cc-mrsc-global-table-destroy",
         "cc-update-read-back-defaults",
+        "declared-empty-lists",
         "drift-revert-readback-placeholders",
         "drift-unread-properties",
         "dynamodb-globaltable",
@@ -2261,6 +2276,10 @@
           "literal"
         ],
         "cc-update-read-back-defaults": [
+          "l1",
+          "literal"
+        ],
+        "declared-empty-lists": [
           "l1",
           "literal"
         ],
@@ -2345,6 +2364,7 @@
         "cc-protection-flip",
         "composite-stack",
         "data-pipeline",
+        "declared-empty-lists",
         "destroy-force-quit-inflight",
         "drift-revert",
         "drift-revert-autoscaling",
@@ -2415,6 +2435,10 @@
         ],
         "data-pipeline": [
           "l2"
+        ],
+        "declared-empty-lists": [
+          "l1",
+          "literal"
         ],
         "destroy-force-quit-inflight": [
           "l2"
@@ -2585,6 +2609,7 @@
       "resourceType": "AWS::EC2::EIP",
       "integs": [
         "cc-removal-read-back-groups",
+        "deploy-credential-expiry",
         "ec2-association-replace",
         "ec2-eip-instance-association",
         "ec2-vpc",
@@ -2597,6 +2622,9 @@
       ],
       "signals": {
         "cc-removal-read-back-groups": [
+          "l1"
+        ],
+        "deploy-credential-expiry": [
           "l1"
         ],
         "ec2-association-replace": [
@@ -2753,6 +2781,7 @@
         "creation-policy-cfn-init",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -2961,6 +2990,9 @@
           "l2"
         ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -3362,7 +3394,9 @@
         "create-only-resolved-move",
         "creation-policy-cfn-init",
         "db-cluster-major-upgrade",
+        "declared-empty-lists",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -3560,7 +3594,15 @@
         "db-cluster-major-upgrade": [
           "l2"
         ],
+        "declared-empty-lists": [
+          "l1",
+          "literal"
+        ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
+          "l1",
           "l2"
         ],
         "destroy-interrupt": [
@@ -4032,6 +4074,7 @@
         "creation-policy-cfn-init",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -4227,6 +4270,9 @@
           "l2"
         ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -4610,6 +4656,7 @@
         "cross-stack-move-holder",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -4816,6 +4863,9 @@
           "l2"
         ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -5204,7 +5254,9 @@
         "context-lookups",
         "cross-stack-move-holder",
         "db-cluster-major-upgrade",
+        "declared-empty-lists",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "diff-cross-stack-ssm",
         "docdb-neptune",
@@ -5356,7 +5408,13 @@
         "db-cluster-major-upgrade": [
           "l2"
         ],
+        "declared-empty-lists": [
+          "l1"
+        ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -5746,7 +5804,9 @@
         "creation-policy-cfn-init",
         "cross-stack-move-holder",
         "db-cluster-major-upgrade",
+        "declared-empty-lists",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
@@ -6006,7 +6066,13 @@
         "db-cluster-major-upgrade": [
           "l2"
         ],
+        "declared-empty-lists": [
+          "l1"
+        ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -6517,6 +6583,7 @@
         "cross-stack-move-holder",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -6713,6 +6780,9 @@
           "l2"
         ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -7114,7 +7184,9 @@
         "cross-stack-move-holder",
         "db-cluster-major-upgrade",
         "declared-default-in-place",
+        "declared-empty-lists",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
@@ -7411,7 +7483,13 @@
         "declared-default-in-place": [
           "l1"
         ],
+        "declared-empty-lists": [
+          "l1"
+        ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -8011,6 +8089,7 @@
         "creation-policy-cfn-init",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
+        "deploy-credential-expiry",
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
@@ -8214,6 +8293,9 @@
           "l2"
         ],
         "deletion-ordering-complex": [
+          "l2"
+        ],
+        "deploy-credential-expiry": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -9168,6 +9250,7 @@
       "resourceType": "AWS::EFS::FileSystem",
       "integs": [
         "cc-to-sdk-reroute-mount-target",
+        "deploy-credential-expiry",
         "drift-revert-vpc",
         "drift-unread-properties",
         "drift-verbatim-readback",
@@ -9184,6 +9267,9 @@
       ],
       "signals": {
         "cc-to-sdk-reroute-mount-target": [
+          "l1"
+        ],
+        "deploy-credential-expiry": [
           "l1"
         ],
         "drift-revert-vpc": [
@@ -9237,6 +9323,7 @@
       "resourceType": "AWS::EFS::MountTarget",
       "integs": [
         "cc-to-sdk-reroute-mount-target",
+        "deploy-credential-expiry",
         "drift-revert-vpc",
         "ecs-fargate",
         "efs-lambda",
@@ -9246,6 +9333,9 @@
         "cc-to-sdk-reroute-mount-target": [
           "l1",
           "literal"
+        ],
+        "deploy-credential-expiry": [
+          "l1"
         ],
         "drift-revert-vpc": [
           "l1"
@@ -9307,6 +9397,7 @@
       "integs": [
         "cache-streaming",
         "cc-final-snapshot-handlers",
+        "declared-empty-lists",
         "elasticache-snapshot-arns",
         "getatt-cache-kinesis-lambda-ec2"
       ],
@@ -9316,6 +9407,11 @@
           "l2"
         ],
         "cc-final-snapshot-handlers": [
+          "l1",
+          "l2",
+          "literal"
+        ],
+        "declared-empty-lists": [
           "l1",
           "l2",
           "literal"
@@ -9337,6 +9433,7 @@
       "integs": [
         "cache-streaming",
         "cc-final-snapshot-handlers",
+        "declared-empty-lists",
         "drift-no-snapshot-spellings",
         "elasticache-replicationgroup-getatt",
         "elasticache-snapshot-arns",
@@ -9348,6 +9445,10 @@
           "l2"
         ],
         "cc-final-snapshot-handlers": [
+          "l1",
+          "l2"
+        ],
+        "declared-empty-lists": [
           "l1",
           "l2"
         ],
@@ -10222,6 +10323,7 @@
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
         "cross-stack-move-holder",
+        "declared-empty-lists",
         "drift-verbatim-readback",
         "held-key-rename",
         "iam-access-key",
@@ -10243,6 +10345,9 @@
           "literal"
         ],
         "cross-stack-move-holder": [
+          "l1"
+        ],
+        "declared-empty-lists": [
           "l1"
         ],
         "drift-verbatim-readback": [
@@ -10701,6 +10806,7 @@
         "custom-resource-payload-types",
         "datasync-location-role",
         "declared-default-in-place",
+        "declared-empty-lists",
         "deep-getatt-chains",
         "destroy-force-quit-inflight",
         "destroy-interrupt",
@@ -11060,6 +11166,9 @@
         ],
         "declared-default-in-place": [
           "l1"
+        ],
+        "declared-empty-lists": [
+          "l2"
         ],
         "deep-getatt-chains": [
           "l1"
@@ -11780,6 +11889,7 @@
       "resourceType": "AWS::IAM::UserToGroupAddition",
       "integs": [
         "cross-stack-move-holder",
+        "declared-empty-lists",
         "drift-verbatim-readback",
         "held-key-rename",
         "iam-managed-policy",
@@ -11793,6 +11903,10 @@
       "signals": {
         "cross-stack-move-holder": [
           "l1"
+        ],
+        "declared-empty-lists": [
+          "l1",
+          "literal"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -12408,6 +12522,7 @@
         "custom-resource-url-expiry",
         "data-pipeline",
         "deep-getatt-chains",
+        "deploy-credential-expiry",
         "deploy-first-force-quit",
         "deploy-force-quit-rollback",
         "destroy-cr-provider-log-group",
@@ -12717,6 +12832,9 @@
         ],
         "deep-getatt-chains": [
           "l1"
+        ],
+        "deploy-credential-expiry": [
+          "l2"
         ],
         "deploy-first-force-quit": [
           "l2"
@@ -14127,6 +14245,7 @@
       "integs": [
         "cc-rds-instance-updates",
         "cc-rds-omissions",
+        "deploy-credential-expiry",
         "final-snapshot-delete-parameters",
         "getatt-rds-docdb-attributes",
         "global-cluster-and-force-options",
@@ -14154,6 +14273,9 @@
         ],
         "cc-rds-omissions": [
           "literal"
+        ],
+        "deploy-credential-expiry": [
+          "l1"
         ],
         "final-snapshot-delete-parameters": [
           "l1",
@@ -14265,6 +14387,7 @@
         "cc-final-snapshot-handlers",
         "cc-rds-instance-updates",
         "cc-rds-omissions",
+        "deploy-credential-expiry",
         "getatt-rds-docdb-attributes",
         "import-attribute-readback-final",
         "list-parameters",
@@ -14297,6 +14420,9 @@
         ],
         "cc-rds-omissions": [
           "literal"
+        ],
+        "deploy-credential-expiry": [
+          "l1"
         ],
         "getatt-rds-docdb-attributes": [
           "l1"
@@ -14546,6 +14672,7 @@
         "custom-resource-provider",
         "data-analytics",
         "datasync-location-role",
+        "declared-empty-lists",
         "destroy-data-guard",
         "destroy-failed-delete-keeps-dependencies",
         "diff-intrinsic-target-change",
@@ -14727,6 +14854,10 @@
         ],
         "datasync-location-role": [
           "l2"
+        ],
+        "declared-empty-lists": [
+          "l1",
+          "literal"
         ],
         "destroy-data-guard": [
           "l2"
@@ -15013,6 +15144,7 @@
       "resourceType": "AWS::S3::BucketPolicy",
       "integs": [
         "asset-migration",
+        "declared-empty-lists",
         "drift-verbatim-readback",
         "local-aws-emulator",
         "lost-child-after-failed-deploy",
@@ -15026,6 +15158,9 @@
       "signals": {
         "asset-migration": [
           "literal"
+        ],
+        "declared-empty-lists": [
+          "l1"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -17860,6 +17995,7 @@
         "codebuild-project",
         "composite-stack",
         "cross-stack-secret-import",
+        "declared-empty-lists",
         "drift-no-snapshot-spellings",
         "drift-revert-events-connection-basic",
         "drift-revert-nested-write-only",
@@ -17956,6 +18092,10 @@
         ],
         "cross-stack-secret-import": [
           "l2"
+        ],
+        "declared-empty-lists": [
+          "l1",
+          "literal"
         ],
         "drift-no-snapshot-spellings": [
           "l1"
@@ -18102,6 +18242,7 @@
         "access-key-cloudmap-fix-forward-orphan",
         "cc-to-sdk-reroute-common-types-3",
         "cc-to-sdk-reroute-common-types-5",
+        "declared-empty-lists",
         "ecs-cluster-capacity-settings",
         "servicediscovery",
         "servicediscovery-http-namespace-update",
@@ -18116,6 +18257,9 @@
           "literal"
         ],
         "cc-to-sdk-reroute-common-types-5": [
+          "l1"
+        ],
+        "declared-empty-lists": [
           "l1"
         ],
         "ecs-cluster-capacity-settings": [
@@ -18190,6 +18334,7 @@
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
         "cc-to-sdk-reroute-common-types-5",
+        "declared-empty-lists",
         "drift-unapplied-update",
         "local-ecs-service-connect",
         "servicediscovery",
@@ -18200,6 +18345,10 @@
           "l1"
         ],
         "cc-to-sdk-reroute-common-types-5": [
+          "l1",
+          "literal"
+        ],
+        "declared-empty-lists": [
           "l1",
           "literal"
         ],

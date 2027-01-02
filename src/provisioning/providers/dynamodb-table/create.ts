@@ -58,6 +58,7 @@ import {
   pointInTimeRecoveryRefusal,
   sseSpecificationRefusal,
 } from './table-helpers.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 
 function wrapTableCreateError(
   provider: DynamoDBTableProvider,
@@ -242,6 +243,7 @@ export async function create(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
+  properties = withoutRefusedEmptyLists(resourceType, properties, 'create');
   const maskSecrets: SecretMasker = context?.maskSecrets ?? ((text) => text);
   // Log through these masked sinks: property values such as tableName can be secrets.
   const warn = (message: string): void => this.logger.warn(maskSecrets(message));

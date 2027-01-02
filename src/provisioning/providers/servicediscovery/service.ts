@@ -80,9 +80,12 @@ export async function createService(
   const name =
     (properties['Name'] as string | undefined) ||
     generatedNameFor('AWS::ServiceDiscovery::Service', logicalId);
-  const namespaceId = properties['NamespaceId'] as string | undefined;
+  const declaredDns = properties['DnsConfig'] as DnsConfig | undefined;
+  // CreateService refuses a DnsConfig without records.
+  const dnsConfig = declaresNoRecords(declaredDns) ? undefined : declaredDns;
+  const namespaceId = (properties['NamespaceId'] ??
+    (dnsConfig === undefined ? declaredDns?.NamespaceId : undefined)) as string | undefined;
   const description = properties['Description'] as string | undefined;
-  const dnsConfig = properties['DnsConfig'] as DnsConfig | undefined;
   const healthCheckCustomConfig = properties['HealthCheckCustomConfig'] as
     | HealthCheckCustomConfig
     | undefined;
@@ -446,6 +449,15 @@ export async function updateService(
   }
 }
 
+const declaresNoRecords = (dns: DnsConfig | undefined): boolean =>
+  Array.isArray(dns?.DnsRecords) && dns.DnsRecords.length === 0;
+
+/** An empty list counts as none, as on create. */
+function dnsRecordsOf(properties: Record<string, unknown>): DnsConfig['DnsRecords'] {
+  const dns = properties['DnsConfig'] as DnsConfig | undefined;
+  return declaresNoRecords(dns) ? undefined : dns?.DnsRecords;
+}
+
 /**
  * As CloudFormation: a change or removal of Description, HealthCheckConfig or DnsRecords sends the
  * declared model; else no UpdateService.
@@ -467,8 +479,8 @@ export function planServiceChange(
   if (properties['Description'] !== undefined) {
     change.Description = properties['Description'] as string;
   }
-  const desiredRecords = (properties['DnsConfig'] as DnsConfig | undefined)?.DnsRecords;
-  const previousRecords = (previousProperties['DnsConfig'] as DnsConfig | undefined)?.DnsRecords;
+  const desiredRecords = dnsRecordsOf(properties);
+  const previousRecords = dnsRecordsOf(previousProperties);
   if (desiredRecords !== undefined) {
     const dnsChange: DnsConfigChange = { DnsRecords: desiredRecords };
     change.DnsConfig = dnsChange;
@@ -493,8 +505,8 @@ export function removedDnsRecordsRefusal(
   changedProperties: ReadonlySet<string> | undefined
 ): string | undefined {
   if (changedProperties !== undefined && !changedProperties.has('DnsConfig')) return undefined;
-  const desiredRecords = (properties['DnsConfig'] as DnsConfig | undefined)?.DnsRecords;
-  const previousRecords = (previousProperties['DnsConfig'] as DnsConfig | undefined)?.DnsRecords;
+  const desiredRecords = dnsRecordsOf(properties);
+  const previousRecords = dnsRecordsOf(previousProperties);
   if (desiredRecords !== undefined || previousRecords === undefined) return undefined;
   return (
     'its DnsConfig (or DnsConfig.DnsRecords) was removed, but Cloud Map cannot take the DNS ' +
@@ -650,6 +662,19 @@ function leftOutOf(properties: Record<string, unknown>): { leftOutProperties?: s
   return declared.length > 0 ? { leftOutProperties: declared } : {};
 }
 
+/** Neither side holds a record, and no setting both sides name differs. */
+function sameRecordlessDnsConfig(
+  recorded: Record<string, unknown>,
+  live: Record<string, unknown>
+): boolean {
+  if (dnsRecordsOf(recorded) !== undefined || dnsRecordsOf(live) !== undefined) return false;
+  const was = (recorded['DnsConfig'] ?? {}) as Record<string, unknown>;
+  const now = (live['DnsConfig'] ?? {}) as Record<string, unknown>;
+  return Object.keys(was).every(
+    (key) => key === 'DnsRecords' || now[key] === undefined || isDeepStrictEqual(now[key], was[key])
+  );
+}
+
 /**
  * Keep a recorded value only where AWS is seen to hold it; never copy the live value in, as it can
  * be a resolved secret.
@@ -666,7 +691,8 @@ function withServiceChangeKeysKept(
       Object.hasOwn(previousProperties, key) &&
       !unsettledProperties?.has(key) &&
       live !== undefined &&
-      isDeepStrictEqual(live[key], previousProperties[key]);
+      (isDeepStrictEqual(live[key], previousProperties[key]) ||
+        (key === 'DnsConfig' && sameRecordlessDnsConfig(previousProperties, live)));
     if (recordedIsLive) kept[key] = structuredClone(previousProperties[key]);
     else delete kept[key];
   }

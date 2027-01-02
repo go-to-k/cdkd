@@ -1479,6 +1479,11 @@
       "scenarios": []
     },
     {
+      "name": "declared-empty-lists",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "deep-getatt-chains",
       "annotated": true,
       "scenarios": [
@@ -1515,6 +1520,11 @@
     },
     {
       "name": "depends-on-flip",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "deploy-credential-expiry",
       "annotated": false,
       "scenarios": []
     },
@@ -5987,7 +5997,9 @@
     "datasync-location-role",
     "db-cluster-major-upgrade",
     "declared-default-in-place",
+    "declared-empty-lists",
     "depends-on-flip",
+    "deploy-credential-expiry",
     "deploy-first-force-quit",
     "deploy-force-quit-rollback",
     "destroy-cr-provider-log-group",

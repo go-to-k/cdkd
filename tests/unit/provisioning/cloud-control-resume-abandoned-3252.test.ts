@@ -3,6 +3,7 @@
  * CREATE an earlier run stopped waiting for and say how it ended, without
  * sending any write.
  */
+import { ccModelReadRetryDelays } from '../../../src/provisioning/cloud-control/read.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
 const mockCloudControlSend = vi.fn();
@@ -14,6 +15,12 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
       config: { region: () => Promise.resolve('us-east-1') },
     },
   }),
+}));
+
+vi.mock('../../../src/provisioning/read-only-properties.js', async (original) => ({
+  ...(await original<object>()),
+  getTopLevelReadOnlyProperties: (type: string) =>
+    Promise.resolve(type === 'AWS::ElastiCache::ServerlessCache' ? new Set(['CreateTime']) : undefined),
 }));
 
 vi.mock('../../../src/utils/logger.js', () => ({
@@ -87,6 +94,20 @@ describe('CloudControlProvider.resumeAbandonedRequest (#3252)', () => {
     ).resolves.toEqual({ status: 'succeeded', identifier: 'my-log-group' });
     expect(commandNames()).toEqual(['GetResourceRequestStatusCommand']);
     expect(mockCloudControlSend.mock.calls[0]![0].input).toEqual({ RequestToken: TOKEN });
+  });
+
+  it('reports the time a succeeded create ended', async () => {
+    const ended = new Date('2027-01-02T00:38:10Z');
+    mockCloudControlSend.mockResolvedValueOnce(
+      event('SUCCESS', { Identifier: 'my-log-group', EventTime: ended })
+    );
+    await expect(
+      provider.resumeAbandonedRequest(TOKEN, 'Logs', 'AWS::Logs::LogGroup')
+    ).resolves.toEqual({
+      status: 'succeeded',
+      identifier: 'my-log-group',
+      completedAt: ended.getTime(),
+    });
   });
 
   it('waits on a create still in progress, re-polling the SAME token, never re-creating', async () => {
@@ -247,6 +268,41 @@ describe('CloudControlProvider.resumeCreatedResource (#3252)', () => {
       Arn: 'arn:aws:logs:us-east-1:123456789012:log-group:my-group:*',
     });
     expect(new Set(commandNames())).toEqual(new Set(['GetResourceCommand']));
+  });
+
+  it.each([
+    ['during the request', '2027-01-02T00:37:00Z', true],
+    ['after it, by someone else', '2027-01-02T09:00:00Z', false],
+  ])('takes over a name only when the model it read was created %s', async (_when, at, taken) => {
+    const send = mockCloudControlSend.mockResolvedValue({
+      ResourceDescription: {
+        Identifier: 'my-cache',
+        Properties: JSON.stringify({ ServerlessCacheName: 'my-cache', CreateTime: at }),
+      },
+    });
+    const outcome = await new CloudControlProvider()
+      .resumeCreatedResource('Cache', 'AWS::ElastiCache::ServerlessCache', 'my-cache', {}, undefined, {
+        acceptedAt: Date.parse('2027-01-02T00:36:47Z'),
+        completedAt: Date.parse('2027-01-02T00:38:10Z'),
+      })
+      .then(
+        (r) => r.physicalId,
+        (e: unknown) => e
+      );
+    if (taken) expect(outcome).toBe('my-cache');
+    else expect(outcome).toMatchObject({ resumedResourceUnproven: true });
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('createdByRequest: a throttled read asks again later, never answers no', async () => {
+    ccModelReadRetryDelays.sleep = async () => {};
+    mockCloudControlSend.mockRejectedValue(
+      Object.assign(new Error('Rate exceeded'), { name: 'ServiceUnavailable', $metadata: { httpStatusCode: 503 } })
+    );
+    expect(
+      await new CloudControlProvider().createdByRequest('AWS::ElastiCache::ServerlessCache', 'c', 1, 2)
+    ).toBe('unanswered');
+    delete ccModelReadRetryDelays.sleep;
   });
 
   it('marks a resource that is GONE, so the caller creates as usual', async () => {

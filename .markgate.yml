@@ -623,6 +623,9 @@ gates:
       - "src/deployment/deploy-engine/replacement/run-state.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
       - "src/deployment/deploy-engine/create-over-leftover.ts"
+      # expiry-checkpoint/CdkdExpiryCheckpoint.tla (#9977).
+      - "src/deployment/deploy-engine/execute/expiry-checkpoint.ts"
+      - "src/deployment/deploy-engine/execute/journal-checkpoint.ts"
       # shared-create/CdkdSharedCreate.tla (#9709).
       - "src/deployment/same-id-holder.ts"
       - "src/deployment/inline-policy-claims/other-stacks.ts"

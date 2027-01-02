@@ -10,18 +10,12 @@ argument-hint: "<test-name|all> [--synth-only] [--no-destroy]"
 offered, else numbered options ending the turn, then wait for the answer; run
 the integ as a long-running exec session and poll it.
 
-Run integration tests against a real AWS account: deploy actual resources,
-verify, clean up.
-
 ## Arguments
 
-- `test-name`: which test (see `ls tests/integration/`). If unspecified, ask via
+- `test-name`: which test (see `ls tests/integration/`), or `all`. If unspecified, ask via
   `AskUserQuestion` showing the options.
-- `all`: run all tests
-- `--synth-only`: synthesis only, skip deploy/destroy
-- `--no-destroy`: deploy but don't destroy (debugging)
-- `--deploy-args "<args>"`: forward extra args to the `cdkd deploy` invocation
-  verbatim (destroy is unaffected).
+- `--synth-only`: no deploy or destroy; `--no-destroy`: keep the stack (debugging)
+- `--deploy-args "<args>"`: extra args for `cdkd deploy` only, verbatim
 
 ## Steps
 
@@ -119,8 +113,12 @@ verify, clean up.
    `STATE_BUCKET=<unique>`, then after step 6 delete it, every version and
    delete marker with it, via `cls3 -b <unique> -r <region> -f`. A set's buckets in
    one region go in ONE call, deleted in parallel: `cls3 -b <b1> -b <b2> -r
-   <region> -f -c`. A fixture already deploying under its own `--state-prefix`
-   (`remove-protection-journaled-orphan`) is immune.
+   <region> -f -c`. cls3 cannot assume a role from a `login_session` source
+   profile (`failed to load assume role`); run, parentheses included: `(c="$(aws configure
+   export-credentials --format env)" && eval "$c" && unset AWS_PROFILE && export
+   AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null && cls3 ...)`.
+   A fixture already deploying under its own
+   `--state-prefix` (`remove-protection-journaled-orphan`) is immune.
 
 5. **Run the test(s)**
 

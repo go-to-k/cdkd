@@ -124,7 +124,6 @@ export const REVERT_PLACEHOLDER_ALLOWED: Record<string, string> = {
   'AWS::AppSync::ApiKey#Description': 'measured: an API key revert of its description to none succeeded (#7025, issuecomment-7189290072)',
   'AWS::AppSync::GraphQLApi#AdditionalAuthenticationProviders': 'measured: a GraphQL API revert after an unrelated drift, with no additional providers, succeeded after #7027 (#7025, issuecomment-7189290072)',
   'AWS::AutoScaling::AutoScalingGroup#AvailabilityZoneIds': 'measured: a AutoScalingGroup revert after an unrelated drift, with this member unset, succeeded (#7025, issuecomment-7189833531)',
-  'AWS::AutoScaling::AutoScalingGroup#AvailabilityZones': 'unreachable: a live group always reports at least one availability zone',
   'AWS::AutoScaling::AutoScalingGroup#MaxSize': 'unreachable: DescribeAutoScalingGroups always reports MaxSize (required at create)',
   'AWS::AutoScaling::AutoScalingGroup#MinSize': 'unreachable: DescribeAutoScalingGroups always reports MinSize (required at create)',
   'AWS::AutoScaling::AutoScalingGroup#TerminationPolicies': 'unreachable: an unset policy list reads as `["Default"]`',

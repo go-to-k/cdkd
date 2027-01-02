@@ -19,6 +19,7 @@ import {
   type ThroughputDiagnostic,
   type CapacitySource,
 } from './throughput.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 
 export function unusableGlobalSecondaryIndexes(
   properties: Record<string, unknown>,
@@ -57,7 +58,9 @@ export function toSdkGlobalSecondaryIndexes(
   maskSecrets: MaskerFn = (text) => text
 ): GlobalSecondaryIndex[] {
   if (unusableGlobalSecondaryIndexes(properties, onUnusableIndexes, maskSecrets)) return [];
-  const rawIndexes = properties['GlobalSecondaryIndexes'];
+  const rawIndexes = withoutRefusedEmptyLists('AWS::DynamoDB::GlobalTable', properties, 'update')[
+    'GlobalSecondaryIndexes'
+  ];
   const cfnIndexes = (rawIndexes ?? []) as unknown[];
   if (cfnIndexes.length === 0) return [];
 

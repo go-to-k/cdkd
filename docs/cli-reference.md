@@ -127,8 +127,8 @@ The value must be a role ARN of the form
 cdkd refuses anything else, including `--role-arn ""`, before it sends any
 request.
 
-cdkd assumes the role once, at command start. The session is named
-`cdkd-<unix-ms>` and lasts 1 hour.
+cdkd assumes the role at command start, and again shortly before the session
+ends. A session is named `cdkd-<unix-ms>` and lasts 1 hour.
 
 ### Which calls run as the role
 
@@ -137,7 +137,7 @@ cdkd assumes the role once, at command start. The session is named
   (--profile, AWS_PROFILE, default chain)
                    |
                    v
-            STS AssumeRole            once, at command start; 1-hour session
+            STS AssumeRole            at command start, then before each hour ends
                    |
         +----------+-----------------------+
         | passed to each client            | exported as AWS_* variables
@@ -164,9 +164,16 @@ that means for your CDK app.
 
 ### When the `--role-arn` session expires
 
-The session lasts 1 hour and cdkd does not refresh it. Credentials already in
-use stay valid until they expire. If a deploy outlasts the session, run the
-command again.
+The session lasts 1 hour. cdkd assumes the role again a few minutes before it
+ends, so a longer deploy goes on. This uses the credentials that made the first
+`AssumeRole` call, and those must still be valid. If they are not, cdkd warns
+and goes on until the session ends.
+
+`cdkd local` commands do not renew the session. Start the command again after
+an hour.
+
+Credentials you export yourself cannot be renewed. See
+[When the credentials expire during a deploy](cli-rollback-limitations.md#when-the-credentials-expire-during-a-deploy).
 
 ### `--profile` vs `--role-arn`
 
