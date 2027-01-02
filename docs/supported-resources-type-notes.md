@@ -174,6 +174,10 @@ cannot manage it, so cdkd's SDK provider is the only path for it.
   aliases read back as declared. A change to a property that cannot change is rejected, and the
   error points to `--replace`. That includes Windows `ActiveDirectoryId` and
   `PreferredSubnetId`, which no FSx API can change.
+- **Windows auditing.** Removing `WindowsConfiguration.AuditLogConfiguration`
+  disables file and file share auditing and clears the log destination if
+  the saved template declared both audit levels. An imported value or a
+  failed attempt alone leaves auditing unchanged.
 - **Create and delete.** cdkd waits until the file system is `AVAILABLE`, and
   on delete until it is gone. If `DeleteFileSystem` reports the file system
   missing, cdkd checks its id with `DescribeFileSystems`. It waits for an

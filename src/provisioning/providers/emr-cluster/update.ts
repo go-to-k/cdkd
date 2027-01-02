@@ -60,7 +60,11 @@ import {
   removesCapacity,
   ENDING_STATES,
 } from './shared.js';
-import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
+import {
+  sdkWaitCapMs,
+  sdkWaitDeadline,
+  type SdkWaitDeadline,
+} from '../../resource-timeout-registry.js';
 
 /**
  * Resolve every target before any mutating call. Refuse secret-derived names: rotation could
@@ -170,15 +174,15 @@ export async function applyInstancesResizes(
   logicalId: string,
   clusterId: string,
   targets: InstancesTargets,
-  deadline: number,
+  deadline: SdkWaitDeadline,
   mask: MaskerFn | undefined
 ): Promise<void> {
   if (targets.groups.length === 0 && targets.fleets.length === 0) return;
   const options = (resize: InstancesResize): { pollIntervalMs: number; maxWaitMs: number } => {
-    const remaining = deadline - Date.now();
+    const remaining = deadline.expiresAt - Date.now();
     if (remaining <= 0) {
       throw new ProvisioningError(
-        safeMsg`Timed out before applying Instances.${resize.path} to EMR cluster ${clusterId}: the earlier resizes used the whole wait (${String(Math.round(sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs) / 60000))} min)`,
+        safeMsg`Timed out before applying Instances.${resize.path} to EMR cluster ${clusterId}: the earlier resizes used the whole wait (${String(Math.round(deadline.capMs / 60000))} min)`,
         'AWS::EMR::Cluster',
         logicalId,
         clusterId
@@ -251,7 +255,7 @@ export async function update(
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
-  const resizeDeadline = Date.now() + sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs);
+  const resizeDeadline = sdkWaitDeadline(sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs));
 
   const changed = (key: string): boolean => !jsonEqual(properties[key], previousProperties[key]);
 

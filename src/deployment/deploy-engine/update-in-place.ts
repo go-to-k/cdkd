@@ -488,7 +488,7 @@ export async function updateInPlace(
               ...sinks,
               ...(accepted.noteRequest && { noteRequest: accepted.noteRequest }),
               ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
-              ...recordObservedContext(unsettled, currentResource),
+              ...recordObservedContext(unsettled, currentResource, resent?.keys),
               recordSecretProperties: secretPropertiesOf(currentResource.properties),
               ...removedReferentsContext(engine.stackRecordsView, currentResource),
               ...(unsettledItems.size > 0 && { unsettledItems }),

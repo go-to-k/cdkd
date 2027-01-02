@@ -63,6 +63,9 @@
      src/deployment/rollback-executor/replay-retry.ts
      src/deployment/deploy-engine/superseded-retry.ts
      src/deployment/guard-read-retry.ts
+     src/provisioning/providers/fsx-filesystem/lifecycle.ts
+     src/provisioning/providers/emr-cluster/delete.ts
+     src/provisioning/providers/emr-instance-fleet-config/wait.ts
    Code map:
      Late      `deadlineAllowsRetryAfter(delay)` turns false: the next attempt
                could not start before the deadline.
@@ -335,6 +338,21 @@ Next == Late \/ Fire \/ Fail \/ Succeed \/ Retry \/ GiveUp \/ PollStep \/ PollEn
           \/ GuardThrottled \/ GuardWake \/ GuardAnswer \/ LoopDrains
 
 Spec == Init /\ [][Next]_vars
+
+\* #9952: one tick per poll. MaxRetries is the initial wait budget after
+\* reserving headroom. The old test charged elapsed ticks a second time.
+ElapsedPoll(fixed) ==
+  /\ poll = "sleeping"
+  /\ LET elapsed == MaxRetries - pollBudget
+         cap == IF fixed THEN MaxRetries ELSE pollBudget
+     IN IF elapsed < cap
+        THEN /\ pollBudget' = pollBudget - 1 /\ UNCHANGED poll
+        ELSE /\ poll' = "stopped" /\ UNCHANGED pollBudget
+  /\ UNCHANGED <<phase, budget, late, timedOut, sendsAfterTimeout, finalAnswer,
+                 stripped, pollSendsAfterTimeout, cleanup, cleanupBudget, pair, copyVars>>
+
+ElapsedSpec == Init /\ [][ElapsedPoll(Fix)]_vars
+NoEarlyPollTimeout == poll = "stopped" => pollBudget = 0
 
 \* Once the timeout is reported, nothing new is sent behind it.
 NoAttemptAfterTimeout == sendsAfterTimeout = 0
