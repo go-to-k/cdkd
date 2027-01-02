@@ -5326,6 +5326,7 @@
     "--dns-name",
     "--document-format",
     "--document-version",
+    "--documentation-version",
     "--domain",
     "--domain-id",
     "--domain-identifier",

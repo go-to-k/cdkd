@@ -45,7 +45,7 @@ import {
   stackStagesHolding,
   stageReferenceRefusal,
 } from '../../../src/provisioning/providers/apigateway/stage-referent-detach.js';
-import { clientCertificateRefusal } from '../../../src/provisioning/cloud-control/apigw-stage-referent.js';
+import { stageReferentRefusal } from '../../../src/provisioning/cloud-control/apigw-stage-referent.js';
 import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
 import {
   deployStackRecordsView,
@@ -55,6 +55,8 @@ import type { ResourceState } from '../../../src/types/state.js';
 
 const CERT_TEXT =
   "Cannot delete client certificate. Certificate ID 'cert-1', is referenced in stage live. (Service: ApiGateway, Status Code: 400, Request ID: x) (SDK Attempt Count: 1)";
+const DOC_TEXT =
+  'Cannot delete documentation version because there are API Stages associated with it (Service: ApiGateway, Status Code: 400)';
 const CANARY_TEXT =
   'Active stages with canary settings pointing to this deployment must be moved or deleted';
 
@@ -120,7 +122,7 @@ describe('stage referent detach (go-to-k/cdkd#7538)', () => {
       const { records, view } = bag({ Kept: stage('live', {}, { ClientCertificateId: 'cert-1' }) });
       mockSend.mockResolvedValueOnce({});
       const outcome = await withStackRecords(view, () =>
-        clientCertificateRefusal(refused(), 'cert-1', ccClient, false, { warn })
+        stageReferentRefusal('AWS::ApiGateway::ClientCertificate', refused(), 'cert-1', ccClient, false, { warn })
       );
       expect(outcome).toBe('retry');
       expect(mockSend.mock.calls[0]?.[0]).toMatchObject({
@@ -138,7 +140,7 @@ describe('stage referent detach (go-to-k/cdkd#7538)', () => {
       const { records, view } = bag({ Kept: stage('live', {}, { ClientCertificateId: 'cert-1' }) });
       mockSend.mockRejectedValueOnce(new NotFoundException({ message: 'gone', $metadata: {} }));
       expect(
-        await withStackRecords(view, () => clientCertificateRefusal(refused(), 'cert-1', ccClient, false, { warn }))
+        await withStackRecords(view, () => stageReferentRefusal('AWS::ApiGateway::ClientCertificate', refused(), 'cert-1', ccClient, false, { warn }))
       ).toBe('retry');
       expect(records['Kept']!.observedProperties).toHaveProperty('ClientCertificateId', 'cert-1');
       expect(warn).not.toHaveBeenCalled();
@@ -147,15 +149,15 @@ describe('stage referent detach (go-to-k/cdkd#7538)', () => {
     it('a stage outside the stack, a second refusal, or a region mismatch keeps the refusal with the remedy', async () => {
       const { view } = bag({ Kept: stage('live', {}, { ClientCertificateId: 'cert-1' }) });
       const outside = await withStackRecords(bag({}).view, () =>
-        clientCertificateRefusal(refused(), 'cert-1', ccClient, false, { warn })
+        stageReferentRefusal('AWS::ApiGateway::ClientCertificate', refused(), 'cert-1', ccClient, false, { warn })
       );
       expect(outside).toEqual({ remedy: expect.stringContaining('stage live still references it') });
       expect(
-        await withStackRecords(view, () => clientCertificateRefusal(refused(), 'cert-1', ccClient, true, { warn }))
+        await withStackRecords(view, () => stageReferentRefusal('AWS::ApiGateway::ClientCertificate', refused(), 'cert-1', ccClient, true, { warn }))
       ).toEqual({ remedy: expect.any(String) });
       apiGatewayRegion = 'eu-west-1';
       expect(
-        await withStackRecords(view, () => clientCertificateRefusal(refused(), 'cert-1', ccClient, false, { warn }))
+        await withStackRecords(view, () => stageReferentRefusal('AWS::ApiGateway::ClientCertificate', refused(), 'cert-1', ccClient, false, { warn }))
       ).toEqual({ remedy: expect.any(String) });
       expect(mockSend).not.toHaveBeenCalled();
     });
@@ -164,14 +166,57 @@ describe('stage referent detach (go-to-k/cdkd#7538)', () => {
       const { view } = bag({ Kept: stage('live', {}, { ClientCertificateId: 'cert-1' }) });
       mockSend.mockRejectedValueOnce(new BadRequestException({ message: 'Too Many Requests', $metadata: {} }));
       expect(
-        await withStackRecords(view, () => clientCertificateRefusal(refused(), 'cert-1', ccClient, false, { warn }))
+        await withStackRecords(view, () => stageReferentRefusal('AWS::ApiGateway::ClientCertificate', refused(), 'cert-1', ccClient, false, { warn }))
       ).toEqual({ remedy: expect.any(String) });
     });
 
     it('ignores any other failure', async () => {
       const other = new CloudControlOperationFailedError('Throttling', 'T', 'L', 'p', 'Throttling', 'DELETE');
-      expect(await clientCertificateRefusal(other, 'cert-1', ccClient, false, { warn })).toBeUndefined();
-      expect(await clientCertificateRefusal(new Error(CERT_TEXT), 'cert-1', ccClient, false, { warn })).toBeUndefined();
+      expect(await stageReferentRefusal('AWS::ApiGateway::ClientCertificate', other, 'cert-1', ccClient, false, { warn })).toBeUndefined();
+      expect(await stageReferentRefusal('AWS::ApiGateway::ClientCertificate', new Error(CERT_TEXT), 'cert-1', ccClient, false, { warn })).toBeUndefined();
+    });
+  });
+
+  describe('documentation version (Cloud Control delete, #10009)', () => {
+    const DOC = 'AWS::ApiGateway::DocumentationVersion';
+    const ccClient = { config: { region: () => Promise.resolve('us-east-1') } };
+    const refused = () =>
+      new CloudControlOperationFailedError(DOC_TEXT, DOC, 'Doc', 'v|1|api-1', 'InvalidRequest', 'DELETE');
+    const run = (records: Record<string, ResourceState>, type = DOC) =>
+      withStackRecords(bag(records).view, () =>
+        stageReferentRefusal(type, refused(), 'v|1|api-1', ccClient, false, { warn })
+      );
+
+    it('detaches the stage that keeps it and asks for a retry', async () => {
+      const Kept = stage('live', {}, { DocumentationVersion: 'v|1' });
+      mockSend.mockResolvedValueOnce({});
+      expect(await run({ Kept })).toBe('retry');
+      expect(mockSend.mock.calls.map(([c]) => (c as { input: unknown }).input)).toEqual([
+        {
+          restApiId: 'api-1',
+          stageName: 'live',
+          patchOperations: [{ op: 'replace', path: '/documentationVersion', value: '' }],
+        },
+      ]);
+    });
+
+    it('reads a stage whose record names no version live, and detaches only a match', async () => {
+      for (const [documentationVersion, outcome] of [['v|1', 'retry'], ['v2', { remedy: expect.any(String) }]] as const) {
+        mockSend.mockReset();
+        mockSend.mockResolvedValueOnce({ documentationVersion }).mockResolvedValueOnce({});
+        expect(await run({ Kept: stage('live', {}, {}) })).toEqual(outcome);
+        expect(sentNames()).toEqual(outcome === 'retry' ? ['GetStageCommand', 'UpdateStageCommand'] : ['GetStageCommand']);
+      }
+    });
+
+    it('leaves a declaring stage and another type alone, and names the remedy', async () => {
+      const Declared = stage('live', { DocumentationVersion: 'v|1' }, { DocumentationVersion: 'v|1' });
+      const outcome = await run({ Declared });
+      expect(outcome).toEqual({
+        remedy: expect.stringMatching(/--rest-api-id api-1 --stage-name STAGE_NAME .*path=\/documentationVersion,value=/),
+      });
+      expect(await run({ Declared }, 'AWS::ApiGateway::Model')).toBeUndefined();
+      expect(mockSend).not.toHaveBeenCalled();
     });
   });
 

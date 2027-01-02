@@ -210,6 +210,32 @@ describe('API Gateway removal keep (go-to-k/cdkd#7538)', () => {
       removedInThisDeploy: (t, id) => records.find(([rt, rid]) => rt === t && rid === id)?.[2],
     });
 
+    const DOC_VERSION = 'AWS::ApiGateway::DocumentationVersion';
+    const detachDoc = { op: 'replace', path: '/documentationVersion', value: '' };
+
+    it('detaches a documentation version removed with its setting, or kept since an earlier deploy (#10009)', async () => {
+      const removal = removing([DOC_VERSION, 'v1|api-1', { RestApiId: 'api-1' }]);
+      await provider.update('Stage', 'live', STAGE, { ...STAGE_BASE }, { ...STAGE_BASE, DocumentationVersion: 'v1' }, {
+        ...removal,
+        recordObservedProperties: { DocumentationVersion: 'v1' },
+      });
+      await provider.update('Stage', 'live', STAGE, { ...STAGE_BASE, DeploymentId: 'dep-9' }, { ...STAGE_BASE }, {
+        ...removal,
+        recordObservedProperties: { DocumentationVersion: 'v1' },
+      });
+      expect(patches('UpdateStageCommand')).toEqual([
+        [detachDoc],
+        [detachDoc, { op: 'replace', path: '/deploymentId', value: 'dep-9' }],
+      ]);
+    });
+
+    it('keeps a documentation version when another version, or the same one of another API, is removed (#10009)', async () => {
+      await provider.update('Stage', 'live', STAGE, { ...STAGE_BASE }, { ...STAGE_BASE, DocumentationVersion: 'v1' },
+        removing([DOC_VERSION, 'v2|api-1', {}], [DOC_VERSION, 'v1|api-other', {}])
+      );
+      expect(patches('UpdateStageCommand')).toEqual([]);
+    });
+
     it('detaches a kept client certificate and canary whose referents this deploy deletes', async () => {
       await provider.update(
         'Stage',

@@ -8,6 +8,8 @@
      src/analyzer/connect-campaign-delete-edges.ts
      src/cli/commands/destroy-runner/superseded-schedule.ts
      src/deployment/deploy-engine/dependencies.ts
+     src/provisioning/providers/apigateway/removal-restore.ts
+     src/provisioning/providers/apigateway/stage-referent-detach.ts
 
    Drop models a successful update, including null removal. The template
    dependency disappears and the readback still names the policy. Each id
@@ -136,4 +138,25 @@ ApiSpec == ApiStart /\ [][Next]_vars
 
 ExactApiEdges ==
   \A a \in apps, p \in policies : Uses(a, p) <=> live[a] = p
+
+(* #10009, recurrence of #7538: a Stage (App) that STAYS in the stack keeps a
+   removed DocumentationVersion, ClientCertificateId or CanarySetting, and the
+   same or a later deploy removes the resource it names (Policy). No order
+   helps, as the holder is never deleted. Recover = the stage lets go first, in
+   its own update (removal-restore.ts#keptReferentDetachOps) or when the delete
+   is refused (stage-referent-detach.ts#detachStackStages). *)
+StayDelete(p) ==
+  /\ \A a \in declared : live[a] # p
+  /\ refused' = (~Recover /\ \E a \in apps : live[a] = p)
+  /\ live' = IF Recover THEN [a \in Apps |-> IF live[a] = p THEN "none" ELSE live[a]] ELSE live
+  /\ policies' = IF refused' THEN policies ELSE policies \ {p}
+  /\ UNCHANGED <<observed, declared, apps, old, user, base>>
+
+StayNext == Drop \/ (declared # Apps /\ ~refused /\ \E p \in policies : StayDelete(p))
+
+StaySpec == (Start(Apps) /\ old = {}) /\ [][StayNext]_vars
+
+DetachOnlyRemoved ==
+  \A a \in Apps : live[a] # observed.holders[a] =>
+    a \notin declared /\ observed.holders[a] \notin policies
 ===========================================================================

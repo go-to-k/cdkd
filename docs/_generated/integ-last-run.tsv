@@ -25,7 +25,7 @@ apigw-gateway-response	2026-12-26T05:37:57Z	PASS	95	verify.sh	us-east-1, PR #937
 apigw-parallel-deployments	2026-12-06T06:42:44Z	PASS	70	verify.sh	final sha 6ea640986, rc ok, orph clean
 apigw-restapi-spec	2026-12-26T05:53:46Z	PASS	942	verify.sh	us-east-1, PR #9376; rc ok, orph clean
 apigw-stage-api-replacement	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
-apigw-stage-props	2026-12-25T07:14:00Z	PASS	787	verify.sh	PR 9292 at 8a1543902f; rc ok, orph clean
+apigw-stage-props	2027-01-02T09:06:48Z	PASS	727	verify.sh	issue 10009; rc ok, orph clean
 apigw-stage-throttling	2026-12-30T14:56:10Z	PASS	321	verify.sh	PR 9850 at b45741d697: rc ok, orph clean (API Gateway re-created the access log group by a late write; deleted)
 apigw-usage-plan-key	2026-11-29T12:35:07Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-vpclink-integration-target	2026-11-29T10:45:48Z	PASS	282	verify.sh	rc ok, orph clean; #7208 full sweep

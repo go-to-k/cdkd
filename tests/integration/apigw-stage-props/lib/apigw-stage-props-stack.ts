@@ -11,6 +11,8 @@ import type { Construct } from 'constructs';
  * covers: AWS::ApiGateway::Deployment
  * covers: AWS::ApiGateway::Stage
  * covers: AWS::ApiGateway::ClientCertificate
+ * covers: AWS::ApiGateway::DocumentationPart
+ * covers: AWS::ApiGateway::DocumentationVersion
  * covers: AWS::SecretsManager::Secret
  * covers: AWS::Logs::LogGroup
  * covers: AWS::ApiGateway::Account
@@ -54,6 +56,22 @@ export class ApigwStagePropsStack extends cdk.Stack {
       : new apigateway.CfnClientCertificate(this, 'ClientCert', {
       description: 'cdkd-stage-props-cert',
     });
+
+    const docPart = new apigateway.CfnDocumentationPart(this, 'ApiDoc', {
+      restApiId: api.ref,
+      location: { type: 'API' },
+      properties: JSON.stringify({ info: { description: 'cdkd-10009' } }),
+    });
+    const docVersion = (id: string, documentationVersion: string): apigateway.CfnDocumentationVersion => {
+      const version = new apigateway.CfnDocumentationVersion(this, id, {
+        restApiId: api.ref,
+        documentationVersion,
+      });
+      version.addDependency(docPart);
+      return version;
+    };
+    const mainDocs = certGone ? undefined : docVersion('MainDocs', 'docs-main');
+    const unnamedDocs = referentsGone ? undefined : docVersion('UnnamedDocs', 'docs-unnamed');
 
     const logGroup = new logs.CfnLogGroup(this, 'AccessLogs', {
       logGroupName: 'cdkd-stage-props-logs',
@@ -128,6 +146,7 @@ export class ApigwStagePropsStack extends cdk.Stack {
               format: '{"requestId":"$context.requestId","status":"$context.status"}',
             },
             clientCertificateId: clientCert!.ref,
+            documentationVersion: 'docs-main',
             tracingEnabled: true,
             description: cdk.Fn.join('', [
               'cdkd-7538-stage-description-',
@@ -140,6 +159,7 @@ export class ApigwStagePropsStack extends cdk.Stack {
     // The certificate stays attached without a Ref, so this dependency makes destroy delete the
     // stage first.
     if (clientCert) stage.addDependency(clientCert);
+    if (mainDocs) stage.addDependency(mainDocs);
 
     const unnamedCert = referentsGone
       ? undefined
@@ -159,10 +179,13 @@ export class ApigwStagePropsStack extends cdk.Stack {
       deploymentId: deployment.ref,
       description: 'cdkd #7366: no stage name declared',
       ...(unnamedCert && { clientCertificateId: unnamedCert.ref }),
+      ...(unnamedDocs && { documentationVersion: 'docs-unnamed' }),
       ...(canaryDeployment && {
         canarySetting: { percentTraffic: 5, deploymentId: canaryDeployment.ref },
       }),
     });
+
+    if (unnamedDocs) unnamedStage.addDependency(unnamedDocs);
 
     let memberCanaryDeployment: apigateway.CfnDeployment | undefined;
     if (!memberCanaryGone) {

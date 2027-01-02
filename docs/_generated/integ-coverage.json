@@ -18508,6 +18508,8 @@
     "AWS::Amplify::Branch",
     "AWS::ApiGateway::BasePathMapping",
     "AWS::ApiGateway::ClientCertificate",
+    "AWS::ApiGateway::DocumentationPart",
+    "AWS::ApiGateway::DocumentationVersion",
     "AWS::ApiGateway::GatewayResponse",
     "AWS::ApiGateway::Model",
     "AWS::ApiGateway::RequestValidator",

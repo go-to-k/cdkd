@@ -306,8 +306,8 @@ export async function updateStage(
 
   const patchOperations: Array<{ op: 'replace' | 'remove'; path: string; value?: string }> = [];
 
-  // Removed STAGE_KEPT_ON_REMOVAL settings are kept, as CloudFormation does, except a certificate
-  // or canary whose referent this deploy deletes: it is detached.
+  // Removed STAGE_KEPT_ON_REMOVAL settings are kept, as CloudFormation does, except one whose
+  // referent this deploy deletes: it is detached.
   const desired = withKeptRemovals(
     STAGE_KEPT_ON_REMOVAL,
     properties,

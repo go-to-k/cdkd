@@ -70,7 +70,7 @@ export const AUTHORIZER_KEPT_ON_REMOVAL: Readonly<Record<string, SnapshotCheck>>
   IdentityValidationExpression: isString,
 };
 
-export const STAGE_KEPT_ON_REMOVAL: Readonly<Record<string, SnapshotCheck>> = {
+export const STAGE_KEPT_ON_REMOVAL = {
   AccessLogSetting: blockOf({ DestinationArn: isString, Format: isString }),
   CacheClusterEnabled: isBoolean,
   CanarySetting: blockOf({
@@ -83,7 +83,7 @@ export const STAGE_KEPT_ON_REMOVAL: Readonly<Record<string, SnapshotCheck>> = {
   Description: isString,
   DocumentationVersion: isString,
   TracingEnabled: isBoolean,
-};
+} satisfies Readonly<Record<string, SnapshotCheck>>;
 
 type ReferentCheck = (
   value: unknown,
@@ -91,16 +91,43 @@ type ReferentCheck = (
   removed: NonNullable<UpdateContext['removedInThisDeploy']>
 ) => boolean;
 
-export const STAGE_REFERENTS: Readonly<Record<string, ReferentCheck>> = {
-  ClientCertificateId: (value, _previous, removed) =>
-    typeof value === 'string' && removed('AWS::ApiGateway::ClientCertificate', value) !== undefined,
-  CanarySetting: (value, previous, removed) => {
-    const deploymentId = isPlainObjectBlock(value) ? value['DeploymentId'] : undefined;
-    if (typeof deploymentId !== 'string') return false;
-    const deployment = removed('AWS::ApiGateway::Deployment', deploymentId);
-    return deployment !== undefined && deployment['RestApiId'] === previous['RestApiId'];
+type StagePatch = { op: 'replace' | 'remove'; path: string; value?: string };
+
+interface ReferentRule {
+  readonly leaves: ReferentCheck;
+  readonly detach: StagePatch;
+}
+
+/** `null`: API Gateway lets the setting's referent be deleted, or the setting names none. */
+export const STAGE_REFERENTS = {
+  AccessLogSetting: null,
+  CacheClusterEnabled: null,
+  ClientCertificateId: {
+    leaves: (value, _previous, removed) =>
+      typeof value === 'string' &&
+      removed('AWS::ApiGateway::ClientCertificate', value) !== undefined,
+    detach: { op: 'replace', path: '/clientCertificateId', value: '' },
   },
-};
+  CanarySetting: {
+    leaves: (value, previous, removed) => {
+      const deploymentId = isPlainObjectBlock(value) ? value['DeploymentId'] : undefined;
+      if (typeof deploymentId !== 'string') return false;
+      const deployment = removed('AWS::ApiGateway::Deployment', deploymentId);
+      return deployment !== undefined && deployment['RestApiId'] === previous['RestApiId'];
+    },
+    detach: { op: 'remove', path: '/canarySettings' },
+  },
+  Description: null,
+  DocumentationVersion: {
+    leaves: (value, previous, removed) =>
+      typeof value === 'string' &&
+      typeof previous['RestApiId'] === 'string' &&
+      removed('AWS::ApiGateway::DocumentationVersion', `${value}|${previous['RestApiId']}`) !==
+        undefined,
+    detach: { op: 'replace', path: '/documentationVersion', value: '' },
+  },
+  TracingEnabled: null,
+} satisfies Readonly<Record<keyof typeof STAGE_KEPT_ON_REMOVAL, ReferentRule | null>>;
 
 /**
  * Detach here: the diffs never see a key neither side declares, and the referent's delete runs
@@ -110,19 +137,16 @@ export function keptReferentDetachOps(
   desired: Readonly<Record<string, unknown>>,
   previousProperties: Readonly<Record<string, unknown>>,
   mode: KeepMode
-): Array<{ op: 'replace' | 'remove'; path: string; value?: string }> {
+): StagePatch[] {
   if (mode.kind !== 'template') return [];
   const { removedInThisDeploy: removed, recordObservedProperties: observed } = mode;
   if (removed === undefined || observed === undefined) return [];
-  const ops: Array<{ op: 'replace' | 'remove'; path: string; value?: string }> = [];
+  const ops: StagePatch[] = [];
   for (const [key, referent] of Object.entries(STAGE_REFERENTS)) {
+    if (referent === null) continue;
     if (desired[key] !== undefined || previousProperties[key] !== undefined) continue;
-    if (!referent(observed[key], previousProperties, removed)) continue;
-    ops.push(
-      key === 'ClientCertificateId'
-        ? { op: 'replace', path: '/clientCertificateId', value: '' }
-        : { op: 'remove', path: '/canarySettings' }
-    );
+    if (!referent.leaves(observed[key], previousProperties, removed)) continue;
+    ops.push({ ...referent.detach });
   }
   return ops;
 }
@@ -133,7 +157,7 @@ export function withKeptRemovals(
   previousProperties: Readonly<Record<string, unknown>>,
   mode: KeepMode,
   label: string,
-  referents: Readonly<Record<string, ReferentCheck>> = {}
+  referents: Readonly<Record<string, ReferentRule | null>> = {}
 ): Record<string, unknown> {
   const desired: Record<string, unknown> = { ...properties };
   if (mode.kind === 'readback') return desired;
@@ -142,7 +166,8 @@ export function withKeptRemovals(
     if (mode.kind === 'template') {
       const removed = mode.removedInThisDeploy;
       const referent = Object.hasOwn(referents, key) ? referents[key] : undefined;
-      if (removed && referent?.(previousProperties[key], previousProperties, removed)) continue;
+      if (removed && referent?.leaves(previousProperties[key], previousProperties, removed))
+        continue;
       desired[key] = previousProperties[key];
       continue;
     }

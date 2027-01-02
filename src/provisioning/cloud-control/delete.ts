@@ -76,7 +76,7 @@ import {
   takeUnsettledDeleteResend,
   waitUnlessInterrupted,
 } from './handler-settle.js';
-import { clientCertificateRefusal } from './apigw-stage-referent.js';
+import { stageReferentRefusal } from './apigw-stage-referent.js';
 import { runCcDeleteAround, runCcPreDeleteStep } from './sdk-pre-delete-parity.js';
 import { assertRecordedIdentityBeforeCcDelete } from './delete-identity.js';
 import { CC_ROUTED_SDK_SNAPSHOT_TYPES, ccSdkHandOffAccepts } from '../final-snapshot.js';
@@ -833,16 +833,14 @@ export async function deleteThroughCloudControl(
         }
       }
       if (await waitedForStaging(error)) continue;
-      const stageRefusal =
-        resourceType === 'AWS::ApiGateway::ClientCertificate'
-          ? await clientCertificateRefusal(
-              error,
-              physicalId,
-              this.cloudControlClient,
-              stageDetached,
-              this.logger
-            )
-          : undefined;
+      const stageRefusal = await stageReferentRefusal(
+        resourceType,
+        error,
+        physicalId,
+        this.cloudControlClient,
+        stageDetached,
+        this.logger
+      );
       if (stageRefusal === 'retry') {
         stageDetached = true;
         continue;
