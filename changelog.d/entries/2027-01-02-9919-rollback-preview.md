@@ -1,0 +1,1 @@
+- **Rollback preview** now says `keep new listed` if a resource still needs the new copy after a refused update. Previously, you saw `delete new` in the preview and found the copy on the next deploy. ([#9919](https://github.com/go-to-k/cdkd/issues/9919))

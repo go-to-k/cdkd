@@ -926,7 +926,14 @@ async function findings(s: Scenario): Promise<string[]> {
     const cut = preStop < pre.plan.length && pre.plan.slice(preStop + 1).every((l) => l.trim() === '');
     const a = mayHoldMapped(cut ? pre.plan.slice(0, preStop + 1) : pre.plan);
     const b = mayHoldMapped(cut ? printed.plan.slice(0, toTopStop(printed.plan).length + 1) : printed.plan);
-    const at = a.findIndex((l, i) => l !== b[i]);
+    // Before holds a refused reader's copy was shown as deleted even when the run kept it listed.
+    const at = a.findIndex((l, i) => {
+      if (l === b[i]) return false;
+      const id = /reverse-replace (\S+) \(/.exec(l)?.[1];
+      return id === undefined ||
+        !printed.listedAfter?.some((copy) => copy.startsWith(id + ':')) ||
+        l.replace('(decided at run time; if not kept) ', '').replace('delete new', 'keep new listed for the next deploy, which still reads it') !== b[i];
+    });
     if (at >= 0 || a.length !== b.length) {
       found.push(`no-reader-differs-from-main plan line ${at}: ${JSON.stringify(a[at])} -> ${JSON.stringify(b[at])}`);
     }
@@ -1251,6 +1258,25 @@ describe("the walk property's parser", () => {
       'row 2 F',
     ]);
   });
+});
+
+it.each([false, true])('keeps the copy a refused update reads with a second listed reader: %s', async (held) => {
+  const scenario = build({
+    stack: {
+      nSeg: 2,
+      x: { seg: 1, mode: 'create-first', recreateOld: false },
+      c: { seg: 1, vouched: false, act: 'revert', reader: false, readsX: true },
+      held,
+      rows: [{ mode: 'skip', reads: 'G' }, null],
+      child: { nSeg: 1, held: false, own: false, rows: [null] },
+    },
+    revertFailed: false,
+    sharedRun: false,
+  });
+  const run = await runCommand(scenario, true);
+  expect(run.listedAfter).toContain('X:x-new-2');
+  expect(run.plan.find((line) => line.includes('reverse-replace X ('))).toContain('keep new listed');
+  expect(await findings(scenario)).toEqual([]);
 });
 
 describe('the shapes the oracle found (#9562)', () => {

@@ -441,7 +441,7 @@ async function previewChildPass(
                 ? undecidedLabel(item.op)
                 : hold !== undefined && keeps(hold)
                   ? heldLabel(item, hold as 'held' | 'in-use')
-                  : holdLabel(actionLabel(item, skipFinalSnapshot, true), hold)
+                  : holdLabel(actionLabel(item, skipFinalSnapshot, true), held.displayed(item))
             }`
           );
         }
@@ -450,7 +450,7 @@ async function previewChildPass(
             `    ${
               hold === 'in-use' || hold === 'held'
                 ? heldLabel(item, hold)
-                : holdLabel(actionLabel(item, skipFinalSnapshot, true), hold)
+                : holdLabel(actionLabel(item, skipFinalSnapshot, true), held.displayed(item))
             }`
           );
         }

@@ -295,6 +295,15 @@ const UNPROVEN_ROWS = new WeakSet<SupersededResourceRecord>();
  */
 export type PlannedHold = 'held' | 'in-use' | 'kept-listed' | 'runtime';
 
+class PredictedHolds extends Map<RollbackPlanItem, PlannedHold> {
+  readonly failedReaders = new Set<RollbackPlanItem>();
+
+  // A refused reader decides the label, but changing the walk would change which children are read.
+  displayed(item: RollbackPlanItem): PlannedHold | undefined {
+    return this.failedReaders.has(item) ? 'kept-listed' : this.get(item);
+  }
+}
+
 /** The plan assumes every op succeeds; skips and refusals leave a replacement unrestored. */
 const SKIPS: ReadonlySet<string> = new Set([
   'unrecoverable-delete',
@@ -318,7 +327,7 @@ export function predictHolds(args: {
   nested: boolean;
   /** Whether a write of this run came before (a failed-op pass, an earlier segment); set here. */
   wrote?: { value: boolean };
-}): Map<RollbackPlanItem, PlannedHold> {
+}): PredictedHolds {
   const { plan, listed, orphanLogicalIds, nested } = args;
   // The records as the run leaves them step by step: a restore takes the old record back, a
   // created resource's delete drops it, and a kept copy stays.
@@ -350,7 +359,7 @@ export function predictHolds(args: {
   const kept = new Set<string>();
   // Ops the run fails, whose records keep naming what they read (replay-scope.ts `blocking`).
   const failing = new Set<string>();
-  const out = new Map<RollbackPlanItem, PlannedHold>();
+  const out = new PredictedHolds();
   const attempts = args.failedOps.flatMap((f) => attemptReadsReader(f) ?? []);
   const readersOf = (op: CompletedOperation): NewCopyReaders | 'runtime' => {
     const listedReaders = listedCopyReaders(op.logicalId, listed, view, restored);
@@ -434,14 +443,13 @@ export function predictHolds(args: {
         else {
           const order = reversalOrder(op, current, readers, blockers.get(op));
           const verdict = reversalVerdict(readers, current, order.deletedFirst);
-          // A row the run fails still reads the new copy: refused before a delete-first or an
-          // unrecordable keep (delete-first-readers.ts `refuseRemovingFailedReadersCopy`).
-          const refused =
+          const failedReader =
             !rollbackRetainsNewResource(current) &&
-            (order.deletedFirst || !canRecordSuperseded(current, {})) &&
             [...failing].some(
               (id) => id !== op.logicalId && view[id]?.dependencies?.includes(op.logicalId) === true
             );
+          const refused = failedReader && (order.deletedFirst || !canRecordSuperseded(current, {}));
+          if (failedReader && !refused && verdict.kind === 'proceed') out.failedReaders.add(item);
           hold = refused
             ? 'in-use'
             : verdict.kind === 'proceed'
