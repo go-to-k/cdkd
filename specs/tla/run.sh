@@ -296,7 +296,7 @@ CI_CONFIGS="$CI_CONFIGS ecs-protection/E"
 BUG_CONFIGS="$BUG_CONFIGS ecs-protection/E-prefix:NoStuckGroup ecs-protection/E-owner:NoStrippedProtection ecs-protection/E-task:NoKilledTask"
 # failed-update-order/CdkdFailedUpdateOrder.tla.
 CI_CONFIGS="$CI_CONFIGS failed-update-order/A"
-BUG_CONFIGS="$BUG_CONFIGS failed-update-order/A-prefix:RevertSettles failed-update-order/A-once-prefix:AllRestored"
+BUG_CONFIGS="$BUG_CONFIGS failed-update-order/A-prefix:RevertSettles failed-update-order/A-once-prefix:AllRestored failed-update-order/A-park-prefix:AllRestored"
 # ecs-cluster-tasks/CdkdEcsClusterTasks.tla (#10008).
 CI_CONFIGS="$CI_CONFIGS ecs-cluster-tasks/C"
 BUG_CONFIGS="$BUG_CONFIGS ecs-cluster-tasks/C-prefix:LeftOnlyForOthers"

@@ -1,6 +1,5 @@
 import { isAccessDeniedError } from '../../provisioning/name-lookup.js';
 import { isMarkedNonRetryable } from '../retryable-errors/marks.js';
-import type { Logger } from '../../types/config.js';
 import type { ResourceState } from '../../types/state.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { shownLogicalId } from './messages.js';
@@ -8,7 +7,14 @@ import type { ReplayStep } from './plan/replay-order.js';
 import { type LateFailedOpsRun, stringDependencies } from './replay-completed-settle.js';
 import { type RunAgain, refusedOutright, withOwnCounts } from './replay-wave.js';
 import type { RevertsAhead } from './reverts-ahead.js';
-import type { CompletedOperation, FailedOperation, RollbackReplayResult } from './types.js';
+import { warnOfFailedReadersBehind } from './readers-behind.js';
+import { regeneratedRevision } from './regenerated-scope.js';
+import type {
+  CompletedOperation,
+  FailedOperation,
+  RollbackExecutorContext,
+  RollbackReplayResult,
+} from './types.js';
 
 const NEVER_TWICE: ReadonlySet<string> = new Set([
   // Each send may start a new deployment.
@@ -47,13 +53,14 @@ interface AheadScope {
   lateQueue: readonly FailedOperation[];
   result: RollbackReplayResult;
   stateResources: Readonly<Record<string, ResourceState>>;
-  logger: Logger;
+  where: { stackName: string; ctx: Pick<RollbackExecutorContext, 'logger' | 'region'> };
   interrupted: () => boolean;
   runOp: (op: CompletedOperation, counts: RollbackReplayResult, again?: RunAgain) => Promise<void>;
 }
 
 /** Runs the reverts that go ahead of a late failed Update, and again behind it those it blocked. */
 export class RevertsAheadRun {
+  /** The reverts to run behind the failed Update, each with how to report one left unrun. */
   private readonly refused = new Map<CompletedOperation, () => void>();
 
   private readonly scope: AheadScope;
@@ -90,10 +97,28 @@ export class RevertsAheadRun {
     return this.refused.keys();
   }
 
+  private waitsForRefused(op: CompletedOperation): boolean {
+    const refused = new Set([...this.refused.keys()].map(({ logicalId }) => logicalId));
+    if (refused.size === 0) return false;
+    return [...(this.scope.ahead?.values() ?? [])].some(({ waits }) =>
+      [...(waits.get(op.logicalId) ?? [])].some((id) => refused.has(id))
+    );
+  }
+
   /** `again` takes what this does not: a refusal by another step of the same wave. */
   async run(op: CompletedOperation, into = this.scope.result, again?: RunAgain): Promise<void> {
-    const { stateResources, interrupted, result, logger } = this.scope;
+    const { stateResources, interrupted, result, where } = this.scope;
+    const { logger } = where.ctx;
     const before = stateResources[op.logicalId];
+    if (this.waitsForRefused(op)) {
+      this.refused.set(op, () => {
+        logger.warn(
+          safeMsg`Rollback: ${shownLogicalId(op.logicalId)} was not rolled back: it waits for a resource that could not be rolled back`
+        );
+        result.failures++;
+      });
+      return;
+    }
     await withOwnCounts(into, (counts) =>
       this.scope.runOp(op, counts, (error, tell, failed) => {
         if (interrupted() || !mayPassBehind(op, error) || stateResources[op.logicalId] !== before) {
@@ -116,29 +141,43 @@ export class RevertsAheadRun {
   }
 
   private readonly reverted = new Set<string>();
+  /** Each late op that ran, with the regenerated revision it read. */
+  private readonly readAt = new Map<FailedOperation, number>();
 
-  /** `held` without the ops reverted here: a dependency re-created later still moves those. */
+  /**
+   * `held` without the ops reverted here, which a dependency re-created later still moves, and
+   * with the reverts still to run again.
+   */
   stillHeld(held: Iterable<string> = []): string[] {
-    return [...held].filter((id) => !this.reverted.has(id));
+    const waiting = [...this.refused.keys()].map(({ logicalId }) => logicalId);
+    return [...[...held].filter((id) => !this.reverted.has(id)), ...waiting];
   }
 
   /** After a pass over the late `ops`: runs the reverts that waited for it. */
   async lateRan(ops: readonly FailedOperation[], { reverted }: LateFailedOpsRun): Promise<void> {
     for (const op of ops) {
+      this.readAt.set(op, regeneratedRevision());
       if (this.scope.ahead?.has(op) === true && reverted.includes(op.logicalId)) {
         this.reverted.add(op.logicalId);
       }
     }
     for (const op of [...this.refused.keys()]) {
       if (this.scope.interrupted()) return;
-      if (this.awaited(op)) continue;
+      if (this.awaited(op) || this.waitsForRefused(op)) continue;
       this.refused.delete(op);
       await this.scope.runOp(op, this.scope.result);
     }
   }
 
-  /** Reports the refusals an interrupt kept from a second run. */
-  tellLeft(): void {
+  /**
+   * After the last step: reports the reverts that never ran behind the failed Update, and the late
+   * ops whose secret a later step (a nested stack) generated again.
+   */
+  end(): void {
     for (const tell of this.refused.values()) tell();
+    const { stateResources, where } = this.scope;
+    for (const [op, revision] of this.readAt) {
+      warnOfFailedReadersBehind([op], stateResources, where.stackName, where.ctx, revision);
+    }
   }
 }

@@ -1,4 +1,8 @@
 /** A failed Update is reverted after the in-place reverts it depends on, and before any delete. */
+import {
+  noteRegeneratedNow,
+  withRegeneratedSecrets,
+} from '../../../src/deployment/rollback-executor/regenerated-scope.js';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import fc from 'fast-check';
 import { childFailedOpPasses } from '../../../src/deployment/nested-child-failed-passes.js';
@@ -372,7 +376,8 @@ async function run(
     only?: CompletedOperation[];
   } = service(),
   /** Whether the failed update's own revert succeeds. */
-  lands = true
+  lands = true,
+  onDelete?: () => void
 ): Promise<{ calls: string[]; most: number; failures: number; lines: string[]; state: Record<string, ResourceState> }> {
   const { state, failed, tg, td, rule, others = [] } = world;
   let open = 0;
@@ -401,7 +406,10 @@ async function run(
       if (error !== undefined) throw error;
       return { physicalId, attributes: {} };
     },
-    delete: async (id: string) => note(`delete ${id}`),
+    delete: async (id: string) => {
+      note(`delete ${id}`);
+      onDelete?.();
+    },
     getAttribute: vi.fn(),
   };
   const ops = world.only ?? [tg, ...others, td, rule];
@@ -532,6 +540,66 @@ describe('the replay with reverts ahead of a failed update', () => {
     expect(failures).toBe(0);
     expect(state['Tg']!.properties).toEqual({ Path: '/' });
     expect(lines.some((line) => line.includes('trying again after it'))).toBe(true);
+  });
+
+  /** `Tg2` and `Tg3` were on the old target group, each waiting for the one before it. */
+  const chained = (): ReturnType<typeof several> => {
+    const world = several();
+    for (const [{ logicalId, previousState }, before] of [
+      [world.others[0]!, 'Tg'],
+      [world.others[1]!, 'Tg2'],
+    ] as const) {
+      previousState!.dependencies = [before];
+      world.state[logicalId]!.dependencies = [before];
+    }
+    return world;
+  };
+
+  it('runs what waits for a refused revert behind it, never before it', async () => {
+    const { calls, failures, state } = await run(
+      (id, serviceReverted) => {
+        if (serviceReverted) return undefined;
+        if (id === 'Tg') return new Error('ResourceInUse');
+        return id === 'Tg4' ? undefined : new Error('its target group is still the new one');
+      },
+      undefined,
+      chained()
+    );
+    expect(calls.slice(0, 6)).toEqual([
+      'update Tg4',
+      'update Tg',
+      'revert Svc',
+      'update Tg',
+      'update Tg2',
+      'update Tg3',
+    ]);
+    expect(failures).toBe(0);
+    for (const id of ['Tg', 'Tg2', 'Tg3', 'Tg4']) expect(state[id]!.properties).toEqual({ Path: '/' });
+  });
+
+  it('names what an interrupt kept behind a refused revert', async () => {
+    const { calls, lines } = await run(
+      (id) => (id === 'Tg' ? new Error('ResourceInUse') : undefined),
+      'revert Svc',
+      chained()
+    );
+    expect(calls).toEqual(['update Tg4', 'update Tg', 'revert Svc']);
+    for (const id of ['Tg2', 'Tg3']) {
+      expect(lines.some((line) => line.includes(`${id} was not rolled back`))).toBe(true);
+    }
+  });
+
+  it('names the failed update when a later step generates a secret it reads again', async () => {
+    const world = service();
+    world.state['Svc']!.properties = { Pw: '{{resolve:secretsmanager:db:SecretString:password::}}' };
+    const said = async (address: string): Promise<string[]> => {
+      const { lines } = await withRegeneratedSecrets(() =>
+        run(undefined, undefined, structuredClone(world), true, () => noteRegeneratedNow([address]))
+      );
+      return lines.filter((line) => line.includes('Svc was not restored after a secret it reads'));
+    };
+    expect(await said('db')).toHaveLength(1);
+    expect(await said('other')).toEqual([]);
   });
 
   it('does not send a revert again for missing permissions, or one of an ECS service', async () => {

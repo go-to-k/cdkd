@@ -726,9 +726,10 @@ the model changed so that an invariant that held on main no longer does.
 | `response-url/U-placeholder` | `Placeholder = TRUE`: the renewal writes the empty response object again | NoErasedAnswer | **violated**, witness |
 | `ecs-cluster-tasks/C` | `Waits = TRUE` (main) | LeftOnlyForOthers, Answered | holds (CI) — #10008 fixed |
 | `ecs-cluster-tasks/C-prefix` | `Waits = FALSE` (main before #10008: one delete, its refusal final) | LeftOnlyForOthers | **violated: #10008**, pre-fix witness |
-| `failed-update-order/A` | `Ahead`, `Again` TRUE (main) | RevertSettles, AllRestored | holds (CI) — #10010 fixed |
+| `failed-update-order/A` | `Ahead`, `Again`, `Park` TRUE (main) | RevertSettles, AllRestored | holds (CI) — #10010 fixed |
 | `failed-update-order/A-prefix` | `Ahead = FALSE` (main before #10010: the failed Update goes first) | RevertSettles | **violated: #10010**, pre-fix witness |
 | `failed-update-order/A-once-prefix` | `Again = FALSE`: a revert refused ahead of the failed Update is not tried again | AllRestored | **violated**, the witness that the second try is needed |
+| `failed-update-order/A-park-prefix` | `Park = FALSE`: a revert that waits for a refused one is sent at once | AllRestored | **violated**, the witness that it has to run behind the refused one |
 | `ecs-drain/D` | `Ordered = TRUE` (main) | NoStuckDrain | holds (CI) — #9128 fixed |
 | `ecs-drain/D-prefix` | `Ordered = FALSE` (main before #9128: the routes go beside the service) | NoStuckDrain | **violated: #9128**, pre-fix witness |
 | `ecs-protection/E` | `Fix = OwnerCheck = TaskCheck = TRUE` (main) | NoStuckGroup, NoKilledTask, NoStrippedProtection | holds (CI) — #9123 fixed |

@@ -731,7 +731,7 @@ export async function replayRollbackUnbound(
     lateQueue,
     result,
     stateResources,
-    logger: ctx.logger,
+    where: { stackName, ctx },
     interrupted: () => result.interrupted || options.isInterrupted?.() === true,
     runOp: (op, counts, again) => runOp(op, undefined, counts, again),
   });
@@ -900,7 +900,7 @@ export async function replayRollbackUnbound(
   // Set it here too: with every step done, nothing else tells the caller to keep the journal.
   if (lateQueue.length > 0 && options.isInterrupted?.()) result.interrupted = true;
   if (!result.interrupted) await runReadyLate(true);
-  aheadRun.tellLeft();
+  aheadRun.end();
   if (!result.interrupted) await sweepReaders();
   // A re-run reads this op as done and would never delete the pending new copy: record it as
   // superseded or delete it now.

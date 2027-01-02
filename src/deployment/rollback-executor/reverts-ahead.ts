@@ -23,6 +23,8 @@ export interface RevertsAhead {
   readonly awaits: ReadonlySet<string>;
   /** `awaits` and the reverts those wait for: the replay runs them before every other step. */
   readonly first: ReadonlySet<string>;
+  /** For each of `first`, the other reverts it waits for. */
+  readonly waits: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 const recordOf = (records: Records, id: string): ResourceState | undefined =>
@@ -165,14 +167,19 @@ export function revertsAhead(
   for (const [op, candidates] of reachedBy) {
     const awaits = new Set<string>();
     const first = new Set<string>();
+    const waitsById = new Map<string, ReadonlySet<string>>();
     for (const id of candidates) {
       const own = stepsOf.get(id) ?? [];
       const closure = own.length === 1 ? closureOf(own[0]!) : undefined;
       if (closure === undefined) continue;
       awaits.add(id);
-      for (const at of closure) first.add(steps[at]!.op.logicalId);
+      for (const at of closure) {
+        const own = steps[at]!.op.logicalId;
+        first.add(own);
+        waitsById.set(own, new Set([...waits[at]!].map((earlier) => steps[earlier]!.op.logicalId)));
+      }
     }
-    if (awaits.size > 0) out.set(op, { awaits, first });
+    if (awaits.size > 0) out.set(op, { awaits, first, waits: waitsById });
   }
   return out;
 }
@@ -201,10 +208,7 @@ export function withOtherWaits(
       const others = awaits.get(op);
       if (others === undefined) return [op, reverts] as const;
       const own = stringDependencies(op.previousState?.dependencies);
-      return [
-        op,
-        { first: reverts.first, awaits: new Set([...reverts.awaits, ...others, ...own]) },
-      ] as const;
+      return [op, { ...reverts, awaits: new Set([...reverts.awaits, ...others, ...own]) }] as const;
     })
   );
 }
