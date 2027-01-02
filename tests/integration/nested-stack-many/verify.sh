@@ -53,7 +53,7 @@ state_prefixes() { # state_prefixes: the state prefix of the stack and of each n
   s3_stack_prefix "${STACK}" "${REGION}"
   aws s3api list-object-versions --bucket "${STATE_BUCKET}" --prefix "cdkd/${STACK}~" \
     --query '[Versions[].Key,DeleteMarkers[].Key][][]' --output text | tr '\t' '\n' |
-    awk -F/ 'NF > 3 {print $1"/"$2"/"$3"/"}' | sort -u
+    awk -F/ -v region="${REGION}" 'NF > 3 && $3 == region {print $1"/"$2"/"$3"/"}' | sort -u
 }
 
 cleanup() {
@@ -74,12 +74,11 @@ cleanup() {
   rm -rf "${LOG_DIR}"
   set -eu
 }
+[ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
+[ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
-
-[ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
-[ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 LOG_DIR="$(mktemp -d)"
@@ -87,7 +86,8 @@ LOG_DIR="$(mktemp -d)"
 echo "==> Phase 1: deploy v1"
 deploy_v1
 assert_values "first deploy" "v1=${NESTED}"
-[ "$(state_files state.json)" = $((NESTED + 1)) ] || { echo "FAIL: expected $((NESTED + 1)) state records" >&2; exit 1; }
+RECORDS="$(state_files state.json)"
+[ "${RECORDS}" = $((NESTED + 1)) ] || { echo "FAIL: expected $((NESTED + 1)) state records, got ${RECORDS}" >&2; exit 1; }
 
 echo "==> Phase 2: deploy v1 again -- no changes"
 SECONDS=0
@@ -123,8 +123,10 @@ env -u NESTED_MANY_FAIL node "${LOCAL_DIST}" diff "${STACK}" --fail --state-buck
 
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-[ -z "$(values)" ] || { echo "FAIL: parameters left after destroy" >&2; exit 1; }
-[ "$(state_files state.json)" = 0 ] || { echo "FAIL: state records left after destroy" >&2; exit 1; }
+LEFT="$(values)"
+[ -z "${LEFT}" ] || { echo "FAIL: parameters left after destroy" >&2; exit 1; }
+RECORDS="$(state_files state.json)"
+[ "${RECORDS}" = 0 ] || { echo "FAIL: state records left after destroy" >&2; exit 1; }
 
 echo "==> Final teardown + state-version sweep"
 cleanup

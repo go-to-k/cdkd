@@ -84,9 +84,11 @@ assert_mapping() { # usage: assert_mapping <step> <jq filter> <expected>
   [ "${held}" = "$3" ] || { echo "FAIL: $1: the mapping is ${held}, expected $3" >&2; exit 1; }
   echo "    OK: $1: the mapping is ${held}"
 }
-assert_drift() { # usage: assert_drift <step> <expected exit code>
-  local rc=0
-  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || rc=$?
+assert_drift() { # usage: assert_drift <step> <expected exit code> [text the report holds]
+  local rc=0 out
+  out=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1) || rc=$?
+  echo "${out}"
+  [ -z "${3:-}" ] || grep -qF "$3" <<<"${out}" || { echo "FAIL: $1: drift does not report $3" >&2; exit 1; }
   [ "${rc}" -eq "$2" ] || { echo "FAIL: $1: drift exited ${rc}, expected $2" >&2; exit 1; }
   echo "    OK: $1: drift exited ${rc}"
 }
@@ -102,7 +104,7 @@ echo "==> A tag added to the mapping outside cdkd is drift"
 aws cognito-identity set-principal-tag-attribute-map --identity-pool-id "${ID}" \
   --identity-provider-name "${PROVIDER}" --no-use-defaults \
   --principal-tags client=aud,username=sub,hand=email --region "${REGION}" >/dev/null
-CDKD_TEST_UPDATE=true assert_drift "tag added outside cdkd" 1
+CDKD_TEST_UPDATE=true assert_drift "tag added outside cdkd" 1 "PrincipalTags.hand"
 
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
