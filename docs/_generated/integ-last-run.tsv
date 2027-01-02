@@ -7,7 +7,7 @@
 # file byte-for-byte instead of appending a duplicate row (issue #1112).
 access-key-cloudmap-fix-forward-orphan	2026-12-24T03:04:20Z	PASS	170	verify.sh	PR 9073 at f2cd63b199: rc ok, orph clean
 access-key-foreign-user	2026-12-24T03:00:59Z	PASS	90	verify.sh	PR 9073 at f2cd63b199: rc ok, orph clean
-acm-certificate	2026-12-30T10:43:37Z	PASS	221	verify.sh	rc ok, orph clean (#9802)
+acm-certificate	2027-01-02T03:00:31Z	PASS	231	verify.sh	PR 9989 at 1ec6149d8a (us-east-1): rc ok, orph clean
 agentcore-gateway-role-propagation	2027-01-01T06:27:50Z	PASS	169	verify.sh	#9947: rc ok, orph clean
 agentcore-tools	2026-12-31T06:33:21Z	PASS	125	verify.sh	PR 9892 at da8d061aa7; rc ok, orph clean
 alb	2026-12-30T15:34:27Z	PASS	726	verify.sh	PR 9801 at 60f36acf0d: rc ok, orph clean
@@ -144,7 +144,7 @@ cfn-managed-dependency	2027-01-01T20:37:55Z	PASS	592	verify.sh	PR #9981 at 8bda2
 ci-cd	2026-12-28T03:39:50Z	PASS	180	verify.sh	rc ok, orph clean
 cloudfront-continuous-deployment	2026-12-30T15:17:50Z	PASS	1087	verify.sh	PR 9850 at 4647465491: rc ok, orph clean
 cloudfront-function-url	2026-11-29T10:19:27Z	PASS	233	verify.sh	rc ok, orph clean; #7208 full sweep
-cloudtrail-trail	2027-01-01T04:02:37Z	PASS	747	verify.sh	PR 9943 at c253e2150a (phases 1c/1d): refusal seen; rc 0, orph clean
+cloudtrail-trail	2027-01-02T02:56:01Z	PASS	737	verify.sh	PR 9989 at 1ec6149d8a (us-east-1): rc ok, orph clean
 cloudwatch	2026-12-30T20:02:14Z	PASS	206	verify.sh	PR 9854 at 2e88d1c802 (us-east-1): rc ok, orph clean
 cloudwatch-anomaly-detector	2026-12-18T23:06:34Z	PASS	380	verify.sh	rc ok, orph clean; #8604 Ref/GetAtt = AWS id
 cloudwatch-metric-stream-default-name	2026-12-24T17:11:27Z	PASS	454	verify.sh	us-east-1, PR #9154, Phase 3b2; rc ok, orph clean
@@ -207,6 +207,7 @@ data-pipeline	2026-11-29T12:58:04Z	PASS	72	standard	rc ok, orph clean; #7208 ful
 datasync-location-role	2026-12-12T02:52:30Z	PASS	170	verify.sh	rc 0, destroy 0 errors, orph clean (#8108 fresh-role retry classifier)
 db-cluster-major-upgrade	2026-12-31T15:58:11Z	PASS	2315	verify.sh	#9906 at bdf069d4f6: rc ok, orph clean
 declared-default-in-place	2026-12-25T19:54:52Z	PASS	325	verify.sh	rc ok, orph clean (#9342)
+declared-empty-lists	2027-01-02T03:25:27Z	PASS	1439	verify.sh	PR 9989 at 1ec6149d8a (us-east-1): rc ok, orph clean
 deep-getatt-chains	2026-12-29T12:48:47Z	PASS	85	verify.sh	PR 9671 at 7b1feefa20: rc ok, orph clean
 deletion-ordering-complex	2026-11-29T11:18:33Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
 deletion-policy-retain	2026-12-31T10:29:53Z	PASS	43	verify.sh	PR 9903: rc ok, orph clean
@@ -235,7 +236,7 @@ diff-orphan-retained-removal	2026-12-23T21:14:58Z	PASS	60	verify.sh	construct-pa
 diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
 diff-superseded-old-copy	2026-12-29T16:33:24Z	PASS	286	verify.sh	PR #9680 at 9598d6e4da; rc ok, orph clean
 diff-unreadable-condition-parameter	2027-01-01T08:41:19Z	PASS	281	verify.sh	PR #9954 at 220814f493, us-east-1: rc ok, orph clean
-dlm-lifecycle-policy	2026-12-30T19:51:15Z	PASS	261	verify.sh	PR 9854 at 2e88d1c802 (us-east-1): rc ok, orph clean
+dlm-lifecycle-policy	2027-01-02T02:54:00Z	PASS	467	verify.sh	PR 9989 at 1ec6149d8a (us-east-1): rc ok, orph clean
 dms-replication-instance-resize	2027-01-01T11:21:54Z	PASS	3151	verify.sh	#9959 at d3c0f1b99f: rc ok, orph clean
 docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph clean; #7208 full sweep
 docdb-global-cluster	2026-12-31T06:54:28Z	PASS	381	verify.sh	PR 9892 at b4684aad53; rc ok, orph clean
@@ -419,7 +420,7 @@ iam-role-policies-drift-clean	2026-12-23T16:58:59Z	PASS	897	verify.sh	PR 8892 at
 iam-role-prefixed-name-update	2026-12-26T14:57:10Z	PASS	471	verify.sh	PR 9409 at 0c826d3dd: rc ok, orph clean
 iam-secret-derived-principals	2026-12-24T03:55:18Z	PASS	200	verify.sh	PR for #9077 on the 63f7ab643 build: rc ok, orph clean
 iam-sibling-managed-policy-drift	2026-12-24T06:36:48Z	PASS	863	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
-iam-user-group-fix-forward-orphan	2026-12-23T15:55:39Z	PASS	150	verify.sh	PR 8892 at 871122c1ef: rc ok, orph clean
+iam-user-group-fix-forward-orphan	2027-01-02T02:56:44Z	PASS	152	verify.sh	PR 9989 at 1ec6149d8a (us-east-1): rc ok, orph clean
 identical-create-rename	2026-12-30T00:17:29Z	PASS	406	verify.sh	PR #9718, us-east-1; rc=0, orph clean
 imagebuilder-infra-update	2026-12-21T03:28:36Z	PASS	206	verify.sh	rc ok, orph clean, PR #8784 ac09188e8
 immutable-type-planned-replacement	2026-12-30T12:00:22Z	PASS	180	verify.sh	rc ok, orph clean (#9802)
@@ -771,8 +772,8 @@ serverless-api	2026-12-28T16:30:06Z	PASS	111	verify.sh	PR #9620 sha ff431c2f5 (#
 servicecatalog-product-stack	2026-12-28T23:47:37Z	PASS	206	verify.sh	us-east-1; #9627 reader arms at 92cfcc772b, rc 0, orph clean
 servicecatalog-provisioned-product-tags	2027-01-01T06:12:03Z	PASS	381	verify.sh	us-east-1, #9940 / #9944 at bd6e02fc06; rc ok, orph clean
 servicecatalog-service-action-update	2026-12-28T23:47:37Z	PASS	111	verify.sh	us-east-1; #9628 arms at 92cfcc772b, rc 0, orph clean
-servicediscovery	2026-12-20T14:45:39Z	PASS	436	verify.sh	PR #8744 8071a934e us-east-1 rc ok, orph clean
-servicediscovery-http-namespace-update	2026-11-29T12:27:08Z	PASS	148	verify.sh	rc ok, orph clean; #7208 full sweep
+servicediscovery	2027-01-02T03:32:08Z	PASS	382	verify.sh	PR 9989 at 5774078963 (us-east-1): rc ok, orph clean
+servicediscovery-http-namespace-update	2027-01-02T03:28:18Z	PASS	161	verify.sh	PR 9989 at 5774078963 (us-east-1): rc ok, orph clean
 servicediscovery-namespaces	2026-12-23T01:10:12Z	PASS	125	verify.sh	PR 8955 at 496e3071a: rc ok, orph clean
 ses-identity	2026-11-29T11:29:05Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
 ses-receipt-rule-head	2026-12-23T14:13:57Z	PASS	341	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
@@ -834,7 +835,7 @@ vpc-ipv6-block-reader	2026-12-28T01:19:24Z	PASS	216	verify.sh	PR 9521 at 719d9c8
 vpc-lambda	2026-12-20T14:45:39Z	PASS	341	standard	PR #8744 8071a934e us-east-1 rc ok, orph clean
 vpc-lambda-cr-race	2026-11-29T05:09:30Z	PASS	1455	standard	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
 vpc-lookup	2026-11-29T13:02:44Z	PASS	32	standard	rc ok, orph clean; #7208 full sweep
-vpc-nat-gateway	2027-01-01T19:34:23Z	PASS	2033	verify.sh	PR #9984 at ce8cf39a70: us-west-2, rc ok, orph clean
+vpc-nat-gateway	2027-01-02T03:17:22Z	PASS	2020	verify.sh	PR 9989 at 1ec6149d8a (us-east-1): rc ok, orph clean
 vpclattice-default-name	2026-12-24T09:13:17Z	PASS	335	verify.sh	rc ok, orph clean; #9083 regression
 vpclattice-rule-update	2026-12-24T08:24:32Z	PASS	152	verify.sh	rc ok, orph clean
 vpclattice-vpc-association-sg	2026-12-24T17:53:59Z	PASS	1121	verify.sh	us-east-1, PR #9157; rc ok, orph clean

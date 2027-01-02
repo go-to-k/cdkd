@@ -1268,6 +1268,22 @@ describe('ACMCertificateProvider', () => {
       expect(del.mock.calls[0]![4]?.supersededCopy).toBe(true);
     });
 
+    it('keeps the certificate when an empty SubjectAlternativeNames comes or goes (#9986)', async () => {
+      mockSend.mockResolvedValue({});
+      const plain = { DomainName: 'example.com' };
+      const empty = { ...plain, SubjectAlternativeNames: [] };
+      for (const [next, previous] of [[plain, empty], [empty, plain]]) {
+        const result = await provider.update(
+          'Cert',
+          'arn:aws:acm:us-east-1:123456789012:certificate/abc',
+          'AWS::CertificateManager::Certificate',
+          next!,
+          previous!
+        );
+        expect(result.wasReplaced).toBe(false);
+      }
+    });
+
     it('replaces on SubjectAlternativeNames change', async () => {
       const newArn = 'arn:aws:acm:us-east-1:123456789012:certificate/new';
       mockSend.mockResolvedValueOnce({ CertificateArn: newArn });

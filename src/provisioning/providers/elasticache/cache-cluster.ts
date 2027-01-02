@@ -21,6 +21,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
@@ -53,6 +54,7 @@ export async function createCacheCluster(
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating CacheCluster ${logicalId}`);
   const { tags } = cacheClusterCreatePreflight(logicalId, resourceType, properties);
+  properties = withoutRefusedEmptyLists(resourceType, properties, 'create');
 
   const cacheClusterId =
     (properties['ClusterName'] as string | undefined) ||

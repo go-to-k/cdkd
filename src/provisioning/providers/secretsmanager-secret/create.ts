@@ -7,6 +7,7 @@ import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
 import { generateMemberRefusal, requireSecretStringShape } from './shared.js';
 import { noteWrittenSecretVersion } from '../../secret-written-versions.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 
 /** Validate only; never generate the secret value here. */
 export function createPreflight(
@@ -59,6 +60,7 @@ export async function create(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
+  properties = withoutRefusedEmptyLists(resourceType, properties, 'create');
   const log = this.operationSinks(context?.maskSecrets, [[properties['Name'], properties['Name']]]);
   const { value: v } = log;
   log.debug(`Creating secret ${logicalId}`);

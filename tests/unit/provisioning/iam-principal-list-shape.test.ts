@@ -700,13 +700,19 @@ describe('IAMUserGroupProvider AWS::IAM::UserToGroupAddition (go-to-k/cdkd#3888)
     expect(mockSend).not.toHaveBeenCalled();
   });
 
-  it.each<[string, Record<string, unknown>]>([
-    ['an empty Users', { GroupName: 'grp', Users: [] }],
-    ['no Users', { GroupName: 'grp' }],
-  ])('create: %s is refused with no call', async (_what, properties) => {
-    await expect(new IAMUserGroupProvider().create('M', TYPE, properties)).rejects.toThrow(
-      'Users is required for M'
-    );
+  it('create: no Users is refused with no call', async () => {
+    await expect(
+      new IAMUserGroupProvider().create('M', TYPE, { GroupName: 'grp' })
+    ).rejects.toThrow('Users is required for M');
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('create: an empty Users adds nobody, as CloudFormation does (#9986)', async () => {
+    const created = await new IAMUserGroupProvider().create('M', TYPE, {
+      GroupName: 'grp',
+      Users: [],
+    });
+    expect(created.physicalId).toBe('M');
     expect(mockSend).not.toHaveBeenCalled();
   });
 

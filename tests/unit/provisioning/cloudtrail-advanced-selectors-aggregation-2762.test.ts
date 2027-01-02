@@ -318,6 +318,17 @@ describe('CloudTrailProvider AdvancedEventSelectors / AggregationConfigurations 
   });
 
   describe('what a skip records (effectiveProperties)', () => {
+    it('keeps a declared empty Tags list a replayed create does not send (#9986)', async () => {
+      const result = await provider.create(
+        'T',
+        TYPE,
+        { ...BASE, Tags: [], AdvancedEventSelectors: 'bad' },
+        { replayingState: true }
+      );
+      expect(inputsOf(CreateTrailCommand)[0]).toMatchObject({ TagsList: undefined });
+      expect(result.effectiveProperties).toEqual({ ...BASE, Tags: [] });
+    });
+
     it('records the PREVIOUS selector lists when one is unusable, since neither was sent', async () => {
       const result = await provider.update(
         'T',
