@@ -68,6 +68,8 @@ assert_gone "${STACK} already exists in CloudFormation: clean up first" \
   aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}"
 assert_gone "cdkd state ${STATE_KEY} already exists: clean up first" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}"
+ORPHANS="$(live_parameters)"
+[ -z "${ORPHANS}" ] || { echo "[verify] FAIL: parameters of an earlier run are left, delete them first: ${ORPHANS}"; exit 1; }
 # Armed here: what an earlier step found is not this run's to delete.
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
@@ -94,7 +96,8 @@ if ! diff "${WORK}/cfn.tsv" "${WORK}/state.tsv" > "${WORK}/missing.txt"; then
   head -5 "${WORK}/missing.txt"
   exit 1
 fi
-if grep -q 'Failed to resolve intrinsics' "${WORK}/import.log"; then
+# Each of parameters 65 to 129 holds the name of the one 65 before it.
+if ! jq -e '.resources as $r | [range(65; 130) | $r["Parameter\(.)"].properties.Value == $r["Parameter\(. - 65)"].physicalId] | all' "${WORK}/state.json" >/dev/null; then
   echo "[verify] FAIL: the import left an unresolved reference"
   exit 1
 fi

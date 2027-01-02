@@ -137,8 +137,8 @@ writes no state.
 ## How the lookups can fall short
 
 [How cdkd finds each resource](import.md#how-cdkd-finds-each-resource)
-describes the two lookups: by the name the template sets, then in a
-CloudFormation stack of the same name. This section covers when each one does
+describes the two lookups: in a CloudFormation stack of the same name, then by
+the name the template sets. This section covers when each one does
 not find a resource. In every case, `--resource` names the resource directly.
 
 ### The CloudFormation lookup is skipped or fails

@@ -11346,11 +11346,11 @@ describe('cdkd import --help text (issue #1664)', () => {
     expect(help()).not.toMatch(/aws:cdk:path|tag-import|tag-based|tag-resolved|by tag\b/i);
   });
 
-  it("states auto mode's real resolution order (physical name, then DescribeStackResources)", () => {
+  it("states auto mode's real resolution order (DescribeStackResources, then physical name)", () => {
     const text = help();
     expect(text).toMatch(/physical-name property/);
     expect(text).toMatch(/DescribeStackResources/);
-    expect(text.indexOf('physical-name property')).toBeLessThan(text.indexOf('DescribeStackResources'));
+    expect(text.indexOf('DescribeStackResources')).toBeLessThan(text.indexOf('physical-name property'));
   });
 
   it('describes --auto as auto-resolving the rest, not tag-importing it', () => {

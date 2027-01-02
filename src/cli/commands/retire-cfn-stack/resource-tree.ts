@@ -115,7 +115,7 @@ export async function tryGetCloudFormationResourceMap(
       `Could not read ${subjectOf(stackName)} to resolve physical IDs (${reason}).\n` +
         `Falling back to per-resource lookup; resources whose physical name CloudFormation ` +
         `generated may be reported as not found. Grant cloudformation:DescribeStackResources, ` +
-        `or pass --resource ${commandHole('LogicalId')}=${commandHole('physicalId')} for those resources.`
+        `or pass --auto with --resource ${commandHole('LogicalId')}=${commandHole('physicalId')} for those resources.`
     );
     return null;
   }
