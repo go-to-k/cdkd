@@ -55,13 +55,13 @@ delete_app() { # usage: delete_app <name>
 delete_distributions() {
   local id etag
   for id in $(dist_ids 2>/dev/null); do
-    etag="$(aws cloudfront get-distribution-config --id "${id}" --query ETag --output text)"
+    etag="$(aws cloudfront get-distribution-config --id "${id}" --query ETag --output text)" || return 1
     aws cloudfront get-distribution-config --id "${id}" --query DistributionConfig --output json \
       | jq '.Enabled = false' > "${WORK}/dist.json"
     aws cloudfront update-distribution --id "${id}" --if-match "${etag}" \
       --distribution-config "file://${WORK}/dist.json" >/dev/null 2>&1
     aws cloudfront wait distribution-deployed --id "${id}"
-    etag="$(aws cloudfront get-distribution-config --id "${id}" --query ETag --output text)"
+    etag="$(aws cloudfront get-distribution-config --id "${id}" --query ETag --output text)" || return 1
     aws cloudfront delete-distribution --id "${id}" --if-match "${etag}"
   done
 }
@@ -72,7 +72,7 @@ cleanup() {
   set +eu
   if [ -n "${STATE_BUCKET:-}" ]; then
     for s in "${STACK}" "${HELD}"; do
-      node "${LOCAL_DIST}" state destroy "${s}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >/dev/null 2>&1
+      node "${LOCAL_DIST}" state destroy "${s}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     done
   fi
   delete_app "${STACK}-app"
