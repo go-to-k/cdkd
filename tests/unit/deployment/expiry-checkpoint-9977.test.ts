@@ -421,6 +421,25 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
     await deploying;
   });
 
+  it('asks no identity for a create that already failed: its name can have a new owner', async () => {
+    identity = undefined;
+    const deploying = deploy(in20Minutes());
+    provider.create.mockImplementationOnce(async () => {
+      reportCreatedResource(FAST, TYPE, 'phys-fast');
+      throw markCreatedBeforeFailure(new Error('made, then failed'), FAST, TYPE, 'phys-fast');
+    });
+    await slowInFlight();
+    identity = 'identity-of-a-stranger';
+    await vi.advanceTimersByTimeAsync(19 * MINUTE);
+    const ops = segmentOf(append.mock.calls.length - 1).failedOperations!;
+    const of = (id: string) => ops.find((o) => o.logicalId === id)!;
+    expect(of(SLOW).createdResourceIdentity).toBe('identity-of-a-stranger');
+    expect(of(FAST).physicalId).toBe('phys-fast');
+    expect(of(FAST).createdResourceIdentity).toBeUndefined();
+    settleSlow!.resolve();
+    await expect(deploying).rejects.toThrow();
+  });
+
   it('stops asking for an identity AWS never gives', async () => {
     identity = undefined;
     const deploying = deploy(in20Minutes());

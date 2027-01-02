@@ -84,7 +84,8 @@ export async function resumeAbandonedCreate(
     engine.logger.warn(
       unproven === true
         ? safeMsg`${logicalId}: the resource under this name is no longer proven to be the one the ` +
-            'earlier CREATE made, so cdkd does not take it over; creating it as usual.'
+            'earlier CREATE made, so cdkd does not take it over; creating it as usual. ' +
+            safeMsg`If that fails because the name is taken, check the resource, and import it with ${cdkdRemedy('cdkd import')} if it is yours.`
         : safeMsg`${logicalId}: the resource the earlier CREATE made no longer exists; creating it as usual.`
     );
     return undefined;
