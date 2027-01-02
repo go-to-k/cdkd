@@ -15,9 +15,9 @@ alb-advanced	2026-11-29T14:47:59Z	PASS	145	standard	rc ok, orph clean; #7208 ful
 alb-listener-rule-update	2026-12-30T13:45:40Z	PASS	1093	verify.sh	PR 9840 at 61515fea49 (us-west-2): rc ok, orph clean
 amazonmq-rabbitmq-update	2027-01-01T11:12:40Z	PASS	3090	verify.sh	PR 9958 at 84eed4ed0b: rc ok, orph clean
 api-cognito	2026-11-29T13:01:46Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
-api-gateway-retained-references	2027-01-02T09:33:24Z	PASS	266	verify.sh	PR #10012 at ec76b70bdd: us-east-1, rc ok, orph clean
+api-gateway-retained-references	2027-01-02T12:19:27Z	PASS	176	verify.sh	PR #10015 at 9b4550eb36: us-east-1, rc ok, orph clean
 apigateway	2027-01-02T09:43:19Z	PASS	176	verify.sh	PR #10012 at ec76b70bdd: us-east-1, rc ok, orph clean
-apigatewayv2-update-removal	2026-12-28T17:39:36Z	PASS	369	verify.sh	PR 9642: rc ok, orph clean
+apigatewayv2-update-removal	2027-01-02T12:22:23Z	PASS	336	verify.sh	PR #10015 at 9b4550eb36: us-east-2 with a temporary account log role, rc ok, orph clean
 apigw-cloudwatch-role-redeploy	2026-12-15T08:36:31Z	PASS	352	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 apigw-deployment-stage-update	2027-01-02T09:35:24Z	PASS	386	verify.sh	PR #10012 at ec76b70bdd: us-east-1, rc ok, orph clean
 apigw-endpoint-type-rollback	2027-01-02T06:42:52Z	PASS	210	verify.sh	PR #9998 at d5e327509b: us-east-1, rc ok, orph clean
@@ -25,7 +25,7 @@ apigw-gateway-response	2026-12-26T05:37:57Z	PASS	95	verify.sh	us-east-1, PR #937
 apigw-parallel-deployments	2026-12-06T06:42:44Z	PASS	70	verify.sh	final sha 6ea640986, rc ok, orph clean
 apigw-restapi-spec	2026-12-26T05:53:46Z	PASS	942	verify.sh	us-east-1, PR #9376; rc ok, orph clean
 apigw-stage-api-replacement	2027-01-02T09:30:48Z	PASS	110	verify.sh	PR #10012 at ec76b70bdd: us-east-1, rc ok, orph clean
-apigw-stage-props	2027-01-02T09:40:18Z	PASS	687	verify.sh	PR #10012 at ec76b70bdd: us-east-1, rc ok, orph clean
+apigw-stage-props	2027-01-02T12:27:03Z	PASS	632	verify.sh	PR #10015 at 9b4550eb36: us-east-1, rc ok, orph clean
 apigw-stage-throttling	2026-12-30T14:56:10Z	PASS	321	verify.sh	PR 9850 at b45741d697: rc ok, orph clean (API Gateway re-created the access log group by a late write; deleted)
 apigw-usage-plan-key	2026-11-29T12:35:07Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-vpclink-integration-target	2026-11-29T10:45:48Z	PASS	282	verify.sh	rc ok, orph clean; #7208 full sweep

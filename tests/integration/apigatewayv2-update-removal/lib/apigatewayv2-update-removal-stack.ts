@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
+import * as apigw from 'aws-cdk-lib/aws-apigateway';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
@@ -7,7 +8,7 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 
 /**
  *   covers: AWS::ApiGatewayV2::Api / ::Stage / ::Integration / ::Route /
- *           ::Authorizer (+ AWS::Lambda::Function for the REQUEST authorizer URI)
+ *           ::Authorizer, AWS::ApiGateway::ClientCertificate (+ AWS::Lambda::Function for the REQUEST authorizer URI)
  */
 export class ApiGatewayV2UpdateRemovalStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -227,9 +228,15 @@ export class ApiGatewayV2UpdateRemovalStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
+    // Leaves one deploy after the stage stops declaring it.
+    const wsCert = removal
+      ? undefined
+      : new apigw.CfnClientCertificate(this, 'WsCert', { description: this.stackName });
+
     new apigwv2.CfnStage(this, 'WsStage', {
       apiId: wsApi.ref,
       stageName: 'ws',
+      ...(wsCert && !update ? { clientCertificateId: wsCert.ref } : {}),
       ...(removal
         ? {}
         : {
