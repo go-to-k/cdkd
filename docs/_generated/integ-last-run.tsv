@@ -53,7 +53,7 @@ backup	2026-12-17T05:34:19Z	PASS	155	verify.sh	rc ok, orph clean; #8485 1g LockD
 basic	2026-12-11T14:52:55Z	PASS	30	standard	rc ok, orph clean; #8061 SSM::Document SDK provider
 batch	2026-12-17T05:34:19Z	PASS	295	verify.sh	rc ok, orph clean; #8485 2d BestFitEnv arm; at 2ad2845
 batch-jobdefinition-ref	2026-12-04T13:00:09Z	PASS	181	verify.sh	rc ok, orph clean
-bedrock-agentcore	2027-01-01T18:29:44Z	PASS	1243	verify.sh	PR 9976 at 2d3f2b940d; rc ok, orph clean; runtime deleted outside cdkd (#9978)
+bedrock-agentcore	2027-01-02T08:55:51Z	PASS	1323	verify.sh	PR 10007, us-east-1: rc ok, orph clean
 bench-ccapi	2026-11-29T12:53:47Z	PASS	87	standard	rc ok, orph clean; #7208 full sweep
 bench-cdk-sample	2027-01-02T02:23:55Z	PASS	429	standard	PR #9988 at 5bf4b93f44: us-east-1, rc ok, orph clean
 bench-sdk	2026-11-29T13:02:27Z	PASS	38	standard	rc ok, orph clean; #7208 full sweep
@@ -401,7 +401,7 @@ globaltable-replicas-sent-shown	2026-12-29T07:34:01Z	PASS	366	verify.sh	PR #9666
 globaltable-stream-view-type	2026-12-22T21:43:02Z	PASS	1347	verify.sh	PR 8935 at 51468962d; rc ok, orph clean; own bucket
 globaltable-template-baseline-drift	2026-12-25T06:54:01Z	PASS	964	verify.sh	PR 9281: rc ok, orph clean
 glue-securityconfig-replace	2026-12-24T18:54:57Z	PASS	90	verify.sh	#9171 at 146c780251; rc ok, orph clean
-glue-update-hardening	2026-12-29T19:33:32Z	PASS	616	verify.sh	PR 9718: rc ok, destroy 0 errors, 0 orphans
+glue-update-hardening	2027-01-02T08:54:45Z	PASS	587	verify.sh	PR 10007, us-east-1: rc ok, orph clean
 groundstation-telemetry-sink	2026-12-21T09:16:15Z	PASS	81	verify.sh	rc ok, orph clean; #8803 provenance retry (§8-d: RED with retry + row reverted, GREEN with row only removed)
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
 healthimaging-stateful-update-fallback	2026-12-25T02:33:27Z	PASS	321	verify.sh	#9231 at 467719491a; rc ok, orph clean
@@ -736,7 +736,7 @@ s3-replication-and-filter	2027-01-01T09:55:17Z	PASS	155	verify.sh	PR #9960, us-w
 s3-retry-own-bucket	2026-11-29T12:54:51Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-subconfig-removal	2026-12-31T06:32:51Z	PASS	511	verify.sh	PR 9892 at da8d061aa7; rc ok, orph clean
 s3-tables	2026-12-29T14:18:50Z	PASS	310	verify.sh	rc ok, orph clean; PR #9670
-s3-vectors	2026-12-23T09:03:47Z	PASS	280	verify.sh	PR 8995 at 77aa84cc76; rc ok, orph clean; own bucket
+s3-vectors	2027-01-02T08:40:29Z	PASS	401	verify.sh	PR 10007, us-east-1: rc ok, orph clean
 sagemaker-domain-vpc	2026-12-21T10:11:09Z	PASS	666	verify.sh	rc ok, orph clean; 2d removal + destroy order SubnetDomain before StackSubnet (#8040 batch 13)
 schedule-group-rename-rollback	2027-01-02T03:23:03Z	PASS	220	verify.sh	PR #9988 at b07870f2f3: us-west-2, rc ok, orph clean
 scheduled-task	2026-11-29T13:01:35Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep

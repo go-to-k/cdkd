@@ -11,6 +11,8 @@ const ADD = /^(Tag|AddTags|CreateTags|CreateOrUpdateTags)\w*Command$/;
 
 interface Pair {
   site: string;
+  /** `Untag`, `RemoveTags` or `DeleteTags`. */
+  shape: string;
   addFirst: boolean;
 }
 
@@ -27,7 +29,7 @@ function owner(node: ts.Node): ts.Node {
 
 export function tagCallPairs(file: string, text: string): Pair[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-  const found = new Map<ts.Node, { add: number[]; remove: number[] }>();
+  const found = new Map<ts.Node, { add: number[]; remove: number[]; shape: string }>();
   const visit = (node: ts.Node): void => {
     if (ts.isNewExpression(node) && ts.isIdentifier(node.expression)) {
       const kind = REMOVE.test(node.expression.text)
@@ -37,8 +39,9 @@ export function tagCallPairs(file: string, text: string): Pair[] {
           : undefined;
       if (kind) {
         const key = owner(node);
-        const entry = found.get(key) ?? { add: [], remove: [] };
+        const entry = found.get(key) ?? { add: [], remove: [], shape: '' };
         entry[kind].push(node.getStart());
+        if (kind === 'remove') entry.shape = REMOVE.exec(node.expression.text)![1]!;
         found.set(key, entry);
       }
     }
@@ -47,9 +50,9 @@ export function tagCallPairs(file: string, text: string): Pair[] {
   visit(source);
   return [...found]
     .filter(([, { add, remove }]) => add.length > 0 && remove.length > 0)
-    .map(([node, { add, remove }]) => {
+    .map(([node, { add, remove, shape }]) => {
       const name = (node as ts.FunctionDeclaration).name?.getText() ?? '<anonymous>';
-      return { site: `${file}#${name}`, addFirst: Math.min(...add) < Math.min(...remove) };
+      return { site: `${file}#${name}`, shape, addFirst: Math.min(...add) < Math.max(...remove) };
     });
 }
 
@@ -61,8 +64,12 @@ const pairs = files.flatMap((f) =>
 );
 
 describe('tag removals are sent before tag additions (#10002)', () => {
-  it('finds the providers that write tags with two calls', () => {
-    expect(pairs.length).toBeGreaterThanOrEqual(50);
+  it.each([
+    ['Untag', 45],
+    ['RemoveTags', 10],
+    ['DeleteTags', 3],
+  ])('finds the providers that remove with %s', (shape, floor) => {
+    expect(pairs.filter((p) => p.shape === shape).length).toBeGreaterThanOrEqual(floor);
   });
 
   it('every one of them removes first', () => {
@@ -76,6 +83,10 @@ describe('tag removals are sent before tag additions (#10002)', () => {
       tagCallPairs('x.ts', body(a, b))[0]?.addFirst;
     expect(verdict('TagResourceCommand', 'UntagResourceCommand')).toBe(true);
     expect(verdict('AddTagsToResourceCommand', 'RemoveTagsFromResourceCommand')).toBe(true);
+    expect(verdict('CreateTagsCommand', 'DeleteTagsCommand')).toBe(true);
+    expect(verdict('CreateOrUpdateTagsCommand', 'DeleteTagsCommand')).toBe(true);
     expect(verdict('UntagResourceCommand', 'TagResourceCommand')).toBe(false);
+    const later = `async function f() { new UntagResourceCommand({}); new TagResourceCommand({}); new UntagResourceCommand({}); }`;
+    expect(tagCallPairs('x.ts', later)[0]?.addFirst).toBe(true);
   });
 });

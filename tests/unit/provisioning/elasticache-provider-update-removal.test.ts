@@ -292,7 +292,7 @@ describe('ElastiCacheProvider removal semantics (issues #1160, #5004)', () => {
       expect(mockSend.mock.calls[1][0].input.CacheSubnetGroupDescription).toBe('kept');
     });
 
-    // Issue #10001: an update of Tags alone modifies nothing, and ElastiCache refuses that.
+    // An update of Tags alone modifies nothing, and ElastiCache refuses that.
     const TYPE = 'AWS::ElastiCache::SubnetGroup';
     const ARN = 'arn:aws:elasticache:us-east-1:123456789012:subnetgroup:my-subnet-group';
     const refused = (message: string, name = 'InvalidParameterValueException'): Error =>
@@ -318,10 +318,22 @@ describe('ElastiCacheProvider removal semantics (issues #1160, #5004)', () => {
         'ListTagsForResourceCommand',
         'AddTagsToResourceCommand',
       ]);
+      expect(mockSend.mock.calls[1]![0].input).toEqual({
+        CacheSubnetGroupName: 'my-subnet-group',
+      });
       expect(mockSend.mock.calls[3]![0].input).toEqual({
         ResourceName: ARN,
         Tags: [{ Key: 'team', Value: 'b' }],
       });
+    });
+
+    it('writes no tag when the group is not found after that answer', async () => {
+      mockSend.mockRejectedValueOnce(refused('No modifications were requested.'));
+      mockSend.mockResolvedValueOnce({ CacheSubnetGroups: [] });
+      await expect(
+        provider.update('G', 'my-subnet-group', TYPE, tagged('b'), tagged('a'))
+      ).rejects.toThrow();
+      expect(sent()).toEqual(['ModifyCacheSubnetGroupCommand', 'DescribeCacheSubnetGroupsCommand']);
     });
 
     it.each([

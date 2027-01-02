@@ -1,5 +1,5 @@
-- **An update that changes only tags no longer fails on an ElastiCache subnet
-  group, or near the limit of 50 tags** (issues
+- **Tag-only updates no longer fail on an ElastiCache subnet group or near 50 tags**
+  (issues
   [#10001](https://github.com/go-to-k/cdkd/issues/10001),
   [#10002](https://github.com/go-to-k/cdkd/issues/10002)). ElastiCache refuses a
   `ModifyCacheSubnetGroup` that changes nothing ("No modifications were
@@ -8,9 +8,9 @@
   "nothing else to change" and writes the tags. On a Glue resource, an S3 vector
   bucket and an FSx file system, cdkd added the new tags before it removed the old
   ones, so replacing tags failed when both together were over 50, although the
-  template was within the limit. The removal now goes first, as it does on every
-  other type. The same order now holds for the tags cdkd corrects after it creates
-  a Bedrock AgentCore runtime.
+  template was within the limit. The removal now goes first. The same order
+  now holds for the tags cdkd corrects after it creates a Bedrock AgentCore
+  runtime or gateway.
   Changed: `src/provisioning/providers/elasticache/subnet-group.ts`,
   `glue/shared.ts`, `s3-vectors-provider.ts`, `fsx-filesystem/aliases.ts`,
   `agentcore-runtime/create-tags.ts`.
