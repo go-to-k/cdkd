@@ -8,7 +8,7 @@ import {
   type RollbackReplayResult,
 } from '../../../src/deployment/rollback-executor.js';
 import type { ResourceState, SupersededResourceRecord } from '../../../src/types/state.js';
-import { namesSameResource } from '../../../src/deployment/superseded-resources.js';
+import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 
 export const T = 'AWS::SNS::Topic';
 export const CR = 'Custom::Reader';
@@ -146,8 +146,9 @@ export async function replay(world: World): Promise<RollbackReplayResult> {
     },
     supersededResources: [],
   } as unknown as RollbackExecutorContext;
-  const { rows } = world;
-  return replayRollback(world.ops, world.state, 'S', ctx, {
+  const host = { supersededResources: world.rows };
+  const cleanup = segmentCleanupOptions(false, host);
+  const result = await replayRollback(world.ops, world.state, 'S', ctx, {
     ...world.options,
     revisionMoves: new Map(),
     isInterrupted: () => {
@@ -165,18 +166,12 @@ export async function replay(world: World): Promise<RollbackReplayResult> {
       }
       return fires;
     },
-    listedCopies: () => rows,
-    onSuperseded: (e: SupersededResourceRecord) => {
-      const others = rows.filter((r) => !namesSameResource(r.state, e.state));
-      rows.splice(0, rows.length, ...others, e);
-    },
-    onSupersededSettled: (e: SupersededResourceRecord) => {
-      const kept = rows.filter((r) => !namesSameResource(r.state, e.state));
-      const settled = kept.length < rows.length;
-      rows.splice(0, rows.length, ...kept);
-      return settled;
-    },
+    listedCopies: cleanup.listedCopies,
+    onSuperseded: cleanup.onSuperseded,
+    onSupersededSettled: cleanup.onSupersededSettled,
   } as never);
+  world.rows = cleanup.listedCopies();
+  return result;
 }
 
 /** X's re-create splits from its new copy's delete: Dest reads X's new copy and is journaled. */

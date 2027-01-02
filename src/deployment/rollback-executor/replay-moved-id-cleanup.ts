@@ -223,7 +223,7 @@ export function segmentCleanupOptions(
       let removed = false;
       for (const list of lists) {
         for (const own of supersededResourcesOf(list)) {
-          const matches = own.logicalId === entry.logicalId ? namesCopy : provesCopy;
+          const matches = own.logicalId === entry.logicalId ? mayNameCopy : provesCopy;
           if (!matches(own.state, entry.state)) continue;
           removeSuperseded(list, own);
           removed = true;
@@ -983,9 +983,7 @@ export async function runCleanupEntries(
         )
       );
       result.warnings++;
-      // Another handler can answer the same physical id and displace this copy's listed row.
-      if (superseded !== undefined) noteLeftLiveCopy(queue, logicalId, sent, 'unrecorded');
-      else untracked('its Delete did not complete');
+      if (superseded === undefined) untracked('its Delete did not complete');
     }
     if (deleted) {
       logger.info(mask(`  ✓ Rollback: ${safe(logicalId)}'s old physical id (${shown}) deleted`));

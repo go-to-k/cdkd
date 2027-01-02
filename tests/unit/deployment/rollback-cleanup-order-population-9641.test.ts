@@ -7,6 +7,7 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { supersededAfterRollback } from '../../../src/deployment/superseded-resources.js';
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import {
   CR,
@@ -193,6 +194,21 @@ for (const kind of ['split', 'one-step', 'delete-first', 'readopt', 'created'] a
 }
 
 describe('the moved-id cleanup ahead of the steps, over every shape (#9641)', () => {
+  it('removes a deleted permission even when its function name is masked', () => {
+    const entry = {
+      logicalId: 'Permission',
+      supersededAt: 1,
+      state: {
+        ...reader('shared', 'x-new-2', 'AWS::Lambda::Permission'),
+        properties: { FunctionName: '***' },
+      },
+    };
+    const cleanup = segmentCleanupOptions(true, { supersededResources: [entry] });
+    expect(cleanup.onSupersededSettled(structuredClone(entry))).toBe(true);
+    expect(cleanup.listedCopies()).toEqual([]);
+    expect(cleanup.onSupersededSettled(entry)).toBe(false);
+  });
+
   it.each(['Reader', 'S'])(
     'settles both state lists but keeps another handler listed under %s',
     (logicalId) => {
@@ -206,6 +222,12 @@ describe('the moved-id cleanup ahead of the steps, over every shape (#9641)', ()
         supersededAt: 1,
         state: { ...first.state, properties: { ServiceToken: 'other', Target: 'x-new-2' } },
       };
+      const saved = supersededAfterRollback(
+        { supersededResources: [first] },
+        { supersededResources: [second] },
+        {}
+      );
+      expect(saved.supersededResources).toEqual([first, second]);
       const cleanup = segmentCleanupOptions(
         true,
         { supersededResources: [first] },
@@ -245,10 +267,15 @@ describe('the moved-id cleanup ahead of the steps, over every shape (#9641)', ()
         expect(world.deleted).toEqual(
           expect.arrayContaining([`${r}:${rId}`, `S:${rId}`, `X:${xId}`])
         );
+        expect(listed(world)).toEqual([]);
         return;
       }
-      expect(world.deleted).toContain(`${outcome === 'same-id-r-fails' ? 'S' : r}:${rId}`);
+      const failed = outcome === 'same-id-r-fails' ? r : 'S';
+      const succeeded = failed === r ? 'S' : r;
+      expect(world.deleted).toContain(`${succeeded}:${rId}`);
       expect(world.deleted).not.toContain(`X:${xId}`);
+      expect(listed(world)).toContain(`${failed}:${rId}`);
+      expect(listed(world)).not.toContain(`${succeeded}:${rId}`);
       expect(listed(world)).toContain(`X:${xId}`);
     }
   );

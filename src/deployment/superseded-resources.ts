@@ -1,3 +1,5 @@
+import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
+import { isUsableIdentityValue } from './recorded-identity-attributes.js';
 import { leavingSharedIds } from './same-id-holder.js';
 import { endingReleaseWaits } from './dependent-release-wait.js';
 import { LATTICE_TARGETS_HELD } from './retryable-errors/dependent-release.js';
@@ -179,11 +181,30 @@ export function namesSameResource(a: ResourceState, b: ResourceState): boolean {
   });
 }
 
+// A custom resource's id is its handler's: two readable, different service tokens are two.
+export function otherHandlers(
+  record: ResourceState,
+  copy: Pick<ResourceState, 'resourceType'> & Partial<Pick<ResourceState, 'properties'>>
+): boolean {
+  if (!isCustomResourceType(copy.resourceType)) return false;
+  const a = record.properties?.['ServiceToken'];
+  const b = copy.properties?.['ServiceToken'];
+  if (!isUsableIdentityValue(a) || !isUsableIdentityValue(b)) return false;
+  // One function spelled two ways (an alias or a version) is one handler.
+  const fn = (token: string): string =>
+    /^(arn:[^:]+:lambda:[^:]+:\d{12}:function:[^:]+)(?::[^:]+)?$/.exec(token)?.[1] ?? token;
+  return fn(a) !== fn(b);
+}
+
+function sameListedCopy(a: ResourceState, b: ResourceState): boolean {
+  return namesSameResource(a, b) && !otherHandlers(a, b);
+}
+
 export function sameSupersededEntry(
   a: SupersededResourceRecord,
   b: SupersededResourceRecord
 ): boolean {
-  return a.logicalId === b.logicalId && namesSameResource(a.state, b.state);
+  return a.logicalId === b.logicalId && sameListedCopy(a.state, b.state);
 }
 
 const isRecord = (record: unknown): record is ResourceState =>
@@ -284,7 +305,7 @@ export function addSuperseded(
 ): void {
   const rows = Array.isArray(host.supersededResources) ? host.supersededResources : [];
   const isSame = (row: SupersededResourceRecord): boolean =>
-    isSupersededResourceRecord(row) && namesSameResource(row.state, entry.state);
+    isSupersededResourceRecord(row) && sameListedCopy(row.state, entry.state);
   // An ordinary old copy is one to delete: it never takes the place of a hold on the same key.
   if (
     entry.heldForCredentialReaders === undefined &&
@@ -420,7 +441,7 @@ function ownNotPending(
   added: readonly SupersededResourceRecord[]
 ): SupersededResourceRecord[] {
   const own = Array.isArray(base.supersededResources) ? base.supersededResources : [];
-  return own.filter((entry) => !added.some((a) => namesSameResource(a.state, entry.state)));
+  return own.filter((entry) => !added.some((a) => sameListedCopy(a.state, entry.state)));
 }
 
 export type SupersededKeptFailure =
