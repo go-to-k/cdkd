@@ -170,9 +170,17 @@ describe('leaf equality: JSON round-trip, nothing looser', () => {
     expect(same({ T: '2026-01-02T03:04:06.000Z' }, { T: d })).toBe(false);
   });
   it.each([
-    ['null against absent', { A: null }, {}],
     ["'' against absent", { A: '' }, {}],
     ["'' against null", { A: '' }, { A: null }],
+    ['[] against absent', { A: [] }, {}],
+  ])('equates %s at a property (#10023)', (_label, state, aws) => {
+    expect(same(state as Bag, aws as Bag, { unionWalkObjects: true })).toBe(true);
+    expect(same(state as Bag, { A: 'x' }, { unionWalkObjects: true })).toBe(false);
+  });
+  it.each([
+    ['null against absent', { A: null }, {}],
+    ["'' against absent at a key no schema names", { A: { B: '', C: 1 } }, { A: { C: 1 } }],
+    ["absent against ''", { A: null }, { A: '' }],
     ['a number against its string', { A: 1 }, { A: '1' }],
     ['a boolean against its string', { A: true }, { A: 'true' }],
     ['0 against false', { A: 0 }, { A: false }],
@@ -478,7 +486,16 @@ describe('property: "no drift" if and only if equal under the documented equival
         Object.assign(aws, bagAt(orderedPath, [...orderedList].reverse()));
       }
       const noDrift = same(state, aws, { unionWalkObjects: true, resourceType: type });
-      const oracleEqual = canon(state, '', ordered) === canon(aws, '', ordered);
+      // A property held empty that the read leaves out (#10023).
+      const sent = Object.fromEntries(
+        Object.entries(state).map(([key, value]) => [
+          key,
+          aws[key] == null && (value === '' || (Array.isArray(value) && value.length === 0))
+            ? aws[key]
+            : value,
+        ])
+      );
+      const oracleEqual = canon(sent, '', ordered) === canon(aws, '', ordered);
       const label = JSON.stringify({ type, state, aws });
       expect(noDrift, `no drift <=> oracle-equal: ${label}`).toBe(oracleEqual);
       if (noDrift) equalPairs++;

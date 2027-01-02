@@ -19,7 +19,7 @@ import {
 } from './drift-scalar-text.js';
 import { namedMember } from '../provisioning/schema-scalar-coerce.js';
 import { parseDocumentText, parseJsonDocument } from './drift-json-document.js';
-import { alignAwsSpellings, withoutFilledOnRead } from './drift-aws-spellings.js';
+import { alignAwsSpellings, pathsSentEmpty, withoutFilledOnRead } from './drift-aws-spellings.js';
 import { withoutVpnTunnelDefaults } from './drift-vpn-tunnels.js';
 import { alignMaskedElements } from './drift-masked-elements.js';
 import { alignRespelledDocuments } from './drift-respelled-documents.js';
@@ -85,7 +85,10 @@ export function calculateResourceDrift(
     schemaUnordered.length === 0
       ? (options?.unorderedPaths ?? [])
       : [...new Set([...(options?.unorderedPaths ?? []), ...schemaUnordered])];
-  const unionPaths = options?.unionWalkPaths ?? [];
+  const unionPaths = [
+    ...(options?.unionWalkPaths ?? []),
+    ...pathsSentEmpty(options?.resourceType ?? '', stateProperties),
+  ];
   const orderedIdPaths = orderSignificantIdArrayPaths(options?.resourceType);
   // Must run before the sorts below, so both sides of an unordered list sort on the same members.
   if (options?.resourceType !== undefined) {

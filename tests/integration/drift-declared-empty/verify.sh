@@ -127,12 +127,16 @@ aws lambda wait function-updated-v2 --region "${REGION}" --function-name "${FN}"
 aws iam tag-user --user-name "${USER_NAME}" --tags Key=by-hand,Value=x
 aws sns set-subscription-attributes --region "${REGION}" --subscription-arn "${SUBSCRIPTION}" \
   --attribute-name FilterPolicy --attribute-value '{"kind":["by-hand"]}'
-assert_drift "changed by hand" 1 "Fn.Environment.Variables.BLANK Subscription.FilterPolicy User.Tags"
+assert_drift "changed by hand" 1 "Fn.Environment.Variables.BLANK Subscription.FilterPolicy.kind User.Tags"
 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 BLANK="$(aws lambda get-function-configuration --region "${REGION}" --function-name "${FN}" --output json |
   jq -c '.Environment.Variables')"
 [ "$(jq -c 'to_entries | sort_by(.key) | from_entries' <<<"${BLANK}")" = '{"BLANK":"","KEPT":"x"}' ] ||
   { echo "FAIL: --revert left the variables at ${BLANK}" >&2; exit 1; }
+FILTER="$(aws sns get-subscription-attributes --region "${REGION}" --subscription-arn "${SUBSCRIPTION}" \
+  --output json | jq -r '.Attributes.FilterPolicy // "none"')"
+[ "${FILTER}" = "none" ] || [ "${FILTER}" = "{}" ] ||
+  { echo "FAIL: --revert left the filter policy at ${FILTER}" >&2; exit 1; }
 assert_drift "after --revert" 0 ""
 
 echo "==> Phase 5: destroy"

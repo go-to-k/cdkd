@@ -9,6 +9,7 @@ import {
   EMPTY_OMITTED_PATHS,
   OFF_OMITTED,
   ZERO_OMITTED_PATHS,
+  isEmptyContainer,
   isOff,
 } from './drift-aws-spellings/omitted.js';
 import { literalConfigurationId } from '../provisioning/positional-list-classification.js';
@@ -26,6 +27,7 @@ export {
   EMPTY_OMITTED_PATHS,
   OFF_OMITTED,
   ZERO_OMITTED_PATHS,
+  pathsSentEmpty,
 } from './drift-aws-spellings/omitted.js';
 
 const EMR_FLEET_ENUMS: readonly (readonly string[])[] = [
@@ -777,13 +779,6 @@ function withoutFilledElements(
     return live.length === 1 && (sameFilledValue(item, live[0]) || sameContent(item, live[0]));
   });
   return matched ? baseline : aws;
-}
-
-/** Also an object holding only empty containers: a read drops that whole. */
-function isEmptyContainer(value: unknown): boolean {
-  return Array.isArray(value)
-    ? value.length === 0
-    : isPlainObject(value) && Object.values(value).every(isEmptyContainer);
 }
 
 /**

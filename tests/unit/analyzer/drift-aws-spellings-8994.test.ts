@@ -272,6 +272,9 @@ describe('members sent empty that the read omits', () => {
     const held = { Value: 'x' };
     expect(drift(type, bag(path, held, beside), bag(path, undefined, beside))).not.toEqual([]);
     expect(drift(type, bag(path, [], beside), bag(path, [held], beside))).not.toEqual([]);
+    if (!path.includes('*')) {
+      expect(drift(type, bag(path, {}, beside), bag(path, held, beside))).not.toEqual([]);
+    }
   });
 
   const zeros = Object.entries(ZERO_OMITTED_PATHS).flatMap(([type, paths]) =>

@@ -265,7 +265,8 @@ drift either, with or without a snapshot:
 - a member you set to an empty object that the read leaves out, such as
   `DeadLetterConfig: {}` on a Lambda function, a 0 it leaves out, such as the
   backup retention of an FSx for ONTAP file system, or a setting declared off,
-  such as `SSESpecification: { SSEEnabled: false }` on a DynamoDB table
+  such as `SSESpecification: { SSEEnabled: false }` on a DynamoDB table.
+  A value put there later is reported.
 - a property you set to an empty value that AWS reads back as its default: the
   `EncryptionKey` of a CodeBuild project, the `ClusterSettings` of an ECS cluster
 - the attributes AWS adds to a Cognito user pool's `Schema`, the features it

@@ -81,6 +81,29 @@ export const EMPTY_OMITTED_PATHS: Readonly<Record<string, readonly (readonly str
   'AWS::Scheduler::Schedule': [['Target', 'SqsParameters']],
 };
 
+/** Those of the rows `sent` holds empty: whatever AWS holds there was not sent. */
+export function pathsSentEmpty(
+  resourceType: string,
+  sent: Readonly<Record<string, unknown>>
+): string[] {
+  return (EMPTY_OMITTED_PATHS[resourceType] ?? [])
+    .filter(
+      (path) =>
+        !path.includes('*') &&
+        isEmptyContainer(
+          path.reduce<unknown>((at, key) => (isPlainObject(at) ? at[key] : undefined), sent)
+        )
+    )
+    .map((path) => path.join('.'));
+}
+
+/** Also an object holding only empty containers: a read drops that whole. */
+export function isEmptyContainer(value: unknown): boolean {
+  return Array.isArray(value)
+    ? value.length === 0
+    : isPlainObject(value) && Object.values(value).every(isEmptyContainer);
+}
+
 /** Numbers a read leaves out when they are 0. Add a row only from a measurement. */
 export const ZERO_OMITTED_PATHS: Readonly<Record<string, readonly (readonly string[])[]>> = {
   'AWS::FSx::FileSystem': [['OntapConfiguration', 'AutomaticBackupRetentionDays']],
