@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import { DEFAULT_WHEN_BLANK, wholeComparedPaths } from '../../../src/analyzer/drift-aws-spellings.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
-import { buildRevertNewProperties } from '../../../src/cli/commands/drift/revert-merge.js';
+import { buildRevertNewProperties } from '../../../src/cli/commands/drift/revert-payload.js';
 import { baselineHoldingExpected } from '../../../src/deployment/expected-baseline.js';
 import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar-types.generated.js';
 import { scalarTypeTreeFor, type ScalarTypeTree } from '../../../src/provisioning/schema-scalar-coerce.js';
