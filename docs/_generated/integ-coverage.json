@@ -2812,6 +2812,7 @@
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "deploy-credential-expiry",
+        "destroy-busy-eks-cluster",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -3028,6 +3029,9 @@
           "l2"
         ],
         "deploy-credential-expiry": [
+          "l2"
+        ],
+        "destroy-busy-eks-cluster": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -3439,6 +3443,7 @@
         "declared-empty-lists",
         "deletion-ordering-complex",
         "deploy-credential-expiry",
+        "destroy-busy-eks-cluster",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -3650,6 +3655,9 @@
         ],
         "deploy-credential-expiry": [
           "l1",
+          "l2"
+        ],
+        "destroy-busy-eks-cluster": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -4129,6 +4137,7 @@
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "deploy-credential-expiry",
+        "destroy-busy-eks-cluster",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -4332,6 +4341,9 @@
           "l2"
         ],
         "deploy-credential-expiry": [
+          "l2"
+        ],
+        "destroy-busy-eks-cluster": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -4723,6 +4735,7 @@
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "deploy-credential-expiry",
+        "destroy-busy-eks-cluster",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -4937,6 +4950,9 @@
           "l2"
         ],
         "deploy-credential-expiry": [
+          "l2"
+        ],
+        "destroy-busy-eks-cluster": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -5889,6 +5905,7 @@
         "declared-empty-lists",
         "deletion-ordering-complex",
         "deploy-credential-expiry",
+        "destroy-busy-eks-cluster",
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
@@ -6160,6 +6177,9 @@
           "l2"
         ],
         "deploy-credential-expiry": [
+          "l2"
+        ],
+        "destroy-busy-eks-cluster": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -6678,6 +6698,7 @@
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "deploy-credential-expiry",
+        "destroy-busy-eks-cluster",
         "destroy-interrupt",
         "diagnose-failed-deploy",
         "dms-replication-instance-resize",
@@ -6882,6 +6903,9 @@
           "l2"
         ],
         "deploy-credential-expiry": [
+          "l2"
+        ],
+        "destroy-busy-eks-cluster": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -7293,6 +7317,7 @@
         "declared-empty-lists",
         "deletion-ordering-complex",
         "deploy-credential-expiry",
+        "destroy-busy-eks-cluster",
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
@@ -7601,6 +7626,9 @@
           "l2"
         ],
         "deploy-credential-expiry": [
+          "l2"
+        ],
+        "destroy-busy-eks-cluster": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -8208,6 +8236,7 @@
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "deploy-credential-expiry",
+        "destroy-busy-eks-cluster",
         "destroy-interrupt",
         "destroy-network-gaps",
         "diagnose-failed-deploy",
@@ -8419,6 +8448,9 @@
           "l2"
         ],
         "deploy-credential-expiry": [
+          "l2"
+        ],
+        "destroy-busy-eks-cluster": [
           "l2"
         ],
         "destroy-interrupt": [
@@ -10988,6 +11020,7 @@
         "declared-default-in-place",
         "declared-empty-lists",
         "deep-getatt-chains",
+        "destroy-busy-eks-cluster",
         "destroy-force-quit-inflight",
         "destroy-interrupt",
         "diff-fail-on-destructive",
@@ -11356,6 +11389,9 @@
         ],
         "deep-getatt-chains": [
           "l1"
+        ],
+        "destroy-busy-eks-cluster": [
+          "l2"
         ],
         "destroy-force-quit-inflight": [
           "l1",

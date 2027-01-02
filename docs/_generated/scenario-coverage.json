@@ -1556,6 +1556,11 @@
       ]
     },
     {
+      "name": "destroy-busy-eks-cluster",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "destroy-cr-provider-log-group",
       "annotated": false,
       "scenarios": []
@@ -6039,6 +6044,7 @@
     "deploy-credential-expiry",
     "deploy-first-force-quit",
     "deploy-force-quit-rollback",
+    "destroy-busy-eks-cluster",
     "destroy-cr-provider-log-group",
     "destroy-failed-delete-keeps-dependencies",
     "destroy-force-quit-inflight",

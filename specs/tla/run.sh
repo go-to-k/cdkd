@@ -384,7 +384,7 @@ BUG_CONFIGS="$BUG_CONFIGS pending-id-add/P-prefix:RecordIsLive"
 # force-quit-update/CdkdForceQuitUpdate.tla (#9940).
 CI_CONFIGS="$CI_CONFIGS force-quit-update/Q"
 BUG_CONFIGS="$BUG_CONFIGS force-quit-update/Q-note-prefix:SuccessIsDeployed force-quit-update/Q-wait-prefix:NeverRefused"
-# busy-call/CdkdBusyCall.tla (#9924, #9927, #9994).
+# busy-call/CdkdBusyCall.tla (#9924, #9927, #9994, #10014).
 CI_CONFIGS="$CI_CONFIGS busy-call/B busy-call/B-create"
 BUG_CONFIGS="$BUG_CONFIGS busy-call/B-prefix:BusyNeverFails busy-call/B-create-prefix:BusyNeverFails busy-call/B-create-long:BusyNeverFails"
 # endpoint-change/CdkdEndpointChange.tla (#9367).
