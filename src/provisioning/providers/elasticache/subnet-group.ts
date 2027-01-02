@@ -2,10 +2,13 @@ import type { ElastiCacheProvider } from '../elasticache-provider.js';
 import {
   CreateCacheSubnetGroupCommand,
   DeleteCacheSubnetGroupCommand,
+  DescribeCacheSubnetGroupsCommand,
   ModifyCacheSubnetGroupCommand,
   ListTagsForResourceCommand,
   AddTagsToResourceCommand,
   RemoveTagsFromResourceCommand,
+  type CacheSubnetGroup,
+  type ModifyCacheSubnetGroupCommandInput,
 } from '@aws-sdk/client-elasticache';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -89,6 +92,27 @@ export async function createSubnetGroup(
   }
 }
 
+/** ElastiCache refuses a modify that changes nothing, as in an update of `Tags` alone. */
+async function modifyUnlessUnchanged(
+  this: ElastiCacheProvider,
+  input: ModifyCacheSubnetGroupCommandInput
+): Promise<CacheSubnetGroup | undefined> {
+  try {
+    return (await this.getClient().send(new ModifyCacheSubnetGroupCommand(input))).CacheSubnetGroup;
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      error.name !== 'InvalidParameterValueException' ||
+      !/^No modifications were requested\b/i.test(error.message)
+    )
+      throw error;
+  }
+  const described = await this.getClient().send(
+    new DescribeCacheSubnetGroupsCommand({ CacheSubnetGroupName: input.CacheSubnetGroupName })
+  );
+  return described.CacheSubnetGroups?.[0];
+}
+
 export async function updateSubnetGroup(
   this: ElastiCacheProvider,
   logicalId: string,
@@ -104,22 +128,20 @@ export async function updateSubnetGroup(
   try {
     // ModifyCacheSubnetGroup merges, so send a removed description explicitly, with the same
     // default as createSubnetGroup.
-    const modified = await this.getClient().send(
-      new ModifyCacheSubnetGroupCommand({
-        CacheSubnetGroupName: physicalId,
-        CacheSubnetGroupDescription: clearOnUpdateRemoval(
-          (properties['Description'] as string | undefined) ??
-            (properties['CacheSubnetGroupDescription'] as string | undefined),
-          (previousProperties['Description'] as string | undefined) ??
-            (previousProperties['CacheSubnetGroupDescription'] as string | undefined),
-          `Subnet group for ${logicalId}`
-        ),
-        SubnetIds: properties['SubnetIds'] as string[],
-      })
-    );
+    const modified = await modifyUnlessUnchanged.call(this, {
+      CacheSubnetGroupName: physicalId,
+      CacheSubnetGroupDescription: clearOnUpdateRemoval(
+        (properties['Description'] as string | undefined) ??
+          (properties['CacheSubnetGroupDescription'] as string | undefined),
+        (previousProperties['Description'] as string | undefined) ??
+          (previousProperties['CacheSubnetGroupDescription'] as string | undefined),
+        `Subnet group for ${logicalId}`
+      ),
+      SubnetIds: properties['SubnetIds'] as string[],
+    });
 
     if (properties['Tags'] != null || previousProperties['Tags'] != null) {
-      const subnetGroupArn = modified.CacheSubnetGroup?.ARN;
+      const subnetGroupArn = modified?.ARN;
       if (!subnetGroupArn) {
         throw new ProvisioningError(
           safeMsg`Could not resolve the ARN of CacheSubnetGroup ${logicalId}; its Tags were not updated`,

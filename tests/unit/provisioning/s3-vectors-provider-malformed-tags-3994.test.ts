@@ -129,8 +129,8 @@ describe('S3VectorsProvider VectorBucket Tags (go-to-k/cdkd#3994)', () => {
   it('diffs a valid pair into exact Tag / Untag calls', async () => {
     await provider.update('V', BUCKET, TYPE, { ...BASE, Tags: DESIRED }, { ...BASE, Tags: RECORDED });
     expect(tagCalls().map((c) => [c.constructor.name, c.input])).toEqual([
-      ['TagResourceCommand', { resourceArn: ARN, tags: { add: '' } }],
       ['UntagResourceCommand', { resourceArn: ARN, tagKeys: ['drop'] }],
+      ['TagResourceCommand', { resourceArn: ARN, tags: { add: '' } }],
     ]);
     expect(warn).not.toHaveBeenCalled();
   });

@@ -225,8 +225,8 @@ describe.each(CASES)('$type Tags (go-to-k/cdkd#4073)', (c) => {
   it('diffs a valid map pair into exact Tag / Untag calls', async () => {
     await provider.update('G', NAME, c.type, { ...c.base, Tags: DESIRED }, { ...c.base, Tags: RECORDED });
     expect(tagCalls()).toEqual([
-      ['TagResourceCommand', { ResourceArn: arnOf(c), TagsToAdd: { add: '' } }],
       ['UntagResourceCommand', { ResourceArn: arnOf(c), TagsToRemove: ['drop'] }],
+      ['TagResourceCommand', { ResourceArn: arnOf(c), TagsToAdd: { add: '' } }],
     ]);
     expect(warn).not.toHaveBeenCalled();
   });
@@ -246,8 +246,8 @@ describe.each(CASES)('$type Tags (go-to-k/cdkd#4073)', (c) => {
       }
     );
     expect(tagCalls()).toEqual([
-      ['TagResourceCommand', { ResourceArn: arnOf(c), TagsToAdd: { add: '' } }],
       ['UntagResourceCommand', { ResourceArn: arnOf(c), TagsToRemove: ['drop'] }],
+      ['TagResourceCommand', { ResourceArn: arnOf(c), TagsToAdd: { add: '' } }],
     ]);
   });
 
