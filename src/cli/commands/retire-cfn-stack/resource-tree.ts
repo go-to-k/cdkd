@@ -5,7 +5,7 @@ import {
 } from '../../../utils/cfn-stack-resources.js';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import { isPasteableIdent } from '../../../utils/display-safe.js';
+import { isPasteableIdent, safeMsg } from '../../../utils/display-safe.js';
 import { commandHole } from '../../../utils/pasteable-command.js';
 import { NESTED_STACK_RESOURCE_TYPE, type CfnStackResourceTree } from './types.js';
 
