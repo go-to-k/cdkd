@@ -14,6 +14,7 @@ import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { storedName } from '../../stored-name.js';
 import type {
   CreateContext,
   ResourceCreateResult,
@@ -74,9 +75,11 @@ export async function createDBInstance(
     }
   );
 
-  const dbInstanceIdentifier =
+  const dbInstanceIdentifier = storedName(
+    'AWS::DocDB::DBInstance',
     (properties['DBInstanceIdentifier'] as string | undefined) ||
-    generatedNameFor('AWS::DocDB::DBInstance', logicalId);
+      generatedNameFor('AWS::DocDB::DBInstance', logicalId)
+  );
 
   let instanceCreated = false;
   let createdResourceId: string | undefined;

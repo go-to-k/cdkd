@@ -172,15 +172,15 @@ describe('RDSProvider.resourceIdentity for another RDS type (go-to-k/cdkd#4655)'
 // would fail a live identity read too: the create response's resource id
 // rides on the failure's mark, and the deploy engine journals it unread.
 describe('the created-before-failure mark carries the create response\'s resource id (go-to-k/cdkd#4655)', () => {
-  const CLUSTER_PROPS = { DBClusterIdentifier: 'Orphan-Cluster', Engine: 'aurora-postgresql' };
+  const CLUSTER_PROPS = { DBClusterIdentifier: 'orphan-cluster', Engine: 'aurora-postgresql' };
   const INSTANCE_PROPS = {
-    DBInstanceIdentifier: 'Orphan-Db',
+    DBInstanceIdentifier: 'orphan-db',
     Engine: 'postgres',
     DBInstanceClass: 'db.t4g.micro',
   };
   const CREATES = [
-    ['AWS::RDS::DBCluster', CLUSTER_PROPS, 'Orphan-Cluster', 'cluster-CREATED'],
-    ['AWS::RDS::DBInstance', INSTANCE_PROPS, 'Orphan-Db', 'db-CREATED'],
+    ['AWS::RDS::DBCluster', CLUSTER_PROPS, 'orphan-cluster', 'cluster-CREATED'],
+    ['AWS::RDS::DBInstance', INSTANCE_PROPS, 'orphan-db', 'db-CREATED'],
   ] as const;
 
   beforeEach(() => {
@@ -282,7 +282,7 @@ describe('the created-before-failure mark carries the create response\'s resourc
     const error = await failureOf(
       new RDSProvider().create('Orphan', 'AWS::RDS::DBInstance', INSTANCE_PROPS)
     );
-    expect(createdBeforeFailure(error, 'Orphan', 'AWS::RDS::DBInstance')).toBe('Orphan-Db');
+    expect(createdBeforeFailure(error, 'Orphan', 'AWS::RDS::DBInstance')).toBe('orphan-db');
     expect(
       createdResourceIdentityBeforeFailure(error, 'Orphan', 'AWS::RDS::DBInstance')
     ).toBeUndefined();
@@ -301,7 +301,7 @@ describe('the created-before-failure mark carries the create response\'s resourc
     const provider = new RDSProvider();
     await failureOf(provider.create('Orphan', 'AWS::RDS::DBInstance', INSTANCE_PROPS));
     await expect(
-      provider.resourceIdentity('Orphan-Db', 'AWS::RDS::DBInstance', CTX)
+      provider.resourceIdentity('orphan-db', 'AWS::RDS::DBInstance', CTX)
     ).rejects.toThrow('not authorized');
   });
 });

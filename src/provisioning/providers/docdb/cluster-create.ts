@@ -18,6 +18,7 @@ import { coerceCfnBoolean } from '../../config-shape.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { storedName } from '../../stored-name.js';
 import { refuseRestoreFromItself } from '../../restore-source-guard.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
@@ -100,9 +101,11 @@ export function clusterCreatePreflight(
   }
   const globalClusterId = docdbGlobalClusterId(properties['GlobalClusterIdentifier']);
   const restore = readDocDBClusterRestore(properties, resourceType, logicalId);
-  const dbClusterIdentifier =
+  const dbClusterIdentifier = storedName(
+    'AWS::DocDB::DBCluster',
     (properties['DBClusterIdentifier'] as string | undefined) ||
-    generatedNameFor('AWS::DocDB::DBCluster', logicalId);
+      generatedNameFor('AWS::DocDB::DBCluster', logicalId)
+  );
   // ARNs are skipped: no account is known here, and AWS answers a self-restore by ARN with
   // AlreadyExists.
   if (!String(properties['SourceDBClusterIdentifier']).startsWith('arn:')) {

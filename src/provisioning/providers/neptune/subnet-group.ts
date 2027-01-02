@@ -8,6 +8,7 @@ import {
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { storedName } from '../../stored-name.js';
 import { clearOnUpdateRemoval } from '../../update-removal.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type {
@@ -35,9 +36,11 @@ export async function createDBSubnetGroup(
   this.logger.debug(`Creating Neptune DBSubnetGroup ${logicalId}`);
   const { tags } = subnetGroupCreatePreflight(logicalId, resourceType, properties);
 
-  const dbSubnetGroupName =
+  const dbSubnetGroupName = storedName(
+    'AWS::Neptune::DBSubnetGroup',
     (properties['DBSubnetGroupName'] as string | undefined) ||
-    generatedNameFor('AWS::Neptune::DBSubnetGroup', logicalId);
+      generatedNameFor('AWS::Neptune::DBSubnetGroup', logicalId)
+  );
 
   try {
     await this.getCreateClient().send(

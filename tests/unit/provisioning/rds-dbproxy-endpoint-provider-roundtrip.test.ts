@@ -39,7 +39,7 @@ import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import { ReplacementRulesRegistry } from '../../../src/analyzer/replacement-rules.js';
 
 const RESOURCE_TYPE = 'AWS::RDS::DBProxyEndpoint';
-const EP_NAME = 'MyEndpoint';
+const EP_NAME = 'myendpoint';
 const EP_ARN = 'arn:aws:rds:us-east-1:123456789012:db-proxy-endpoint:prx-EP-aaa';
 const EP_HOST = 'myendpoint.endpoint.proxy-abc.us-east-1.rds.amazonaws.com';
 

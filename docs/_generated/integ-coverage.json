@@ -1766,6 +1766,7 @@
         "cloudwatch-anomaly-detector",
         "codedeploy-lambda-deployment-group",
         "composite-stack",
+        "database-name-case",
         "deep-getatt-chains",
         "drift-cc-unset-keys",
         "drift-nested-unset-members",
@@ -1792,6 +1793,9 @@
         ],
         "composite-stack": [
           "l2"
+        ],
+        "database-name-case": [
+          "l1"
         ],
         "deep-getatt-chains": [
           "l1"
@@ -2108,6 +2112,7 @@
       "integs": [
         "cc-docdb-rotation",
         "cc-final-snapshot-handlers",
+        "database-name-case",
         "db-cluster-major-upgrade",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
@@ -2124,6 +2129,9 @@
         "cc-final-snapshot-handlers": [
           "l1",
           "literal"
+        ],
+        "database-name-case": [
+          "l1"
         ],
         "db-cluster-major-upgrade": [
           "l2",
@@ -2158,6 +2166,7 @@
     {
       "resourceType": "AWS::DocDB::DBInstance",
       "integs": [
+        "database-name-case",
         "db-cluster-major-upgrade",
         "docdb-fix-forward-orphan",
         "docdb-neptune",
@@ -2165,6 +2174,9 @@
         "lambda-esm-documentdb"
       ],
       "signals": {
+        "database-name-case": [
+          "l1"
+        ],
         "db-cluster-major-upgrade": [
           "l2",
           "literal"
@@ -2189,6 +2201,7 @@
       "integs": [
         "cc-docdb-rotation",
         "cc-final-snapshot-handlers",
+        "database-name-case",
         "db-cluster-major-upgrade",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
@@ -2204,6 +2217,9 @@
         "cc-final-snapshot-handlers": [
           "l1",
           "literal"
+        ],
+        "database-name-case": [
+          "l1"
         ],
         "db-cluster-major-upgrade": [
           "l2",
@@ -2751,6 +2767,7 @@
         "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "database-name-case",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -2955,6 +2972,9 @@
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "database-name-case": [
           "l2"
         ],
         "db-cluster-major-upgrade": [
@@ -3361,6 +3381,7 @@
         "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "database-name-case",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -3555,6 +3576,9 @@
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "database-name-case": [
           "l2"
         ],
         "db-cluster-major-upgrade": [
@@ -4030,6 +4054,7 @@
         "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "database-name-case",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -4221,6 +4246,9 @@
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "database-name-case": [
           "l2"
         ],
         "db-cluster-major-upgrade": [
@@ -4608,6 +4636,7 @@
         "create-only-resolved-move",
         "creation-policy-cfn-init",
         "cross-stack-move-holder",
+        "database-name-case",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -4811,6 +4840,9 @@
         ],
         "cross-stack-move-holder": [
           "l1"
+        ],
+        "database-name-case": [
+          "l2"
         ],
         "db-cluster-major-upgrade": [
           "l2"
@@ -5745,6 +5777,7 @@
         "create-only-resolved-move",
         "creation-policy-cfn-init",
         "cross-stack-move-holder",
+        "database-name-case",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -6002,6 +6035,9 @@
         ],
         "cross-stack-move-holder": [
           "l1"
+        ],
+        "database-name-case": [
+          "l2"
         ],
         "db-cluster-major-upgrade": [
           "l2"
@@ -6515,6 +6551,7 @@
         "create-only-resolved-move",
         "creation-policy-cfn-init",
         "cross-stack-move-holder",
+        "database-name-case",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -6708,6 +6745,9 @@
         ],
         "cross-stack-move-holder": [
           "l1"
+        ],
+        "database-name-case": [
+          "l2"
         ],
         "db-cluster-major-upgrade": [
           "l2"
@@ -7112,6 +7152,7 @@
         "create-only-resolved-move",
         "creation-policy-cfn-init",
         "cross-stack-move-holder",
+        "database-name-case",
         "db-cluster-major-upgrade",
         "declared-default-in-place",
         "deletion-ordering-complex",
@@ -7404,6 +7445,9 @@
         ],
         "cross-stack-move-holder": [
           "l1"
+        ],
+        "database-name-case": [
+          "l2"
         ],
         "db-cluster-major-upgrade": [
           "l2"
@@ -8009,6 +8053,7 @@
         "context-lookups",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "database-name-case",
         "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -8208,6 +8253,9 @@
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "database-name-case": [
           "l2"
         ],
         "db-cluster-major-upgrade": [
@@ -9307,6 +9355,7 @@
       "integs": [
         "cache-streaming",
         "cc-final-snapshot-handlers",
+        "database-name-case",
         "elasticache-snapshot-arns",
         "getatt-cache-kinesis-lambda-ec2"
       ],
@@ -9319,6 +9368,10 @@
           "l1",
           "l2",
           "literal"
+        ],
+        "database-name-case": [
+          "l1",
+          "l2"
         ],
         "elasticache-snapshot-arns": [
           "l1",
@@ -9337,6 +9390,7 @@
       "integs": [
         "cache-streaming",
         "cc-final-snapshot-handlers",
+        "database-name-case",
         "drift-no-snapshot-spellings",
         "elasticache-replicationgroup-getatt",
         "elasticache-snapshot-arns",
@@ -9348,6 +9402,10 @@
           "l2"
         ],
         "cc-final-snapshot-handlers": [
+          "l1",
+          "l2"
+        ],
+        "database-name-case": [
           "l1",
           "l2"
         ],
@@ -10699,6 +10757,7 @@
         "cross-stack-move-holder",
         "cross-stack-replace-consumer-rollback",
         "custom-resource-payload-types",
+        "database-name-case",
         "datasync-location-role",
         "declared-default-in-place",
         "deep-getatt-chains",
@@ -11053,6 +11112,9 @@
           "literal"
         ],
         "custom-resource-payload-types": [
+          "l2"
+        ],
+        "database-name-case": [
           "l2"
         ],
         "datasync-location-role": [
@@ -13931,6 +13993,7 @@
       "resourceType": "AWS::Neptune::DBCluster",
       "integs": [
         "cc-final-snapshot-handlers",
+        "database-name-case",
         "db-cluster-major-upgrade",
         "docdb-neptune",
         "neptune-cluster-port",
@@ -13941,6 +14004,9 @@
         "cc-final-snapshot-handlers": [
           "l1",
           "literal"
+        ],
+        "database-name-case": [
+          "l1"
         ],
         "db-cluster-major-upgrade": [
           "l1",
@@ -13965,6 +14031,7 @@
     {
       "resourceType": "AWS::Neptune::DBInstance",
       "integs": [
+        "database-name-case",
         "db-cluster-major-upgrade",
         "docdb-neptune",
         "neptune-cluster-port",
@@ -13972,6 +14039,9 @@
         "neptune-restore"
       ],
       "signals": {
+        "database-name-case": [
+          "l1"
+        ],
         "db-cluster-major-upgrade": [
           "l1",
           "literal"
@@ -13995,6 +14065,7 @@
       "resourceType": "AWS::Neptune::DBSubnetGroup",
       "integs": [
         "cc-final-snapshot-handlers",
+        "database-name-case",
         "db-cluster-major-upgrade",
         "docdb-neptune",
         "neptune-cluster-port",
@@ -14003,6 +14074,9 @@
       ],
       "signals": {
         "cc-final-snapshot-handlers": [
+          "l1"
+        ],
+        "database-name-case": [
           "l1"
         ],
         "db-cluster-major-upgrade": [
@@ -14052,6 +14126,7 @@
       "integs": [
         "cc-final-snapshot-handlers",
         "cc-rds-omissions",
+        "database-name-case",
         "getatt-rds-docdb-attributes",
         "global-cluster-and-force-options",
         "import-attribute-readback-final",
@@ -14073,6 +14148,9 @@
         ],
         "cc-rds-omissions": [
           "literal"
+        ],
+        "database-name-case": [
+          "l1"
         ],
         "getatt-rds-docdb-attributes": [
           "l1",
@@ -14127,6 +14205,7 @@
       "integs": [
         "cc-rds-instance-updates",
         "cc-rds-omissions",
+        "database-name-case",
         "final-snapshot-delete-parameters",
         "getatt-rds-docdb-attributes",
         "global-cluster-and-force-options",
@@ -14154,6 +14233,9 @@
         ],
         "cc-rds-omissions": [
           "literal"
+        ],
+        "database-name-case": [
+          "l1"
         ],
         "final-snapshot-delete-parameters": [
           "l1",
@@ -14234,12 +14316,16 @@
     {
       "resourceType": "AWS::RDS::DBProxy",
       "integs": [
-        "cc-to-sdk-reroute-common-types-11"
+        "cc-to-sdk-reroute-common-types-11",
+        "database-name-case"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-11": [
           "l1",
           "literal"
+        ],
+        "database-name-case": [
+          "l1"
         ]
       }
     },
@@ -14247,12 +14333,16 @@
       "resourceType": "AWS::RDS::DBProxyEndpoint",
       "integs": [
         "cc-to-sdk-reroute-common-types-11",
+        "database-name-case",
         "rds-aurora"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-11": [
           "l1",
           "literal"
+        ],
+        "database-name-case": [
+          "l1"
         ],
         "rds-aurora": [
           "literal"
@@ -14265,6 +14355,7 @@
         "cc-final-snapshot-handlers",
         "cc-rds-instance-updates",
         "cc-rds-omissions",
+        "database-name-case",
         "getatt-rds-docdb-attributes",
         "import-attribute-readback-final",
         "list-parameters",
@@ -14297,6 +14388,9 @@
         ],
         "cc-rds-omissions": [
           "literal"
+        ],
+        "database-name-case": [
+          "l1"
         ],
         "getatt-rds-docdb-attributes": [
           "l1"

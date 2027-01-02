@@ -70,17 +70,17 @@ import {
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 
 const PROXY_TYPE = 'AWS::RDS::DBProxy';
-const PROXY_NAME = 'AuroraProxy';
+const PROXY_NAME = 'auroraproxy';
 const PROXY_PROPS = {
   DBProxyName: PROXY_NAME,
   EngineFamily: 'MYSQL',
   Auth: [{ AuthScheme: 'SECRETS', SecretArn: 'arn:aws:secretsmanager:us-east-1:123:secret:db' }],
-  RoleArn: 'arn:aws:iam::123456789012:role/AuroraProxyRole',
+  RoleArn: 'arn:aws:iam::123456789012:role/auroraproxyRole',
   VpcSubnetIds: ['subnet-a', 'subnet-b'],
 };
 
 const EP_TYPE = 'AWS::RDS::DBProxyEndpoint';
-const EP_NAME = 'MyEndpoint';
+const EP_NAME = 'myendpoint';
 const EP_PROPS = {
   DBProxyName: PROXY_NAME,
   DBProxyEndpointName: EP_NAME,

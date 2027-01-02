@@ -20,6 +20,7 @@ import { CdkdError } from '../utils/error-handler.js';
 import { markNonRetryable } from './retryable-errors.js';
 import { reverseReplacementRewrittenNameTypes } from './replacement-name-holder.js';
 import { explicitNamePropertyFor } from '../provisioning/resource-name.js';
+import { storedName } from '../provisioning/stored-name.js';
 import {
   isStatefulRecreateTargetForReplace,
   type StatefulReason,
@@ -252,7 +253,9 @@ function recreateKeepsPhysicalId(
   const properties = resource.Properties ?? {};
   if (!Object.hasOwn(properties, property)) return false;
   const name = properties[property];
-  return typeof name === 'string' && name !== '' && record.physicalId === name;
+  return (
+    typeof name === 'string' && name !== '' && record.physicalId === storedName(resource.Type, name)
+  );
 }
 
 export async function syntheticCreateOnlyOf(type: string): Promise<SyntheticCreateOnly> {

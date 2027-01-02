@@ -13,6 +13,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { storedName } from '../../stored-name.js';
 import { refuseRestoreFromItself } from '../../restore-source-guard.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
@@ -53,9 +54,11 @@ export function clusterCreatePreflight(
     stateBorne: context?.replayingState === true,
   });
   const restore = readClusterRestore(properties, resourceType, logicalId);
-  const dbClusterIdentifier =
+  const dbClusterIdentifier = storedName(
+    'AWS::Neptune::DBCluster',
     (properties['DBClusterIdentifier'] as string | undefined) ||
-    generatedNameFor('AWS::Neptune::DBCluster', logicalId);
+      generatedNameFor('AWS::Neptune::DBCluster', logicalId)
+  );
   // ARNs are skipped: no account is known here, and AWS answers a self-restore by ARN with
   // AlreadyExists.
   if (!String(properties['SourceDBClusterIdentifier']).startsWith('arn:')) {

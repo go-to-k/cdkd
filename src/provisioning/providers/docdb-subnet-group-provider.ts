@@ -10,6 +10,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { generatedNameFor } from '../resource-name.js';
+import { storedName } from '../stored-name.js';
 import { clearOnUpdateRemoval } from '../update-removal.js';
 import { resolveExplicitPhysicalId } from '../import-helpers.js';
 import type {
@@ -127,9 +128,11 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
     const { tags } = this.createPreflight(logicalId, resourceType, properties, context);
     this.logger.debug(safeMsg`Creating DocDB DBSubnetGroup ${logicalId}`);
 
-    const dbSubnetGroupName =
+    const dbSubnetGroupName = storedName(
+      'AWS::DocDB::DBSubnetGroup',
       (properties['DBSubnetGroupName'] as string | undefined) ||
-      generatedNameFor('AWS::DocDB::DBSubnetGroup', logicalId);
+        generatedNameFor('AWS::DocDB::DBSubnetGroup', logicalId)
+    );
 
     try {
       await this.getCreateClient().send(

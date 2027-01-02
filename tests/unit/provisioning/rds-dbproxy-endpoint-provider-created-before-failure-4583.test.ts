@@ -40,9 +40,9 @@ import {
 } from '../../../src/provisioning/created-resource-sink.js';
 
 const TYPE = 'AWS::RDS::DBProxyEndpoint';
-const EP_NAME = 'MyEndpoint';
+const EP_NAME = 'myendpoint';
 const PROPS = {
-  DBProxyName: 'AuroraProxy',
+  DBProxyName: 'auroraproxy',
   DBProxyEndpointName: EP_NAME,
   VpcSubnetIds: ['subnet-a', 'subnet-b'],
 };

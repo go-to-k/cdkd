@@ -12,6 +12,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { clearOnUpdateRemoval } from '../../update-removal.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { storedName } from '../../stored-name.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
 import {
@@ -45,9 +46,11 @@ export async function createSubnetGroup(
   this.logger.debug(`Creating CacheSubnetGroup ${logicalId}`);
   const { tags } = subnetGroupCreatePreflight(logicalId, resourceType, properties);
 
-  const cacheSubnetGroupName =
+  const cacheSubnetGroupName = storedName(
+    'AWS::ElastiCache::SubnetGroup',
     (properties['CacheSubnetGroupName'] as string | undefined) ||
-    generatedNameFor('AWS::ElastiCache::SubnetGroup', logicalId);
+      generatedNameFor('AWS::ElastiCache::SubnetGroup', logicalId)
+  );
 
   try {
     await this.getCreateClient().send(

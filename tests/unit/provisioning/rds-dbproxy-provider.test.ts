@@ -43,10 +43,10 @@ import { ReplacementRulesRegistry } from '../../../src/analyzer/replacement-rule
 import { createSecretMasker, SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 
 const RESOURCE_TYPE = 'AWS::RDS::DBProxy';
-const PROXY_NAME = 'AuroraProxy';
+const PROXY_NAME = 'auroraproxy';
 const PROXY_ARN = 'arn:aws:rds:us-east-1:123456789012:db-proxy:prx-aaaa';
 const PROXY_ENDPOINT = 'auroraproxy.proxy-abcdef.us-east-1.rds.amazonaws.com';
-const ROLE_ARN = 'arn:aws:iam::123456789012:role/AuroraProxyRole';
+const ROLE_ARN = 'arn:aws:iam::123456789012:role/auroraproxyRole';
 // The DescribeDBProxies answer update() polls for after ModifyDBProxy.
 const AVAILABLE_AFTER_MODIFY = {
   DBProxies: [{ DBProxyName: PROXY_NAME, DBProxyArn: PROXY_ARN, Status: 'available' }],

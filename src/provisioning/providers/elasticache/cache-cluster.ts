@@ -22,6 +22,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { storedName } from '../../stored-name.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
@@ -54,9 +55,11 @@ export async function createCacheCluster(
   this.logger.debug(`Creating CacheCluster ${logicalId}`);
   const { tags } = cacheClusterCreatePreflight(logicalId, resourceType, properties);
 
-  const cacheClusterId =
+  const cacheClusterId = storedName(
+    'AWS::ElastiCache::CacheCluster',
     (properties['ClusterName'] as string | undefined) ||
-    generatedNameFor('AWS::ElastiCache::CacheCluster', logicalId);
+      generatedNameFor('AWS::ElastiCache::CacheCluster', logicalId)
+  );
 
   let clusterCreated = false;
   try {

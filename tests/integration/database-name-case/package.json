@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-database-name-case",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ref of a database or cache whose declared name has upper-case letters: an alarm must name what AWS stores (issue #9987)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.269.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

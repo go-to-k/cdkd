@@ -40,12 +40,12 @@ import {
 } from '../../../src/provisioning/created-resource-sink.js';
 
 const TYPE = 'AWS::RDS::DBProxy';
-const PROXY_NAME = 'AuroraProxy';
+const PROXY_NAME = 'auroraproxy';
 const PROPS = {
   DBProxyName: PROXY_NAME,
   EngineFamily: 'MYSQL',
   Auth: [{ AuthScheme: 'SECRETS', SecretArn: 'arn:aws:secretsmanager:us-east-1:123:secret:db' }],
-  RoleArn: 'arn:aws:iam::123456789012:role/AuroraProxyRole',
+  RoleArn: 'arn:aws:iam::123456789012:role/auroraproxyRole',
   VpcSubnetIds: ['subnet-a', 'subnet-b'],
 };
 

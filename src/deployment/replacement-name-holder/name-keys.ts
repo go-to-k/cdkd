@@ -308,6 +308,8 @@ export const CASE_INSENSITIVE_NAME_TYPES: ReadonlySet<string> = new Set([
   'AWS::Neptune::DBSubnetGroup',
   'AWS::RDS::DBCluster',
   'AWS::RDS::DBInstance',
+  'AWS::RDS::DBProxy',
+  'AWS::RDS::DBProxyEndpoint',
   'AWS::RDS::DBSubnetGroup',
 ]);
 

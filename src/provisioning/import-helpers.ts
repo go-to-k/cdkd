@@ -7,6 +7,7 @@ import {
   SECRET_REF_MAX_CODE_POINTS,
 } from '../utils/display-safe.js';
 import { commandHole, pasteableCommand } from '../utils/pasteable-command.js';
+import { storedName } from './stored-name.js';
 import { COMPOSITE_ID_SEPARATOR, logicalIdShown, resourceTypeShown } from './composite-id.js';
 
 /** A logical id is template text: unguarded in a pasted command, `;`, `$( )` or `'` would execute. */
@@ -127,7 +128,7 @@ export function resolveExplicitPhysicalId(
   if (input.knownPhysicalId) return input.knownPhysicalId;
   if (nameProperty) {
     const name = readNameProperty(input, nameProperty);
-    if (name) return name;
+    if (name) return storedName(input.resourceType, name);
   }
   return undefined;
 }

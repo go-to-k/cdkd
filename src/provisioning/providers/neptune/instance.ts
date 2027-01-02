@@ -16,6 +16,7 @@ import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { storedName } from '../../stored-name.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type {
   CreateContext,
@@ -87,9 +88,11 @@ export async function createDBInstance(
     { replayingState }
   );
 
-  const dbInstanceIdentifier =
+  const dbInstanceIdentifier = storedName(
+    'AWS::Neptune::DBInstance',
     (properties['DBInstanceIdentifier'] as string | undefined) ||
-    generatedNameFor('AWS::Neptune::DBInstance', logicalId);
+      generatedNameFor('AWS::Neptune::DBInstance', logicalId)
+  );
 
   let instanceCreated = false;
   let createdResourceId: string | undefined;

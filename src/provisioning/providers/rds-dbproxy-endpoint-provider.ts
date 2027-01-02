@@ -23,6 +23,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { ProvisioningError, ResourceUpdateNotSupportedError } from '../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { generatedNameFor } from '../resource-name.js';
+import { storedName } from '../stored-name.js';
 import { normalizeAwsTagsToCfn, resolveExplicitPhysicalId } from '../import-helpers.js';
 import {
   planTagDiff,
@@ -167,9 +168,11 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
         logicalId
       );
     }
-    const dbProxyEndpointName =
-      (properties['DBProxyEndpointName'] as string | undefined) ??
-      generatedNameFor('AWS::RDS::DBProxyEndpoint', logicalId);
+    const dbProxyEndpointName = storedName(
+      'AWS::RDS::DBProxyEndpoint',
+      (properties['DBProxyEndpointName'] as string | undefined) ||
+        generatedNameFor('AWS::RDS::DBProxyEndpoint', logicalId)
+    );
     const vpcSubnetIds = properties['VpcSubnetIds'] as string[] | undefined;
     if (!vpcSubnetIds || vpcSubnetIds.length === 0) {
       throw new ProvisioningError(

@@ -616,6 +616,8 @@ describe('the case-insensitive name spaces are a reviewed list', () => {
       'AWS::Neptune::DBSubnetGroup',
       'AWS::RDS::DBCluster',
       'AWS::RDS::DBInstance',
+      'AWS::RDS::DBProxy',
+      'AWS::RDS::DBProxyEndpoint',
       'AWS::RDS::DBSubnetGroup',
     ]);
   });
