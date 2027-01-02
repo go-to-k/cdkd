@@ -5,12 +5,12 @@ import {
 } from '@aws-sdk/client-api-gateway';
 import type { APIGatewayClient, GetStageCommandOutput } from '@aws-sdk/client-api-gateway';
 import type { ApiGatewayV2Client } from '@aws-sdk/client-apigatewayv2';
-import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
 import { getStackRecords } from '../../../deployment/stack-records-scope.js';
 import { KeyedLine } from '../../keyed-line.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { STAGE_REFERENTS } from './removal-restore.js';
 import { isPlainObjectBlock } from './shared.js';
+import { webSocketClient, webSocketStageCalls } from './websocket-stage-calls.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
@@ -67,7 +67,7 @@ const STAGE_API_KEYS = {
   'AWS::ApiGatewayV2::Stage': 'ApiId',
 } as const;
 
-interface HoldingStage {
+export interface HoldingStage {
   readonly logicalId: string;
   readonly resourceType: keyof typeof STAGE_API_KEYS;
   readonly apiId: string;
@@ -98,7 +98,7 @@ export function stackStagesNotDeclaring(referent: StageReferent): HoldingStage[]
   return stages;
 }
 
-interface StageCalls {
+export interface StageCalls {
   readonly held: () => Promise<string | undefined>;
   readonly detach: () => Promise<void>;
 }
@@ -114,21 +114,6 @@ function restStageCalls(
     held: async () => liveHeldId(referent.kind, await client.send(new GetStageCommand(address))),
     detach: async () => {
       await client.send(new UpdateStageCommand({ ...address, patchOperations: [{ ...detach }] }));
-    },
-  };
-}
-
-async function webSocketStageCalls(
-  client: ApiGatewayV2Client,
-  stage: HoldingStage
-): Promise<StageCalls> {
-  const { GetStageCommand: GetV2StageCommand, UpdateStageCommand: UpdateV2StageCommand } =
-    await import('@aws-sdk/client-apigatewayv2');
-  const address = { ApiId: stage.apiId, StageName: stage.stageName };
-  return {
-    held: async () => (await client.send(new GetV2StageCommand(address))).ClientCertificateId,
-    detach: async () => {
-      await client.send(new UpdateV2StageCommand({ ...address, ClientCertificateId: '' }));
     },
   };
 }
@@ -168,14 +153,6 @@ async function detachStage(
       `removed from the stack can be deleted (its template declares none).`
   );
   return true;
-}
-
-async function webSocketClient(client: APIGatewayClient): Promise<ApiGatewayV2Client> {
-  const { ApiGatewayV2Client } = await import('@aws-sdk/client-apigatewayv2');
-  return new ApiGatewayV2Client({
-    ...ambientClientDefaults(),
-    region: await client.config.region(),
-  });
 }
 
 export async function detachStackStages(
