@@ -191,8 +191,14 @@ expect "the older record of DaxGroup" "$(pid DaxGroup)" "CdkdNameCase-DaxGroup"
 CACHE_GROUP_ARN="$(aws elasticache describe-cache-subnet-groups --cache-subnet-group-name cdkdnamecase-cachegroup --region "${REGION}" --query 'CacheSubnetGroups[0].ARN' --output text)"
 aws elasticache add-tags-to-resource --resource-name "${CACHE_GROUP_ARN}" --tags Key=kept,Value=yes --region "${REGION}" >/dev/null
 export CDKD_TEST_UPDATE=true CDKD_TEST_RENAME=true
-node "${LOCAL_DIST}" import "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes \
-  --resource CacheGroupRenamed=cdkdnamecase-cachegroup --resource DaxGroupRenamed=cdkdnamecase-daxgroup
+if ! IMPORT_OUT="$(node "${LOCAL_DIST}" import "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes \
+  --resource CacheGroupRenamed=cdkdnamecase-cachegroup --resource DaxGroupRenamed=cdkdnamecase-daxgroup 2>&1)"; then
+  echo "${IMPORT_OUT}" >&2
+  echo "FAIL: the import of the renamed groups failed" >&2
+  exit 1
+fi
+echo "${IMPORT_OUT}"
+! grep -qE 'differs? from the template in AWS.*SubnetGroupName' <<<"${IMPORT_OUT}" || { echo "FAIL: the import reports a name that differs only in case" >&2; exit 1; }
 load_state
 for group in CacheGroup DaxGroup; do
   expect "the imported record of ${group}Renamed" "$(pid "${group}Renamed")" "CdkdNameCase-${group}"

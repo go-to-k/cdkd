@@ -15,7 +15,10 @@
   again, until it is replaced, and a `Ref` to it gives that case. A new RDS,
   DocumentDB or Neptune cluster that reads such a subnet group still works,
   because cdkd sends the lower-case name, unless cdkd creates that cluster
-  through Cloud Control. To correct an alarm on such a resource, write the lower-case name in
-  the alarm. cdkd treats both spellings as one resource wherever it decides
-  whether another record still holds it, so a deploy, a rollback or a cleanup
-  does not delete it over a difference in case.
+  through Cloud Control. To correct an alarm on such a resource, write the
+  lower-case name in the alarm. cdkd treats both spellings as one resource
+  wherever it decides whether another record still holds it, so a deploy, a
+  rollback or a cleanup does not delete it over a difference in case. `cdkd drift`
+  and `cdkd import` no longer report such a resource as different from its
+  template because AWS shows its name in lower case, and changing only the case
+  of the name in the template no longer plans a replacement.
