@@ -50,7 +50,7 @@ const DELAYS_MS = [5_000, 10_000, 20_000] as const;
 const STOP_POLL_MS = 500;
 /** For a refusal in no known wording: a service sees a dropped reference within seconds. */
 const UNWORDED_DELAYS_MS = [5_000, 8_000, 15_000] as const;
-/** CloudFormation sends a delete refused with a conflict again after the same waits as a create. */
+/** The waits CloudFormation makes before it sends a conflicting delete again, as for a create. */
 export const DELETE_CONFLICT_RESEND_DELAYS_MS = CREATE_CONFLICT_RESEND_DELAYS_MS;
 /** A dependent that let go longer ago does not explain a refusal. */
 const UNWORDED_WINDOW_MS = 300_000;

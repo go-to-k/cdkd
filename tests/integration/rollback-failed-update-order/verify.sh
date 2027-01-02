@@ -34,7 +34,7 @@ LOG_DIR="$(mktemp -d)"
 state_key() { echo "cdkd/$1/${REGION}/state.json"; }
 cleanup_stack() {
   if aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(state_key "$1")" >/dev/null 2>&1; then
-    node "${LOCAL_DIST}" state destroy "$1" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >/dev/null 2>&1
+    node "${LOCAL_DIST}" state destroy "$1" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
   for file in lock.json rollback-journal.json; do
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/$1/${REGION}/${file}" >/dev/null 2>&1
@@ -91,7 +91,7 @@ first_deploy() {
     return 1
   fi
   local status
-  status="$(aws ecs describe-clusters --clusters "${FIRST_CLUSTER}" --region "${REGION}" --query 'clusters[0].status' --output text)"
+  status="$(aws ecs describe-clusters --clusters "${FIRST_CLUSTER}" --region "${REGION}" --query 'clusters[0].status' --output text)" || return 1
   if [ "${status}" != "INACTIVE" ] && [ "${status}" != "None" ]; then
     echo "FAIL: the rollback left cluster ${FIRST_CLUSTER} '${status}' (issue #10008)" >&2
     return 1
@@ -153,7 +153,7 @@ if [ "${ORDER_RC}" -ne 0 ] || [ "${FIRST_RC}" -ne 0 ]; then
   exit 1
 fi
 
-node "${LOCAL_DIST}" state destroy "${FIRST}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >/dev/null 2>&1 || true
+node "${LOCAL_DIST}" state destroy "${FIRST}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1 || true
 for stack in "${ORDER}" "${FIRST}"; do
   assert_gone "state of ${stack} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(state_key "${stack}")"
 done
