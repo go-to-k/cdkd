@@ -7,6 +7,8 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { supersededAfterRollback } from '../../../src/deployment/superseded-resources.js';
+import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import {
   CR,
   createdWorld,
@@ -60,7 +62,7 @@ interface Case {
 
 const SSM = 'AWS::SSM::Parameter';
 
-function build(c: Case): { world: World; r: string; rId: string; xId: string } {
+function build(c: Case, sameHandler = false): { world: World; r: string; rId: string; xId: string } {
   const world =
     c.kind === 'split' ? splitWorld() : c.kind === 'created' ? createdWorld() : oneStepWorld();
   if (c.kind === 'readopt') {
@@ -111,10 +113,8 @@ function build(c: Case): { world: World; r: string; rId: string; xId: string } {
     world.movesTo = { Y: rId };
   }
   if (c.extra === 'same-id-r-fails' || c.extra === 'same-id-s-fails') {
-    const s = {
-      ...reader(rId, xId, CR),
-      properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:other', Target: xId },
-    };
+    const s = reader(rId, xId, CR);
+    if (!sameHandler) s.properties = { ...s.properties, ServiceToken: 'arn:aws:lambda:us-east-1:1:function:other' };
     world.state.S = s;
     world.ops.push({
       logicalId: 'S',
@@ -192,6 +192,105 @@ for (const kind of ['split', 'one-step', 'delete-first', 'readopt', 'created'] a
 }
 
 describe('the moved-id cleanup ahead of the steps, over every shape (#9641)', () => {
+  it.each([
+    ['Old', '***'],
+    ['Renamed', 'fn'],
+  ])('settles a masked permission once after deleting %s', (logicalId, functionName) => {
+    const state = reader('shared', 'x-new-2', 'AWS::Lambda::Permission');
+    const entry = {
+      logicalId: 'Old',
+      supersededAt: 1,
+      state: { ...state, properties: { FunctionName: '***' } },
+    };
+    const cleanup = segmentCleanupOptions(true, { supersededResources: [entry] });
+    const deleted = {
+      ...entry,
+      logicalId,
+      state: { ...state, properties: { FunctionName: functionName } },
+    };
+    expect(cleanup.onSupersededSettled(deleted)).toBe(true);
+    expect(cleanup.listedCopies()).toEqual([]);
+    expect(cleanup.onSupersededSettled(deleted)).toBe(false);
+  });
+
+  it.each(['Reader', 'S'])(
+    'settles both state lists but keeps another handler listed under %s',
+    (logicalId) => {
+      const first = {
+        logicalId: 'Reader',
+        supersededAt: 1,
+        state: reader('shared', 'x-new-2', CR),
+      };
+      const second = {
+        logicalId,
+        supersededAt: 1,
+        state: { ...first.state, properties: { ServiceToken: 'other', Target: 'x-new-2' } },
+      };
+      const saved = supersededAfterRollback(
+        { supersededResources: [first] },
+        { supersededResources: [second] },
+        {}
+      );
+      expect(saved.supersededResources).toEqual([first, second]);
+      const cleanup = segmentCleanupOptions(
+        true,
+        { supersededResources: [first] },
+        {
+          supersededResources: [structuredClone(first), second],
+        }
+      );
+      expect(cleanup.onSupersededSettled(first)).toBe(true);
+      expect(cleanup.listedCopies()).toEqual([second]);
+      expect(cleanup.onSupersededSettled(first)).toBe(false);
+    }
+  );
+
+  it('settles another logical id when its scope proves that it names the deleted copy', () => {
+    const state = reader('shared', 'x-new-2', SSM);
+    const entry = { logicalId: 'Old', supersededAt: 1, state };
+    const cleanup = segmentCleanupOptions(true, { supersededResources: [entry] });
+    expect(cleanup.onSupersededSettled({ ...entry, logicalId: 'Renamed' })).toBe(true);
+    expect(cleanup.listedCopies()).toEqual([]);
+  });
+
+  it.each([
+    ['same-id-r-fails', false],
+    ['same-id-s-fails', false],
+    ['same-id-r-fails', true],
+    ['same-id-s-fails', true],
+    ['both-deleted', false],
+    ['both-deleted', true],
+  ] as const)(
+    'keeps X until both readers delete their copies (%s, shared handler %s)',
+    async (outcome, sameHandler) => {
+      const { world, r, rId, xId } = build({
+        kind: 'split',
+        shape: 'R-X',
+        failCleanup: false,
+        interrupt: 'none',
+        takeR: false,
+        extra: outcome === 'both-deleted' ? 'same-id-r-fails' : outcome,
+        orphaned: false,
+      }, sameHandler);
+      if (outcome === 'both-deleted') world.failDelete = [];
+      await replay(world);
+      if (outcome === 'both-deleted') {
+        expect(world.deleted).toEqual(
+          expect.arrayContaining([`${r}:${rId}`, `S:${rId}`, `X:${xId}`])
+        );
+        expect(listed(world)).toEqual([]);
+        return;
+      }
+      const failed = outcome === 'same-id-r-fails' ? r : 'S';
+      const succeeded = failed === r ? 'S' : r;
+      expect(world.deleted).toContain(`${succeeded}:${rId}`);
+      expect(world.deleted).not.toContain(`X:${xId}`);
+      expect(listed(world)).toContain(`${failed}:${rId}`);
+      expect(listed(world)).not.toContain(`${succeeded}:${rId}`);
+      expect(listed(world)).toContain(`X:${xId}`);
+    }
+  );
+
   it('only adds deletes main kept, never under a live reader or a record, none after a Ctrl-C', async () => {
     const tally = { fixed: 0, asMain: 0, converged: 0, held: 0, interrupted: 0, extras: 0 };
     for (const c of cases) {
