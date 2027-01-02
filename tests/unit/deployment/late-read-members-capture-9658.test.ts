@@ -104,6 +104,8 @@ const CASES: [string, string, string, unknown, unknown, unknown, boolean][] = [
   [BUDGET, 'Budget', 'empty operands', budget({ ...REGION, And: [], Or: [] }), budget(REGION), budget(REGION), true],
   [BUDGET, 'Budget', 'nested empty operands', budget({ Not: { ...REGION, And: [] } }), budget({ Not: REGION }), budget(REGION), true],
   [BUDGET, 'Budget', 'a filter of empty operands alone', budget({ And: [] }), { BudgetType: 'COST' }, { BudgetType: 'USAGE' }, true],
+  [GROUP, 'AvailabilityZones', 'the zones of the subnets', [], ['us-east-1a'], ['us-east-1a'], true],
+  [GROUP, 'AvailabilityZones', 'the zones of the subnets, for an omitted list', [], ['us-east-1a'], undefined, true],
   [BUDGET, 'Budget', 'a filter AWS still holds', budget({ And: [] }), budget(REGION), budget(REGION), false],
   [BUDGET, 'Budget', 'the operands an empty list replaced', budget({ And: [] }), budget({ And: [REGION, REGION] }), budget({ And: [REGION, REGION] }), false],
   [BUCKET, 'WebsiteConfiguration', 'the entries an empty list replaced', { IndexDocument: 'i', RoutingRules: [] }, { IndexDocument: 'i', RoutingRules: [{}] }, { IndexDocument: 'i', RoutingRules: [{}] }, false],
