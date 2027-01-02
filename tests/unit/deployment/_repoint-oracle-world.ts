@@ -80,6 +80,10 @@ export interface Outcome {
   heldStart?: Record<string, { properties?: unknown; dependencies?: string[] }>;
   /** `<logicalId>:<physicalId>` of each copy the top-level record lists after the run. */
   listedAfter?: string[];
+  /** Saved dependencies of the copies still listed, keyed by logical and physical id. */
+  listedReads?: Record<string, readonly string[]>;
+  /** The top stack's surviving records, including refused readers. */
+  resourcesAfter?: StackState['resources'] | undefined;
 }
 
 const clone = <T>(v: T): T => structuredClone(v);

@@ -479,14 +479,18 @@ async function printPass(ctx: RollbackPlanPreviewContext, walk: PlanWalk): Promi
         // What the plan knows of the row stays shown, bar a skip a move makes false.
         if (hold === 'in-use' || hold === 'held') logger.info(heldLabel(item, hold));
         else if (!relabels(item, moved)) {
-          logger.info(holdLabel(actionLabel(item, options.skipFinalSnapshot === true), hold));
+          logger.info(
+            holdLabel(actionLabel(item, options.skipFinalSnapshot === true), held.displayed(item))
+          );
         }
       } else if (hold !== undefined && hold !== 'runtime' && hold !== 'kept-listed') {
         logger.info(heldLabel(item, hold));
         for (const line of after) logger.info(line);
         continue;
       } else if (!relabels(item, moved)) {
-        logger.info(holdLabel(actionLabel(item, options.skipFinalSnapshot === true), hold));
+        logger.info(
+          holdLabel(actionLabel(item, options.skipFinalSnapshot === true), held.displayed(item))
+        );
       }
       for (const line of after) logger.info(line);
       const thisTail = itemTail;

@@ -80,9 +80,11 @@ export function planRollback(
     moves === undefined
       ? journaled
       : journaled.map((op) => withRecreatedId(op, stateResources, moves));
+  const deleteNewAfter = new Map<CompletedOperation, number>();
   const listed = new Set<CompletedOperation>();
   const ordered: CompletedOperation[] = [];
   for (const step of replaySteps(operations, stateResources, orphanLogicalIds, undefined, moves)) {
+    if (step.part === 'delete-new') deleteNewAfter.set(step.op, ordered.length);
     if (listed.has(step.op)) continue;
     listed.add(step.op);
     ordered.push(step.op);
@@ -97,6 +99,7 @@ export function planRollback(
     }
   }
   return ordered.map((op) => {
+    const deleteAt = deleteNewAfter.get(op);
     const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, moves);
     const reverses = action === 'reverse-replacement' || action === 'reverse-replacement-readopt';
     const keepsNewKey =
@@ -113,6 +116,7 @@ export function planRollback(
       }),
       op,
       action,
+      ...(deleteAt !== undefined && { deleteNewAfter: deleteAt }),
       replacement: isReplacementOp(op),
       effectiveProvisionedBy: effectiveProvisionedBy(
         stateResources[op.logicalId],

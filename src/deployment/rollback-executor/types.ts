@@ -326,6 +326,8 @@ export interface FailedOpPlanItem extends PlannedRoute {
 }
 
 export interface RollbackPlanItem extends PlannedRoute {
+  /** For a split reversal, how many plan rows run before the new copy's delete. */
+  deleteNewAfter?: number;
   op: CompletedOperation;
   action: RollbackActionKind;
   replacement: boolean;

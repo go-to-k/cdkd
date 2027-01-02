@@ -13,6 +13,7 @@ import {
   isReplacementOp,
   movedIdLeftForCleanup,
   orphanedReaderRefs,
+  revertReferences,
 } from '../../../deployment/rollback-executor/plan.js';
 import {
   heldBehind,
@@ -295,6 +296,15 @@ const UNPROVEN_ROWS = new WeakSet<SupersededResourceRecord>();
  */
 export type PlannedHold = 'held' | 'in-use' | 'kept-listed' | 'runtime';
 
+class PredictedHolds extends Map<RollbackPlanItem, PlannedHold> {
+  readonly failedReaders = new Set<RollbackPlanItem>();
+
+  // A refused reader decides the label, but changing the walk would change which children are read.
+  displayed(item: RollbackPlanItem): PlannedHold | undefined {
+    return this.failedReaders.has(item) ? 'kept-listed' : this.get(item);
+  }
+}
+
 /** The plan assumes every op succeeds; skips and refusals leave a replacement unrestored. */
 const SKIPS: ReadonlySet<string> = new Set([
   'unrecoverable-delete',
@@ -318,7 +328,7 @@ export function predictHolds(args: {
   nested: boolean;
   /** Whether a write of this run came before (a failed-op pass, an earlier segment); set here. */
   wrote?: { value: boolean };
-}): Map<RollbackPlanItem, PlannedHold> {
+}): PredictedHolds {
   const { plan, listed, orphanLogicalIds, nested } = args;
   // The records as the run leaves them step by step: a restore takes the old record back, a
   // created resource's delete drops it, and a kept copy stays.
@@ -349,8 +359,8 @@ export function predictHolds(args: {
   const runtimeIds = new Set<string>();
   const kept = new Set<string>();
   // Ops the run fails, whose records keep naming what they read (replay-scope.ts `blocking`).
-  const failing = new Set<string>();
-  const out = new Map<RollbackPlanItem, PlannedHold>();
+  const failing = new Set<CompletedOperation>();
+  const out = new PredictedHolds();
   const attempts = args.failedOps.flatMap((f) => attemptReadsReader(f) ?? []);
   const readersOf = (op: CompletedOperation): NewCopyReaders | 'runtime' => {
     const listedReaders = listedCopyReaders(op.logicalId, listed, view, restored);
@@ -407,7 +417,27 @@ export function predictHolds(args: {
       recordSuperseded: () => undefined,
     };
   };
-  for (const item of plan) {
+  // Only the label uses these copies. Adding them to the walk would change nested stack reads.
+  const keptForFailure: SupersededResourceRecord[] = [];
+  const deletes = new Map<number, Array<{ item: RollbackPlanItem; state: ResourceState }>>();
+  const hasFailedReader = (target: string, split: boolean): boolean =>
+    [...failing].some((op) => {
+      if (op.logicalId === target) return false;
+      // Only a split delete checks both records of a failed revert (replay-completed.ts).
+      if (split) return revertReferences(op, view).has(target);
+      return view[op.logicalId]?.dependencies?.includes(target) === true;
+    });
+  const labelDelete = (item: RollbackPlanItem, state: ResourceState): void => {
+    const id = item.op.logicalId;
+    if (
+      !hasFailedReader(id, item.deleteNewAfter !== undefined) &&
+      listedCopyReaders(id, keptForFailure, view, restored).length === 0
+    )
+      return;
+    out.failedReaders.add(item);
+    keptForFailure.push({ logicalId: id, supersededAt: 0, state });
+  };
+  for (const [index, item] of plan.entries()) {
     const { op, action } = item;
     const current = view[op.logicalId];
     let hold: PlannedHold | undefined;
@@ -434,14 +464,16 @@ export function predictHolds(args: {
         else {
           const order = reversalOrder(op, current, readers, blockers.get(op));
           const verdict = reversalVerdict(readers, current, order.deletedFirst);
-          // A row the run fails still reads the new copy: refused before a delete-first or an
-          // unrecordable keep (delete-first-readers.ts `refuseRemovingFailedReadersCopy`).
-          const refused =
-            !rollbackRetainsNewResource(current) &&
-            (order.deletedFirst || !canRecordSuperseded(current, {})) &&
-            [...failing].some(
-              (id) => id !== op.logicalId && view[id]?.dependencies?.includes(op.logicalId) === true
-            );
+          const retained = rollbackRetainsNewResource(current);
+          const canList = !order.deletedFirst && canRecordSuperseded(current, {});
+          const refused = !retained && !canList && hasFailedReader(op.logicalId, false);
+          if (!retained && canList && verdict.kind === 'proceed') {
+            // A split reversal prints once, but a reader can fail between re-creation and delete.
+            if (item.deleteNewAfter !== undefined) {
+              const at = item.deleteNewAfter;
+              deletes.set(at, [...(deletes.get(at) ?? []), { item, state: current }]);
+            } else labelDelete(item, current);
+          }
           hold = refused
             ? 'in-use'
             : verdict.kind === 'proceed'
@@ -467,7 +499,7 @@ export function predictHolds(args: {
     if (hold !== undefined) out.set(item, hold);
     // replay-completed.ts: a kept created resource and a held reversal both keep what they read.
     if (hold === 'held') kept.add(op.logicalId);
-    if (hold === 'in-use' || action.startsWith('refuse-')) failing.add(op.logicalId);
+    if (hold === 'in-use' || action.startsWith('refuse-')) failing.add(op);
     if (hold === undefined || hold === 'kept-listed' || hold === 'runtime') {
       if (op.changeType === 'CREATE' && action.startsWith('delete')) delete view[op.logicalId];
       else if (
@@ -491,6 +523,9 @@ export function predictHolds(args: {
     }
     if (!NO_WRITE.has(action)) wrote.value = true;
     dropHeld();
+    for (const split of deletes.get(index + 1) ?? []) {
+      labelDelete(split.item, split.state);
+    }
   }
   return out;
 }

@@ -262,6 +262,7 @@ vi.mock('../../../src/cli/commands/rollback/preview.js', async (importOriginal) 
 });
 
 import fc from 'fast-check';
+import { replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
 import { SLOT_ROW_TYPES } from '../../../src/deployment/rollback-executor/shared-name-neighbours.js';
 import { build, topSpec, type Built } from './_repoint-oracle-scenarios.js';
 import { nestedChildFailedOps } from '../../../src/deployment/nested-child-failed-ops.js';
@@ -345,6 +346,7 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
     ...nestedCalls,
   ];
   errors.push(...calls);
+  const saved = states['S']?.supersededResources ?? [];
   const refused = [...new Set(hooks.refusals.map((r) => `${r.stack}|${r.runId}|${r.code}|${r.detail}`))];
   return {
     deleted,
@@ -358,7 +360,11 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
     heldAt: hooks.heldAt,
     ranHeld: [...hooks.ranHeld].sort(),
     ...(hooks.heldStart !== undefined && { heldStart: hooks.heldStart }),
-    listedAfter: (states['S']?.supersededResources ?? []).map((e) => `${e.logicalId}:${e.state.physicalId}`),
+    resourcesAfter: states['S']?.resources,
+    listedAfter: saved.map((e) => `${e.logicalId}:${e.state.physicalId}`),
+    listedReads: Object.fromEntries(saved.map((e) => [
+      `${e.logicalId}:${e.state.physicalId}`, e.state.dependencies ?? [],
+    ])),
   };
 }
 
@@ -736,6 +742,43 @@ async function heldRunWider(s: Scenario, held: Outcome): Promise<string[]> {
   return found;
 }
 
+function keptForRefusedReader(s: Scenario, run: Outcome, id: string, row: number): boolean {
+  const block = planBlocks(run.plan)[row];
+  const resources = s.states['S']?.resources;
+  const segment = s.journals['S']?.segments.find((seg) => seg.runId === block?.runId);
+  if (block?.stack !== 'S' || !segment || !resources) return false;
+  const listed = (key: string) => resources[key] !== undefined &&
+    run.listedAfter?.includes(`${key}:${resources[key].physicalId}`) === true;
+  if (!listed(id)) return false;
+
+  // Start at the actual refusal. Only the split delete also checks the reader's old record.
+  const reads = new Set<string>();
+  const steps = replaySteps(segment.operations, resources);
+  for (const failure of run.refused) {
+    const [stack, runId, code, reader] = failure.split('|') as [string, string, string, string];
+    if (stack !== block.stack || runId !== block.runId || code === 'HELD' ||
+      code === 'ROLLBACK_SEGMENT_READ_BY_NEWER') continue;
+    if (!planNamesRefusal(run.plan, { stack, runId, code, reader, target: '' })) continue;
+    const update = segment.operations.find((op) => op.logicalId === reader);
+    for (const ref of run.resourcesAfter?.[reader]?.dependencies ?? []) {
+      if (ref !== reader) reads.add(ref);
+    }
+    for (const ref of update?.previousState?.dependencies ?? []) {
+      if (ref !== reader && steps.some((step) => step.part === 'delete-new' && step.op.logicalId === ref)) {
+        reads.add(ref);
+      }
+    }
+  }
+  // Follow only the exact new copies the run kept. A Set visits each dependency once.
+  for (const reader of reads) {
+    if (!listed(reader)) continue;
+    if (reader === id) return true;
+    const key = `${reader}:${resources[reader]!.physicalId}`;
+    for (const dep of run.listedReads?.[key] ?? []) reads.add(dep);
+  }
+  return false;
+}
+
 /** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */
 async function findings(s: Scenario): Promise<string[]> {
   const printed = await runCommand(s, true);
@@ -926,7 +969,14 @@ async function findings(s: Scenario): Promise<string[]> {
     const cut = preStop < pre.plan.length && pre.plan.slice(preStop + 1).every((l) => l.trim() === '');
     const a = mayHoldMapped(cut ? pre.plan.slice(0, preStop + 1) : pre.plan);
     const b = mayHoldMapped(cut ? printed.plan.slice(0, toTopStop(printed.plan).length + 1) : printed.plan);
-    const at = a.findIndex((l, i) => l !== b[i]);
+    // Before holds a refused reader's copy was shown as deleted even when the run kept it listed.
+    const at = a.findIndex((l, i) => {
+      if (l === b[i]) return false;
+      const id = /reverse-replace (\S+) \(/.exec(l)?.[1];
+      return id === undefined ||
+        !keptForRefusedReader(s, printed, id, i) ||
+        l.replace('(decided at run time; if not kept) ', '').replace('delete new', 'keep new listed for the next deploy, which still reads it') !== b[i];
+    });
     if (at >= 0 || a.length !== b.length) {
       found.push(`no-reader-differs-from-main plan line ${at}: ${JSON.stringify(a[at])} -> ${JSON.stringify(b[at])}`);
     }
@@ -1251,6 +1301,110 @@ describe("the walk property's parser", () => {
       'row 2 F',
     ]);
   });
+});
+
+function refusedUpdate() {
+  return build({
+    stack: {
+      nSeg: 2,
+      x: { seg: 1, mode: 'create-first', recreateOld: false },
+      c: { seg: 1, vouched: false, act: 'revert', reader: false, readsX: true },
+      held: false,
+      rows: [null, null],
+    },
+    revertFailed: false,
+    sharedRun: false,
+  });
+}
+
+it.each([true, false])('labels a split reversal with a refused reader (current read: %s)', async (readsNow) => {
+  const scenario = refusedUpdate();
+  if (!readsNow) {
+    scenario.states['S']!.resources['C']!.dependencies = [];
+    const update = scenario.journals['S']!.segments[1]!.operations.find((op) => op.logicalId === 'C')!;
+    update.previousState!.dependencies = ['X'];
+  }
+  const d = {
+    resourceType: 'AWS::SNS::Topic',
+    physicalId: 'd-1',
+    provisionedBy: 'sdk' as const,
+    properties: { Tag: 'new' },
+    attributes: {},
+    dependencies: ['X'],
+  };
+  scenario.states['S']!.resources['D'] = d;
+  scenario.journals['S']!.segments[1]!.operations.push({
+    logicalId: 'D',
+    changeType: 'UPDATE',
+    ...d,
+    previousState: { ...d, properties: { Tag: 'old' } },
+  });
+  const run = await runCommand(scenario, true);
+  const lines = run.plan.filter((line) => /(?:reverse-replace X|revert +D|\(REFUSED\) C) \(/.test(line));
+  expect(lines).toEqual([
+    expect.stringContaining('reverse-replace X ('),
+    expect.stringMatching(/revert +D \(/),
+    expect.stringContaining('(REFUSED) C ('),
+  ]);
+  expect(run.listedAfter).toContain('X:x-new-2');
+  expect(run.refused).toContain('S|r2|ROLLBACK_UPDATE_RECORD_ELSEWHERE|C');
+  expect(lines[0]).toContain('keep new listed');
+  expect(await findings(scenario)).toEqual([]);
+  const row = run.plan.indexOf(lines[0]!);
+  expect(keptForRefusedReader(scenario, run, 'X', row)).toBe(true);
+  expect(keptForRefusedReader(scenario, { ...run, listedAfter: ['X:x-old-1'] }, 'X', row)).toBe(false);
+  expect(keptForRefusedReader(scenario, { ...run, refused: [] }, 'X', row)).toBe(false);
+  const update = scenario.journals['S']!.segments[1]!.operations.find((op) => op.logicalId === 'C')!;
+  update.previousState!.dependencies = [];
+  const unrelated = { ...run.resourcesAfter!['C']!, dependencies: ['D'] };
+  expect(keptForRefusedReader(scenario, { ...run, resourcesAfter: { C: unrelated } }, 'X', row)).toBe(false);
+});
+
+it('keeps the replacement that a listed copy still reads', async () => {
+  const scenario = refusedUpdate();
+  const resources = scenario.states['S']!.resources;
+  const ops = scenario.journals['S']!.segments[1]!.operations;
+  const x = ops.find((op) => op.logicalId === 'X')!;
+  resources['X']!.dependencies = ['Y'];
+  x.previousState!.dependencies = ['Y'];
+  const y = { ...resources['X']!, physicalId: 'y-new-2', dependencies: [] };
+  resources['Y'] = y;
+  scenario.world.createIds['Y'] = 'y-fresh-3';
+  ops.unshift({
+    ...x,
+    logicalId: 'Y',
+    physicalId: y.physicalId,
+    previousState: { ...x.previousState!, physicalId: 'y-old-1', dependencies: [] },
+  });
+  const run = await runCommand(scenario, true);
+  expect(run.deleted).toEqual([]);
+  for (const id of ['X', 'Y']) {
+    expect(run.listedAfter).toContain(id + ':' + resources[id]!.physicalId);
+    expect(run.plan.find((line) => line.includes('reverse-replace ' + id + ' ('))).toContain('keep new listed');
+  }
+  const row = run.plan.findIndex((line) => line.includes('reverse-replace Y ('));
+  expect(keptForRefusedReader(scenario, { ...run, listedReads: {} }, 'Y', row)).toBe(false);
+  expect(keptForRefusedReader(scenario, { ...run, listedAfter: ['Y:y-new-2'] }, 'Y', row)).toBe(false);
+  expect(await findings(scenario)).toEqual([]);
+});
+
+it.each([false, true])('keeps the copy a refused update reads with a second listed reader: %s', async (held) => {
+  const scenario = build({
+    stack: {
+      nSeg: 2,
+      x: { seg: 1, mode: 'create-first', recreateOld: false },
+      c: { seg: 1, vouched: false, act: 'revert', reader: false, readsX: true },
+      held,
+      rows: [{ mode: 'skip', reads: 'G' }, null],
+      child: { nSeg: 1, held: false, own: false, rows: [null] },
+    },
+    revertFailed: false,
+    sharedRun: false,
+  });
+  const run = await runCommand(scenario, true);
+  expect(run.listedAfter).toContain('X:x-new-2');
+  expect(run.plan.find((line) => line.includes('reverse-replace X ('))).toContain('keep new listed');
+  expect(await findings(scenario)).toEqual([]);
 });
 
 describe('the shapes the oracle found (#9562)', () => {
