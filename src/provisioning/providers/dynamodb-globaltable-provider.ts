@@ -1,3 +1,4 @@
+import type { SharedLookups } from '../shared-lookup.js';
 import type { Logger } from '../../types/config.js';
 import { KMSClient } from '@aws-sdk/client-kms';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
@@ -236,7 +237,7 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
 
   regionalClientCache = new Map<string, DynamoDBClient>();
 
-  kmsKeyManagerCache = new Map<string, Promise<string | undefined>>();
+  kmsKeyManagerCache: SharedLookups<string | undefined> = new Map();
 
   kmsClientCache = new Map<string, KMSClient>();
 

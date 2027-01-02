@@ -5,7 +5,12 @@ import { DeleteBucketPolicyCommand } from '@aws-sdk/client-s3';
 import { AwsClients } from '../../../src/utils/aws-clients.js';
 import { SDK_CALL_LOG_ENV } from '../../../src/utils/sdk-call-log.js';
 import { awsClientDefaults } from '../../../src/utils/aws-client-defaults.js';
-import { isWriteCommand, withAcceptedWrites } from '../../../src/utils/accepted-writes.js';
+import {
+  isWriteCommand,
+  withAcceptedWrites,
+  noteAcceptedCall,
+  withCallNotes,
+} from '../../../src/utils/accepted-writes.js';
 
 const client = (statusCode: number): ECSClient =>
   new ECSClient({
@@ -83,6 +88,31 @@ describe('accepted writes, through a real SDK client built from the defaults', (
     expect(warn).not.toHaveBeenCalled();
     logger!.warn('x Multiple credential sources detected y');
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells a scope of a read AWS refused, with its error, even when the caller swallows it', async () => {
+    const failed: unknown[] = [];
+    const describe = new DescribeServicesCommand({ services: ['s'] });
+    await withCallNotes(
+      { failed: (error) => failed.push(error) },
+      () => client(200).send(describe)
+    );
+    expect(failed).toEqual([]);
+    await withCallNotes(
+      { failed: (error) => failed.push(error) },
+      () => client(400).send(describe).catch(() => undefined)
+    );
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toBeInstanceOf(Error);
+  });
+
+  it('tells a scope of a call the SDK sent more than once', () => {
+    let resent = 0;
+    withCallNotes({ failed: () => {}, resent: () => resent++ }, () => {
+      noteAcceptedCall({ clientName: 'X', commandName: 'GetX', metadata: { attempts: 1 } });
+      noteAcceptedCall({ clientName: 'X', commandName: 'GetX', metadata: { attempts: 2 } });
+    });
+    expect(resent).toBe(1);
   });
 
   it('gives an inner scope its own writes only', async () => {

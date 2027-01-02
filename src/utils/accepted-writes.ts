@@ -28,6 +28,24 @@ export function withAcceptedWrites<T>(onWrite: OnWrite | undefined, fn: () => T)
   return scope.run(onWrite, fn);
 }
 
+export interface CallNotes {
+  /** A call the SDK gave up on, swallowed by its caller or not. */
+  failed: (error: unknown) => void;
+  /** A call the SDK had to send more than once. */
+  resent?: () => void;
+}
+
+const callNotes = new AsyncLocalStorage<CallNotes>();
+
+export function withCallNotes<T>(notes: CallNotes, fn: () => T): T {
+  return callNotes.run(notes, fn);
+}
+
+/** For a reader that waited on another reader's call: that failure is its own too. */
+export function noteFailedCall(error: unknown): void {
+  callNotes.getStore()?.failed(error);
+}
+
 export function isWriteCommand(clientName: unknown, commandName: unknown): boolean {
   if (typeof commandName !== 'string' || READ_VERB.test(commandName)) return false;
   return typeof clientName !== 'string' || !NOT_THE_UPDATE.has(clientName);
@@ -36,6 +54,12 @@ export function isWriteCommand(clientName: unknown, commandName: unknown): boole
 /** The SDK logs an accepted call with `info` and a failed one with `error`. */
 export function noteAcceptedCall(entry: unknown): void {
   const onWrite = scope.getStore();
+  if (entry !== null && typeof entry === 'object') {
+    const { error, metadata } = entry as Record<string, unknown>;
+    if (error !== undefined) noteFailedCall(error);
+    const attempts = (metadata as { attempts?: unknown } | undefined)?.attempts;
+    if (typeof attempts === 'number' && attempts > 1) callNotes.getStore()?.resent?.();
+  }
   if (onWrite === undefined || entry === null || typeof entry !== 'object') return;
   const { clientName, commandName, error } = entry as Record<string, unknown>;
   if (isWriteCommand(clientName, commandName)) onWrite(String(commandName), error);

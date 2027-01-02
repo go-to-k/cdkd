@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { withOneModeRecorded } from '../../../provisioning/exclusive-modes.js';
 import { defineOwnKey } from '../../../utils/own-keys.js';
 import { boundedReadRetry, type BoundedReadRetry } from '../../../deployment/guard-read-retry.js';
@@ -40,11 +41,12 @@ import {
 import {
   type ReadCurrentStateContext,
   type ResourceNotFound,
+  type ResourceProvider,
   DriftReadRefusedError,
   IncompleteReadError,
   RESOURCE_NOT_FOUND,
 } from '../../../types/resource.js';
-import type { StackState } from '../../../types/state.js';
+import type { ResourceState, StackState } from '../../../types/state.js';
 import { nameScopeOf } from '../../../state/name-generation.js';
 import {
   secretNamePrintingBags,
@@ -53,6 +55,7 @@ import {
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { getReadOnlyPropertyPaths } from '../../../provisioning/read-only-properties.js';
 import { writeOnlyDriftPaths } from './baseline-keys.js';
+import { createReadAhead } from './read-ahead.js';
 import type { StackDriftReport, DriftOutcome } from './outcome.js';
 import { type NestedChildRecord, nestedChildStackName } from './command.js';
 import { DriftSecretResolvers, driftProducerRegionEvidence } from './secret-resolution.js';
@@ -80,6 +83,14 @@ import {
   readableStateHint,
   unreadableStacksFor,
 } from '../../../deployment/cross-stack-writers.js';
+
+interface ResourceRead {
+  aws: Record<string, unknown> | ResourceNotFound | undefined;
+  readContext: ReadCurrentStateContext;
+}
+
+const isCustomResourceType = (resourceType: string): boolean =>
+  resourceType.startsWith('Custom::') || resourceType === 'AWS::CloudFormation::CustomResource';
 
 export async function runDriftForStack(
   stackName: string,
@@ -109,6 +120,7 @@ export async function runDriftForStack(
     stackInstanceIdOf(result.state, displayStackName(stackName)),
     result.state
   );
+  const outsideAnyRead = AsyncLocalStorage.snapshot();
   const inScope = (run: () => Promise<StackDriftReport>): Promise<StackDriftReport> =>
     withStackScope(namingScope, () =>
       withJournaledBaselines(
@@ -119,8 +131,11 @@ export async function runDriftForStack(
           } catch (err) {
             // --accept and --revert write what this finds.
             if (malformedRecordMode === 'refuse') throw err;
-            getLogger().warn(
-              safeMsg`${displayStackName(stackName)}: the rollback journal could not be read (${describeAwsFailure(err).summary}), so a resource without a recorded baseline is compared with its template values alone.`
+            // Loaded once, by the first read that needs it: an early read keeps its warnings back.
+            outsideAnyRead(() =>
+              getLogger().warn(
+                safeMsg`${displayStackName(stackName)}: the rollback journal could not be read (${describeAwsFailure(err).summary}), so a resource without a recorded baseline is compared with its template values alone.`
+              )
             );
             return null;
           }
@@ -252,9 +267,69 @@ export async function runDriftForStack(
       if (inPolicyBlock) deferredPolicyReads.push({ rank: currentRank });
       else resetReadFailures();
     };
+    const routeOf = (resource: ResourceState) => {
+      const routing = providerRegistry.getProviderFor({
+        resourceType: resource.resourceType,
+        provisionedBy: resource.provisionedBy,
+      });
+      const routedToCloudControl = routing.provisionedBy === 'cc-api';
+      const readPath: DriftReadPath =
+        routedToCloudControl || !routing.provider.readCurrentState ? 'ccApi' : 'provider';
+      const readable =
+        routing.provider.readCurrentState !== undefined ||
+        !CC_API_FALLBACK_DENY_LIST[resource.resourceType];
+      return { provider: routing.provider, readPath, readable };
+    };
+    const readResource = async (
+      logicalId: string,
+      resource: ResourceState,
+      provider: ResourceProvider
+    ): Promise<ResourceRead> => {
+      // Built per read: a read notes in it what it could not read.
+      const readContext = buildReadCurrentStateContext(state, logicalId, crossStack.siblings);
+      const aws = provider.readCurrentState
+        ? await provider.readCurrentState(
+            resource.physicalId,
+            logicalId,
+            resource.resourceType,
+            resource.properties ?? {},
+            readContext
+          )
+        : await ccApiFallback.readCurrentState(
+            resource.physicalId,
+            logicalId,
+            resource.resourceType,
+            resource.properties ?? {},
+            { ...(readContext.driftBaseline && { driftBaseline: readContext.driftBaseline }) }
+          );
+      return { aws, readContext };
+    };
+    const neverRead = (logicalId: string, resource: ResourceState): boolean =>
+      unreadablePropertyBags.has(logicalId) ||
+      providerRegistry.shouldSkipResource(resource.resourceType) ||
+      isCustomResourceType(resource.resourceType) ||
+      isUnfinishedCreateRow(resource) ||
+      resource.resourceType === NESTED_STACK_RESOURCE_TYPE ||
+      resource.observedBaselineRefused === true;
+    const walk = managedPoliciesFirst(entries);
+    const readAhead = createReadAhead<ResourceRead>(walk, (logicalId, resource) => {
+      if (neverRead(logicalId, resource)) return undefined;
+      let route;
+      try {
+        route = routeOf(resource);
+      } catch {
+        return undefined;
+      }
+      if (!route.readable || trippedReadPaths.has(route.readPath)) return undefined;
+      const { provider } = route;
+      return () =>
+        withPrintingSecrets(printingBagOf(logicalId), () =>
+          readResource(logicalId, resource, provider)
+        );
+    });
     const walkStart = outcomes.length;
     let notComparedPolicyArns: ReadonlySet<string> | undefined;
-    for (const [logicalId, resource] of managedPoliciesFirst(entries)) {
+    for (const [logicalId, resource] of walk) {
       currentRank = templateRank.get(logicalId) ?? 0;
       if (resource.resourceType !== MANAGED_POLICY_TYPE) {
         inPolicyBlock = false;
@@ -276,10 +351,7 @@ export async function runDriftForStack(
 
       // Skip Custom Resources before the provider lookup, which would report them as
       // `unsupported`.
-      if (
-        resource.resourceType.startsWith('Custom::') ||
-        resource.resourceType === 'AWS::CloudFormation::CustomResource'
-      ) {
+      if (isCustomResourceType(resource.resourceType)) {
         outcomes.push({
           kind: 'skipped',
           logicalId,
@@ -318,18 +390,12 @@ export async function runDriftForStack(
         }
       }
 
-      let provider;
-      let routedToCloudControl = false;
+      let route;
       // Resolve for comparison only; changes must be redacted back to `{{resolve:...}}` before any
       // outcome is built.
       const secrets: RecordedSecretValues = new Map();
       try {
-        const routing = providerRegistry.getProviderFor({
-          resourceType: resource.resourceType,
-          provisionedBy: resource.provisionedBy,
-        });
-        provider = routing.provider;
-        routedToCloudControl = routing.provisionedBy === 'cc-api';
+        route = routeOf(resource);
       } catch {
         outcomes.push({
           kind: 'unsupported',
@@ -351,15 +417,9 @@ export async function runDriftForStack(
         continue;
       }
 
-      // Once a read path trips, report resources that would use it as not compared; keep this
-      // condition matching the one the try body reads AWS under.
-      const readPath: DriftReadPath =
-        routedToCloudControl || !provider.readCurrentState ? 'ccApi' : 'provider';
-      if (
-        trippedReadPaths.has(readPath) &&
-        (provider.readCurrentState !== undefined ||
-          !CC_API_FALLBACK_DENY_LIST[resource.resourceType])
-      ) {
+      const { provider, readPath, readable } = route;
+      // Once a read path trips, report resources that would use it as not compared.
+      if (trippedReadPaths.has(readPath) && readable) {
         outcomes.push({
           kind: 'notCompared',
           logicalId,
@@ -371,9 +431,7 @@ export async function runDriftForStack(
       let readReturned = false;
       const printing = printingBagOf(logicalId);
       const readOnlyPathsLookup =
-        readPath === 'ccApi' &&
-        (provider.readCurrentState !== undefined ||
-          !CC_API_FALLBACK_DENY_LIST[resource.resourceType])
+        readPath === 'ccApi' && readable
           ? getReadOnlyPropertyPaths(resource.resourceType)
           : undefined;
       const writeOnlyPathsLookup =
@@ -382,59 +440,32 @@ export async function runDriftForStack(
           : undefined;
       await withPrintingSecrets(printing, async () => {
         try {
-          let aws: Record<string, unknown> | ResourceNotFound | undefined;
-          // Rebuilt per attempt: a read notes in it what it could not read.
-          let readContext!: ReadCurrentStateContext;
-          const inFreshContext = <T>(read: () => Promise<T>): Promise<T> =>
-            readRetryingThrottles[readPath](() => {
-              readContext = buildReadCurrentStateContext(state, logicalId, crossStack.siblings);
-              return read();
-            }, logicalId);
-          if (provider.readCurrentState) {
-            aws = await inFreshContext(() =>
-              provider.readCurrentState!(
-                resource.physicalId,
-                logicalId,
-                resource.resourceType,
-                resource.properties ?? {},
-                readContext
-              )
-            );
-            readReturned = true;
-            noteReadReturned();
-          } else {
-            if (CC_API_FALLBACK_DENY_LIST[resource.resourceType]) {
-              outcomes.push({
-                kind: 'unsupported',
-                logicalId,
-                resourceType: resource.resourceType,
-              });
-              return;
-            }
-            const ccApiAws = await inFreshContext(() =>
-              ccApiFallback.readCurrentState(
-                resource.physicalId,
-                logicalId,
-                resource.resourceType,
-                resource.properties ?? {},
-                { ...(readContext.driftBaseline && { driftBaseline: readContext.driftBaseline }) }
-              )
-            );
-            readReturned = true;
-            noteReadReturned();
-            if (ccApiAws === undefined) {
-              outcomes.push({
-                kind: 'unsupported',
-                logicalId,
-                resourceType: resource.resourceType,
-              });
-              return;
-            }
-            aws =
-              ccApiAws === RESOURCE_NOT_FOUND
-                ? ccApiAws
-                : stripCcApiAwsManagedFields(resource.resourceType, ccApiAws);
+          if (!readable) {
+            outcomes.push({
+              kind: 'unsupported',
+              logicalId,
+              resourceType: resource.resourceType,
+            });
+            return;
           }
+          const readNow = (): Promise<ResourceRead> => readResource(logicalId, resource, provider);
+          let attempts = 0;
+          const answer = await readRetryingThrottles[readPath](
+            () =>
+              attempts++ === 0
+                ? readAhead.read(logicalId, resource.resourceType, readNow)
+                : readNow(),
+            logicalId
+          );
+          readReturned = true;
+          noteReadReturned();
+          const { readContext } = answer;
+          const aws =
+            provider.readCurrentState ||
+            answer.aws === undefined ||
+            answer.aws === RESOURCE_NOT_FOUND
+              ? answer.aws
+              : stripCcApiAwsManagedFields(resource.resourceType, answer.aws);
 
           if (aws === RESOURCE_NOT_FOUND) {
             outcomes.push({
@@ -457,28 +488,33 @@ export async function runDriftForStack(
           if (resource.resourceType !== MANAGED_POLICY_TYPE) {
             notComparedPolicyArns ??= notComparedManagedPolicyArns(state.resources, outcomes);
           }
-          await compareDriftReadback({
-            unreadableWriterStacks: unreadableStacksFor(crossStack, resource.resourceType),
-            region,
-            stackName,
-            resolvePrincipalUniqueId,
-            outcomes,
-            logger,
-            secretResolvers,
-            producerRegions,
-            stackSecretNames,
-            resource,
-            logicalId,
-            provider,
-            secrets,
-            printing,
-            aws,
-            readContext,
-            ...(readOnlyPathsLookup && { readOnlyPathsLookup }),
-            ...(writeOnlyPathsLookup && { writeOnlyPathsLookup }),
-            ...(notComparedPolicyArns && { notComparedPolicyArns }),
-            ownStackResources: state.resources,
+          const compared = await readAhead.compare(async () => {
+            const own: DriftOutcome[] = [];
+            await compareDriftReadback({
+              unreadableWriterStacks: unreadableStacksFor(crossStack, resource.resourceType),
+              region,
+              stackName,
+              resolvePrincipalUniqueId,
+              outcomes: own,
+              logger,
+              secretResolvers,
+              producerRegions,
+              stackSecretNames,
+              resource,
+              logicalId,
+              provider,
+              secrets,
+              printing,
+              aws,
+              readContext,
+              ...(readOnlyPathsLookup && { readOnlyPathsLookup }),
+              ...(writeOnlyPathsLookup && { writeOnlyPathsLookup }),
+              ...(notComparedPolicyArns && { notComparedPolicyArns }),
+              ownStackResources: state.resources,
+            });
+            return own;
           });
+          outcomes.push(...compared);
         } catch (err) {
           // Cloud Control can signal a missing READ handler by throwing instead of returning
           // undefined.
@@ -542,6 +578,7 @@ export async function runDriftForStack(
       });
     }
     flushPolicyReads(Number.POSITIVE_INFINITY);
+    await readAhead.idle();
     restoreEntryOrder(outcomes, walkStart, entries);
 
     const warnings = [

@@ -1,3 +1,4 @@
+import { warnOncePerRun } from '../../utils/log-warning-sink.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { displayMasked, logOperand } from './masking-display.js';
 import { injectiveKey } from '../../state/record-keys.js';
@@ -374,7 +375,8 @@ export async function resolveSSMReference(
       paramType === undefined
         ? '(absent)'
         : quotedRender(displayMasked(resolver, String(paramType), context), "'");
-    resolver.logger.warn(
+    warnOncePerRun(
+      resolver.logger,
       `SSM parameter ${quotedRender(loggedParameterName, "'")} reported an unrecognized Type ${reported} — treating ` +
         `its value as a secret, so cdkd will persist the {{resolve:${service}:...}} expression rather ` +
         `than the resolved value. Declare the parameter as String / StringList if it is ` +

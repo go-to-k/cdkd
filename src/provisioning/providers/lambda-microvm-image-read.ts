@@ -1,3 +1,6 @@
+import { warnOncePerRun } from '../../utils/log-warning-sink.js';
+import { isTransientReadFailure } from '../status-read-again.js';
+import { type SharedLookups, sharedLookup } from '../shared-lookup.js';
 import type { GetMicrovmImageVersionOutput } from '@aws-sdk/client-lambda-microvms';
 import { DescribeKeyCommand, KMSClient } from '@aws-sdk/client-kms';
 import { coerceCfnBoolean } from '../config-shape.js';
@@ -260,7 +263,7 @@ function legacyEnvironmentBaseline(
 const KMS_KEY_ARN = /^arn:[^:]+:kms:[^:]*:[^:]*:key\/./;
 const KMS_ALIAS_ARN = /^arn:[^:]+:kms:[a-z0-9-]+:[^:]*:alias\/./;
 
-const aliasLookups = new WeakMap<object, Map<string, Promise<string | undefined>>>();
+const aliasLookups = new WeakMap<object, SharedLookups<string | undefined>>();
 
 function resolveAliasKeyArn(owner: object, aliasArn: string): Promise<string | undefined> {
   let lookups = aliasLookups.get(owner);
@@ -268,12 +271,17 @@ function resolveAliasKeyArn(owner: object, aliasArn: string): Promise<string | u
     lookups = new Map();
     aliasLookups.set(owner, lookups);
   }
-  let lookup = lookups.get(aliasArn);
-  if (lookup === undefined) {
-    lookup = describeAliasKeyArn(aliasArn);
-    lookups.set(aliasArn, lookup);
-  }
-  return lookup;
+  return sharedLookup(
+    lookups,
+    aliasArn,
+    () => describeAliasKeyArn(aliasArn),
+    (error) => {
+      const message = safeMsg`Could not resolve the KMS alias ${aliasArn} that a MicroVM image's KmsKeyIdentifier declares (kms:DescribeKey: ${describeAwsFailure(error).summary}); drift compares the alias itself, so it reports the key the image holds as different until the lookup succeeds.`;
+      if (isTransientReadFailure(error)) getLogger().warn(message);
+      else warnOncePerRun(getLogger(), message);
+      return undefined;
+    }
+  );
 }
 
 async function describeAliasKeyArn(aliasArn: string): Promise<string | undefined> {
@@ -284,11 +292,6 @@ async function describeAliasKeyArn(aliasArn: string): Promise<string | undefined
     const out = await client.send(new DescribeKeyCommand({ KeyId: aliasArn }));
     const arn = out.KeyMetadata?.Arn;
     return typeof arn === 'string' && KMS_KEY_ARN.test(arn) ? arn : undefined;
-  } catch (error) {
-    getLogger().warn(
-      safeMsg`Could not resolve the KMS alias ${aliasArn} that a MicroVM image's KmsKeyIdentifier declares (kms:DescribeKey: ${describeAwsFailure(error).summary}); drift compares the alias itself, so it reports the key the image holds as different until the lookup succeeds.`
-    );
-    return undefined;
   } finally {
     client.destroy();
   }
