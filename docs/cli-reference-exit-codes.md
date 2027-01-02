@@ -30,7 +30,7 @@ esac
 | `70` | cdkd stopped on an internal error, most likely a bug. |
 | `129` | `cdkd deploy` only: its terminal was closed (`SIGHUP`). See [Force-quitting a deploy](#force-quitting-a-deploy). |
 | `130` | A `cdkd local` command, a command that holds a stack lock without its own handling of {kbd:ctrl+c} (`cdkd drift`, `import`, `orphan`, `scrub`, `state orphan`, `state refresh-observed`), or a confirmation prompt interrupted with {kbd:ctrl+c}; or a `cdkd deploy`, `cdkd destroy` or `cdkd state destroy` force-quit with a second one. |
-| `143` | The same as the first part of `130`, stopped by `SIGTERM`. A `cdkd destroy` waiting at its question exits `130` for it too. |
+| `143` | The same as the first part of `130`, stopped by `SIGTERM`. `cdkd destroy` and `cdkd export` waiting at a question exit `130` for it too. |
 
 [Local Execution](local-emulation.md) links to the pages of the `cdkd local`
 commands, which have their own tables.
