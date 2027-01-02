@@ -227,7 +227,8 @@ export class CfnFallbackCache {
               `(${describeAwsFailure(error).summary}). The read is recorded under that stack's own ` +
               `name, so once its root stack is migrated with ${proseQuoted(cdkdRemedy('cdkd import', '--migrate-from-cloudformation'), '`')}, ` +
               `destroying the root is not refused while this stack reads it. Grant ` +
-              `cloudformation:DescribeStacks and cloudformation:DescribeStackResources.`
+              `cloudformation:DescribeStacks and cloudformation:DescribeStackResources, and, when the ` +
+              `parent stack holds more than 100 resources, cloudformation:ListStackResources.`
           );
       }
       return undefined;

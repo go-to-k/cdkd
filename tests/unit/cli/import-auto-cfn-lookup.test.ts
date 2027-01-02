@@ -108,7 +108,7 @@ describe('tryGetCloudFormationResourceMap', () => {
     const plain = String(warnSpy.mock.calls[0]![0]);
     expect(plain.split('\n')).toEqual([
       "Could not read CloudFormation stack 'MyStack' to resolve physical IDs (not authorized to perform).",
-      expect.stringMatching(/ or pass --resource '<LogicalId>'='<physicalId>' for those resources\.$/),
+      expect.stringMatching(/ or pass --auto with --resource '<LogicalId>'='<physicalId>' for those resources\.$/),
     ]);
     for (const { value } of PASTE_PAYLOADS) {
       warnSpy.mockReset();

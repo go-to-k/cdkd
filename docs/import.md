@@ -145,7 +145,9 @@ run `cdkd deploy` on each after the import.
 ### What the migration does, in order
 
 1. cdkd reads every logical ID and physical id from the CloudFormation stack
-   with `DescribeStackResources`. A `--resource` value you pass takes
+   with `DescribeStackResources`, and with `ListStackResources` too when the
+   stack holds 100 resources or more. If that second call is denied, the
+   migration stops before it changes anything. A `--resource` value you pass takes
    precedence over CloudFormation's.
 2. cdkd reads the template CloudFormation last deployed with `GetTemplate`,
    and takes each resource's properties from it (see
@@ -490,20 +492,21 @@ template and needs `--force`.
   --resource or a mapping file names it      used as given, in every mode
             │ not named
             ▼
-  The template sets a name property          BucketName, RoleName, TopicName
-            │ no match
-            ▼
   A CloudFormation stack of the same         DescribeStackResources supplies
   name exists                                the physical id
+            │ no match
+            ▼
+  The template sets a name property          BucketName, RoleName, TopicName
             │ no match
             ▼
   Reported as not found                      pass --resource and run again
 ```
 
-cdkd first looks a resource up by the name your template sets for it. Most
-CDK apps set no names, so CloudFormation generated them. For those, cdkd
-reads the physical id from a CloudFormation stack that has the same name as
-the cdkd stack, and prints the name of the stack it read from.
+cdkd first reads the physical id from a CloudFormation stack that has the same
+name as the cdkd stack, and prints the name of the stack it read from. This
+also covers the names CloudFormation generated, as most CDK apps set none.
+Without such a stack, cdkd looks a resource up by the name your template sets
+for it.
 
 A CDK app that sets no explicit names and has no CloudFormation stack of the
 same name must use `--resource`. cdkd cannot find resources by the

@@ -44,8 +44,8 @@ const importResolution: Diagram = {
   id: 'import-resolution',
   title: 'How cdkd import finds one resource',
   description:
-    'For each resource in the template, cdkd import uses the physical id from --resource or a mapping file when one names the resource. Otherwise, in auto and hybrid mode, it looks the resource up by the name property the template sets. If that finds nothing, it reads the physical id from a CloudFormation stack of the same name. A resource none of the three resolves is reported as not found.',
-  rows: [['override'], ['name'], ['cfn'], ['notfound']],
+    'For each resource in the template, cdkd import uses the physical id from --resource or a mapping file when one names the resource. Otherwise, in auto and hybrid mode, it reads the physical id from a CloudFormation stack of the same name. If that finds nothing, it looks the resource up by the name property the template sets. A resource none of the three resolves is reported as not found.',
+  rows: [['override'], ['cfn'], ['name'], ['notfound']],
   nodes: [
     {
       id: 'override',
@@ -53,14 +53,14 @@ const importResolution: Diagram = {
       note: 'Used as given, in every mode',
     },
     {
-      id: 'name',
-      title: 'The template sets a name property',
-      note: 'BucketName, RoleName, TopicName and the like',
-    },
-    {
       id: 'cfn',
       title: 'A CloudFormation stack of the same name exists',
       note: 'DescribeStackResources supplies the physical id',
+    },
+    {
+      id: 'name',
+      title: 'The template sets a name property',
+      note: 'BucketName, RoleName, TopicName and the like',
     },
     {
       id: 'notfound',
@@ -69,9 +69,9 @@ const importResolution: Diagram = {
     },
   ],
   edges: [
-    { from: 'override', to: 'name', label: 'not named' },
-    { from: 'name', to: 'cfn', label: 'no match' },
-    { from: 'cfn', to: 'notfound', label: 'no match' },
+    { from: 'override', to: 'cfn', label: 'not named' },
+    { from: 'cfn', to: 'name', label: 'no match' },
+    { from: 'name', to: 'notfound', label: 'no match' },
   ],
 };
 

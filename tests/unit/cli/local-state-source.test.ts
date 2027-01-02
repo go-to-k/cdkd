@@ -438,9 +438,9 @@ describe('the local --from-cfn-stack surface names the API that actually runs (#
   );
 
   it("cdkd's own DescribeStackResources caller is outside the population, on its own", () => {
-    const retire = joinPath(SRC, 'cli', 'commands', 'retire-cfn-stack', 'resource-tree.ts');
-    expect(reallyCallsDescribeStackResources(readFileSync(retire, 'utf8'))).toBe(true);
-    expect(population).not.toContain(retire);
+    const reader = joinPath(SRC, 'utils', 'cfn-stack-resources.ts');
+    expect(reallyCallsDescribeStackResources(readFileSync(reader, 'utf8'))).toBe(true);
+    expect(population).not.toContain(reader);
   });
 
   it('the exclusion cannot be bought by NAMING the API in prose', () => {

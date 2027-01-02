@@ -210,7 +210,8 @@ then fails with the same not-found error it gives for a value that does not
 exist. Without `cloudformation:DescribeStacks`, cdkd also cannot tell that a
 dependency in the same app is managed by CloudFormation, and deploys it. A
 value read from a nested stack also needs `cloudformation:DescribeStackResources`
-on its parent, to learn the record name. Without it, cdkd warns and records the
+on its parent, to learn the record name, and `cloudformation:ListStackResources`
+when the nested stack is past the parent's first 100 resources. Without them, cdkd warns and records the
 nested stack's own CloudFormation name, which no migrated record carries.
 
 ### The producer is in another account

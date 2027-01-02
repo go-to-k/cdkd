@@ -1014,7 +1014,8 @@ The design points behind it:
   of the lookup. `cfn-record-name.ts` derives it: a `DescribeStacks` of the
   stack (for `Fn::ImportValue` an extra call per exporting stack, cached per
   resolver; `Fn::GetStackOutput` reuses its outputs read) and, only when it has
-  a `ParentId`, a `DescribeStackResources` of each parent. A failed walk warns
+  a `ParentId`, a `DescribeStackResources` of each parent (`ListStackResources`
+  too when it fills its 100 rows). A failed walk warns
   and records the stack's own name. An export whose `ExportingStackId` is
   missing or is not a stack ARN records nothing. Once that stack moves to
   cdkd under the same name, the

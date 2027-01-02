@@ -137,8 +137,8 @@ writes no state.
 ## How the lookups can fall short
 
 [How cdkd finds each resource](import.md#how-cdkd-finds-each-resource)
-describes the two lookups: by the name the template sets, then in a
-CloudFormation stack of the same name. This section covers when each one does
+describes the two lookups: in a CloudFormation stack of the same name, then by
+the name the template sets. This section covers when each one does
 not find a resource. In every case, `--resource` names the resource directly.
 
 ### The CloudFormation lookup is skipped or fails
@@ -147,6 +147,10 @@ The CloudFormation lookup is skipped when no CloudFormation stack has the
 cdkd stack's name. When the call fails, for example because
 `cloudformation:DescribeStackResources` is denied or throttled, cdkd warns and
 continues with the name lookup alone.
+
+`DescribeStackResources` answers with at most 100 resources. For a stack that
+reaches that number cdkd also calls `cloudformation:ListStackResources`. Without
+that permission it warns and looks the resources past the first 100 up by name.
 
 cdkd assumes a CloudFormation stack with the same name belongs to the same
 application, and prints the name of the stack it read from.

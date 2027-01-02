@@ -44,8 +44,8 @@ export function createImportCommand(): Command {
     .description(
       'Adopt already-deployed AWS resources into cdkd state. Reads the CDK app to find ' +
         'logical IDs, resource types, and dependencies. With no flags, imports every ' +
-        "resource, resolving each physical id from the template's physical-name property " +
-        "and then from a same-named CloudFormation stack's DescribeStackResources. " +
+        "resource, resolving each physical id from a same-named CloudFormation stack's " +
+        "DescribeStackResources and then from the template's physical-name property. " +
         'With --resource / --resource-mapping, only the listed resources are imported ' +
         '(CDK CLI parity); pass --auto to auto-resolve the rest.'
     )

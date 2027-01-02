@@ -15,7 +15,7 @@ Rest of the CLI: [layout-cli.md](layout-cli.md). Index: [code-layout.md](code-la
 ## `cdkd import`
 
 - **Module layout.** `import.ts` holds `createImportCommand` and re-exports all public symbols; code lives in `import/*.ts`, `command.ts` (`importCommand` up to the lock) and `locked-import.ts` (`runLockedImport`, the lock-held body) among them; fences read the set via `tests/unit/cli/_import-source.ts`.
-- **Three modes.** AUTO (no flags) resolves each resource from its physical-name property, then a same-named CloudFormation stack. SELECTIVE (any `--resource` / `--resource-mapping` flag) imports only listed resources, marking the rest `out of scope`. HYBRID is `--auto` plus overrides.
+- **Three modes.** AUTO (no flags) resolves each resource from a same-named CloudFormation stack, then its physical-name property. SELECTIVE (any `--resource` / `--resource-mapping` flag) imports only listed resources, marking the rest `out of scope`. HYBRID is `--auto` plus overrides.
 - **No `aws:cdk:path` tag lookup**: AWS reserves `aws:`. The CloudFormation fallback is best-effort, flat, off in selective mode, and registers its `StackId` like a migration (#7478).
 - **`--force` is not upstream's**: required only where the import would LOSE data (an auto rebuild over state, a selective override of a recorded resource); selective otherwise merges.
 - **Per-resource SDK calls, not a changeset: NOT atomic.** State is written after confirming; `cdkd state orphan` backs out a partial import.
