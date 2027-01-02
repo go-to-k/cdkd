@@ -164,7 +164,7 @@ Init ==
   /\ hidden \in [Ops -> (IF HiddenReads THEN Ops \cup {NoId} ELSE {NoId})]
   /\ verdict \in [Ops -> (IF Verdicts THEN {"act", "fixed", "liftable"} ELSE {"act"})]
   /\ Cardinality({x \in Ops : verdict[x] # "act"}) <= 1
-  \* A liftable op is held by a share as an acting one is: F-inert covers it.
+  \* A liftable op is held by a share as an acting one is: F-shares bounds it: the closure treats it as acting, and it may only act less.
   /\ SharedNames => \A x \in Ops : verdict[x] # "liftable"
   \* A lifted stale refusal is an in-place revert: it moves no copy and takes no order edge.
   /\ inPlace \in {f \in [Ops -> BOOLEAN] :
