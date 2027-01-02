@@ -482,6 +482,7 @@ async function performRollbackBody(
         replayPrintingBag(deps, completedReplayEntries(completedOperations), stateResources),
         () =>
           replayRollback(completedOperations, stateResources, stackName, ctx, {
+            concurrency: deps.options.concurrency,
             inlinePolicyWriters,
             failedOperations,
             // A failed UPDATE deferred past this replay is restored after it.

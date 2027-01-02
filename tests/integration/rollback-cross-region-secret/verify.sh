@@ -654,7 +654,7 @@ echo "[verify]   ok: echo parameter restored for the rollback arms"
 
 echo "[verify] phase 2d: 'cdkd scrub' refuses the region-ambiguous reference"
 
-SCRUB_STATE_BEFORE="$(aws s3 cp "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" - | shasum -a 256 | cut -d' ' -f1)"
+SCRUB_STATE_BEFORE="$(aws s3 cp "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" - | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1)"
 SCRUB_LOG="${LOGDIR}/scrub-consumer.log"
 SCRUB_RC=0
 AWS_REGION="${CONSUMER_REGION}" ${CLI} scrub "${CONSUMER_STACK}" \
@@ -682,7 +682,7 @@ for needle in "${SHARED_SECURE_PARAM}" "${PRODUCER_REGION}"; do
 done
 echo "[verify]   ok: scrub refused (rc=${SCRUB_RC}), naming the reference and ${PRODUCER_REGION}"
 
-SCRUB_STATE_AFTER="$(aws s3 cp "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" - | shasum -a 256 | cut -d' ' -f1)"
+SCRUB_STATE_AFTER="$(aws s3 cp "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" - | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1)"
 if [ "${SCRUB_STATE_BEFORE}" != "${SCRUB_STATE_AFTER}" ]; then
   echo "FAIL: the refusing scrub still rewrote consumer state.json" >&2
   exit 1

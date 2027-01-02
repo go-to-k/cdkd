@@ -264,7 +264,8 @@ describe('cdkd rollback feeds every reader route to the moved-id cleanup (#9515)
     install(
       {
         ...resources(),
-        P: rec('/app/p', SSM, { Value: 'p' }),
+        // P reads Q, or the two deletes would run together.
+        P: rec('/app/p', SSM, { Value: 'p' }, ['Q']),
         Q: rec('/app/q', SSM, { Value: 'q' }),
         N: rec('/app/n', SSM, { Value: 'name-2' }, ['Res']),
       },

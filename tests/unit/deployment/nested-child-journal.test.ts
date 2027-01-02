@@ -319,6 +319,30 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     expect(replay.calls.map((c) => c.ops)).toEqual([['New1'], ['Old1']]);
   });
 
+  it('replays at the concurrency of the run, and its saves never overlap (#9995)', async () => {
+    let writing = 0;
+    let most = 0;
+    const real = vi.mocked(replayRollback).getMockImplementation()!;
+    vi.mocked(replayRollback).mockImplementationOnce((async (...args: Parameters<typeof real>) => {
+      const { afterOp } = args[4] as { afterOp: (id: string) => Promise<void> };
+      await Promise.all(['a', 'b', 'c'].map((id) => afterOp(id)));
+      return real(...args);
+    }) as never);
+    const h = harness({
+      segments: [seg('run-1', ['Old1'])],
+      ctxExtra: { options: { concurrency: 3 } },
+    });
+    h.stateBackend.saveState.mockImplementation(async () => {
+      most = Math.max(most, ++writing);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      writing--;
+      return 'e2';
+    });
+    await h.run('run-1');
+    expect(vi.mocked(replayRollback).mock.lastCall![4]).toMatchObject({ concurrency: 3 });
+    expect(most).toBe(1);
+  });
+
   it('shows the other stacks the records it works on, not those the deploy left (go-to-k/cdkd#9983)', async () => {
     const queue = new NestedCleanupQueue();
     const h = harness({ segments: [seg('run-1', ['Old1'])] });

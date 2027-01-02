@@ -95,16 +95,17 @@ export function journalReversalStamp(
 }
 
 /** Stamps the journaled op whose copy a delete of this rollback removed or found gone. */
-export type RecordCopyDeleted = (op: CompletedOperation) => Promise<void>;
+export type RecordCopyDeleted = (...ops: CompletedOperation[]) => Promise<void>;
 
 /** A fact about AWS, not about state: no save need land before it. */
 export function journalCopyDeletedStamp(
   target: Omit<ReversalStampTarget, 'saved'>,
   ours: (segment: RollbackJournalSegment) => boolean
 ): RecordCopyDeleted {
-  return async (op) => {
-    if (op.copyDeleted === true) return;
-    op.copyDeleted = true;
+  return async (...deleted) => {
+    const ops = deleted.filter((op) => op.copyDeleted !== true);
+    if (ops.length === 0) return;
+    for (const op of ops) op.copyDeleted = true;
     if (target.writable?.() === false) return;
     try {
       await target.backend.rewriteRollbackJournalOperations(
@@ -113,9 +114,12 @@ export function journalCopyDeletedStamp(
         (journaled, segment) =>
           ours(segment) &&
           journaled.copyDeleted !== true &&
-          journaled.logicalId === op.logicalId &&
-          journaled.changeType === op.changeType &&
-          journaled.physicalId === op.physicalId &&
+          ops.some(
+            (op) =>
+              journaled.logicalId === op.logicalId &&
+              journaled.changeType === op.changeType &&
+              journaled.physicalId === op.physicalId
+          ) &&
           journaled.physicalId !== journaled.previousState?.physicalId
             ? { ...journaled, copyDeleted: true }
             : journaled
@@ -123,7 +127,7 @@ export function journalCopyDeletedStamp(
     } catch (error) {
       // A re-run seeds the copy again, holding what it read for that run.
       target.logger.warn?.(
-        safeMsg`Could not record in the rollback journal that the copy of ${shownLogicalId(op.logicalId)} was deleted: ${displaySafe(describeAwsFailure(error).detail)}`
+        safeMsg`Could not record in the rollback journal that the copy of ${ops.map((op) => shownLogicalId(op.logicalId)).join(', ')} was deleted: ${displaySafe(describeAwsFailure(error).detail)}`
       );
     }
   };
@@ -185,9 +189,13 @@ export class PendingReversalStamps {
   private readonly record: RecordReversal | undefined;
   private readonly stamped = new Map<CompletedOperation, ReversalFact | undefined>();
   private readonly refused = new Set<CompletedOperation>();
-  private step:
-    | { op: CompletedOperation; at: Counts; now: Counts; left: string[] | undefined }
-    | undefined;
+  /** By op: steps may run together. */
+  private readonly steps = new Map<
+    CompletedOperation,
+    { at: Counts; now: Counts; left: string[] | undefined }
+  >();
+  /** Logical ids whose step save has not returned: another step's save may not hold their record. */
+  private readonly saving = new Set<string>();
 
   constructor(record: RecordReversal | undefined) {
     this.record = record;
@@ -200,7 +208,7 @@ export class PendingReversalStamps {
   /** `op`'s step starts: a skip or failure it records from here on refuses its stamps. The counts now. */
   begin(op: CompletedOperation, counts: Counts): Counts {
     const at = { skipped: counts.skipped, failures: counts.failures };
-    this.step = { op, at, now: counts, left: op.maskedValuesLeft };
+    this.steps.set(op, { at, now: counts, left: op.maskedValuesLeft });
     return at;
   }
 
@@ -208,9 +216,11 @@ export class PendingReversalStamps {
    * The step ended. A skip refuses its stamps; a failure only before its save does (`add`), since a
    * failure after it may be that save's own, which a later save stamps.
    */
-  end(op: CompletedOperation): void {
-    if (this.step?.op === op && this.step.now.skipped > this.step.at.skipped) this.refuse(op);
-    this.step = undefined;
+  end(op: CompletedOperation, toRunAgain = false): void {
+    const step = this.steps.get(op);
+    if (toRunAgain) this.restoreMaskedValuesLeft(op);
+    if (step !== undefined && step.now.skipped > step.at.skipped) this.refuse(op);
+    this.steps.delete(op);
   }
 
   /**
@@ -221,16 +231,20 @@ export class PendingReversalStamps {
     this.refused.add(op);
     this.pending.delete(op);
     // The step's revert may have set it on `op` in memory; a reader later in this run must not see it.
-    if (this.step?.op === op) {
-      if (this.step.left === undefined) delete op.maskedValuesLeft;
-      else op.maskedValuesLeft = this.step.left;
-    }
+    this.restoreMaskedValuesLeft(op);
+  }
+
+  private restoreMaskedValuesLeft(op: CompletedOperation): void {
+    const step = this.steps.get(op);
+    if (step === undefined) return;
+    if (step.left === undefined) delete op.maskedValuesLeft;
+    else op.maskedValuesLeft = step.left;
   }
 
   private refusedNow(op: CompletedOperation): boolean {
-    const step = this.step;
+    const step = this.steps.get(op);
     if (
-      step?.op === op &&
+      step !== undefined &&
       (step.now.skipped > step.at.skipped || step.now.failures > step.at.failures)
     ) {
       this.refuse(op);
@@ -243,6 +257,15 @@ export class PendingReversalStamps {
     this.pending.set(op, fact ?? this.pending.get(op));
   }
 
+  /** Around the save of `logicalId`'s step, landed or not. */
+  stepSaving(logicalId: string): void {
+    this.saving.add(logicalId);
+  }
+
+  stepSaved(logicalId: string): void {
+    this.saving.delete(logicalId);
+  }
+
   /** `replayed`: the copy of `op` this replay ran, which the revert wrote its names on. */
   addMaskedValuesLeft(op: CompletedOperation, replayed: CompletedOperation): void {
     if (replayed.maskedValuesLeft === undefined || this.refusedNow(op)) return;
@@ -253,6 +276,7 @@ export class PendingReversalStamps {
   async flush(): Promise<void> {
     if (this.record === undefined) return;
     for (const [op, fact] of [...this.pending]) {
+      if (this.saving.has(op.logicalId)) continue;
       const last = this.stamped.get(op);
       const next = fact?.();
       const restamp = this.stamped.has(op);
