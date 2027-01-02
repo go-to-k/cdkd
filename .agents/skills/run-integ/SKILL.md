@@ -113,8 +113,8 @@ the integ as a long-running exec session and poll it.
    `STATE_BUCKET=<unique>`, then after step 6 delete it, every version and
    delete marker with it, via `cls3 -b <unique> -r <region> -f`. A set's buckets in
    one region go in ONE call, deleted in parallel: `cls3 -b <b1> -b <b2> -r
-   <region> -f -c`. cls3 cannot read a `login_session` profile (`failed to load
-   assume role`); run, parentheses included: `(c="$(aws configure
+   <region> -f -c`. cls3 cannot assume a role from a `login_session` source
+   profile (`failed to load assume role`); run, parentheses included: `(c="$(aws configure
    export-credentials --format env)" && eval "$c" && unset AWS_PROFILE && export
    AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null && cls3 ...)`.
    A fixture already deploying under its own
