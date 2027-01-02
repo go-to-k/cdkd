@@ -258,10 +258,7 @@ drift-mirrored-values	2026-12-30T11:20:05Z	PASS	436	verify.sh	PR 9799 at 0d3b5ce
 drift-nested-unset-members	2027-01-01T01:14:33Z	PASS	601	verify.sh	PR 9923 at ec76251772: rc ok, orph clean
 drift-no-snapshot-spellings	2027-01-02T13:54:27Z	PASS	1839	verify.sh	PR 10029 at 3da9f4dc49: rc ok, orph clean
 drift-older-release-baseline	2027-01-02T13:48:46Z	PASS	635	verify.sh	PR 10029 at 3da9f4dc49: rc ok, orph clean
-drift-revert	2027-01-02T10:00:00Z	PASS	1268	verify.sh	PR 10011 at 2ba1d5a458, us-east-1: rc ok, orph clean
-drift-no-snapshot-spellings	2027-01-01T01:29:36Z	PASS	1523	verify.sh	PR 9923 at ec76251772: rc ok, orph clean
-drift-older-release-baseline	2027-01-01T01:16:16Z	PASS	496	verify.sh	PR 9923 at ec76251772: rc ok, orph clean
-drift-revert	2027-01-02T12:38:27Z	PASS	993	verify.sh	PR 10018 at 8d998c54ec (eu-central-1, own bucket): rc ok, orph clean
+drift-revert	2027-01-02T14:08:42Z	PASS	679	verify.sh	PR 10029 at 3da9f4dc49: us-west-2, rc ok, orph clean
 drift-revert-arrays	2026-12-31T02:35:29Z	PASS	331	verify.sh	rc ok, orph clean (#9858), us-east-1
 drift-revert-autoscaling	2027-01-01T13:30:31Z	PASS	295	verify.sh	us-east-1, PR 9966; rc ok, orph clean
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -286,7 +283,7 @@ drift-sibling-recapture-subnet-ipv6	2026-12-22T20:47:44Z	PASS	207	verify.sh	PR #
 drift-sns-sibling-subscription	2027-01-02T13:29:55Z	PASS	356	verify.sh	PR 10029 at 3da9f4dc49: rc ok, orph clean
 drift-unapplied-update	2027-01-01T13:35:02Z	PASS	626	verify.sh	us-east-1, PR 9966; rc ok, orph clean
 drift-unread-properties	2027-01-01T01:27:07Z	PASS	752	verify.sh	PR 9923 at ec76251772: rc ok, orph clean
-drift-verbatim-readback	2026-12-29T15:56:03Z	PASS	2209	verify.sh	rc ok, orph clean; PR #9689
+drift-verbatim-readback	2027-01-02T14:07:23Z	PASS	2625	verify.sh	PR 10029 at 3da9f4dc49: rc ok, orph clean
 drift-vpn-tunnel-options	2026-12-28T17:12:25Z	PASS	1892	verify.sh	PR #9617 sha f9d0325c2 (#9614); rc=0, orph clean
 dsql	2026-12-19T10:58:09Z	PASS	431	verify.sh	rc ok, orph clean; multi-Region Tags-only patch arm (#8629)
 dynamic-ref-cross-region	2026-11-29T16:11:36Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
@@ -855,4 +852,3 @@ wait-condition-handle	2026-11-29T12:51:34Z	PASS	57	verify.sh	rc ok, orph clean; 
 wide-independent	2026-12-11T14:52:55Z	PASS	1094	verify.sh	rc ok, orph clean; #8061 SSM::Document SDK provider
 wide-web-functions	2026-12-23T01:10:12Z	PASS	406	verify.sh	PR 8955 at 496e3071a: rc ok, orph clean
 xray-unapplied-nested	2026-12-01T11:35:55Z	PASS	66	verify.sh	rc ok, orph clean; fails on pre-fix code (negative control)
-drift-verbatim-readback	2027-01-02T14:07:23Z	PASS	2625	verify.sh	PR 10029 at 3da9f4dc49: rc ok, orph clean
