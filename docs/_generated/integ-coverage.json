@@ -1447,10 +1447,14 @@
     {
       "resourceType": "AWS::Budgets::Budget",
       "integs": [
-        "budgets"
+        "budgets",
+        "declared-empty-lists"
       ],
       "signals": {
         "budgets": [
+          "literal"
+        ],
+        "declared-empty-lists": [
           "literal"
         ]
       }
@@ -9658,6 +9662,7 @@
       ],
       "signals": {
         "listener-cert-vgw-propagation": [
+          "l1",
           "literal"
         ]
       }

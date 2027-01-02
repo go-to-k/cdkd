@@ -106,11 +106,23 @@ describe('ELBv2ListenerCertificateProvider (#7236)', () => {
       expect(r2.physicalId).not.toBe(r1.physicalId);
     });
 
-    it('refuses a malformed or empty Certificates, or no ListenerArn, before any call', async () => {
+    it('creates, adopts, updates and deletes a declared empty list without a write', async () => {
+      const { physicalId } = await provider.create('Certs', TYPE, props());
+      expect(physicalId).toMatch(/^Certs-[0-9a-f]{12}$/);
+      await provider.update('Certs', physicalId, TYPE, props(), props());
+      await provider.delete('Certs', physicalId, TYPE, props());
+      expect(elbv2Send).not.toHaveBeenCalled();
+      elbv2Send.mockResolvedValue({ Certificates: [] });
+      expect(await provider.readCurrentState(physicalId, 'Certs', TYPE, props())).toEqual(props());
+      await provider.update('Certs', physicalId, TYPE, props(A), props());
+      expect(calls().at(-1)).toBe(`AddListenerCertificates ${A}`);
+    });
+
+    it('refuses a malformed or absent Certificates, or no ListenerArn, before any call', async () => {
       await expect(
         provider.create('Certs', TYPE, { ListenerArn: LISTENER, Certificates: 'x' })
       ).rejects.toThrow(/not a list of \{ CertificateArn \}/);
-      await expect(provider.create('Certs', TYPE, props())).rejects.toThrow(
+      await expect(provider.create('Certs', TYPE, { ListenerArn: LISTENER })).rejects.toThrow(
         /Certificates is required/
       );
       await expect(provider.create('Certs', TYPE, { Certificates: certs(A) })).rejects.toThrow(
@@ -319,8 +331,16 @@ describe('ELBv2ListenerCertificateProvider (#7236)', () => {
       expect(await provider.import(input('cfn-id'))).toBeNull();
       expect(await provider.import(input())).toBeNull();
       expect(
-        await provider.import({ ...input('cfn-id'), properties: { ListenerArn: LISTENER, Certificates: [] } })
+        await provider.import({ ...input('cfn-id'), properties: { ListenerArn: LISTENER } })
       ).toBeNull();
+    });
+
+    it('adopts a declared empty list only while the listener exists', async () => {
+      const empty = { ...input('cfn-id'), properties: props() };
+      elbv2Send.mockResolvedValueOnce({ Certificates: [] });
+      expect(await provider.import(empty)).toEqual({ physicalId: 'cfn-id', attributes: {} });
+      elbv2Send.mockRejectedValueOnce(notFound());
+      expect(await provider.import(empty)).toBeNull();
     });
   });
 

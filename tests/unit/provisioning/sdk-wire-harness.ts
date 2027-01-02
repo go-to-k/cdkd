@@ -1489,7 +1489,7 @@ export function describeWireCases(cases: TypeCase[]): void {
       (REFUSED_EMPTY_LISTS[t.resourceType]?.createAndUpdate ?? []).flatMap((row) => [
         { row, from: 'absent' },
         // An existing index's projection cannot change.
-        ...(row.startsWith('GlobalSecondaryIndexes') ? [] : [{ row, from: 'filled' }]),
+        ...(/^(GlobalSecondary|Vector)Indexes/.test(row) ? [] : [{ row, from: 'filled' }]),
       ])
     )('an update of $row from $from to an empty list leaves it out', async ({ row, from }) => {
         const top = row.split(/[.[]/)[0]!;
