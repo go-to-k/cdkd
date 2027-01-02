@@ -66,6 +66,16 @@ function collide(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return false;
 }
 
+/** Whether two resources' records may write one inline policy name of one principal. */
+export function inlinePolicyRecordsCollide(
+  a: readonly (ResourceState | undefined)[],
+  b: readonly (ResourceState | undefined)[]
+): boolean {
+  const keys = (records: readonly (ResourceState | undefined)[]): Set<string> =>
+    new Set(records.flatMap((record) => recordInlinePolicyKeys(record)));
+  return collide(keys(a), keys(b));
+}
+
 /**
  * Move standalone ops after writers still holding their name, else Cloud Control refuses the
  * re-create.

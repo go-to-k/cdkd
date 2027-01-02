@@ -57,7 +57,8 @@ export function copyDeletedStamps(
           }
         });
   const write = async (): Promise<void> => {
-    for (const op of queued.splice(0)) await record?.(op);
+    const ops = queued.splice(0);
+    if (ops.length > 0) await record?.(...ops);
   };
   return {
     write,

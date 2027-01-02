@@ -1,4 +1,5 @@
 import { newerIdsWalk } from '../../../deployment/rollback-executor/restored-records.js';
+import { sharedSaves } from '../../../deployment/rollback-executor/shared-saves.js';
 import { heldStateSave } from './held-state-save.js';
 import { loadReplayJournal } from './replay-journal-load.js';
 import {
@@ -470,7 +471,12 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       }
       displacedUnsaved = false;
       // Drop `skippedOutputs`: replayed attributes can resolve a skipped output the diff calls NO_CHANGE.
-      const { skippedOutputs: _droppedByRollback, ...carriedState } = withoutSuperseded(baseState);
+      const {
+        skippedOutputs: _droppedByRollback,
+        destroyUnsettled: _readAtEachWrite,
+        ...carriedState
+      } = withoutSuperseded(baseState);
+      let saving = rolledBackCreates;
       const next = (): StackState => ({
         ...carriedState,
         ...stackInstanceIdCarriedFrom(withoutSuperseded(baseState)),
@@ -483,23 +489,18 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         resources: { ...(reverts?.overlay(stateResources) ?? stateResources) },
         outputs: movedOutputs(baseState, revisionMoves, stackName, logger, 'rollback'),
         ...orphansAfterRollback(baseState, mintedOrphans),
-        ...retiredAfterRollback(baseState, mintedOrphans, rolledBackCreates),
+        ...retiredAfterRollback(baseState, mintedOrphans, (saving = [...rolledBackCreates])),
         lastModified: Date.now(),
       });
       const letGoRolledBackCreates = async (): Promise<void> => {
-        ledgerLetGo = await letGoTakenBackCreates(
-          createTokenLedger,
-          rolledBackCreates,
-          ledgerLetGo,
-          {
-            tracked: TrackedCopies.of({
-              resources: stateResources,
-              orphans: [...(baseState.orphans ?? []), ...mintedOrphans],
-              supersededResources: baseState.supersededResources,
-            }),
-            providerFor: sdkProviders(providerRegistry),
-          }
-        );
+        ledgerLetGo = await letGoTakenBackCreates(createTokenLedger, saving, ledgerLetGo, {
+          tracked: TrackedCopies.of({
+            resources: stateResources,
+            orphans: [...(baseState.orphans ?? []), ...mintedOrphans],
+            supersededResources: baseState.supersededResources,
+          }),
+          providerFor: sdkProviders(providerRegistry),
+        });
       };
       try {
         currentEtag = await setup.stateBackend.saveState(stackName, region, next(), {
@@ -541,7 +542,6 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         }
       }
     };
-
     // Called only once the run has started, after `evidence` below is set.
     const held = heldStateSave({
       declined: () => declinedRewrite,
@@ -552,7 +552,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       },
       markUnsaved: () => (stateSaved = false),
     });
-    const saveLanded = async (): Promise<boolean> => (await held.save()) && !displacedUnsaved;
+    const saveLanded = sharedSaves(async () => (await held.save()) && !displacedUnsaved);
     ctx.deleteMarks = replayDeleteMarks(
       baseState,
       async (onStart) => {
@@ -586,7 +586,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     );
     const saveAfterStep = settlingAfterOp(ctx.deleteMarks, async (logicalId) => {
       reverts?.done(logicalId);
-      await held.save();
+      await saveLanded();
     });
     const oldestInitialDeploy = journal.segments[0]?.initialDeploy === true;
     let totalFailures = 0;

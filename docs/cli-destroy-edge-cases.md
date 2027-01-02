@@ -105,7 +105,8 @@ the resource when AWS reports the old one gone, with the same
 `was deleted by an earlier cdkd deploy or rollback; re-creating it.` line, and refuses as
 in the table when AWS cannot be read.
 
-A rollback saves the state after each step: the automatic one after a failed
+A rollback saves the state after each step (steps that finish together share
+one save): the automatic one after a failed
 deploy, `cdkd rollback`, and the revert of a nested stack. Before it deletes a
 resource that a record still names, it records that resource the same way: a
 created resource or a replacement's new copy. A revert whose update replaces

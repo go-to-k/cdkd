@@ -134,6 +134,7 @@ export function revertGate(
       if (marks === undefined || !marks.has(logicalId)) return;
       const admitted = marks.admit(logicalId);
       if ((saved !== marks || admitted) && !(await save())) {
+        if (admitted) marks.unadmit(logicalId);
         throw markNonRetryable(
           new CdkdError(
             safeMsg`Could not record in the state of ${stackName} that the rollback reverts ${logicalId}, so its update was not sent. State keeps its record.`,

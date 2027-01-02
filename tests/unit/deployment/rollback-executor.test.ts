@@ -922,7 +922,8 @@ describe('replayRollback', () => {
       { logicalId: 'B', changeType: 'CREATE', resourceType: 'T', physicalId: 'pB' },
     ];
     const state = { A: resT({ physicalId: 'pA' }), B: resT({ physicalId: 'pB' }) };
-    const result = await replayRollback(ops, state, 'S', ctx);
+    // One at a time: a step refused beside another would be sent again.
+    const result = await replayRollback(ops, state, 'S', ctx, { concurrency: 1 });
     expect(del).toHaveBeenCalledTimes(2);
     expect(result.failures).toBe(1);
     expect(events.map((e) => e.eventType)).toContain('ROLLBACK_RESOURCE_FAILED');

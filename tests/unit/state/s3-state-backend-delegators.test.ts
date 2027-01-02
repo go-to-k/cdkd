@@ -225,7 +225,7 @@ describe('S3StateBackend delegators hand every argument and the result on', () =
   });
 
   for (const [method, mod, arity] of DELEGATORS) {
-    it(`${method} calls ${mod}.${method} with this, ${arity} argument(s) in order, and returns its result`, () => {
+    it(`${method} calls ${mod}.${method} with this, ${arity} argument(s) in order, and returns its result`, async () => {
       const spy = MODULES[mod]![method] as Spy;
       expect(vi.isMockFunction(spy), `${mod}.${method} is not spied`).toBe(true);
       const result = { result: method };
@@ -233,7 +233,7 @@ describe('S3StateBackend delegators hand every argument and the result on', () =
       const b = backend();
       const args = Array.from({ length: arity }, (_, i) => ({ arg: i }));
       const returned = (b as unknown as Record<string, Callable>)[method]!(...args);
-      expect(returned).toBe(result);
+      expect(await returned).toBe(result);
       expect(spy).toHaveBeenCalledTimes(1);
       expect(spy.mock.calls[0]).toEqual(args);
       spy.mock.calls[0]!.forEach((a, i) => expect(a).toBe(args[i]));
