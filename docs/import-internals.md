@@ -18,7 +18,8 @@ import or changing `cdkd import` itself.
 `AWS::CloudFormation::Stack` children recursively.
 
 - **Reading ids.** For every nested-stack row, cdkd calls
-  `DescribeStackResources(<child ARN>)` to enumerate the child's resources,
+  `DescribeStackResources(<child ARN>)` to enumerate the child's resources
+  (`ListStackResources` too for a stack that fills its 100-row answer),
   and so on to arbitrary depth. Children at every level are fetched in
   parallel. When the Retain update below completes, cdkd walks the tree
   again and writes every state file from that second read, since the update

@@ -2755,6 +2755,11 @@
       ]
     },
     {
+      "name": "import-migrate-over-100-resources",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "import-migrate-pending-change",
       "annotated": true,
       "scenarios": [
@@ -6195,6 +6200,7 @@
     "identical-create-rename",
     "imagebuilder-infra-update",
     "immutable-type-planned-replacement",
+    "import-migrate-over-100-resources",
     "import-noecho-parameter",
     "import-pending-change",
     "import-reimport-masked-attrs",

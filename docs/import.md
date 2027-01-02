@@ -145,7 +145,9 @@ run `cdkd deploy` on each after the import.
 ### What the migration does, in order
 
 1. cdkd reads every logical ID and physical id from the CloudFormation stack
-   with `DescribeStackResources`. A `--resource` value you pass takes
+   with `DescribeStackResources`, and with `ListStackResources` too when the
+   stack holds 100 resources or more. If that second call is denied, the
+   migration stops before it changes anything. A `--resource` value you pass takes
    precedence over CloudFormation's.
 2. cdkd reads the template CloudFormation last deployed with `GetTemplate`,
    and takes each resource's properties from it (see

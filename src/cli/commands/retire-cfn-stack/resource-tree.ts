@@ -1,7 +1,8 @@
+import type { CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import {
-  CloudFormationClient,
-  DescribeStackResourcesCommand,
-} from '@aws-sdk/client-cloudformation';
+  type CfnStackResourceRow,
+  readCfnStackResources,
+} from '../../../utils/cfn-stack-resources.js';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { isPasteableIdent } from '../../../utils/display-safe.js';
@@ -20,13 +21,15 @@ async function walkCfnStackTree(
   physicalId: string,
   cfnClient: CloudFormationClient
 ): Promise<CfnStackResourceTree> {
-  const resp = await cfnClient.send(new DescribeStackResourcesCommand({ StackName: physicalId }));
+  const { rows, incomplete } = await readCfnStackResources(cfnClient, physicalId);
+  // A migration that goes on without a row deletes the stack and leaves its resource unmanaged.
+  if (incomplete !== undefined) throw incomplete;
   const resources = new Map<string, string>();
   const nestedChildren: { logicalId: string; childArn: string }[] = [];
   // A row's StackId is the owning stack's ARN, the one CloudFormation sent that stack's custom
   // resources.
   let stackId: string | undefined;
-  for (const r of resp.StackResources ?? []) {
+  for (const r of rows) {
     if (stackId === undefined && typeof r.StackId === 'string' && r.StackId.length > 0) {
       stackId = r.StackId;
     }
@@ -88,22 +91,28 @@ export async function tryGetCloudFormationResourceMap(
   cfnClient: CloudFormationClient
 ): Promise<CfnStackResourceMap | null> {
   const logger = getLogger();
-  let resp;
+  let rows: readonly CfnStackResourceRow[];
   try {
-    resp = await cfnClient.send(new DescribeStackResourcesCommand({ StackName: stackName }));
+    const read = await readCfnStackResources(cfnClient, stackName);
+    rows = read.rows;
+    if (read.incomplete !== undefined) {
+      logger.warn(
+        `Read only the first ${rows.length} resources of ${subjectOf(stackName)} ` +
+          `(${describeAwsFailure(read.incomplete).detail}).\n` +
+          `Falling back to per-resource lookup for the others; resources whose physical name ` +
+          `CloudFormation generated may be reported as not found. Grant ` +
+          `cloudformation:ListStackResources, ` +
+          `or pass --auto with --resource ${commandHole('LogicalId')}=${commandHole('physicalId')} for those resources.`
+      );
+    }
   } catch (err) {
     if (isStackNotFoundError(err)) {
       logger.debug(`No CloudFormation stack named '${stackName}'.`);
       return null;
     }
     const reason = describeAwsFailure(err).detail;
-    // Keep the stack name and AWS message out of the remedy's quoting and line: pasted text could
-    // otherwise run or redirect.
-    const subject = isPasteableIdent(stackName)
-      ? `CloudFormation stack '${stackName}'`
-      : 'a CloudFormation stack whose name is not a plain identifier';
     logger.warn(
-      `Could not read ${subject} to resolve physical IDs (${reason}).\n` +
+      `Could not read ${subjectOf(stackName)} to resolve physical IDs (${reason}).\n` +
         `Falling back to per-resource lookup; resources whose physical name CloudFormation ` +
         `generated may be reported as not found. Grant cloudformation:DescribeStackResources, ` +
         `or pass --resource ${commandHole('LogicalId')}=${commandHole('physicalId')} for those resources.`
@@ -113,7 +122,7 @@ export async function tryGetCloudFormationResourceMap(
 
   const resources = new Map<string, string>();
   let stackId: string | undefined;
-  for (const r of resp.StackResources ?? []) {
+  for (const r of rows) {
     if (stackId === undefined && typeof r.StackId === 'string' && r.StackId.length > 0) {
       stackId = r.StackId;
     }
@@ -121,6 +130,13 @@ export async function tryGetCloudFormationResourceMap(
     resources.set(r.LogicalResourceId, r.PhysicalResourceId);
   }
   return { resources, ...(stackId !== undefined && { stackId }) };
+}
+
+/** Keeps the stack name out of the remedy's quoting and line: pasted text could run or redirect. */
+function subjectOf(stackName: string): string {
+  return isPasteableIdent(stackName)
+    ? `CloudFormation stack '${stackName}'`
+    : 'a CloudFormation stack whose name is not a plain identifier';
 }
 
 export interface CfnStackResourceMap {

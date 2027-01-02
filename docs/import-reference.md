@@ -148,6 +148,10 @@ cdkd stack's name. When the call fails, for example because
 `cloudformation:DescribeStackResources` is denied or throttled, cdkd warns and
 continues with the name lookup alone.
 
+`DescribeStackResources` answers with at most 100 resources. For a stack that
+reaches that number cdkd also calls `cloudformation:ListStackResources`. Without
+that permission it warns and looks the resources past the first 100 up by name.
+
 cdkd assumes a CloudFormation stack with the same name belongs to the same
 application, and prints the name of the stack it read from.
 

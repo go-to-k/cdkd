@@ -469,6 +469,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`identical-create-rename`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/identical-create-rename/)
 - [`imagebuilder-infra-update`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/imagebuilder-infra-update/)
 - [`immutable-type-planned-replacement`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/immutable-type-planned-replacement/)
+- [`import-migrate-over-100-resources`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/import-migrate-over-100-resources/)
 - [`import-noecho-parameter`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/import-noecho-parameter/)
 - [`import-pending-change`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/import-pending-change/)
 - [`import-reimport-masked-attrs`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/import-reimport-masked-attrs/)

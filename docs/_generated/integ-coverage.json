@@ -17292,6 +17292,7 @@
         "import-heal-prefix-record",
         "import-lambda-url-attributes",
         "import-migrate-cross-stack-protect",
+        "import-migrate-over-100-resources",
         "import-nested-stack",
         "import-noecho-parameter",
         "import-reimport-masked-attrs",
@@ -17697,6 +17698,9 @@
         ],
         "import-migrate-cross-stack-protect": [
           "l2"
+        ],
+        "import-migrate-over-100-resources": [
+          "l1"
         ],
         "import-nested-stack": [
           "l1",
