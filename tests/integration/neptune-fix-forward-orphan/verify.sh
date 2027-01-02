@@ -392,7 +392,8 @@ FF_CLUSTER_STATUS="$(cluster_status "${CLUSTER_B}")"
 FF_BASE_STATUS="$(cluster_status "${BASE_CLUSTER}")"
 FF_DB_STATUS="$(aws neptune describe-db-instances --db-instance-identifier "${DB_B}" --region "${REGION}" \
   --query 'DBInstances[0].DBInstanceStatus' --output text)"
-if [ "${FF_CLUSTER_STATUS}" != "available" ] || [ "${FF_DB_STATUS}" != "available" ] || [ "${FF_BASE_STATUS}" != "available" ]; then
+# An automated backup can be running on a live one.
+if [ "${FF_CLUSTER_STATUS/#backing-up/available}" != "available" ] || [ "${FF_DB_STATUS/#backing-up/available}" != "available" ] || [ "${FF_BASE_STATUS/#backing-up/available}" != "available" ]; then
   echo "[verify] FAIL: the fix-forward cluster ${CLUSTER_B} is '${FF_CLUSTER_STATUS}', instance ${DB_B} is '${FF_DB_STATUS}' and base cluster ${BASE_CLUSTER} is '${FF_BASE_STATUS}' (expected all available -- the settle must not delete the records' resources)" >&2
   exit 1
 fi
