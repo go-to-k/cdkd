@@ -220,6 +220,11 @@ describe('a name AWS answers in lower case', () => {
       expect(await diff(row, own(was), own(OTHER))).toEqual({ changeType: 'UPDATE', replaces: [name] });
     });
 
+    it('replaces for a secret reference to another key, which differs only in case', async () => {
+      const reference = (key: string) => own(`{{resolve:secretsmanager:names:SecretString:${key}}}`);
+      expect((await diff(row, reference('Prod'), reference('prod'))).replaces).toEqual([name]);
+    });
+
     it('goes out as recorded in an update of something else', async () => {
       const { sent, thrown, after } = await deployOnce({
         template: { Resources: { R: { Type: row.type, Properties: own(DECLARED, 'b') } } },

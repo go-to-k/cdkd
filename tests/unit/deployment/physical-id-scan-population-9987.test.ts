@@ -4,8 +4,8 @@
  * and the live one is deleted. Each function that still compares exactly is listed with why two
  * spellings cannot matter there.
  *
- * It cannot see: an id copied to another name first (`const id = r.physicalId`), an exact
- * comparison inside a helper the callback calls, an id used as an object key, two records compared
+ * It cannot see: an id copied to another name first (`const id = r.physicalId`) or wrapped
+ * (`String(r.physicalId)`, a template string), `==`, `Object.is`, an exact comparison inside a helper the callback calls, an id used as an object key, two records compared
  * outside a loop, a second comparison added to a function already listed, or providers, each of
  * which compares ids of its own types.
  */
@@ -25,7 +25,9 @@ const LOOKUPS = new Set(['has', 'get', 'includes', 'indexOf']);
 const bare = (node: ts.Node): ts.Node =>
   ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isAsExpression(node)
     ? bare(node.expression)
-    : node;
+    : ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
+      ? bare(node.left)
+      : node;
 
 /** `r.a[i].b` -> r, i: the names an access path is read through. */
 function pathNames(node: ts.Node): string[] {
@@ -95,10 +97,11 @@ function exactScans(source: string): string[] {
     ) {
       for (const parameter of node.parameters) boundNames(parameter.name, scope);
     } else if (
-      (ts.isForOfStatement(node) || ts.isForInStatement(node)) &&
+      (ts.isForOfStatement(node) || ts.isForInStatement(node) || ts.isForStatement(node)) &&
+      node.initializer !== undefined &&
       ts.isVariableDeclarationList(node.initializer)
     ) {
-      boundNames(node.initializer.declarations[0]!.name, scope);
+      for (const { name } of node.initializer.declarations) boundNames(name, scope);
     } else if (isEquality(node)) {
       const sides = [bare(node.left), bare(node.right)];
       if (
@@ -183,6 +186,7 @@ const EXACT: Record<string, string[]> = {
   'copies kept by the id one run itself recorded for them': [
     'deployment/rollback-executor/revision-readers.ts#isHeldCopy',
     'deployment/rollback-executor/revision-readers.ts#recreatedVerdict',
+    'provisioning/created-resource-sink.ts#retract',
   ],
   'a miss only drops a cached value or baseline of the record': [
     'deployment/journaled-baseline-scope.ts#recordOf',
@@ -233,12 +237,23 @@ describe('a search of records for a physical id', () => {
         const a7 = () => held.has(entry.state.physicalId);
         const a8 = () => byId.get(physicalId!);
         const a9 = () => ids.includes(r['physicalId'] as string);
+        function aa() { for (let i = 0; i < rows.length; i++) if (rows[i].physicalId === id) hit(); }
+        const ab = () => rows.some((r) => (r.physicalId ?? '') === id);
         const b1 = () => rows.some((r) => samePhysicalId(r.resourceType, r.physicalId, id));
-        const b2 = () => rows.some((r) => r.physicalId !== undefined && typeof r.physicalId === 'string');
+        const b2 = () => rows.some((r) => r.physicalId !== undefined && typeof r.physicalId === typeof id);
         const b3 = () => current.physicalId === op.physicalId;
         const b4 = () => held.has(physicalIdKey(type, r.physicalId));
       `)
-    ).toEqual(['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'a9']);
+    ).toEqual(['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'a9', 'aa', 'ab']);
+  });
+
+  it.each([...SCANS])('looks into %s', (method) => {
+    const callback = method === 'reduce' ? '(n, r)' : '(r)';
+    expect(exactScans(`const f = () => rows.${method}(${callback} => r.physicalId === id);`)).toEqual(['f']);
+  });
+
+  it.each([...LOOKUPS])('looks at the argument of %s', (method) => {
+    expect(exactScans(`const f = () => held.${method}(r.physicalId);`)).toEqual(['f']);
   });
 
   it('compares it with samePhysicalId, or is listed here with its reason', () => {

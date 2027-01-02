@@ -64,6 +64,8 @@ export function withRecordedNameCase(
   const before = recorded?.[property];
   const now = desired[property];
   if (typeof before !== 'string' || typeof now !== 'string' || before === now) return desired;
+  // A reference names a secret and a key, whose case counts.
+  if (before.includes('{{resolve:') || now.includes('{{resolve:')) return desired;
   return sameStoredName(resourceType, before, now) ? { ...desired, [property]: before } : desired;
 }
 
