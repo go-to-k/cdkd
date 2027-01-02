@@ -1075,6 +1075,7 @@
       "integs": [
         "appconfig",
         "appconfig-environment-delete-protection",
+        "create-lost-answer",
         "drift-older-release-baseline",
         "export-composite-identifiers",
         "force-delete-options",
@@ -1085,6 +1086,9 @@
           "literal"
         ],
         "appconfig-environment-delete-protection": [
+          "literal"
+        ],
+        "create-lost-answer": [
           "literal"
         ],
         "drift-older-release-baseline": [
@@ -1674,6 +1678,7 @@
         "cc-update-read-back-defaults",
         "cloudfront-continuous-deployment",
         "cloudfront-function-url",
+        "create-lost-answer",
         "drift-revert-cloudfront-dependents",
         "local-engine-role-identity",
         "local-start-cloudfront",
@@ -1698,6 +1703,10 @@
         ],
         "cloudfront-function-url": [
           "l2"
+        ],
+        "create-lost-answer": [
+          "l2",
+          "literal"
         ],
         "drift-revert-cloudfront-dependents": [
           "l2"

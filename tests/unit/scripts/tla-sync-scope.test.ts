@@ -135,6 +135,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'local-creds-guard/CdkdLocalCredsGuard.tla',
       'lock/CdkdLock.tla',
       'lost-child-readers/CdkdLostChildReaders.tla',
+      'lost-create-answer/CdkdLostCreateAnswer.tla',
       'lost-resolvers/CdkdLostResolvers.tla',
       'managed-stack-settle/CdkdManagedStackSettle.tla',
       'migrate-nested-outputs/CdkdMigrateNestedOutputs.tla',

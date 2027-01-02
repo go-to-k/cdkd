@@ -30,8 +30,8 @@ apigw-stage-throttling	2026-12-30T14:56:10Z	PASS	321	verify.sh	PR 9850 at b45741
 apigw-usage-plan-key	2026-11-29T12:35:07Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-vpclink-integration-target	2026-11-29T10:45:48Z	PASS	282	verify.sh	rc ok, orph clean; #7208 full sweep
 app-autoscaling-recreate	2026-11-29T12:35:41Z	PASS	106	verify.sh	rc ok, orph clean; #7208 full sweep
-appconfig	2027-01-01T01:33:13Z	PASS	441	verify.sh	PR #9930 at 068465fba: rc ok, orph clean
-appconfig-environment-delete-protection	2026-11-29T12:49:57Z	PASS	88	verify.sh	rc ok, orph clean; #7208 full sweep
+appconfig	2027-01-02T07:42:30Z	PASS	482	verify.sh	#9992 at e60a95d2ea: us-east-1, rc ok, orph clean
+appconfig-environment-delete-protection	2027-01-02T07:44:45Z	PASS	142	verify.sh	#9992 at e60a95d2ea: us-east-1, rc ok, orph clean
 appsync	2026-12-25T19:42:42Z	PASS	322	verify.sh	rc ok, orph clean (#9342)
 appsync-merged-api	2027-01-01T05:28:22Z	PASS	123	verify.sh	#9946: rc ok, orph clean
 appsync-schema-update-drift	2026-12-24T08:29:34Z	PASS	280	verify.sh	#9099/#9124: rc ok, orph clean
@@ -143,7 +143,7 @@ cdk-cross-account-lookup-role	2026-11-29T19:17:25Z	PASS	155	verify.sh	rc ok, ded
 cfn-managed-dependency	2027-01-01T20:37:55Z	PASS	592	verify.sh	PR #9981 at 8bda22f163: us-west-2, rc ok, orph clean
 ci-cd	2026-12-28T03:39:50Z	PASS	180	verify.sh	rc ok, orph clean
 cloudfront-continuous-deployment	2026-12-30T15:17:50Z	PASS	1087	verify.sh	PR 9850 at 4647465491: rc ok, orph clean
-cloudfront-function-url	2026-11-29T10:19:27Z	PASS	233	verify.sh	rc ok, orph clean; #7208 full sweep
+cloudfront-function-url	2027-01-02T07:49:20Z	PASS	266	verify.sh	#9992 at e60a95d2ea: us-east-1, rc ok, orph clean
 cloudtrail-trail	2027-01-02T02:56:01Z	PASS	737	verify.sh	PR 9989 at 1ec6149d8a (us-east-1): rc ok, orph clean
 cloudwatch	2026-12-30T20:02:14Z	PASS	206	verify.sh	PR 9854 at 2e88d1c802 (us-east-1): rc ok, orph clean
 cloudwatch-anomaly-detector	2026-12-18T23:06:34Z	PASS	380	verify.sh	rc ok, orph clean; #8604 Ref/GetAtt = AWS id
@@ -172,6 +172,7 @@ connect-campaigns	2026-12-14T14:10:48Z	PASS	591	verify.sh	Initialized journey an
 connect-instance	2026-12-31T06:49:19Z	PASS	340	verify.sh	PR 9892 at da8d061aa7; rc ok, orph clean
 context-lookups	2026-12-30T06:56:54Z	PASS	280	verify.sh	rc ok, orph clean
 context-test	2026-11-29T13:02:14Z	PASS	29	standard	rc ok, orph clean; #7208 full sweep
+create-lost-answer	2027-01-02T07:29:03Z	PASS	292	verify.sh	#9992 at e60a95d2ea: us-east-1, new: both answers lost on real AWS, hand-made environment left alone; fails on main in phase 1; rc ok, orph clean
 create-only-resolved-move	2026-12-25T03:47:46Z	PASS	455	verify.sh	PR 9271, its first commit: rc ok, orph clean
 create-only-tags	2026-12-24T10:53:28Z	PASS	308	verify.sh	#9081: rc ok, orph clean
 created-before-failure-revert	2026-12-24T19:24:44Z	PASS	281	verify.sh	#9195: rc ok, orph clean
@@ -204,7 +205,7 @@ custom-resource-url-expiry	2026-12-30T09:16:15Z	PASS	585	verify.sh	#9785 fix: rc
 customer-profiles-intent-definition	2026-12-29T12:48:47Z	PASS	185	verify.sh	PR 9671 at 7b1feefa20: rc ok, orph clean
 data-analytics	2026-11-28T19:52:02Z	PASS	132	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 data-pipeline	2026-11-29T12:58:04Z	PASS	72	standard	rc ok, orph clean; #7208 full sweep
-database-name-case	2027-01-02T05:44:07Z	PASS	1884	verify.sh	PR #9997 at 4152191b65: us-east-1, 4 phases, rc ok, orph clean
+database-name-case	2027-01-02T08:57:33Z	PASS	1931	verify.sh	PR #9997 at 1d1a48b653: us-east-1, 4 phases, rc ok, orph clean
 datasync-location-role	2026-12-12T02:52:30Z	PASS	170	verify.sh	rc 0, destroy 0 errors, orph clean (#8108 fresh-role retry classifier)
 db-cluster-major-upgrade	2026-12-31T15:58:11Z	PASS	2315	verify.sh	#9906 at bdf069d4f6: rc ok, orph clean
 declared-default-in-place	2026-12-25T19:54:52Z	PASS	325	verify.sh	rc ok, orph clean (#9342)

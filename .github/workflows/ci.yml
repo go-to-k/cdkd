@@ -655,7 +655,8 @@ jobs:
   # counterexample with the committed MBT trace.
   tla-models:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # finish-segment alone takes 15-23 min, over 25 on a slow runner.
+    timeout-minutes: 40
     permissions:
       contents: read
     strategy:

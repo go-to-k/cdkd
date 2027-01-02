@@ -6,6 +6,7 @@ import {
   UpdateDistributionCommand,
   GetDistributionCommand,
   GetDistributionConfigCommand,
+  ListDistributionsCommand,
   DistributionAlreadyExists,
   type DistributionConfig,
 } from '@aws-sdk/client-cloudfront';
@@ -51,6 +52,58 @@ export function wrapCaughtError(
   return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
 }
 
+type MadeDistribution = { Id?: string | undefined; DomainName?: string | undefined };
+
+/** Check name too: instanceof fails across duplicate SDK copies. */
+const isDistributionAlreadyExists = (error: unknown): boolean =>
+  error instanceof DistributionAlreadyExists ||
+  (error as { name?: string } | undefined)?.name === 'DistributionAlreadyExists';
+
+const MAX_DISTRIBUTION_PAGES = 100;
+
+/**
+ * The distribution this create's own CallerReference made; `undefined` when it is not found or
+ * cannot be read. The listing omits the reference, so the configuration of each one with the sent
+ * comment is read.
+ */
+async function madeByCallerReference(
+  provider: CloudFrontDistributionProvider,
+  callerReference: string,
+  comment: string
+): Promise<MadeDistribution | undefined> {
+  const client = provider.cloudFrontClient;
+  try {
+    let marker: string | undefined;
+    for (let page = 0; page < MAX_DISTRIBUTION_PAGES; page++) {
+      throwIfDeadlineExpired();
+      const { DistributionList: list } = await client.send(
+        new ListDistributionsCommand({ ...(marker !== undefined && { Marker: marker }) })
+      );
+      for (const { Id, DomainName, Comment } of list?.Items ?? []) {
+        if (Id === undefined || (Comment ?? '') !== comment) continue;
+        throwIfDeadlineExpired();
+        const read = await client
+          .send(new GetDistributionConfigCommand({ Id }))
+          .catch((error: unknown) => {
+            if ((error as { name?: unknown }).name === 'NoSuchDistribution') return undefined;
+            throw error;
+          });
+        if (read?.DistributionConfig?.CallerReference === callerReference) {
+          return { Id, DomainName };
+        }
+      }
+      marker = list?.IsTruncated === true ? list.NextMarker : undefined;
+      if (marker === undefined) return undefined;
+    }
+    return undefined;
+  } catch (readError) {
+    provider.logger.debug(
+      safeMsg`Looking for the CloudFront Distribution of an earlier create attempt failed: ${describeAwsFailure(readError).summary}`
+    );
+    return undefined;
+  }
+}
+
 /**
  * Must make no AWS call: a destroy-then-create replacement runs this before deleting the old
  * distribution.
@@ -77,8 +130,7 @@ export async function create(
 
   const maskSecrets: SecretMasker = context?.maskSecrets ?? ((text) => text);
 
-  // CallerReference must stay stable across retries. No adopt: ListDistributions omits it. Keep
-  // markers out of Comment (128 cap).
+  // CallerReference must stay stable across retries. Keep markers out of Comment (128 cap).
   const callerReferenceToken = acquireIdempotencyToken({
     scope: 'CreateDistribution',
     logicalId,
@@ -94,22 +146,36 @@ export async function create(
 
     const sdkTags = this.toSdkTags(desiredTags);
 
-    const response = sdkTags
-      ? await this.cloudFrontClient.send(
-          new CreateDistributionWithTagsCommand({
-            DistributionConfigWithTags: {
+    const send = async (): Promise<MadeDistribution> => {
+      const response = sdkTags
+        ? await this.cloudFrontClient.send(
+            new CreateDistributionWithTagsCommand({
+              DistributionConfigWithTags: {
+                DistributionConfig: sdkConfig as unknown as DistributionConfig,
+                Tags: { Items: sdkTags },
+              },
+            })
+          )
+        : await this.cloudFrontClient.send(
+            new CreateDistributionCommand({
               DistributionConfig: sdkConfig as unknown as DistributionConfig,
-              Tags: { Items: sdkTags },
-            },
-          })
-        )
-      : await this.cloudFrontClient.send(
-          new CreateDistributionCommand({
-            DistributionConfig: sdkConfig as unknown as DistributionConfig,
-          })
-        );
-
-    const distribution = response.Distribution!;
+            })
+          );
+      return response.Distribution!;
+    };
+    const distribution = await send().catch(async (error: unknown) => {
+      if (!isDistributionAlreadyExists(error)) throw error;
+      const made = await madeByCallerReference(
+        this,
+        callerReferenceToken.value,
+        sdkConfig['Comment'] as string
+      );
+      if (made === undefined) throw error;
+      this.logger.debug(
+        safeMsg`CloudFront Distribution ${logicalId} was created by an earlier attempt of this create whose answer was lost: using it`
+      );
+      return made;
+    });
     const distributionId = distribution.Id!;
     const domainName = distribution.DomainName!;
 
@@ -130,11 +196,7 @@ export async function create(
       },
     };
   } catch (error) {
-    // Check name too: instanceof fails across duplicate SDK copies.
-    if (
-      error instanceof DistributionAlreadyExists ||
-      (error as { name?: string } | undefined)?.name === 'DistributionAlreadyExists'
-    ) {
+    if (isDistributionAlreadyExists(error)) {
       const cause = error instanceof Error ? error : undefined;
       // Keep non-retryable and keep "AlreadyExists" out of the message: collision handlers would
       // delete the live old resource.
@@ -144,8 +206,8 @@ export async function create(
             `Failed to create CloudFront Distribution ${logicalId}: CloudFront refused the ` +
               `create because this deploy's CallerReference had been used before, which means ` +
               `an EARLIER attempt of this same create succeeded and cdkd never received its ` +
-              `response. That distribution is LIVE, is not in cdkd state, and 'cdkd destroy' ` +
-              `will not remove it — it bills until you delete it by hand. CloudFront does not ` +
+              `response, and cdkd could not find what it made. That distribution is LIVE, is not ` +
+              `in cdkd state, and 'cdkd destroy' will not remove it — it bills until you delete it by hand. CloudFront does not ` +
               `return CallerReference from ListDistributions, so find it with ` +
               `'aws cloudfront list-distributions' and match on ` +
               `${this.orphanSearchHint(properties, maskSecrets)}; then disable and delete it ` +

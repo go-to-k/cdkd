@@ -200,6 +200,11 @@ export class CcCreateKeys {
     this.ownRemoved.delete(logicalId);
   }
 
+  /** An earlier run's create, not this run's, made the resource of this id. */
+  madeByEarlierRun(logicalId: string, physicalId: string): boolean {
+    return this.history.resumes?.get(logicalId)?.identifier === physicalId;
+  }
+
   retain(logicalId: string, record: KeyRecord): void {
     this.retained.set(record, logicalId);
     this.record('a retained copy of ' + logicalId, record);

@@ -127,8 +127,8 @@ export function noRecordedRegionCause(): UnverifiedIdentityCause {
 export const createBucketLatch = new AmbiguousCreateLatch('CreateBucket');
 
 /**
- * The latch re-arms only on ambiguous errors, so an attempt ending without a CreateBucket verdict
- * must hold its window here.
+ * The latch re-arms only when CreateBucket itself fails ambiguously or is throttled, so an attempt
+ * ending without a CreateBucket verdict must hold its window here.
  */
 export const heldCreateBucketWindows = new Map<
   string,
