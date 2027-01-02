@@ -38,6 +38,12 @@ orphan check). The RESET rows without a live arm here (Stage `AutoDeploy`, Route
 `AuthorizationScopes`) are covered by the unit tests in
 `tests/unit/provisioning/apigatewayv2-provider-roundtrip.test.ts`.
 
+## Issue #10013 coverage (a kept client certificate leaves the stack)
+
+The WebSocket stage stops declaring its `ClientCertificateId` in phase 2, which
+keeps it, and the certificate itself leaves in phase 2b: cdkd must detach the
+stage and delete the certificate.
+
 ## Issue #9629 coverage (a route moves to another authorizer)
 
 `GET /switch` on the flat API moves from one JWT authorizer to another in phase

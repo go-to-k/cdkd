@@ -100,6 +100,10 @@ ws_stage_field() { # ws_stage_field <API_ID> <JMESPath>
   aws apigatewayv2 get-stage --api-id "$1" --stage-name 'ws' --region "${REGION}" \
     --query "$2" --output text 2>/dev/null
 }
+ws_cert_ids() {
+  aws apigateway get-client-certificates --region "${REGION}" \
+    --query "items[?description=='${STACK}'].clientCertificateId" --output text
+}
 stage_field() { # stage_field <API_ID> <JMESPath>
   aws apigatewayv2 get-stage --api-id "$1" --stage-name '$default' --region "${REGION}" \
     --query "$2" --output text 2>/dev/null
@@ -148,6 +152,10 @@ cleanup() {
   if [ -n "${flataid}" ] && [ "${flataid}" != "None" ]; then
     aws apigatewayv2 delete-api --api-id "${flataid}" --region "${REGION}" >/dev/null 2>&1
   fi
+  local cert
+  for cert in $(ws_cert_ids 2>/dev/null); do
+    aws apigateway delete-client-certificate --client-certificate-id "${cert}" --region "${REGION}" >/dev/null 2>&1
+  done
   aws logs delete-log-group --log-group-name "/aws/apigatewayv2/${WS_API_NAME}" \
     --region "${REGION}" >/dev/null 2>&1
   aws lambda delete-function --function-name "${AUTH_FN}" --region "${REGION}" >/dev/null 2>&1
@@ -333,6 +341,11 @@ if [ "$(route_field "${WS_AID}" "${WS_DEFAULT_ID}" 'RouteResponseSelectionExpres
   echo "FAIL: Phase 1 WS \$default RouteResponseSelectionExpression not set (got '$(route_field "${WS_AID}" "${WS_DEFAULT_ID}" RouteResponseSelectionExpression)')" >&2
   exit 1
 fi
+WS_CERT="$(ws_cert_ids)"
+if [ -z "${WS_CERT}" ] || [ "$(ws_stage_field "${WS_AID}" 'ClientCertificateId')" != "${WS_CERT}" ]; then
+  echo "FAIL: Phase 1 WS Stage does not hold the stack's client certificate '${WS_CERT}' (issue #10013 baseline)" >&2
+  exit 1
+fi
 if [ "$(ws_stage_field "${WS_AID}" 'AccessLogSettings.Format')" != '$context.requestId $context.status' ]; then
   echo "FAIL: Phase 1 WS Stage AccessLogSettings.Format not set (got '$(ws_stage_field "${WS_AID}" 'AccessLogSettings.Format')')" >&2
   exit 1
@@ -485,6 +498,10 @@ if [ "$(route_field "${WS_AID}" "${WS_DEFAULT_ID}" 'ModelSelectionExpression')" 
   echo "FAIL: WS \$default ModelSelectionExpression not updated (got '$(route_field "${WS_AID}" "${WS_DEFAULT_ID}" ModelSelectionExpression)')" >&2
   exit 1
 fi
+if [ "$(ws_stage_field "${WS_AID}" 'ClientCertificateId')" != "${WS_CERT}" ]; then
+  echo "FAIL: WS Stage ClientCertificateId not RETAINED while its certificate stays (issue #10013)" >&2
+  exit 1
+fi
 if [ "$(ws_stage_field "${WS_AID}" 'AccessLogSettings.Format')" != '$context.requestId $context.status $context.routeKey' ]; then
   echo "FAIL: WS Stage AccessLogSettings.Format not updated (got '$(ws_stage_field "${WS_AID}" 'AccessLogSettings.Format')')" >&2
   exit 1
@@ -534,6 +551,14 @@ if [ "${P2B_RC}" -ne 0 ]; then
   echo "FAIL: Phase 2b deploy failed (rc=${P2B_RC}); a Description-only change on the EventBridge service integration must carry the full RequestParameters beside the subtype (issue #1160)" >&2
   exit 1
 fi
+
+if [ "$(ws_stage_field "${WS_AID}" 'ClientCertificateId')" != "None" ]; then
+  echo "FAIL: WS Stage still holds the client certificate that left the stack (issue #10013)" >&2
+  exit 1
+fi
+assert_gone "client certificate ${WS_CERT} still exists after its removal (issue #10013)" \
+  aws apigateway get-client-certificate --client-certificate-id "${WS_CERT}" --region "${REGION}"
+echo "    Phase 2b: WS Stage detached; its kept client certificate deleted (#10013)"
 
 ALS="$(ws_stage_field "${WS_AID}" 'AccessLogSettings.Format')"
 if [ "${ALS}" != "None" ]; then
