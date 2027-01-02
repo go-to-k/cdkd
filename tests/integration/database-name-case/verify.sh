@@ -63,7 +63,7 @@ cleanup() {
   if out="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" 2>&1)"; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes ||
       echo "WARN: state destroy failed: s3://${STATE_BUCKET}/${STATE_KEY} is kept, and resources of ${STACK} may remain" >&2
-  elif ! grep -qiE 'not ?found|\(404' <<<"${out}"; then
+  elif ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
     echo "WARN: could not read s3://${STATE_BUCKET}/${STATE_KEY}, so resources of ${STACK} may remain: ${out}" >&2
   fi
   delete_proxy_log_group

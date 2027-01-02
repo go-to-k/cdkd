@@ -6,10 +6,11 @@
   `Ref` failed with `DBSubnetGroupNotFoundFault`, and a CloudWatch alarm on
   `MyService-Db` named a dimension that has no metric, so it never fired. A
   create and an import now record the lower-case name for DB clusters and
-  instances, global clusters, DB, cache and DAX subnet groups, cache clusters,
-  replication groups, serverless caches, RDS option groups, RDS, DocumentDB,
-  Neptune, DAX and Redshift parameter groups, and RDS proxies and their
-  endpoints, including the names cdkd generates for proxies and endpoints.
+  instances, global clusters, DAX clusters, DB, cache and DAX subnet groups,
+  cache clusters, replication groups, serverless caches, RDS option groups,
+  RDS, DocumentDB, Neptune, DAX and Redshift parameter groups, and RDS proxies
+  and their endpoints, including the names cdkd generates for proxies and
+  endpoints.
   A resource already in state keeps its recorded case, also when it is imported
   again, until it is replaced, and a `Ref` to it gives that case. A new cluster
   that reads such a subnet group still works, because cdkd sends the lower-case

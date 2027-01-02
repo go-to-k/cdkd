@@ -3,6 +3,7 @@
  * create event echoes the declared case. EventSubscription names keep the declared case.
  */
 export const LOWER_CASE_NAME_TYPES: ReadonlySet<string> = new Set([
+  'AWS::DAX::Cluster',
   'AWS::DAX::ParameterGroup',
   'AWS::DAX::SubnetGroup',
   'AWS::DocDB::DBCluster',

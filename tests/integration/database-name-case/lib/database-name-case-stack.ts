@@ -1,11 +1,13 @@
 import * as cdk from 'aws-cdk-lib';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as dax from 'aws-cdk-lib/aws-dax';
 import * as docdb from 'aws-cdk-lib/aws-docdb';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as elasticache from 'aws-cdk-lib/aws-elasticache';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as neptune from 'aws-cdk-lib/aws-neptune';
 import * as rds from 'aws-cdk-lib/aws-rds';
+import * as redshift from 'aws-cdk-lib/aws-redshift';
 import type { Construct } from 'constructs';
 
 /** Every name carries upper-case letters, which the services store in lower case. */
@@ -13,6 +15,7 @@ export class DatabaseNameCaseStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     const update = process.env.CDKD_TEST_UPDATE === 'true';
+    const renamed = process.env.CDKD_TEST_RENAME === 'true';
     const name = (suffix: string): string => `CdkdNameCase-${suffix}`;
 
     const vpc = new ec2.Vpc(this, 'Vpc', {
@@ -44,10 +47,61 @@ export class DatabaseNameCaseStack extends cdk.Stack {
       dbSubnetGroupDescription: 'name case',
       subnetIds,
     });
-    const cacheGroup = new elasticache.CfnSubnetGroup(this, 'CacheGroup', {
+    const cacheGroup = new elasticache.CfnSubnetGroup(this, renamed ? 'CacheGroupRenamed' : 'CacheGroup', {
       cacheSubnetGroupName: name('CacheGroup'),
       description: 'name case',
       subnetIds,
+    });
+
+    const description = 'name case';
+    new rds.CfnDBParameterGroup(this, 'RdsParams', {
+      dbParameterGroupName: name('RdsParams'),
+      family: 'postgres16',
+      description,
+    });
+    const auroraParams = new rds.CfnDBClusterParameterGroup(this, 'AuroraParams', {
+      dbClusterParameterGroupName: name('AuroraParams'),
+      family: process.env.CDKD_TEST_AURORA_FAMILY ?? 'aurora-postgresql16',
+      description,
+      parameters: { timezone: 'UTC' },
+    });
+    new rds.CfnOptionGroup(this, 'RdsOptions', {
+      optionGroupName: name('RdsOptions'),
+      engineName: 'mysql',
+      majorEngineVersion: '8.4',
+      optionGroupDescription: description,
+    });
+    new docdb.CfnDBClusterParameterGroup(this, 'DocdbParams', {
+      name: name('DocdbParams'),
+      family: 'docdb5.0',
+      description,
+      parameters: { tls: 'enabled' },
+    });
+    new neptune.CfnDBClusterParameterGroup(this, 'NeptuneParams', {
+      name: name('NeptuneParams'),
+      family: 'neptune1.3',
+      description,
+      parameters: { neptune_query_timeout: '60000' },
+    });
+    new neptune.CfnDBParameterGroup(this, 'NeptuneInstanceParams', {
+      name: name('NeptuneInstanceParams'),
+      family: 'neptune1.3',
+      description,
+      parameters: { neptune_query_timeout: '60000' },
+    });
+    new dax.CfnParameterGroup(this, 'DaxParams', {
+      parameterGroupName: name('DaxParams'),
+      description,
+    });
+    new dax.CfnSubnetGroup(this, renamed ? 'DaxGroupRenamed' : 'DaxGroup', {
+      subnetGroupName: name('DaxGroup'),
+      description,
+      subnetIds,
+    });
+    new redshift.CfnClusterParameterGroup(this, 'RedshiftParams', {
+      parameterGroupName: name('RedshiftParams'),
+      parameterGroupFamily: 'redshift-1.0',
+      description,
     });
 
     const db = destroyed(
@@ -67,6 +121,7 @@ export class DatabaseNameCaseStack extends cdk.Stack {
         dbClusterIdentifier: name('Aurora'),
         engine: 'aurora-postgresql',
         dbSubnetGroupName: rdsGroup.ref,
+        dbClusterParameterGroupName: auroraParams.ref,
         ...login,
       })
     );
@@ -77,6 +132,15 @@ export class DatabaseNameCaseStack extends cdk.Stack {
         ...login,
       })
     );
+    if (renamed) {
+      destroyed(
+        new docdb.CfnDBCluster(this, 'DocdbLater', {
+          dbClusterIdentifier: name('DocdbLater'),
+          dbSubnetGroupName: docdbGroup.ref,
+          ...login,
+        })
+      );
+    }
     const docdbInstance = destroyed(
       new docdb.CfnDBInstance(this, 'DocdbInstance', {
         dbInstanceIdentifier: name('DocdbInstance'),

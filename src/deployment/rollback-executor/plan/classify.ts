@@ -299,8 +299,13 @@ function recordIsOldType(op: CompletedOperation, current: ResourceState): boolea
 }
 
 export function recordNamesOldCopy(op: CompletedOperation, current: ResourceState): boolean {
+  const oldId = op.previousState?.physicalId;
+  // A replacement can change only the case of a name: the new copy's own spelling is not the old one.
+  const isNewSpelling =
+    current.physicalId === op.physicalId && current.physicalId !== oldId && !sameIdRecreated(op);
   return (
-    samePhysicalId(op.resourceType, current.physicalId, op.previousState?.physicalId) &&
+    !isNewSpelling &&
+    samePhysicalId(op.resourceType, current.physicalId, oldId) &&
     recordIsOldType(op, current) &&
     !equalIdNamesDifferentResources({
       resourceType: op.resourceType,

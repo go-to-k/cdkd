@@ -83,7 +83,7 @@ const REST: Record<string, Record<string, unknown>> = {
 
 const SDK_TYPES = Object.keys(REST).sort();
 const CC_TYPES = [...LOWER_CASE_NAME_TYPES].filter((type) => !SDK_TYPES.includes(type));
-const SERVICES = /^AWS::(DAX|DocDB|ElastiCache|Neptune|RDS|Redshift)::/;
+const SERVICES = /^AWS::(DAX|DMS|DocDB|ElastiCache|MemoryDB|Neptune|RDS|Redshift)::/;
 const NOT_LOWER_CASED: Record<string, readonly string[]> = {
   'the service stores the declared case, and Cloud Control finds no lower-case one': [
     'AWS::DocDB::EventSubscription',
@@ -91,9 +91,17 @@ const NOT_LOWER_CASED: Record<string, readonly string[]> = {
     'AWS::RDS::EventSubscription',
     'AWS::Redshift::EventSubscription',
   ],
-  'the service refuses upper case': ['AWS::Redshift::Cluster'],
+  'the service refuses upper case': [
+    'AWS::MemoryDB::ACL',
+    'AWS::MemoryDB::Cluster',
+    'AWS::MemoryDB::ParameterGroup',
+    'AWS::MemoryDB::SubnetGroup',
+    'AWS::MemoryDB::User',
+    'AWS::Redshift::Cluster',
+  ],
+  'not measured: it needs an account-wide role': ['AWS::DMS::ReplicationSubnetGroup'],
   'not measured': [
-    'AWS::DAX::Cluster',
+    'AWS::DMS::EventSubscription',
     'AWS::ElastiCache::User',
     'AWS::ElastiCache::UserGroup',
     'AWS::Neptune::GlobalCluster',
