@@ -3,7 +3,7 @@ import { isThrottlingError } from '../../../deployment/retryable-errors/marks.js
 import { DriftReadRefusedError, IncompleteReadError } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import { withCallNotes } from '../../../utils/accepted-writes.js';
-import { withWarningSink } from '../../../utils/log-warning-sink.js';
+import { type CollectedWarning, withWarningSink } from '../../../utils/log-warning-sink.js';
 import { getLogger } from '../../../utils/logger.js';
 import { isTransientReadFailure } from '../../../provisioning/status-read-again.js';
 import { isNoReadHandlerError } from './read-failure.js';
@@ -16,7 +16,7 @@ interface EarlyRead<R> {
   throttled: boolean;
   /** Reading again can answer better. */
   unsettled: boolean;
-  warnings: string[];
+  warnings: CollectedWarning[];
 }
 
 interface StartedRead<R> {
@@ -45,7 +45,7 @@ async function readEarly<R>(
   read: () => Promise<R>,
   onSlowed: () => void = () => {}
 ): Promise<EarlyRead<R>> {
-  const warnings: string[] = [];
+  const warnings: CollectedWarning[] = [];
   let throttled = false;
   let unsettled = false;
   const failed = (error: unknown): void => {
@@ -58,7 +58,7 @@ async function readEarly<R>(
   let outcome: EarlyRead<R>['outcome'];
   try {
     const value = await withWarningSink(
-      ({ message }) => warnings.push(message),
+      (warning) => warnings.push(warning),
       () => withCallNotes({ failed, resent: onSlowed }, async () => read())
     );
     outcome = { value };
@@ -131,7 +131,8 @@ export function createReadAhead<R>(
     await idle();
     const again = await readEarly(send);
     // A provider that warns once per cause said it the first time.
-    if (again.unsettled && again.warnings.length === 0) again.warnings.push(...first.warnings);
+    const keepAll = again.unsettled && again.warnings.length === 0;
+    again.warnings.unshift(...first.warnings.filter(({ oncePerRun }) => keepAll || oncePerRun));
     return again;
   };
 
@@ -149,7 +150,7 @@ export function createReadAhead<R>(
     async compare(comparison) {
       if (early.size === 0) return comparison();
       const { outcome, warnings } = await aloneIfUnsettled(await readEarly(comparison), comparison);
-      for (const warning of warnings) getLogger().warn(warning);
+      for (const { message } of warnings) getLogger().warn(message);
       if ('error' in outcome) throw outcome.error;
       return outcome.value;
     },
@@ -163,7 +164,7 @@ export function createReadAhead<R>(
       let answer = await started.read;
       if (answer.throttled) atOnce = 1;
       if (!alone) answer = await aloneIfUnsettled(answer, readNow);
-      for (const warning of answer.warnings) getLogger().warn(warning);
+      for (const { message } of answer.warnings) getLogger().warn(message);
       return settled(answer);
     },
   };

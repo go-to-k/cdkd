@@ -5052,7 +5052,10 @@ describe('cdkd drift', () => {
       ).toBe(false);
     });
 
-    it('caches a conclusive failure but NOT a throttle', async () => {
+    it.each([
+      ['a throttle', { name: 'ThrottlingException' }],
+      ['a cut connection', { code: 'ECONNRESET' }],
+    ])('caches a conclusive failure but NOT %s', async (_what, failure) => {
       // Caching a throttle would poison the rest of the run: every later
       // resource sharing the principal inherits the phantom drift, and
       // `--revert` then pushes the AROA form at S3, which rejects it.
@@ -5077,7 +5080,7 @@ describe('cdkd drift', () => {
         readCurrentState: async () => policyProps(ROLE_ARN),
       });
       mockIamSend.mockRejectedValue(
-        Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+        Object.assign(new Error('not answered'), failure)
       );
 
       await runDrift(['TestStack']);

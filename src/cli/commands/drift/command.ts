@@ -42,7 +42,8 @@ import {
   legacyStateBucketFallbackRegion,
   regionShown,
 } from '../../region-options.js';
-import { isThrottlingError } from '../../../deployment/retryable-errors.js';
+import { isTransientReadFailure } from '../../../provisioning/status-read-again.js';
+import { warnOncePerRun } from '../../../utils/log-warning-sink.js';
 import {
   type StackDriftReport,
   outcomeExitSignal,
@@ -581,7 +582,8 @@ function createIamPrincipalUniqueIdResolver(awsClients: AwsClients): PrincipalUn
           // Warn once and name no principal: the ARN is untrusted policy text.
           if (!warnedOnOtherEntity) {
             warnedOnOtherEntity = true;
-            getLogger().warn(
+            warnOncePerRun(
+              getLogger(),
               `A resource policy principal ARN names another account or IAM path, or spells the ` +
                 `name or path in another case, so its unique ` +
                 `id (AROA…/AIDA…) cannot be matched to it; a ` +
@@ -615,7 +617,8 @@ function createIamPrincipalUniqueIdResolver(awsClients: AwsClients): PrincipalUn
         if (!warnedOnDenied && denied) {
           warnedOnDenied = true;
           // The AWS message names the caller ARN and account id: keep it at debug.
-          getLogger().warn(
+          warnOncePerRun(
+            getLogger(),
             `Cannot read IAM principals (${name || 'access denied'}). A resource policy whose ` +
               `principal AWS rendered as a unique id (AROA…/AIDA…) may therefore report drift ` +
               `that is only a spelling difference; grant iam:GetRole / iam:GetUser to resolve ` +
@@ -627,9 +630,9 @@ function createIamPrincipalUniqueIdResolver(awsClients: AwsClients): PrincipalUn
           `Could not resolve the unique id of principal ${displayIdent(arn, { maxCodePoints: ROLE_ARN_MAX_CODE_POINTS })} (${displayAwsMessage(message)}); ` +
             `leaving the policy principal comparison untouched.`
         );
-        // Never cache a throttle: later resources would drift, and `--revert` would push the
+        // Never cache a passing failure: later resources would drift, and `--revert` would push the
         // `AROA…` form, which S3 rejects.
-        if (isThrottlingError(error)) return undefined;
+        if (isTransientReadFailure(error)) return undefined;
       }
     }
     cache.set(arn, uniqueId);

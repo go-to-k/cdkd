@@ -1,3 +1,4 @@
+import { sharedLookup } from '../../shared-lookup.js';
 import { DescribeKeyCommand, KMSClient } from '@aws-sdk/client-kms';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { ApplicationAutoScalingClient } from '@aws-sdk/client-application-auto-scaling';
@@ -181,23 +182,19 @@ export function kmsKeyManager(
   this: DynamoDBGlobalTableProvider,
   arn: string
 ): Promise<string | undefined> {
-  const cached = this.kmsKeyManagerCache.get(arn);
-  if (cached !== undefined) return cached;
   const region = /^arn:aws[a-z-]*:kms:([a-z0-9-]+):/.exec(arn)?.[1];
-  const lookup =
-    region === undefined
-      ? Promise.resolve(undefined)
-      : this.kmsClientFor(region)
-          .send(new DescribeKeyCommand({ KeyId: arn }))
-          .then(
-            (out) => out.KeyMetadata?.KeyManager,
-            (err: unknown) => {
-              this.logger.debug(
-                `Could not read the KMS key manager for a replica key: ${describeAwsFailure(err).summary}`
-              );
-              return undefined;
-            }
-          );
-  this.kmsKeyManagerCache.set(arn, lookup);
-  return lookup;
+  if (region === undefined) return Promise.resolve(undefined);
+  return sharedLookup(
+    this.kmsKeyManagerCache,
+    arn,
+    async () =>
+      (await this.kmsClientFor(region).send(new DescribeKeyCommand({ KeyId: arn }))).KeyMetadata
+        ?.KeyManager,
+    (error) => {
+      this.logger.debug(
+        `Could not read the KMS key manager for a replica key: ${describeAwsFailure(error).summary}`
+      );
+      return undefined;
+    }
+  );
 }

@@ -1,3 +1,4 @@
+import { type SharedLookups, sharedLookup } from '../../shared-lookup.js';
 import { DescribeKeyCommand, KMSClient } from '@aws-sdk/client-kms';
 import {
   ambientCredentialConfig,
@@ -63,7 +64,7 @@ async function completedDurableConfig(
   return key === recorded ? undefined : { ...baseline, KMSKeyArn: key };
 }
 
-const aliasLookups = new WeakMap<object, Map<string, Promise<string | undefined>>>();
+const aliasLookups = new WeakMap<object, SharedLookups<string | undefined>>();
 
 function resolveKeyArn(owner: object, aliasArn: string): Promise<string | undefined> {
   let lookups = aliasLookups.get(owner);
@@ -71,12 +72,17 @@ function resolveKeyArn(owner: object, aliasArn: string): Promise<string | undefi
     lookups = new Map();
     aliasLookups.set(owner, lookups);
   }
-  let lookup = lookups.get(aliasArn);
-  if (lookup === undefined) {
-    lookup = describeKeyArn(aliasArn);
-    lookups.set(aliasArn, lookup);
-  }
-  return lookup;
+  return sharedLookup(
+    lookups,
+    aliasArn,
+    () => describeKeyArn(aliasArn),
+    (error) => {
+      getLogger().warn(
+        safeMsg`Could not resolve the KMS alias ${aliasArn} that a Lambda DurableConfig declares (kms:DescribeKey: ${describeAwsFailure(error).summary}); drift compares the alias itself, so it reports the key the function holds as different until the lookup succeeds.`
+      );
+      return undefined;
+    }
+  );
 }
 
 async function describeKeyArn(aliasArn: string): Promise<string | undefined> {
@@ -87,11 +93,6 @@ async function describeKeyArn(aliasArn: string): Promise<string | undefined> {
     const out = await client.send(new DescribeKeyCommand({ KeyId: aliasArn }));
     const arn = out.KeyMetadata?.Arn;
     return typeof arn === 'string' && KMS_KEY_ARN.test(arn) ? arn : undefined;
-  } catch (error) {
-    getLogger().warn(
-      safeMsg`Could not resolve the KMS alias ${aliasArn} that a Lambda DurableConfig declares (kms:DescribeKey: ${describeAwsFailure(error).summary}); drift compares the alias itself, so it reports the key the function holds as different until the lookup succeeds.`
-    );
-    return undefined;
   } finally {
     client.destroy();
   }

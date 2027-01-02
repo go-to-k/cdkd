@@ -1,3 +1,5 @@
+import { warnOncePerRun } from '../../../utils/log-warning-sink.js';
+import { isTransientReadFailure } from '../../status-read-again.js';
 import { noteUnreadKeys } from '../../unread-keys.js';
 import { isDeepStrictEqual } from 'node:util';
 import { DescribeServiceRevisionsCommand } from '@aws-sdk/client-ecs';
@@ -148,14 +150,15 @@ export async function readDeclaredRevisionConfigs(
     ...undeclared,
   ];
   if (keys.length === 0) return {};
+  let passing = false;
   const notRead = (cause: string, unread: readonly string[] = keys): Bag => {
     noteUnreadKeys(context, unread);
     const once = JSON.stringify([serviceKey, keys, cause]);
     if (!warnedNotRead.has(once)) {
       warnedNotRead.add(once);
-      this.logger.warn(
-        safeMsg`ECS service ${serviceName}: ${keys.join(', ')} not read (${cause}).`
-      );
+      const message = safeMsg`ECS service ${serviceName}: ${keys.join(', ')} not read (${cause}).`;
+      if (passing) this.logger.warn(message);
+      else warnOncePerRun(this.logger, message);
     }
     const kept: Bag = {};
     for (const key of undeclared) {
@@ -188,6 +191,7 @@ export async function readDeclaredRevisionConfigs(
     );
     revision = resp.serviceRevisions?.find((r) => r.serviceRevisionArn === revisionArn);
   } catch (err) {
+    passing = isTransientReadFailure(err);
     const name = (err as { name?: unknown } | null)?.name;
     const errorClass =
       typeof name === 'string' && /^[A-Za-z0-9]{1,64}$/.test(name) ? name : 'an error';

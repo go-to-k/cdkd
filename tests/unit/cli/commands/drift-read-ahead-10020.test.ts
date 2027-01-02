@@ -47,6 +47,8 @@ import {
 import type { ResourceState, StackState } from '../../../../src/types/state.js';
 import { noteAcceptedCall } from '../../../../src/utils/accepted-writes.js';
 import { getLogger } from '../../../../src/utils/logger.js';
+import { warnOncePerRun } from '../../../../src/utils/log-warning-sink.js';
+import { type SharedLookups, sharedLookup } from '../../../../src/provisioning/shared-lookup.js';
 
 guardReadRetryDelays.sleep = async () => {};
 
@@ -223,6 +225,8 @@ async function drift(rows: readonly Row[], readInTurn: boolean) {
     outputs: {},
     lastModified: 0,
   } as unknown as StackState;
+  const lookups: SharedLookups<string> = new Map();
+  let said = false;
   const provider = {
     readCurrentState: read,
     // A comparison's own lookup, which misreads the resource when it is throttled.
@@ -234,9 +238,20 @@ async function drift(rows: readonly Row[], readInTurn: boolean) {
       resource: ResourceState
     ) => {
       const row = rows[Number(resource.physicalId.slice(1))];
-      if (row?.behavior !== 'busyCompare' || running() === 0) return { baseline, aws };
-      noteAcceptedCall({ clientName: 'X', commandName: 'GetX', error: throttle() });
-      return { baseline, aws: { ...aws, Size: 9 } };
+      if (row?.behavior !== 'busyCompare') return { baseline, aws };
+      if (!said) warnOncePerRun(getLogger(), 'another lookup is denied');
+      said = true;
+      const found = await sharedLookup(
+        lookups,
+        resource.physicalId,
+        async () => {
+          if (running() === 0) return 'found';
+          noteAcceptedCall({ clientName: 'X', commandName: 'GetX', error: throttle() });
+          throw throttle();
+        },
+        () => 'unknown'
+      );
+      return found === 'found' ? { baseline, aws } : { baseline, aws: { ...aws, Size: 9 } };
     },
   };
   const report = await runDriftForStack(
