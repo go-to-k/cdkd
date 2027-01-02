@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vite-plus/test';
 import {
   inferCrossStackDepsByStack,
-  inferCrossStackStackDeps,
   type CrossStackScanStack,
 } from '../../../src/analyzer/cross-stack-deps.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -11,6 +10,19 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
  * `Fn::ImportValue` (literal export name) / `Fn::GetStackOutput` (StackName)
  * references that CDK's manifest dependency graph does not capture.
  */
+
+/** The producers by name, as most cases read them. */
+function inferCrossStackStackDeps(
+  stacks: readonly CrossStackScanStack[],
+  opts?: Parameters<typeof inferCrossStackDepsByStack>[1]
+): Map<string, Set<string>> {
+  return new Map(
+    [...inferCrossStackDepsByStack(stacks, opts)].map(([s, producers]) => [
+      s.stackName,
+      new Set([...producers].map((p) => p.stackName)),
+    ])
+  );
+}
 
 function stack(stackName: string, template: Partial<CloudFormationTemplate>): CrossStackScanStack {
   return {
@@ -271,7 +283,7 @@ describe('cross-stack inference over stacks sharing a name (#5176)', () => {
     Resources: { P: { Type: 'AWS::SSM::Parameter', Properties: { Value: { 'Fn::ImportValue': name } } } },
   });
 
-  it('keeps every same-named consumer\'s producers (by name: their union)', () => {
+  it('keeps each same-named consumer\'s own producers', () => {
     // Only UsEast's consumer imports raw; UsWest's has no reference.
     const eastProducer = at('UsEast', 'Producer', 'us-east-1', exporting('East:X'));
     const eastConsumer = at('UsEast', 'Consumer', 'us-east-1', importing('East:X'));
@@ -281,8 +293,6 @@ describe('cross-stack inference over stacks sharing a name (#5176)', () => {
     const byStack = inferCrossStackDepsByStack(stacks);
     expect([...byStack.get(eastConsumer)!]).toEqual([eastProducer]);
     expect([...byStack.get(westConsumer)!]).toEqual([]);
-    // Declared last, UsWest's empty set used to overwrite UsEast's.
-    expect([...inferCrossStackStackDeps(stacks).get('Consumer')!]).toEqual(['Producer']);
   });
 
   it('binds an import to the stack that EXPORTS it, not a same-named stack in the Stage', () => {
@@ -343,10 +353,12 @@ describe('cross-stack inference over stacks sharing a name (#5176)', () => {
     expect([...inferCrossStackDepsByStack([a, b, consumer]).get(consumer)!]).toEqual([b]);
   });
 
-  it('never makes a name its own producer when same-named stacks import from each other', () => {
+  it('tells apart same-named stacks where one imports from the other', () => {
     const east = at('UsEast', 'Api', 'us-east-1', exporting('X'));
     const west = at('UsWest', 'Api', 'us-west-2', importing('X'));
-    expect([...inferCrossStackStackDeps([east, west]).get('Api')!]).toEqual([]);
+    const byStack = inferCrossStackDepsByStack([east, west]);
+    expect([...byStack.get(west)!]).toEqual([east]);
+    expect([...byStack.get(east)!]).toEqual([]);
   });
 });
 

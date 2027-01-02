@@ -11,6 +11,7 @@ import { markRedactedCause } from '../deployment/retryable-errors/marks.js';
 import { currentLogLineMasker } from '../utils/log-line-masker.js';
 import { rebuildClientForBucketRegion } from '../utils/bucket-region-client.js';
 import { UNRENDERABLE } from './lock-contention-message.js';
+import type { InterruptHold } from './lock-interrupt-guard.js';
 import { hostname } from 'os';
 import {
   renewalIntervalFor,
@@ -97,6 +98,12 @@ export class LockManager {
   /** By lock key: lease horizon (epoch ms) of an expired lock this process took over. */
   /** @internal Not `private` only because `./lock-manager/*.ts` reads it (go-to-k/cdkd#5835). */
   readonly abandonedLocks = new Map<string, number>();
+  /**
+   * By lock key: an interrupt waits while this process holds the lock.
+   *
+   * @internal Not `private` only because `./lock-manager/*.ts` reads it (go-to-k/cdkd#5835).
+   */
+  readonly interruptHolds = new Map<string, InterruptHold>();
   private clientResolved = false;
   private resolveInFlight: Promise<void> | null = null;
   /** @internal Not `private` only because `./lock-manager/*.ts` reads it (go-to-k/cdkd#5835). */
@@ -289,15 +296,29 @@ export class LockManager {
     // synchronous throws.
     const key = this.getLockKey(stackName, region);
     const held = this.heldLocks.get(key);
+    const hold = this.interruptHolds.get(key);
+    const endHold = (stranded: boolean): void => {
+      if (this.interruptHolds.get(key) === hold) this.interruptHolds.delete(key);
+      hold?.end(stranded);
+    };
     if (held?.releasing) {
       this.logger.debug(
         `Release already in flight (or done) for stack ${stackRef(stackName, region)}`
       );
-      return held.releasing;
+      return held.releasing.finally(() => endHold(false));
     }
-    if (!held) return this.doReleaseLock(stackName, region, undefined);
+    const release = async (): Promise<void> => {
+      let stranded = true;
+      try {
+        await this.doReleaseLock(stackName, region, held);
+        stranded = false;
+      } finally {
+        endHold(stranded);
+      }
+    };
+    if (!held) return release();
     this.stopRenewal(held);
-    const releasing = this.doReleaseLock(stackName, region, held);
+    const releasing = release();
     held.releasing = releasing;
     return releasing;
   }

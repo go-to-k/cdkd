@@ -30,15 +30,20 @@ export interface AssumedRoleCredentials {
   accessKeyId: string;
   secretAccessKey: string;
   sessionToken: string;
-  /** Not refreshed: the published credentials are static until the process ends. */
   expiration?: Date;
 }
+
+export type AssumedRoleProvider = () => Promise<AssumedRoleCredentials>;
 
 export interface AwsClientDefaults {
   region?: string;
   requestHandler?: NodeHttpHandler;
   endpoint?: string;
-  credentials?: ReturnType<typeof defaultProvider> | AssumedRoleCredentials | CallerEnvCredentials;
+  credentials?:
+    | ReturnType<typeof defaultProvider>
+    | AssumedRoleProvider
+    | AssumedRoleCredentials
+    | CallerEnvCredentials;
   logger?: CallLogger;
 }
 
@@ -119,6 +124,8 @@ let proxyConfigured: boolean | undefined;
 
 let assumedRoleCredentials: AssumedRoleCredentials | undefined;
 
+let assumedRoleProvider: AssumedRoleProvider | undefined;
+
 let preAssumeEnvCredentials: CallerEnvCredentials | undefined;
 
 export interface AwsEndpointOverrideDefaults {
@@ -197,16 +204,61 @@ export const SECOND_ROLE_PUBLISH_REFUSAL =
  * Refuses a second publish (clients would run as different identities). Copy so callers cannot
  * mutate it.
  */
-export function setAssumedRoleCredentials(credentials: AssumedRoleCredentials): void {
+export function setAssumedRoleCredentials(
+  credentials: AssumedRoleCredentials,
+  refresh?: AssumedRoleProvider
+): void {
   if (assumedRoleCredentials !== undefined) {
     throw new Error(SECOND_ROLE_PUBLISH_REFUSAL);
   }
-  assumedRoleCredentials = {
+  assumedRoleCredentials = copyOfRole(credentials);
+  assumedRoleProvider = refresh === undefined ? undefined : refreshingProvider(refresh);
+}
+
+function copyOfRole(credentials: AssumedRoleCredentials): AssumedRoleCredentials {
+  return {
     accessKeyId: credentials.accessKeyId,
     secretAccessKey: credentials.secretAccessKey,
     sessionToken: credentials.sessionToken,
     ...(credentials.expiration && { expiration: credentials.expiration }),
   };
+}
+
+/** Not below the SDK's own 5-minute window, or its clients ask again on every request. */
+const ROLE_REFRESH_LEAD_MS = 6 * 60_000;
+const ROLE_REFRESH_RETRY_MS = 30_000;
+
+/** A failed refresh answers the current session, which AWS still takes until it expires. */
+function refreshingProvider(refresh: AssumedRoleProvider): AssumedRoleProvider {
+  let inFlight: Promise<void> | undefined;
+  let retryAt = 0;
+  const provider: AssumedRoleProvider = async () => {
+    const current = assumedRoleCredentials;
+    const due =
+      current?.expiration !== undefined &&
+      current.expiration.getTime() - Date.now() <= ROLE_REFRESH_LEAD_MS;
+    if (due && (inFlight !== undefined || Date.now() >= retryAt)) {
+      inFlight ??= refresh()
+        .then(
+          (next) => {
+            // A reset, or another role published since, owns the slot now.
+            if (assumedRoleProvider === provider) assumedRoleCredentials = copyOfRole(next);
+          },
+          () => {
+            retryAt = Date.now() + ROLE_REFRESH_RETRY_MS;
+          }
+        )
+        .finally(() => {
+          inFlight = undefined;
+        });
+      await inFlight;
+    }
+    if (assumedRoleCredentials === undefined) {
+      throw new Error('The assumed role is no longer published for this process.');
+    }
+    return copyOfRole(assumedRoleCredentials);
+  };
+  return provider;
 }
 
 /** Call before overwriting the AWS_* env vars. Copy so callers cannot mutate it. */
@@ -296,7 +348,7 @@ function credentialAndHandlerDefaults(options: AwsClientDefaultsOptions): AwsCli
   // Read the proxy env first in both branches so its whitespace-only refusal is never skipped.
   const proxied = isProxyConfigured();
   const optedOut = options.ignoreAssumedRole === true;
-  const assumed = optedOut ? undefined : assumedRoleCredentials;
+  const assumed = optedOut ? undefined : (assumedRoleProvider ?? assumedRoleCredentials);
   const optedOutOfPublishedRole = optedOut && assumedRoleCredentials !== undefined;
 
   if (!proxied) {
@@ -340,5 +392,6 @@ function credentialAndHandlerDefaults(options: AwsClientDefaultsOptions): AwsCli
 export function resetAwsClientDefaults(): void {
   proxyConfigured = undefined;
   assumedRoleCredentials = undefined;
+  assumedRoleProvider = undefined;
   preAssumeEnvCredentials = undefined;
 }

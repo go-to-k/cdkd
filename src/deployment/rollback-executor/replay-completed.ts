@@ -8,25 +8,15 @@ import {
 import type { ReplayMoves } from './plan/classify.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
-import { type RolledBackCreate } from '../../state/name-generation.js';
 import {
   type NewCopyReaders,
   type ReplayDeferral,
   settleHeldNewCopy,
   settledReadersWhy,
 } from './replay-scope.js';
-import {
-  newMovedIdCleanupQueue,
-  runMovedIdCleanups,
-  type LeftLiveReaders,
-  type MovedIdCleanupQueue,
-} from './replay-moved-id-cleanup.js';
+import { newMovedIdCleanupQueue, runMovedIdCleanups } from './replay-moved-id-cleanup.js';
 import { readyMovedIdCleanups } from './ready-moved-id-cleanups.js';
-import type {
-  ResourceState,
-  StackOrphanRecord,
-  SupersededResourceRecord,
-} from '../../types/state.js';
+import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
 import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import {
   inPlaceResolverRecords,
@@ -52,7 +42,6 @@ import {
   unrestoredAfter,
   unrestoredDependencyRefusal,
   type UnrestoredKind,
-  type UnrestoredReplacements,
 } from './unrestored-replacements.js';
 import {
   leafReadsSecret,
@@ -68,6 +57,7 @@ import {
   replaySteps,
   revertReferences,
 } from './plan.js';
+import { heldFailedSeeds, heldOrder, rollbackStarted } from './segment-holds.js';
 import { isReplacementOp } from './plan/classify.js';
 import { warnOfUnmatchableMove } from './unmatchable-move-warning.js';
 import { noteJournaledDeletedCopies, warnReaderOfDeletedCopy } from './delete-first-readers.js';
@@ -93,18 +83,14 @@ import {
   settlesMismatchSkip,
   stringDependencies,
   warnListedReaders,
-  type LateFailedOpsRun,
 } from './replay-completed-settle.js';
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
-import {
-  newCopyKept,
-  PendingReversalStamps,
-  reversalFact,
-  type RecordCopyDeleted,
-  type RecordReversal,
-} from './reversal-stamp.js';
+import type { ReplayRollbackOptions } from './replay-options.js';
+import { type RunAgain, ReplayEdges, runWaveSteps, waveFrom } from './replay-wave.js';
+import { sharedSaves } from './shared-saves.js';
+import { newCopyKept, PendingReversalStamps, reversalFact } from './reversal-stamp.js';
 import { noteRestoredMarkedCopy } from './replay-failed-skips.js';
 import { ownRecord } from './replay-failed-checks.js';
 import { replayRunOperations, replayRunView } from './replay-view.js';
@@ -130,46 +116,7 @@ export async function replayRollbackUnbound(
   stateResources: Record<string, ResourceState>,
   stackName: string,
   ctx: RollbackExecutorContext,
-  options: {
-    orphanLogicalIds?: Set<string>;
-    afterOp?: (logicalId: string) => Promise<void> | void;
-    /** Whether the last `afterOp` save landed: an early moved-id cleanup waits for one that did. */
-    stepSaved?: () => boolean;
-    isInterrupted?: () => boolean;
-    /** Call before `afterOp` saves, or a crash loses the only record of a live, billing resource. */
-    onOrphan?: (record: StackOrphanRecord) => void;
-    onRolledBackCreate?: (create: RolledBackCreate) => void;
-    /**
-     * A caller replaying more than once over one state bag must pass the same instance to every
-     * call.
-     */
-    inlinePolicyWriters?: RollbackInlinePolicyWriters;
-    failedOperations?: readonly FailedOperation[] | undefined;
-    onSuperseded?: (entry: SupersededResourceRecord) => void;
-    onSupersededSettled?: (entry: SupersededResourceRecord) => void;
-    movedIdCleanups?: MovedIdCleanupQueue;
-    /** As `segmentCleanupOptions` returns them: shared with the run's other queues. */
-    leftLiveReaders?: LeftLiveReaders;
-    supersededNaming?: (state: ResourceState) => SupersededResourceRecord[];
-    revisionMoves?: RevisionMoves;
-    reversalUpstreams?: readonly string[];
-    heldReaders?: ReadonlySet<string>;
-    /** Every entry the run's saves list, loaded ones included, read live. */
-    listedCopies?: () => readonly SupersededResourceRecord[];
-    recordReversal?: RecordReversal | undefined;
-    recordCopyDeleted?: RecordCopyDeleted | undefined;
-    orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
-    lateFailedOps?: {
-      ops: readonly FailedOperation[];
-      /** `unrestored`: a late op naming one's old copy is refused, not sent. */
-      run: (
-        ops: FailedOperation[],
-        unrestored: UnrestoredReplacements
-      ) => Promise<LateFailedOpsRun>;
-      /** The completed operations an op waits for, where its dependencies do not say it. */
-      awaits?: ReadonlyMap<FailedOperation, ReadonlySet<string>>;
-    };
-  } = {},
+  options: ReplayRollbackOptions = {},
   closing: Array<() => Promise<void>> = []
 ): Promise<RollbackReplayResult> {
   const revisionMoves: RevisionMoves = options.revisionMoves ?? new Map();
@@ -205,7 +152,7 @@ export async function replayRollbackUnbound(
   movedIdCleanups.records = stateResources;
   seedMayBeLive(movedIdCleanups, stateResources, {
     completed: journaled,
-    alongside: options.failedOperations,
+    ...heldFailedSeeds(options.failedOperations, options.heldForNewer),
   });
   const copyStamps = copyDeletedStamps(movedIdCleanups, journaled, options.recordCopyDeleted);
   closing.push(copyStamps.close);
@@ -215,10 +162,15 @@ export async function replayRollbackUnbound(
     options.afterOp === undefined || (!stamps.active && options.recordCopyDeleted === undefined)
       ? options.afterOp
       : async (logicalId: string): Promise<void> => {
+          stamps.stepSaving(logicalId);
           await options.afterOp!(logicalId);
-          await stamps.flush();
-          await copyStamps.write();
+          stamps.stepSaved(logicalId);
+          await writeStamps();
         };
+  const writeStamps = sharedSaves(async (): Promise<void> => {
+    await stamps.flush();
+    await copyStamps.write();
+  });
   const cleanupScope = { stateResources, stackName, ctx, result, afterOp };
   const runCleanups = (deferWaiting = false): Promise<void> =>
     runMovedIdCleanups(movedIdCleanups, {
@@ -235,11 +187,6 @@ export async function replayRollbackUnbound(
     return result;
   }
 
-  if (!sweepOnly) {
-    ctx.logger.info(`Rolling back ${operations.length} completed operation(s)...`);
-    ctx.recordEvent?.({ eventType: 'ROLLBACK_STARTED', stackName });
-  }
-
   // ONE resolver per replay: its secret cache is per instance, so one per op would refetch every
   // secret.
   const resolver = new ReplayResolvers(ctx.region);
@@ -250,7 +197,21 @@ export async function replayRollbackUnbound(
   const { createOps } = partitionOps(operations);
   const createdInSegment = new Set(createOps.map((o) => o.logicalId));
 
-  const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger, movedView);
+  const stepArgs = [operations, stateResources, orphanLogicalIds, ctx.logger, movedView] as const;
+  const edges = new ReplayEdges();
+  const order = heldOrder(options.heldForNewer, options.heldRun, stepArgs);
+  // Nothing held: the count comes before any warning the order gives, as with no holds.
+  if (!sweepOnly && !order.holding) rollbackStarted(ctx, stackName, operations, undefined);
+  const steps = replaySteps(...stepArgs, (first, then) => {
+    edges.add(first, then);
+    order.onEdge(first, then);
+  });
+  const heldForNewer = order.held();
+  if (heldForNewer !== undefined) result.heldForNewer = heldForNewer;
+  // A failed op only the run holds: its copy stays live, seeded as the failed pass seeds one.
+  const newlyHeld = heldFailedSeeds(options.failedOperations, heldForNewer, options.heldForNewer);
+  if (newlyHeld.failed.length > 0) seedMayBeLive(movedIdCleanups, stateResources, newlyHeld);
+  if (!sweepOnly && order.holding) rollbackStarted(ctx, stackName, operations, heldForNewer);
   // Read before any op rewrites a record.
   const discardedProducers = discardedNoEchoProducers(operations, stateResources);
   const masked = maskedUpdatesOf(operations, ctx.forwardRecords ?? stateResources);
@@ -452,8 +413,13 @@ export async function replayRollbackUnbound(
   });
   const keptForCleanup = keptUntilCleanup(movedIdCleanups, newCopyReaders, options.stepSaved);
   const pendingNewIds = new Set<string>();
-  const runOp = async (op: CompletedOperation, deferral?: ReplayDeferral): Promise<void> => {
-    const { failures: failuresBefore, skipped: skippedBefore } = stamps.begin(op, result);
+  const runOp = async (
+    op: CompletedOperation,
+    deferral?: ReplayDeferral,
+    counts = result,
+    again?: RunAgain
+  ): Promise<void> => {
+    const { failures: failuresBefore, skipped: skippedBefore } = stamps.begin(op, counts);
     // Decide before the revert, which overwrites the record compared against.
     const regenerates = revertRegeneratesSecret(op, stateResources);
     const pendingRegeneration = pendingRegenerating.get(op.logicalId);
@@ -514,7 +480,7 @@ export async function replayRollbackUnbound(
       ctx,
       resolver,
       orphanLogicalIds,
-      result,
+      counts,
       options.onOrphan,
       inlinePolicyWriters,
       // Note a move, and the restored record a reversal's stamp waits on, before the save.
@@ -543,57 +509,61 @@ export async function replayRollbackUnbound(
       movedIdCleanups,
       (peek) => newCopyReaders(op, peek),
       movedView,
-      (error) => {
+      (error, tell) => {
         const settled = settleLostCopyRevert(
           op,
           action,
           error,
           replayed,
           stateResources,
-          { ctx, stackName, result },
+          { ctx, stackName, result: counts },
           operations
         );
         if (settled) settledLostIds.add(op.logicalId);
         else if (isLeftDependencyHold(error)) {
           ctx.logger.warn(error.message);
           recordRollbackSkip(
-            { ctx, stackName, result, mask: (t) => t },
+            { ctx, stackName, result: counts, mask: (t) => t },
             op,
             LEFT_DEPENDENCY_SKIP_CAUSE
           );
           settledHeldIds.add(op.logicalId);
           keptCreates.add(op.logicalId);
           return true;
-        } else if (settleHeldNewCopy(error, op, { ctx, stackName, result })) {
+        } else if (settleHeldNewCopy(error, op, { ctx, stackName, result: counts })) {
           settledHeldIds.add(op.logicalId);
           // Its new copy stays in state, as a kept created resource does: what it reads stays too.
           keptCreates.add(op.logicalId);
           return true;
         }
-        return settled;
+        return (
+          settled ||
+          (postponed =
+            again?.(error, tell, () => failedReverts.add(op) && failedOps.add(op)) === true)
+        );
       },
       discardedProducers,
       () => heldRevert(op)
     );
-    stamps.end(op);
+    stamps.end(op, postponed);
     if (postponed) {
       if (pendingRegeneration !== undefined) {
         pendingRegenerating.set(op.logicalId, pendingRegeneration);
       }
       return;
     }
-    if (result.failures > failuresBefore || result.skipped > skippedBefore) {
+    if (counts.failures > failuresBefore || counts.skipped > skippedBefore) {
       failedOps.add(op);
-      if (result.failures > failuresBefore) failedReverts.add(op);
+      if (counts.failures > failuresBefore) failedReverts.add(op);
       const after = Object.hasOwn(stateResources, op.logicalId)
         ? stateResources[op.logicalId]
         : undefined;
-      const kind = unrestoredAfter(op, forwardRecord, after, result.failures > failuresBefore);
+      const kind = unrestoredAfter(op, forwardRecord, after, counts.failures > failuresBefore);
       if (kind !== undefined) unrestoredCopies.set(op.logicalId, kind);
       if (
         settledLostIds.has(op.logicalId) ||
         settledHeldIds.has(op.logicalId) ||
-        settlesMismatchSkip(action, result.failures > failuresBefore, ctx, op)
+        settlesMismatchSkip(action, counts.failures > failuresBefore, ctx, op)
       ) {
         supersededSkips.add(op);
         settledSkips.add(op);
@@ -615,7 +585,7 @@ export async function replayRollbackUnbound(
         await repointReaders(op, { ...forwardRecord, physicalId: op.physicalId });
       }
     }
-    await sweepReaders();
+    if (counts === result) await sweepReaders();
   };
   const pendingOps = new Set(operations.map((o) => o.logicalId));
   const reversalUpstreams = new Set<string>(options.reversalUpstreams ?? []);
@@ -648,6 +618,7 @@ export async function replayRollbackUnbound(
     const leftForRerun = new Set([
       ...[...failedOps].filter((f) => !supersededSkips.has(f)).map((failed) => failed.logicalId),
       ...(options.heldReaders ?? []),
+      ...(heldForNewer ?? []),
     ]);
     const { repoint, ambiguous, nested } = readersToRepoint(
       stateResources,
@@ -710,7 +681,9 @@ export async function replayRollbackUnbound(
       }
     }
   };
-  const lateQueue = [...(options.lateFailedOps?.ops ?? [])];
+  const lateQueue = (options.lateFailedOps?.ops ?? []).filter(
+    (f) => !heldForNewer?.has(f.logicalId)
+  );
   const opIds = new Set(operations.map((o) => o.logicalId));
   // A split reversal's `recreate` part may defer to `delete-new`, so having started is not having
   // run.
@@ -757,11 +730,53 @@ export async function replayRollbackUnbound(
     steps: steps.map(({ op }) => op),
     alsoUnreplayed: () => [...lateQueue, ...(options.failedOperations ?? [])],
   });
-  for (const { op, part } of steps) {
+  const runCreate = async (
+    op: CompletedOperation,
+    counts = result,
+    again?: RunAgain
+  ): Promise<void> => {
+    let sentBack = false;
+    const { failures: failuresBefore, skipped: skippedBefore } = counts;
+    await replaySingle(
+      op,
+      stateResources,
+      stackName,
+      ctx,
+      resolver,
+      orphanLogicalIds,
+      counts,
+      options.onOrphan,
+      inlinePolicyWriters,
+      afterOp,
+      options.isInterrupted,
+      createdInSegment,
+      options.onRolledBackCreate,
+      undefined,
+      movedIdCleanups,
+      (peek) => newCopyReaders(op, peek),
+      // Its orphan-retain notes the id it lets go as known (#9435).
+      movedView,
+      (error, tell) => (sentBack = again?.(error, tell, () => failedOps.add(op)) === true)
+    );
+    if (sentBack) return;
+    if (counts.failures > failuresBefore || counts.skipped > skippedBefore) failedOps.add(op);
+    else if (
+      typeof op.physicalId === 'string' &&
+      Object.hasOwn(stateResources, op.logicalId) &&
+      stateResources[op.logicalId]?.physicalId === op.physicalId
+    ) {
+      keptCreates.add(op.logicalId);
+    }
+  };
+  const waveScope = { stateResources, orphanLogicalIds, moves: movedView, heldForNewer };
+  let ranInWave = 0;
+  for (const [at, { op, part }] of steps.entries()) {
+    if (at < ranInWave) continue;
     if (options.isInterrupted?.()) {
       result.interrupted = true;
       break;
     }
+    if (heldForNewer?.has(op.logicalId) === true) continue;
     await runReadyLate(false);
     if (result.interrupted) break;
     await sweepReaders();
@@ -771,39 +786,38 @@ export async function replayRollbackUnbound(
       result.interrupted = true;
       break;
     }
+    // A late failed op or a moved-id cleanup may have to run between any two steps.
+    const wave =
+      lateQueue.length > 0 || movedIdCleanups.pending.length > 0
+        ? []
+        : waveFrom(steps, at, waveScope);
+    if (wave.length > 1) {
+      const allRan = await runWaveSteps(
+        wave,
+        edges,
+        stateResources,
+        result,
+        options,
+        ctx,
+        async (member, counts, again) => {
+          early.stepDone(member);
+          pendingOps.delete(member.logicalId);
+          if (member.changeType === 'CREATE') return runCreate(member, counts, again);
+          await runOp(member, undefined, counts, again);
+          reversalRan.add(member.logicalId);
+        }
+      );
+      if (!allRan) {
+        result.interrupted = true;
+        break;
+      }
+      ranInWave = at + wave.length;
+      continue;
+    }
     early.stepDone(op);
     pendingOps.delete(op.logicalId);
     if (op.changeType === 'CREATE') {
-      const failuresBefore = result.failures;
-      const skippedBefore = result.skipped;
-      await replaySingle(
-        op,
-        stateResources,
-        stackName,
-        ctx,
-        resolver,
-        orphanLogicalIds,
-        result,
-        options.onOrphan,
-        inlinePolicyWriters,
-        afterOp,
-        options.isInterrupted,
-        createdInSegment,
-        options.onRolledBackCreate,
-        undefined,
-        movedIdCleanups,
-        (peek) => newCopyReaders(op, peek),
-        // Its orphan-retain notes the id it lets go as known (#9435).
-        movedView
-      );
-      if (result.failures > failuresBefore || result.skipped > skippedBefore) failedOps.add(op);
-      else if (
-        typeof op.physicalId === 'string' &&
-        Object.hasOwn(stateResources, op.logicalId) &&
-        stateResources[op.logicalId]?.physicalId === op.physicalId
-      ) {
-        keptCreates.add(op.logicalId);
-      }
+      await runCreate(op);
       continue;
     }
     if (part === 'recreate') {
@@ -915,8 +929,7 @@ export async function replayRollbackUnbound(
   if (await leftLive.settle(interruptedNow)) interruptedNow();
   await keptForCleanup.settle(interruptedNow, runCleanups);
   // A new copy's delete or keep after the last step save.
-  await stamps.flush();
-  await copyStamps.write();
+  await writeStamps();
 
   // `recordedSuperseded` keeps entries a cleanup settled: only the saves' live list answers here.
   const keptHere = [...reversedAs].filter(([, ran]) => newCopyKept(ran)).map(([id]) => id);
@@ -943,9 +956,10 @@ export async function replayRollbackUnbound(
     ),
     leftAlone: new Set([
       ...orphanLogicalIds,
+      ...(heldForNewer ?? []),
       ...[...failedOps].map((op) => op.logicalId).filter((id) => !failedResolvers.has(id)),
     ]),
-    leaveNestedStacks: orphanLogicalIds,
+    leaveNestedStacks: new Set([...orphanLogicalIds, ...(heldForNewer ?? [])]),
     previousRecords: failedResolvers,
     unrestoredSecrets,
     stateResources,

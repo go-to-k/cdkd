@@ -1,4 +1,6 @@
 import type { ElastiCacheProvider } from '../elasticache-provider.js';
+import { joinUnlessDatabaseGone } from '../../confirm-delete-miss.js';
+import { rethrowDeleteStarted } from '../../delete-started.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import {
   CreateCacheClusterCommand,
@@ -19,7 +21,9 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { storedName } from '../../stored-name.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
@@ -51,10 +55,13 @@ export async function createCacheCluster(
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating CacheCluster ${logicalId}`);
   const { tags } = cacheClusterCreatePreflight(logicalId, resourceType, properties);
+  properties = withoutRefusedEmptyLists(resourceType, properties, 'create');
 
-  const cacheClusterId =
+  const cacheClusterId = storedName(
+    'AWS::ElastiCache::CacheCluster',
     (properties['ClusterName'] as string | undefined) ||
-    generatedNameFor('AWS::ElastiCache::CacheCluster', logicalId);
+      generatedNameFor('AWS::ElastiCache::CacheCluster', logicalId)
+  );
 
   let clusterCreated = false;
   try {
@@ -161,13 +168,30 @@ export async function deleteCacheCluster(
     } catch (deleteError) {
       // Wait on a delete already under way. Confirm it by cluster STATUS or, under a final
       // snapshot, by the snapshot it is taking, never by the error message.
-      if (
-        !(await joinsInFlightDelete(
+      const site = cacheClusterInFlightSite.call(this, physicalId, resourceType);
+      if (isCacheClusterGone(deleteError)) {
+        await joinUnlessDatabaseGone(
+          this,
           deleteError,
-          finalSnapshotId,
-          cacheClusterInFlightSite.call(this, physicalId, resourceType)
-        ))
-      ) {
+          {
+            logicalId,
+            physicalId,
+            resourceType,
+            noun: 'CacheCluster',
+            deleteCall: 'DeleteCacheCluster',
+            readCall: 'DescribeCacheClusters',
+            readStatus: async () =>
+              (await this.describeCacheCluster(physicalId))?.CacheClusterStatus,
+            isNotFound: isCacheClusterGone,
+            takesFinalSnapshot:
+              finalSnapshotId === undefined
+                ? undefined
+                : () =>
+                    joinsInFlightDelete(deleteError, finalSnapshotId, { ...site, faults: 'any' }),
+          },
+          context
+        );
+      } else if (!(await joinsInFlightDelete(deleteError, finalSnapshotId, site))) {
         throw deleteError;
       }
       this.logger.debug(safeMsg`CacheCluster ${logicalId} is already deleting; waiting for it`);
@@ -181,7 +205,9 @@ export async function deleteCacheCluster(
 
     this.logger.debug(`Successfully initiated deletion of CacheCluster ${logicalId}`);
 
-    await this.waitForClusterDeleted(logicalId, physicalId, cacheDeleteWaitMs());
+    await this.waitForClusterDeleted(logicalId, physicalId, cacheDeleteWaitMs()).catch(
+      rethrowDeleteStarted
+    );
   } catch (error) {
     if (isCacheClusterGone(error)) {
       const clientRegion = await this.getClient().config.region();

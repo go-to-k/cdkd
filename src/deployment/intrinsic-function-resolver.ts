@@ -72,6 +72,7 @@ import {
   resolveParameters as resolveTemplateParameters,
 } from './intrinsic-resolver/params-conditions.js';
 import { recordDroppedArrayElementsIn } from './intrinsic-resolver/parameter-secrets.js';
+import { givenNumberText } from './intrinsic-resolver/number-text.js';
 import { resolveRef } from './intrinsic-resolver/refs.js';
 import { ResolverClients } from './intrinsic-resolver/clients.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
@@ -269,7 +270,10 @@ export class IntrinsicFunctionResolver {
   }
 
   async resolve(value: unknown, context: ResolverContext): Promise<unknown> {
-    return await withSharedDrainBudget(() => this.resolveValue(value, context));
+    const resolved = await withSharedDrainBudget(() => this.resolveValue(value, context));
+    return context.publishes === true
+      ? (givenNumberText(context, value, resolved) ?? resolved)
+      : resolved;
   }
 
   /** @internal */

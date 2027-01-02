@@ -255,7 +255,10 @@ export function laterFailedOpPasses(
       tally(late);
       return late;
     },
-    deferred: async (ops, completed) => {
+    deferred: async (all, completed) => {
+      // The run's own closure may hold more than the preflight split off.
+      const ops = all.filter((op) => completed.heldForNewer?.has(op.logicalId) !== true);
+      if (ops.length === 0) return false;
       const { newCopyOf: _late, ...rest } = options;
       const result = await replayDeferredReaders(ops, completed, scope, rest, completedOpsRemain);
       tally(result);

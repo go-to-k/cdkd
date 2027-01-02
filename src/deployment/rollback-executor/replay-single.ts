@@ -84,7 +84,8 @@ export async function replaySingle(
   movedIdCleanups: MovedIdCleanupQueue,
   readersOnNewCopy?: (peek?: boolean) => NewCopyReaders,
   movedView?: ReplayMoves,
-  onFailure?: (error: unknown) => boolean,
+  /** True: it took the failure. `tell` reports and counts it, for one it took but could not settle. */
+  onFailure?: (error: unknown, tell: () => void) => boolean,
   discardedProducers?: ReadonlySet<string>,
   /** A refusal to throw before an arm writes the op's old configuration or takes its old copy. */
   heldBehind?: () => Error | undefined
@@ -297,25 +298,27 @@ export async function replaySingle(
         op.previousState?.properties
       );
     }
-    if (onFailure?.(rollbackError) === true) return;
-    refusedAsInvalid = refusedAsInvalidRequest(rollbackError);
-    if (isUnrestorableCredentialRefusal(rollbackError)) {
-      noteUnrestorableCredential(stackName, ctx.region, op.logicalId);
-    }
-    logger.warn(rollbackFailedLine('', op, rollbackError, mask, ctx));
-    warnReaderOfDeletedCopy(op.logicalId, stateResources, logger, ctx, stackName);
-    logger.warn('  Continuing with remaining rollback operations...');
-    result.failures++;
-    const failedRoute = scope.createRollbackRoute ?? op.provisionedBy;
-    ctx.recordEvent?.({
-      eventType: 'ROLLBACK_RESOURCE_FAILED',
-      stackName,
-      operation: op.changeType,
-      logicalId: op.logicalId,
-      resourceType: op.resourceType,
-      ...(failedRoute && { provisionedBy: failedRoute }),
-      error: maskedRollbackEventError(rollbackError, mask),
-    });
+    const tell = (): void => {
+      refusedAsInvalid = refusedAsInvalidRequest(rollbackError);
+      if (isUnrestorableCredentialRefusal(rollbackError)) {
+        noteUnrestorableCredential(stackName, ctx.region, op.logicalId);
+      }
+      logger.warn(rollbackFailedLine('', op, rollbackError, mask, ctx));
+      warnReaderOfDeletedCopy(op.logicalId, stateResources, logger, ctx, stackName);
+      logger.warn('  Continuing with remaining rollback operations...');
+      result.failures++;
+      const failedRoute = scope.createRollbackRoute ?? op.provisionedBy;
+      ctx.recordEvent?.({
+        eventType: 'ROLLBACK_RESOURCE_FAILED',
+        stackName,
+        operation: op.changeType,
+        logicalId: op.logicalId,
+        resourceType: op.resourceType,
+        ...(failedRoute && { provisionedBy: failedRoute }),
+        error: maskedRollbackEventError(rollbackError, mask),
+      });
+    };
+    if (onFailure?.(rollbackError, tell) !== true) tell();
   } finally {
     // A held revert sent nothing: the ledger keeps whatever it last recorded.
     if (action === 'revert' && !heldUnsent)

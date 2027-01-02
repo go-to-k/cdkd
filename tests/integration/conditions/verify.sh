@@ -129,6 +129,18 @@ for pair in "TextSub=v1.50" "TextJoin=n007" "TextList=1.50,007"; do
 done
 echo "    OK: Fn::Join / Fn::Sub write a Number parameter's given text"
 
+echo "==> Step 3c3 (LOAD-BEARING): an output and an export name that read a Number parameter hold its given text"
+OUTPUTS=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -c '.outputs')
+for pair in "NumberText=1.50" "${STACK}-ratio=1.50" "SelectedNumberText=007" "0099690=named"; do
+  name="${pair%%=*}"
+  want="${pair#*=}"
+  if ! jq -e --arg k "${name}" --arg v "${want}" '.[$k] == $v' <<<"${OUTPUTS}" >/dev/null; then
+    echo "FAIL: output ${name} is $(jq -c --arg k "${name}" '.[$k]' <<<"${OUTPUTS}"): CloudFormation publishes the given text \"${want}\"" >&2
+    exit 1
+  fi
+done
+echo "    OK: outputs publish a Number parameter's given text"
+
 echo "==> Step 3d (LOAD-BEARING, #9391): a Conditions section CloudFormation refuses is refused, writing nothing"
 set +e
 CDKD_TEST_REFUSED_CONDITIONS=true node "${LOCAL_DIST}" deploy "${STACK}" \

@@ -33,7 +33,7 @@ import {
   type Placing,
   placed,
 } from './rendered-definition/places.js';
-import { escapeRegExp, isPlainObject } from './rules.js';
+import { isPlainObject } from './rules.js';
 import { keptJoinParts } from './resolver-outcomes.js';
 import { createHash } from 'node:crypto';
 export type { MayShowASecret } from './rendered-definition/places.js';
@@ -154,14 +154,19 @@ function spansOfSent(body: string, source: unknown, texts: readonly string[]): S
       ? []
       : undefined;
   }
-  // The first alternative that matches wins, so a value that holds another stands before it.
-  held.sort((a, b) => b.length - a.length);
-  const values = held.map(escapeRegExp).join('|');
-  return [...body.matchAll(new RegExp(values, 'g'))].map(({ index, 0: text }) => ({
-    start: index,
-    end: index + text.length,
-    text: undefined,
-  }));
+  // Of two values at one place the longer counts.
+  const places = held.map((text) => ({ text, at: body.indexOf(text) }));
+  const spans: Span[] = [];
+  for (let from = 0; ; from = spans.at(-1)!.end) {
+    for (const place of places) {
+      if (place.at !== -1 && place.at < from) place.at = body.indexOf(place.text, from);
+    }
+    const [next] = places
+      .filter(({ at }) => at !== -1)
+      .sort((a, b) => a.at - b.at || b.text.length - a.text.length);
+    if (!next) return spans;
+    spans.push({ start: next.at, end: next.at + next.text.length, text: undefined });
+  }
 }
 
 /** Whether `sent` holds each secret itself, and not what the record spells for it. */

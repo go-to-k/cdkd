@@ -6,7 +6,9 @@
 import { getCreateOnlyPropertyPaths } from './create-only-properties.js';
 import { ReplacementRulesRegistry } from '../analyzer/replacement-rules.js';
 import { dynamicReferenceTokens } from '../deployment/secret-redaction.js';
+import { textsBetween } from '../utils/regexp.js';
 import { isSecretDerivedValue, maskerOrIdentity, type MaskerFn } from './masked-retry-logger.js';
+import { sameStoredName } from './stored-name.js';
 
 const IDENTITY: MaskerFn = maskerOrIdentity(undefined);
 
@@ -24,7 +26,11 @@ export async function unchangedBehindSecretReference(
 ): Promise<boolean> {
   const { resourceType, key, desired, previous, physicalName, maskSecrets } = evidence;
   if (physicalName !== undefined && physicalName !== '') {
-    return isSecretDerivedValue(previous, IDENTITY) && desired === physicalName;
+    return (
+      isSecretDerivedValue(previous, IDENTITY) &&
+      typeof desired === 'string' &&
+      sameStoredName(resourceType, desired, physicalName)
+    );
   }
   if (!onlySecretReferencesDiffer(desired, previous, maskSecrets)) return false;
   return await engineReplacesOnAnyChange(resourceType, key);
@@ -105,14 +111,9 @@ function resolvesReference(desired: unknown, previous: string, mask: MaskerFn): 
     rest = rest.slice(at + token.length);
   }
   literals.push(rest);
-  const pattern = literals.map(escapeRegExp).join('[\\s\\S]*');
-  return new RegExp(`^${pattern}$`).test(desired);
+  return textsBetween(literals, desired, { min: 0 }) !== undefined;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

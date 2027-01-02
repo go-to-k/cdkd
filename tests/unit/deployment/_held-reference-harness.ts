@@ -25,8 +25,11 @@ export const VALUE_OF: Record<string, string> = {
 export const SECRETS = [SECRET, SHORT, SECURE, SSM_SECURE];
 
 export async function deployOnce(input: {
+  stackName?: string;
   template: Bag;
   resources?: StackState['resources'];
+  supersededResources?: StackState['supersededResources'];
+  journalSegments?: Bag[];
   outputs?: Bag;
   options?: Bag;
   stateVersion?: number;
@@ -37,13 +40,19 @@ export async function deployOnce(input: {
   readBack?: (id: string, sent: Bag | undefined) => Bag | undefined;
   /** A real provider, in place of the one that records what it is sent. */
   provider?: unknown;
+  /** The layer the resources are routed through. */
+  provisionedBy?: 'sdk' | 'cc-api';
 }) {
+  const stackName = input.stackName ?? 's';
   const state = {
     version: input.stateVersion ?? 19,
-    stackName: 's',
+    stackName,
     region: 'us-east-1',
     resources: structuredClone(input.resources ?? {}),
     outputs: structuredClone(input.outputs ?? {}),
+    ...(input.supersededResources !== undefined && {
+      supersededResources: structuredClone(input.supersededResources),
+    }),
     lastModified: 0,
   } as unknown as StackState;
   const sent: Array<{ op: string; id: string; props: Bag }> = [];
@@ -76,11 +85,13 @@ export async function deployOnce(input: {
   const engine = new DeployEngine(
     {
       getState: vi.fn(async (name: string) => {
-        const found = name === 's' ? state : input.children?.[name];
+        const found = name === stackName ? state : input.children?.[name];
         return found === undefined ? null : { state: found, etag: 'e0' };
       }),
       saveState,
-      loadRollbackJournal: vi.fn().mockResolvedValue(null),
+      loadRollbackJournal: vi.fn().mockResolvedValue(
+        input.journalSegments ? { version: 1, stackName: 's', segments: input.journalSegments } : null
+      ),
       purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
       rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
       warmConnections: vi.fn().mockResolvedValue(undefined),
@@ -99,7 +110,9 @@ export async function deployOnce(input: {
     new DiffCalculator(),
     {
       getProvider: vi.fn().mockReturnValue(provider),
-      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' }),
+      getProviderFor: vi
+        .fn()
+        .mockReturnValue({ provider, provisionedBy: input.provisionedBy ?? 'sdk' }),
       getRegisteredTypes: vi.fn().mockReturnValue([]),
       validateResourceTypes: vi.fn(),
       validateResourceProperties: vi.fn(),
@@ -108,7 +121,7 @@ export async function deployOnce(input: {
     'us-east-1'
   );
   let thrown: unknown;
-  const run = () => engine.deploy('s', structuredClone(input.template) as never);
+  const run = () => engine.deploy(stackName, structuredClone(input.template) as never);
   await (
     input.nestedTemplates === undefined
       ? run()

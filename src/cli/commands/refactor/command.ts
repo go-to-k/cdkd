@@ -13,7 +13,7 @@ import {
   type SynthesisOptions,
 } from '../../../synthesis/synthesizer.js';
 import { refuseFailedLookups } from '../../../synthesis/failed-lookups.js';
-import type { StackInfo } from '../../../synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../../synthesis/assembly-reader.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { LockManager } from '../../../state/lock-manager.js';
 import {
@@ -235,7 +235,7 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
     const resolveAssetRedirect = createAssetRedirectResolver(assetModeOptions, assetModeContext);
     const bindLegacyAssets = createLegacyAssetParameterBinder(assetModeContext);
     let callerAccount: string | undefined;
-    const accountOf = async (stackInfo: StackInfo): Promise<string> => {
+    const accountOf = async (stackInfo: AssemblyStack): Promise<string> => {
       if (stackInfo.account) return stackInfo.account;
       callerAccount ??= (await getAccountInfo()).accountId;
       return callerAccount;
@@ -292,7 +292,7 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
     }
 
     const plans: StackRefactorPlan[] = [];
-    const planStacks = new Map<StackRefactorPlan, StackInfo>();
+    const planStacks = new Map<StackRefactorPlan, AssemblyStack>();
     const noEchoMacCache: NoEchoMacCache = new Map();
     const mayWriteSsmBefore = otherStacksMayWriteSsm(targetStacks, allStacks);
     const macWriteOnlyLookups: MacWriteOnlyLookups = new Map();
@@ -535,14 +535,14 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
 }
 
 function selectStacks(
-  allStacks: StackInfo[],
+  allStacks: AssemblyStack[],
   stacks: string[],
   options: Pick<RefactorOptions, 'all' | 'stack'>
-): StackInfo[] {
+): AssemblyStack[] {
   const logger = getLogger();
   const stackPatterns = stacks.length > 0 ? stacks : options.stack ? [options.stack] : [];
   if (allStacks.length === 0) throw new Error(renderNoStackMatch(stackPatterns, allStacks));
-  let targetStacks: StackInfo[];
+  let targetStacks: AssemblyStack[];
   if (options.all) {
     const { topLevel, inStages } = partitionTopLevel(allStacks);
     if (topLevel.length === 0) throw new Error(renderAllNoTopLevelStacks(inStages));

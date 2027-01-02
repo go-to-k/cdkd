@@ -44,6 +44,7 @@ import { stackInstanceIdCarriedFrom, type StackState } from '../../../types/stat
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import { cfnStackNameOfArn, withMigratedStackId } from './migrated-stack-ids.js';
 import { deployedSideOf } from './deployed-side.js';
+import { recordedSpelling } from './recorded-spelling.js';
 import { dispatchInRefOrder } from './sibling-refs.js';
 import { importOne, refuseLostReplacedRows, warnMigrationOrphans } from './import-one.js';
 import { parameterIndependentVerdicts } from './nested-preflight.js';
@@ -375,7 +376,7 @@ export async function importNestedStackChildrenRecursive(args: {
             stackName: childStackName,
             region: childRegion,
             providerRegistry,
-            override: childOverrides.get(logicalId),
+            override: refValues.get(logicalId),
             overrides: refValues,
             imported,
             overrideFromCloudFormation: true,
@@ -388,7 +389,8 @@ export async function importNestedStackChildrenRecursive(args: {
             ? withRemovedFromCodeNote(outcome, childDeployedOnlyEntry.get(logicalId)!)
             : outcome;
         },
-        deployedSide
+        deployedSide,
+        recordedSpelling(childPrior?.state)
       );
       const settled = settleDeployedOnly(
         childDeployedOnly,

@@ -104,7 +104,10 @@
      J2 Nested stacks: a child's success never stamps (journal-at-start.ts#settleJournalAtStart).
      J3 A no-change success, which stamps through its refresh save only when a
         journal holds an unnamed segment (deploy-flow/no-change.ts#deployWithoutChanges): every
-        modelled deploy changes at least one resource. *)
+        modelled deploy changes at least one resource.
+     J4 The segment a deploy writes mid-run before its credentials expire, its
+        replacement by FailJournal and its drop after the last create: modelled in
+        expiry-checkpoint/CdkdExpiryCheckpoint.tla. *)
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Res, MaxDeploys, MaxCrashes, MaxRollbacks,

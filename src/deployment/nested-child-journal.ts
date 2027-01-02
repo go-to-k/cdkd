@@ -1,3 +1,4 @@
+import { sharedSaves } from './rollback-executor/shared-saves.js';
 import {
   carriedCopyAt,
   recreatedCopyAt,
@@ -17,6 +18,7 @@ import { journalKept, withLeftLiveReads } from './rollback-executor/left-live-re
 import { newerJournalIds } from '../state/newer-ids.js';
 
 export { newerJournalIds } from '../state/newer-ids.js';
+export { revertedNestedRowIds } from './nested-child-failed-ops.js';
 import { restoredByReplay } from './rollback-executor/restored-records.js';
 import {
   copiesBeside,
@@ -140,6 +142,7 @@ import {
   revertGate,
   settlingAfterOp,
 } from './rollback-executor/replay-delete-marks.js';
+import { getNestedCleanupQueue } from './nested-cleanup-scope.js';
 import { RevertWriteMarks } from './rollback-executor/revert-write-marks.js';
 
 export const NESTED_PENDING_PARENT_REASON = 'nested-pending-parent' as const;
@@ -159,14 +162,6 @@ export {
   type DisplacedOp,
 } from './nested-child-displaced.js';
 import { displacedOpClause, recordDisplacedSkips } from './nested-child-displaced.js';
-
-export function revertedNestedRowIds(
-  ops: ReadonlyArray<{ logicalId: string; resourceType: string; changeType: string }>
-): string[] {
-  return ops
-    .filter((op) => op.resourceType === NESTED_STACK_TYPE && op.changeType === 'UPDATE')
-    .map((op) => op.logicalId);
-}
 
 export type SettledNestedRows = Map<string, SettledNestedRows>;
 
@@ -530,6 +525,7 @@ async function revertNestedChildScoped(args: {
     const completedOps = segments.flatMap((segment) => segment.operations ?? []);
     const keyHolds = new RollbackKeyHolds(base, completedOps, true);
     const stateResources = recordsToReplay(base);
+    getNestedCleanupQueue()?.tree.rewound.set(childStackName, () => Object.entries(stateResources));
     const mintedOrphans: StackOrphanRecord[] = [];
     const rolledBackCreates: RolledBackCreate[] = [];
     const supersededHost: { supersededResources?: SupersededResourceRecord[] } = {};
@@ -612,7 +608,7 @@ async function revertNestedChildScoped(args: {
     );
     let readsUnsaved = false;
     let linksUnsaved = false;
-    const save = async (): Promise<void> => {
+    const writeState = async (): Promise<void> => {
       displacedUnsaved = !(await keepDisplacedKeys(base, mintedOrphans));
       if (displacedUnsaved) return;
       readsUnsaved = false;
@@ -625,6 +621,12 @@ async function revertNestedChildScoped(args: {
       if ((displacedUnsaved = readsUnsaved)) return;
       await saver.save();
     };
+    // Steps run together: each waits for a save, which answers for itself whether it landed.
+    const saveLanded = sharedSaves(async () => {
+      await writeState();
+      return !displacedUnsaved && saver.persisted();
+    });
+    const save = async (): Promise<void> => void (await saveLanded());
 
     const producerRegions = inheritProducerRegions(
       producerRegionsFromState({
@@ -689,15 +691,10 @@ async function revertNestedChildScoped(args: {
       base,
       async (onStart) => {
         onStart();
-        await save();
-        if (displacedUnsaved || !saver.persisted()) throw new Error('the state was not saved');
+        if (!(await saveLanded())) throw new Error('the state was not saved');
       },
       childStackName
     );
-    const saveLanded = async (): Promise<boolean> => {
-      await save();
-      return !displacedUnsaved && saver.persisted();
-    };
     Object.assign(
       execCtx,
       revertGate(() => reverts, saveLanded, childStackName)
@@ -802,6 +799,7 @@ async function revertNestedChildScoped(args: {
                   const failed = failedOps.replay.get(segment);
                   const options = {
                     afterOp: saveAfterStep,
+                    concurrency: ctx.options?.concurrency,
                     stepSaved: () => !displacedUnsaved && saver.persisted(),
                     onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),
                     onRolledBackCreate: (create: RolledBackCreate) =>

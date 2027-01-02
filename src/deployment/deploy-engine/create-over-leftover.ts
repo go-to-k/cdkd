@@ -1,3 +1,5 @@
+import { markStoppedBySibling } from '../dag-executor.js';
+import { markRefusedBeforeApplying } from '../prior-attempt-scope.js';
 import { InterruptedError, type DeployEngine } from '../deploy-engine.js';
 import type { ResourceState, StackState } from '../../types/state.js';
 import {
@@ -55,7 +57,8 @@ export interface LeftoverCreate {
 /**
  * AWS can refuse a create over what this logical id's own interrupted create left (a VPC endpoint's
  * private DNS name). An accepted create must read nothing here, except a custom resource's: its
- * handler refuses nothing, and a Delete sent after the Create can remove what the Create made.
+ * handler refuses nothing, and a Delete sent after the Create can remove what the Create made. A
+ * journal read at the deploy's start costs nothing more.
  */
 export async function createOverOwnLeftover<T>(
   engine: DeployEngine,
@@ -65,8 +68,16 @@ export async function createOverOwnLeftover<T>(
   if (isCustomResourceType(input.resourceType)) {
     const { logicalId, stackName } = input;
     const left = await customLeftovers(engine, stackName, (id) => id === logicalId);
-    for (const leftover of left) await deleteCustomLeftover(engine, leftover, false);
+    for (const leftover of left) await deleteLeftoverFirst(engine, leftover, false);
     return create();
+  }
+  if (
+    FAILS_AFTER_ACCEPTING.has(input.resourceType) &&
+    (await segmentsAtStart(engine, input.stackName)).some((segment) =>
+      segment.failedOperations?.some((op) => op.logicalId === input.logicalId)
+    )
+  ) {
+    await deleteLeftoverFirst(engine, input, false);
   }
   try {
     return await create();
@@ -132,21 +143,34 @@ async function customLeftovers(
 }
 
 /** A Delete that fails does not stop the deploy: the success settle reports what is left. */
-async function deleteCustomLeftover(
+async function deleteLeftoverFirst(
   engine: DeployEngine,
   input: LeftoverCreate,
   ownDeadline: boolean
 ): Promise<void> {
   try {
-    await deleteOwnLeftover(engine, input, ownDeadline);
+    await deleteOwnLeftover(engine, input, { ownDeadline, first: true });
   } catch (error) {
     engine.logger.debug(
       safeMsg`Could not look for a leftover of ${logicalIdShown(input.logicalId)}: ${describeAwsFailure(error).summary}`
     );
   }
   if (engine.userInterrupted) throw new InterruptedError('user');
+  // The delete stops too, so the create would meet the leftover. A re-create still goes: stopping
+  // it would leave neither the old resource nor the new one.
+  if (engine.interrupted && !engine.replacementRun.oldDeletedBeforeCreate.has(input.logicalId)) {
+    throw markStoppedBySibling(
+      markRefusedBeforeApplying(new InterruptedError(engine.interruptCause ?? 'user'))
+    );
+  }
   throwIfDeadlineExpired();
 }
+
+/**
+ * AWS accepts the create and fails it minutes later over what the leftover holds (a NAT gateway's
+ * Elastic IP), so a refusal comes too late to act on.
+ */
+const FAILS_AFTER_ACCEPTING: ReadonlySet<string> = new Set(['AWS::EC2::NatGateway']);
 
 /** AWS can go on refusing for minutes after it reports the deleted resource gone. */
 const HELD_AFTER_DELETE: Readonly<Record<string, RegExp>> = {
@@ -233,13 +257,29 @@ export async function deleteDroppedCustomLeftovers(
     stackName,
     (id) => !Object.hasOwn(declared, id) || !isCustomResourceType(declared[id]!.Type)
   );
-  for (const input of dropped) await deleteCustomLeftover(engine, input, true);
+  for (const input of dropped) await deleteLeftoverFirst(engine, input, true);
+}
+
+/** Whether the create that meets this failed create's resource may delete it. */
+export function nextCreateClearsIt(op: FailedOperation): boolean {
+  return (
+    op.physicalIdRecoveredFromError === true &&
+    // Its journal entry is what a rollback re-creates the already deleted old resource from.
+    op.replacedResourceDeleted !== true &&
+    (op.deletionPolicy === undefined ||
+      op.deletionPolicy === 'Delete' ||
+      op.deletionPolicy === 'RetainExceptOnCreate') &&
+    // The delete compares a journaled identity with the live resource.
+    (isCustomResourceType(op.resourceType) ||
+      createdIdIsProof(op) ||
+      typeof op.createdResourceIdentity === 'string')
+  );
 }
 
 async function deleteOwnLeftover(
   engine: DeployEngine,
   input: LeftoverCreate,
-  ownDeadline = false
+  { ownDeadline = false, first = false }: { ownDeadline?: boolean; first?: boolean } = {}
 ): Promise<boolean> {
   const { logicalId, resourceType, stackName } = input;
   const stateResources: Record<string, ResourceState> = engine.deployStateResources ?? {};
@@ -249,7 +289,7 @@ async function deleteOwnLeftover(
   const custom = isCustomResourceType(resourceType);
   const all = await loadJournaledOrphans(
     // A second read could fail where the first did not, and the Create would go first.
-    custom ? await journalReadAtStart(engine, stackName) : deps.stateBackend,
+    first ? await journalReadAtStart(engine, stackName) : deps.stateBackend,
     stackName,
     deps.stackRegion,
     previousState.orphans,
@@ -263,13 +303,7 @@ async function deleteOwnLeftover(
   const mine = (op: FailedOperation): boolean =>
     op.logicalId === logicalId &&
     op.resourceType === resourceType &&
-    op.physicalIdRecoveredFromError === true &&
-    // Its journal entry is what a rollback re-creates the already deleted old resource from.
-    op.replacedResourceDeleted !== true &&
-    (op.deletionPolicy === undefined ||
-      op.deletionPolicy === 'Delete' ||
-      op.deletionPolicy === 'RetainExceptOnCreate') &&
-    (custom || createdIdIsProof(op)) &&
+    nextCreateClearsIt(op) &&
     !recorded.some(
       (r) => recordHoldsId(r, resourceType, op.physicalId!) || recordHidesItsId(r, resourceType)
     );
@@ -282,7 +316,10 @@ async function deleteOwnLeftover(
     custom
       ? safeMsg`An earlier create of ${logicalIdShown(logicalId)} (${resourceTypeShown(resourceType)}) failed; ` +
           'sending its handler a Delete for that one:'
-      : safeMsg`AWS refused to create ${logicalIdShown(logicalId)} (${resourceTypeShown(resourceType)}), and an ` +
+      : first
+        ? safeMsg`An interrupted or failed deploy of this stack left a ${logicalIdShown(logicalId)} ` +
+          safeMsg`(${resourceTypeShown(resourceType)}) behind; deleting that one before creating it:`
+        : safeMsg`AWS refused to create ${logicalIdShown(logicalId)} (${resourceTypeShown(resourceType)}), and an ` +
           'interrupted or failed deploy of this stack left one behind; deleting that one and creating again:'
   );
   // A native resource that took over the logical id says nothing about the custom one's Create.

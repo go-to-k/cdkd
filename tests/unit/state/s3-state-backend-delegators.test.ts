@@ -84,7 +84,8 @@ const MODULES: Record<string, Record<string, unknown>> = {
  */
 const JOURNAL_ARITY: { [K in RollbackJournalMethod]: Parameters<S3StateBackend[K]>['length'] } = {
   loadRollbackJournal: 2,
-  appendRollbackJournalSegment: 5,
+  // Plus a rest parameter, which its own test below covers.
+  appendRollbackJournalSegment: 4,
   setRollbackJournalFailedOperations: 5,
   dropRollbackJournalFailedOperations: 4,
   rewriteRollbackJournalFailedOperations: 3,
@@ -224,7 +225,7 @@ describe('S3StateBackend delegators hand every argument and the result on', () =
   });
 
   for (const [method, mod, arity] of DELEGATORS) {
-    it(`${method} calls ${mod}.${method} with this, ${arity} argument(s) in order, and returns its result`, () => {
+    it(`${method} calls ${mod}.${method} with this, ${arity} argument(s) in order, and returns its result`, async () => {
       const spy = MODULES[mod]![method] as Spy;
       expect(vi.isMockFunction(spy), `${mod}.${method} is not spied`).toBe(true);
       const result = { result: method };
@@ -232,13 +233,21 @@ describe('S3StateBackend delegators hand every argument and the result on', () =
       const b = backend();
       const args = Array.from({ length: arity }, (_, i) => ({ arg: i }));
       const returned = (b as unknown as Record<string, Callable>)[method]!(...args);
-      expect(returned).toBe(result);
+      expect(await returned).toBe(result);
       expect(spy).toHaveBeenCalledTimes(1);
       expect(spy.mock.calls[0]).toEqual(args);
       spy.mock.calls[0]!.forEach((a, i) => expect(a).toBe(args[i]));
       expect(spy.mock.contexts[0]).toBe(b);
     });
   }
+
+  it('appendRollbackJournalSegment hands on every optional argument', async () => {
+    const spy = MODULES['rollback-journal']!['appendRollbackJournalSegment'] as Spy;
+    spy.mockImplementationOnce(() => undefined);
+    const rest = [vi.fn(), vi.fn(), vi.fn()] as const;
+    await backend().appendRollbackJournalSegment('S', 'us-east-1', {} as never, ...rest);
+    expect(spy.mock.calls.at(-1)).toEqual(['S', 'us-east-1', {}, ...rest]);
+  });
 
   it('the delegators with a default hand on that default', () => {
     const cases: ReadonlyArray<readonly [Spy, () => unknown, unknown[]]> = [

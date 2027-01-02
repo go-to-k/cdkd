@@ -36,6 +36,8 @@ import {
 import { describePollFailure, isTransientPollFailure } from './poll-failure.js';
 import { maskCallerIdentity, handlerAuthFailureHint } from './caller-identity.js';
 import { failureCodeWithoutMessage } from '../../utils/aws-failure-text.js';
+import type { RequestRun } from '../../deployment/cc-pending-requests.js';
+import { createdWithinRun } from './created-by-request.js';
 import { confirmManagedStackAfterCreate } from './managed-stack-settle.js';
 import { regionOrUndefined, sleepUnlessInterrupted } from './handler-settle.js';
 
@@ -310,7 +312,8 @@ export async function resumeCreatedResource(
   resourceType: string,
   identifier: string,
   properties: Record<string, unknown>,
-  context?: CreateContext
+  context?: CreateContext,
+  createdWithin?: RequestRun
 ): Promise<ResourceCreateResult> {
   const mask = maskerOrIdentity(context?.maskSecrets);
   const attributeNamesLookup = getTopLevelDeployAttributeNames(resourceType);
@@ -337,6 +340,22 @@ export async function resumeCreatedResource(
     }
     throw error;
   }
+  const model = typeof raw === 'string' && raw !== '' ? this.parseResourceModel(raw) : {};
+  // Judged on the very model that is taken over: a name can change hands between two reads.
+  if (
+    createdWithin !== undefined &&
+    !(await createdWithinRun(resourceType, model, createdWithin))
+  ) {
+    throw Object.assign(
+      new ProvisioningError(
+        `${logicalId}'s resource is not proven to be the one an earlier CREATE made`,
+        resourceType,
+        logicalId,
+        identifier
+      ),
+      { resumedResourceUnproven: true }
+    );
+  }
   await confirmManagedStackAfterCreate({
     logicalId,
     resourceType,
@@ -346,7 +365,6 @@ export async function resumeCreatedResource(
     debug: (message) => this.logger.debug(mask(message)),
     sleep: (ms) => this.sleep(ms),
   });
-  const model = typeof raw === 'string' && raw !== '' ? this.parseResourceModel(raw) : {};
   const modelKeys = Object.keys(model);
   const enriched = await this.enrichResourceAttributes(resourceType, identifier, model);
   return {
@@ -433,7 +451,12 @@ async function readAbandonedRequest(
   switch (event?.OperationStatus) {
     case 'SUCCESS':
       return event.Identifier
-        ? { status: 'succeeded', identifier: event.Identifier }
+        ? {
+            status: 'succeeded',
+            identifier: event.Identifier,
+            // Once a request has ended, Cloud Control answers the time it ended.
+            ...(event.EventTime instanceof Date && { completedAt: event.EventTime.getTime() }),
+          }
         : { status: 'unresolved', error: new Error('the SUCCESS event named no Identifier') };
     case 'FAILED':
       return failedOutcome(event.ErrorCode, event.Identifier);

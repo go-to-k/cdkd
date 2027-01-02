@@ -5,6 +5,8 @@ import { MEMBER_RENAMES, type TypeRenames } from './sdk-wire-member-renames.js';
 import { CALL_ROOTS, type CommandRoot } from './sdk-wire-call-roots.js';
 import { SDK_UNMODELLED_NESTED_PATHS } from '../../../src/provisioning/sdk-unmodelled-nested-paths.js';
 import { describeRevertReadback } from './sdk-wire-revert-readback.js';
+import { EMPTY_LIST_SENDS } from './sdk-wire-empty-lists.js';
+import { REFUSED_EMPTY_LISTS } from '../../../src/provisioning/refused-empty-lists.js';
 import {
   REFUSE_CREATE_EXEMPT_FILE,
   REFUSE_CREATE_UNWIRED,
@@ -618,6 +620,26 @@ const inputsOf = new WeakMap<Outcome, string[]>();
 
 export function inputsOfOutcome(outcome: Outcome): readonly string[] {
   return inputsOf.get(outcome) ?? [];
+}
+
+/** `Command member.path[]` of every empty list an outcome sent. */
+function emptyListsOn(outcome: Outcome): Set<string> {
+  const found = new Set<string>();
+  const walk = (command: string, value: unknown, at: string): void => {
+    if (Array.isArray(value)) {
+      if (value.length === 0) found.add(`${command} ${at}`);
+      for (const entry of value) walk(command, entry, `${at}[]`);
+    } else if (value !== null && typeof value === 'object') {
+      for (const [key, member] of Object.entries(value)) {
+        walk(command, member, at === '' ? key : `${at}.${key}`);
+      }
+    }
+  };
+  for (const line of inputsOfOutcome(outcome)) {
+    const [command, input] = JSON.parse(line) as [string, unknown];
+    walk(command, input, '');
+  }
+  return found;
 }
 
 const errorsOf = new WeakMap<Outcome, unknown>();
@@ -1425,6 +1447,81 @@ export function describeWireCases(cases: TypeCase[]): void {
       // Long timeout: combined removals run three updates per member pair, slow for large bags on
       // loaded runners.
     }, 60_000);
+
+    it('creating with one list empty sends or refuses only the lists recorded for the type', async () => {
+      const sent = new Set<string>();
+      const refused = new Set<string>();
+      for (const { bag, arm } of t.bags) {
+        const provider = t.provider();
+        const createOf = (properties: Bag): Promise<Outcome> => {
+          armFor({ arm: arm ?? t.arm, physicalId: t.physicalId }, {});
+          return record(() => provider.create('L', t.resourceType, structuredClone(properties)));
+        };
+        const base = await createOf(bag);
+        expect(base, `the full ${t.resourceType} bag creates`).toMatchObject({ threw: false });
+        const always = emptyListsOn(base);
+        for (const path of paths(bag)) {
+          const key = path[path.length - 1]!;
+          const value = (parentOf(bag, path) as Record<string | number, unknown>)[key];
+          if (!Array.isArray(value) || value.length === 0) continue;
+          const emptied = structuredClone(bag);
+          (parentOf(emptied, path) as Record<string | number, unknown>)[key] = [];
+          const outcome = await createOf(emptied);
+          if (outcome.threw) refused.add(schemaKey(path));
+          if ([...emptyListsOn(outcome)].some((send) => !always.has(send))) {
+            sent.add(schemaKey(path));
+          }
+        }
+      }
+      // One bag can send what another bag makes cdkd refuse; the send is what the ledger judges.
+      for (const key of sent) refused.delete(key);
+      const verdicts = Object.entries(EMPTY_LIST_SENDS[t.resourceType] ?? {});
+      const refusals = verdicts.filter(([, v]) => v.startsWith('cdkd-refuses')).map(([key]) => key);
+      const recorded = verdicts.map(([key]) => key).filter((key) => !refusals.includes(key));
+      // A new one: deploy it with CloudFormation. If that works, cdkd must not refuse it.
+      expect([...refused].sort()).toEqual(refusals.sort());
+      // A new row: measure that AWS takes the empty list, or add it to REFUSED_EMPTY_LISTS.
+      expect([...sent].filter((key) => !recorded.includes(key)).sort()).toEqual([]);
+      expect(recorded.filter((key) => !sent.has(key)).sort()).toEqual([]);
+    }, 60_000);
+
+    it.each(
+      (REFUSED_EMPTY_LISTS[t.resourceType]?.createAndUpdate ?? []).flatMap((row) => [
+        { row, from: 'absent' },
+        // An existing index's projection cannot change.
+        ...(row.startsWith('GlobalSecondaryIndexes') ? [] : [{ row, from: 'filled' }]),
+      ])
+    )('an update of $row from $from to an empty list leaves it out', async ({ row, from }) => {
+        const top = row.split(/[.[]/)[0]!;
+        const sendsWith = async (emptied: boolean): Promise<string[]> => {
+          const { bag, arm } = t.bags.find((each) => top in each.bag)!;
+          const next = structuredClone(bag);
+          const listed = paths(next).filter((path) => schemaKey(path) === row);
+          expect(listed.length).toBeGreaterThan(0);
+          for (const path of emptied ? listed : []) {
+            (parentOf(next, path) as Record<string | number, unknown>)[path[path.length - 1]!] = [];
+          }
+          const { [top]: _added, ...absent } = structuredClone(bag);
+          const previous = emptied && from === 'filled' ? structuredClone(bag) : absent;
+          armFor({ arm: arm ?? t.arm, physicalId: t.physicalId }, previous);
+          const outcome = await record(() =>
+            t
+              .provider()
+              .update('L', t.physicalId, t.resourceType, next, previous, t.updateContext)
+          );
+          expect(outcome).toMatchObject({ threw: false });
+          return inputsOfOutcome(outcome).map(String);
+        };
+        const leaf = row.split('.').pop()!;
+        const command = (line: string): unknown => (JSON.parse(line) as unknown[])[0];
+        const carrier = (await sendsWith(false)).find((line) => line.includes(`"${leaf}":[`));
+        expect(carrier).toBeDefined();
+        const sends = await sendsWith(true);
+        // The call still goes out, or the live list would stay.
+        expect(sends.map(command)).toContain(command(carrier!));
+        // Neither the empty list nor the recorded one.
+        expect(sends.join('\n')).not.toContain(`"${leaf}":[`);
+    });
 
     it.each(t.targets)('removing $path sends $command naming only $names', async (target) => {
       const full = t.bags[0]!.bag;

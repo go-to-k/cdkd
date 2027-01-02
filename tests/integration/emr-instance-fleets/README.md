@@ -91,6 +91,9 @@ Every fleet carries a per-`InstanceTypeConfig` `Configurations` block with a
    the phase asserts the live On-Demand target and provisioned capacity stay
    `1` (cdkd used to send `0`), the deploy warns naming the kept capacity, and
    the `35`-minute timeout landed (the `ModifyInstanceFleet` fired).
+2e. **Capacity rollback** re-declares the On-Demand target at `2` before a
+   dependent SQS update fails. The rollback restores the observed target of
+   `1`, even though the preceding template omitted it.
 3. **Destroy** and assert the cluster is `TERMINATED`, that no `ACTIVE` cluster
    carrying the fixture tag remains, and that the cdkd state file is gone. (The
    VPC is torn down by `cdkd destroy` and swept best-effort by the cleanup trap,

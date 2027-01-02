@@ -154,6 +154,7 @@ gates:
       - "src/deployment/inline-policy-claims/**"
       - "src/analyzer/dag-builder.ts"
       - "src/analyzer/moved-attr-reader-edges.ts"
+      - "src/analyzer/pool-default-edges.ts"
       - "src/analyzer/implicit-delete-deps.ts"
       - "src/analyzer/recorded-dependency-cycles.ts"
       - "src/analyzer/implicit-delete-retained-tables.ts"
@@ -265,6 +266,7 @@ gates:
       - "src/assets/file-asset-lookup.ts"
       - "src/analyzer/dag-builder.ts"
       - "src/analyzer/moved-attr-reader-edges.ts"
+      - "src/analyzer/pool-default-edges.ts"
       - "src/cli/commands/deploy/helpers.ts"
       - "src/cli/commands/local-profile-credentials-file.ts"
       - "src/cli/commands/local-invoke/command.ts"
@@ -316,6 +318,9 @@ gates:
       - "src/cli/commands/rollback/replay.ts"
       - "src/cli/commands/rollback/ledger-hold.ts"
       - "src/cli/commands/rollback/superseded-segments.ts"
+      - "src/cli/commands/rollback/segment-finish.ts"
+      - "src/deployment/rollback-executor/segment-holds.ts"
+      - "src/deployment/rollback-executor/shared-name-neighbours.ts"
       - "src/deployment/cc-pending-requests.ts"
       - "src/deployment/child-of-recreated-parent.ts"
       - "src/deployment/dag-executor.ts"
@@ -402,6 +407,7 @@ gates:
       - "src/types/rollback-journal-left-live-reads.ts"
       - "src/types/rollback-journal-recreated-links.ts"
       - "src/deployment/rollback-executor/replay-completed.ts"
+      - "src/deployment/rollback-executor/replay-wave.ts"
       - "src/deployment/rollback-executor/replay-completed-settle.ts"
       - "src/deployment/rollback-executor/replay-single.ts"
       - "src/deployment/rollback-executor/unrestorable-credential.ts"
@@ -555,6 +561,7 @@ gates:
       - "src/provisioning/foreign-create-holder.ts"
       - "src/provisioning/final-snapshot/in-flight-delete.ts"
       - "src/provisioning/final-snapshot/pre-delete.ts"
+      - "src/provisioning/confirm-delete-miss.ts"
       - "src/provisioning/providers/docdb/cluster-delete.ts"
       - "src/provisioning/providers/elasticache/cache-cluster.ts"
       - "src/provisioning/providers/neptune/cluster-delete.ts"
@@ -562,7 +569,10 @@ gates:
       - "src/provisioning/providers/rds/instance-delete.ts"
       - "src/provisioning/providers/agentcore-evaluator-provider.ts"
       - "src/provisioning/providers/apigateway/removal-restore.ts"
+      - "src/provisioning/providers/apigateway/stage-referent-detach.ts"
       - "src/provisioning/providers/apigateway/rest-api-held-binary-types.ts"
+      - "src/provisioning/providers/ambiguous-create.ts"
+      - "src/provisioning/providers/appconfig-environment-own-replay.ts"
       - "src/provisioning/providers/appconfig-environment-provider.ts"
       - "src/provisioning/providers/appconfig-environment-restore.ts"
       - "src/provisioning/providers/create-token-ledger.ts"
@@ -581,6 +591,10 @@ gates:
       - "src/provisioning/providers/neptune/instance.ts"
       - "src/provisioning/providers/servicediscovery/namespace.ts"
       - "src/provisioning/providers/fsx-filesystem/delete.ts"
+      - "src/provisioning/providers/fsx-filesystem/lifecycle.ts"
+      - "src/provisioning/providers/emr-cluster/delete.ts"
+      - "src/provisioning/providers/emr-instance-fleet-config/wait.ts"
+      - "src/provisioning/providers/fsx-filesystem/update.ts"
       - "src/provisioning/providers/lambda-function/delete.ts"
       - "src/provisioning/providers/lambda-microvm-image-provider.ts"
       - "src/provisioning/providers/lambda-web-function-endpoint-provider.ts"
@@ -614,10 +628,14 @@ gates:
       - "src/deployment/deploy-engine/replacement/run-state.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
       - "src/deployment/deploy-engine/create-over-leftover.ts"
+      # expiry-checkpoint/CdkdExpiryCheckpoint.tla (#9977).
+      - "src/deployment/deploy-engine/execute/expiry-checkpoint.ts"
+      - "src/deployment/deploy-engine/execute/journal-checkpoint.ts"
       # shared-create/CdkdSharedCreate.tla (#9709).
       - "src/deployment/same-id-holder.ts"
       - "src/deployment/inline-policy-claims/other-stacks.ts"
       - "src/deployment/stack-tree-records.ts"
+      - "src/deployment/app-stack-records.ts"
       # reverted-version/CdkdRevertedVersion.tla (#9140).
       - "src/deployment/same-content-versions.ts"
       # ledger-entry/CdkdLedgerEntry.tla (#9145).
@@ -625,9 +643,10 @@ gates:
       - "src/deployment/deploy-engine/deploy-flow/no-change.ts"
       # force-quit-update/CdkdForceQuitUpdate.tla (#9940).
       - "src/provisioning/cloud-control/running-operation.ts"
-      # busy-call/CdkdBusyCall.tla (#9924, #9927).
+      # busy-call/CdkdBusyCall.tla (#9924, #9927, #9994).
       - "src/provisioning/cloud-control/update-conflict-resend.ts"
       - "src/provisioning/providers/firehose/encryption.ts"
+      - "src/provisioning/providers/acm-certificate/shared.ts"
       # endpoint-change/CdkdEndpointChange.tla (#9367).
       - "src/provisioning/providers/apigateway/rest-api-endpoint-change.ts"
       - "src/provisioning/providers/apigateway/rest-api.ts"
@@ -664,6 +683,8 @@ gates:
       - "src/cli/commands/drift/plan.ts"
       # recorded-cycle/CdkdRecordedCycle.tla (#9519); its other cited files are listed elsewhere here.
       - "src/analyzer/recorded-dependency-cycles.ts"
+      # declared-destroy-order/CdkdDeclaredDestroyOrder.tla (#9975); helpers.ts is listed above.
+      - "src/cli/commands/destroy/select-targets.ts"
       # migrate-nested-outputs/CdkdMigrateNestedOutputs.tla (#9198).
       - "src/cli/commands/import/locked-import.ts"
       - "src/cli/commands/import/nested.ts"
@@ -731,6 +752,7 @@ gates:
       - "src/cli/commands/drift/compare-changes.ts"
       - "src/analyzer/drift-calculator.ts"
       - "src/state/create-token-ledger.ts"
+      - "src/state/lock-interrupt-guard.ts"
       - "src/state/lock-manager.ts"
       - "src/state/lock-manager/**"
       - "src/state/s3-state-backend/rollback-journal.ts"

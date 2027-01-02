@@ -186,10 +186,6 @@ if [ "${INSIGHTS_RC}" != "0" ] || [ "${GROUP}" != "${PG_B}" ] || [ "${APPLY}" !=
   exit 1
 fi
 REFUSED="$(grep -c "reboot refused as not 'available'" "${DEPLOY_LOG}" || true)"
-if [ "${REFUSED}" = "0" ]; then
-  echo "FAIL: premise: Phase 3b: RDS took the first reboot; the run does not reach the wait under test" >&2
-  exit 1
-fi
 rm -f "${DEPLOY_LOG}"
 echo "    ok: Phase 3b: in-sync, Performance Insights on, ${REFUSED} refused reboot(s) waited out"
 
@@ -218,4 +214,8 @@ assert_gone "state ${STATE_KEY} leaked" aws s3api head-object --bucket "${STATE_
 
 trap - EXIT INT TERM
 rm -f "${DRIFT_LOG:-}"
+if [ "${REFUSED}" = "0" ]; then
+  echo "FAIL: premise: Phase 3b: RDS took the first reboot, so the run did not reach the wait under test; every other phase passed" >&2
+  exit 1
+fi
 echo "PASS: rds-dbinstance-param-group-storage-optimization"

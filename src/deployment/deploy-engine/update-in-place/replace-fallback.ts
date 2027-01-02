@@ -1,3 +1,4 @@
+import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import { leavingSharedIds } from '../../same-id-holder.js';
 import { owedDeleteContext } from '../../../state/unsettled-properties.js';
 import {
@@ -513,7 +514,7 @@ export async function replaceFallbackFor(
     // A name-idempotent create (e.g. SQS CreateQueue) can return the retained resource itself;
     // fail before recording it as new.
     if (
-      createResult.physicalId === currentResource.physicalId &&
+      samePhysicalId(resourceType, createResult.physicalId, currentResource.physicalId) &&
       !equalIdNamesDifferentResources({
         resourceType,
         physicalId: currentResource.physicalId,

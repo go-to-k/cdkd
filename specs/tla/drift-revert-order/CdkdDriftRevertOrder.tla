@@ -16,6 +16,8 @@
 (*     depends on it still runs, and may be refused.                       *)
 (*  A4 Ordered = TRUE is plan.ts#runInDependencyOrder. FALSE starts any    *)
 (*     task while a slot is free (main before #9847).                      *)
+(*  A5 A run that no signal stops. A stopped one is a prefix of a run here *)
+(*     (held-interrupt/), so the invariant holds and Finishes does not.    *)
 (***************************************************************************)
 EXTENDS FiniteSets, Naturals
 

@@ -52,6 +52,7 @@ import {
   forceUnlockHint,
   type ListedStateObject,
 } from './state-file-keys.js';
+import { askQuestion } from './confirm-prompt.js';
 import { assertStateBucketHoldsOnlyCdkdObjects } from './state-bucket-ownership.js';
 import { mentionsAssetStorage } from './gc/asset-references.js';
 import { boundedClient, withDeletionWindow } from './gc/deletion-window.js';
@@ -100,7 +101,7 @@ export async function promptBootstrapDestroyConfirm(input: {
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   try {
-    const answer = await rl.question('\nContinue? (y/N): ');
+    const answer = await askQuestion(rl, '\nContinue? (y/N): ');
     const trimmed = answer.trim().toLowerCase();
     return trimmed === 'y' || trimmed === 'yes';
   } finally {

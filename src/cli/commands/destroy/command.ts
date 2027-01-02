@@ -33,6 +33,11 @@ import {
   registerAllProviders,
 } from '../../../provisioning/register-providers.js';
 import { setResolvedResourceTimeouts } from '../../../provisioning/resource-timeout-registry.js';
+import {
+  AppStackRecords,
+  savedStackRefs,
+  withAppStackRecords,
+} from '../../../deployment/app-stack-records.js';
 import { withNestedStackContext } from '../../../provisioning/nested-stack-context.js';
 import { setAwsClients, AwsClients } from '../../../utils/aws-clients.js';
 import { forwardSigtermToSigint, watchCommandInterrupt } from '../../../utils/interrupt-signals.js';
@@ -183,7 +188,7 @@ export async function destroyCommand(
 
     const selection = await selectDestroyTargets(stackArgs, options, stateBackend, logger);
     if (selection === undefined) return;
-    const { appStacks, synthScanStacks, stackPatterns, allStateRefs, namesAppStack } = selection;
+    const { appStacks, stackPatterns, allStateRefs, namesAppStack } = selection;
     let targets = selection.targets;
 
     let totalErrors = 0;
@@ -234,13 +239,7 @@ export async function destroyCommand(
       return;
     }
 
-    const ordering = await orderDestroyTargets(
-      targets,
-      appStacks,
-      synthScanStacks,
-      regionForStack,
-      logger
-    );
+    const ordering = await orderDestroyTargets(targets, appStacks, regionForStack, logger);
     targets = ordering.targets;
     const { uniqueNames, strictRegion, describeTarget, dependentsOf } = ordering;
     const notDestroyed = new Set<DestroyTarget>();
@@ -315,6 +314,16 @@ export async function destroyCommand(
       }
     }
     await refuseDestroyTargetsWithoutApp(customResourceTargets, stateBackend, awsClients);
+    const appStackRecords = new AppStackRecords(
+      () =>
+        savedStackRefs(
+          allStateRefs,
+          appStacks.length > 0 ? new Set(appStacks.map((s) => s.stackName)) : undefined
+        ),
+      stateBackend
+    );
+    const runStack = <T>(run: () => Promise<T>): Promise<T> =>
+      withAppStackRecords(appStackRecords, () => interruptWatch.runStack(run));
     for (const [stackIndex, target] of targets.entries()) {
       const stackName = target.stackName;
       logger.info(`\nPreparing to destroy stack: ${describeTarget(target)}`);
@@ -476,7 +485,7 @@ export async function destroyCommand(
       let stackCancelled = false;
 
       try {
-        const result = await interruptWatch.runStack(() =>
+        const result = await runStack(() =>
           withNestedStackContext(
             {
               stateBackend,
@@ -597,6 +606,7 @@ export async function destroyCommand(
         recordRunFailed(eventRecorder, stackName, destroyError);
         throw destroyError;
       } finally {
+        appStackRecords.changed({ stackName, region: stackTargetRegion });
         await eventRecorder.finalize(destroyRunResult);
       }
 

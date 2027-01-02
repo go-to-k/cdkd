@@ -81,7 +81,7 @@ export const HELD_KEY_CREATES: Readonly<Record<string, HeldKeyRow>> = {
   'AWS::ApiGatewayV2::Integration': unique(MINTED),
   'AWS::ApiGatewayV2::Route': refuses(`CreateRoute: ${CHILD_TAKEN} (route key) (measured, #9709)`),
   'AWS::ApiGatewayV2::Stage': refuses(`CreateStage: ${CHILD_TAKEN} (measured, #9709)`),
-  'AWS::AppConfig::Environment': unique(MINTED),
+  'AWS::AppConfig::Environment': refuses('CreateEnvironment: a name the application holds is refused (already-exists) (BadRequestException) (measured, #9992)'),
   'AWS::AppSync::ApiKey': unique(MINTED),
   'AWS::AppSync::DataSource': refuses(`CreateDataSource: ${CHILD_TAKEN} (name) (measured, #9709)`),
   'AWS::AppSync::GraphQLApi': unique(MINTED),
@@ -378,6 +378,8 @@ export interface ForeignHolderRow {
 }
 
 const MEASURED_7433 = 'measured, A/B comments on #7433';
+const LEFT_TO_OTHER = 'the delete of a stack whose object another stack took over leaves it (measured, #9983)';
+const REFUSED_MANAGED = 'CloudFormation refuses one another of its stacks manages; cdkd takes it over and the other delete leaves it (measured, #9983)';
 const cfnAdopts = (evidence: string): ForeignHolderRow => ({ verdict: 'cfn-adopts', evidence });
 const nameRefused: ForeignHolderRow = {
   verdict: 'cfn-refuses',
@@ -402,7 +404,7 @@ export const FOREIGN_HOLDER: Readonly<Record<string, ForeignHolderRow>> = {
   },
   'AWS::CloudWatch::Alarm': nameRefused,
   'AWS::CloudWatch::AnomalyDetector': cfnAdopts('PutAnomalyDetector upserts under both, and both deletes remove it (measured on #7432)'),
-  'AWS::EC2::NetworkAclEntry': cfnAdopts('an identical entry is taken over under both: an index shift updates (measured, #9709)'),
+  'AWS::EC2::NetworkAclEntry': cfnAdopts(`an identical entry is taken over under both: an index shift updates (measured, #9709); ${LEFT_TO_OTHER}`),
   'AWS::EC2::Route': refusedAt(
     'an identical route outside the stack refuses with AlreadyExists (measured, #9709)',
     'ec2/route.ts',
@@ -418,7 +420,7 @@ export const FOREIGN_HOLDER: Readonly<Record<string, ForeignHolderRow>> = {
     'ec2/network-acl.ts',
     'throw foreignHolderRefusal('
   ),
-  'AWS::EC2::SubnetRouteTableAssociation': cfnAdopts('an identical association is taken over under both: a renamed construct keeps its id (measured, #9709)'),
+  'AWS::EC2::SubnetRouteTableAssociation': cfnAdopts(`an identical association is taken over under both: a renamed construct keeps its id (measured, #9709); ${REFUSED_MANAGED}`),
   'AWS::EC2::VPCGatewayAttachment': {
     verdict: 'aws-refuses',
     evidence: `AttachInternetGateway refuses a gateway already attached (${MEASURED_7433})`,
@@ -453,8 +455,8 @@ export const FOREIGN_HOLDER: Readonly<Record<string, ForeignHolderRow>> = {
     'iam-policy/existing-holder.ts',
     'new ForeignInlinePolicyError('
   ),
-  'AWS::IAM::UserToGroupAddition': cfnAdopts(`AddUserToGroup succeeds on a member, and both deletes remove it (${MEASURED_7433})`),
-  'AWS::Lambda::EventInvokeConfig': cfnAdopts('PutFunctionEventInvokeConfig upserts under both, and both deletes remove it (measured on #7432)'),
+  'AWS::IAM::UserToGroupAddition': cfnAdopts(`AddUserToGroup succeeds on a member, and both deletes remove it (${MEASURED_7433}); CloudFormation's former owner still removes the user after a move, cdkd's leaves it (measured, #9983)`),
+  'AWS::Lambda::EventInvokeConfig': cfnAdopts(`PutFunctionEventInvokeConfig upserts under both, and both deletes remove it (measured on #7432); ${REFUSED_MANAGED}`),
   'AWS::Lightsail::Alarm': nameRefused,
   'AWS::Logs::Delivery': refusedAt(
     'a delivery of that source and destination outside the stack refuses with AlreadyExists (measured, #9709)',
@@ -463,11 +465,11 @@ export const FOREIGN_HOLDER: Readonly<Record<string, ForeignHolderRow>> = {
   ),
   'AWS::Logs::LogGroup': nameRefused,
   'AWS::S3::Bucket': nameRefused,
-  'AWS::SNS::Subscription': cfnAdopts(`Subscribe hands back the existing subscription under both, and both deletes unsubscribe it (${MEASURED_7433})`),
+  'AWS::SNS::Subscription': cfnAdopts(`Subscribe hands back the existing subscription under both, and both deletes unsubscribe it (${MEASURED_7433}); ${LEFT_TO_OTHER}`),
   'AWS::SNS::Topic': nameRefused,
-  'AWS::SNS::TopicPolicy': cfnAdopts(`SetTopicAttributes overwrites the policy under both (${MEASURED_7433})`),
+  'AWS::SNS::TopicPolicy': cfnAdopts(`SetTopicAttributes overwrites the policy under both (${MEASURED_7433}); ${LEFT_TO_OTHER}`),
   'AWS::SQS::Queue': nameRefused,
   'AWS::LakeFormation::DataLakeSettings': cfnAdopts('two stacks that name one administrator both create, and either delete removes it (measured, #8998)'),
-  'AWS::SQS::QueuePolicy': cfnAdopts(`SetQueueAttributes overwrites the policy under both (${MEASURED_7433})`),
+  'AWS::SQS::QueuePolicy': cfnAdopts(`SetQueueAttributes overwrites the policy under both (${MEASURED_7433}); ${LEFT_TO_OTHER}`),
   'AWS::StepFunctions::StateMachine': nameRefused,
 };

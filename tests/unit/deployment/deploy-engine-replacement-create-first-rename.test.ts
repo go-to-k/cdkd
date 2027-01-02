@@ -617,10 +617,15 @@ describe('DeployEngine — create-first when a replacement moves its name (#3931
       expect(h.callOrder).toEqual(['update', 'create']);
     });
 
-    it('refuses without deleting when the create hands the old resource back', async () => {
-      h.createIds = ['my-fn'];
+    it.each([
+      { answered: 'my-fn' },
+      // AWS folds the case of this name, so both spellings are the old resource.
+      { answered: 'My-Fn', type: 'AWS::RDS::DBProxy', nameProperty: 'DBProxyName' },
+    ])('refuses without deleting when the create hands the old resource back: %o', async ({ answered, ...of }) => {
+      h.createIds = [answered];
 
       const err = await provision(makeEngine(h), {
+        ...of,
         recorded: 'my-fn',
         desired: 'free-name',
         replacement: false,

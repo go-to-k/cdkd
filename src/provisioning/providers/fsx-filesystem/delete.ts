@@ -1,15 +1,19 @@
 import type { FSxFileSystemProvider } from '../fsx-filesystem-provider.js';
 import {
   DeleteFileSystemCommand,
-  DescribeFileSystemsCommand,
   FileSystemNotFound,
   type DeleteFileSystemOpenZFSOption,
 } from '@aws-sdk/client-fsx';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
+import { markIfMisreadAsGone } from '../../already-deleted-message.js';
+import { markDeleteAccepted, markDeleteStarted } from '../../delete-started.js';
 import { markNotGone } from '../../not-gone.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { maskerOrIdentity } from '../../masked-retry-logger.js';
+import { confirmDeleteMiss } from '../../confirm-delete-miss.js';
+import { describeDeleteTarget } from './lifecycle.js';
 import { sendDeleteOrJoin } from '../../final-snapshot/in-flight-delete.js';
 
 export async function deleteImpl(
@@ -20,7 +24,36 @@ export async function deleteImpl(
   properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void> {
-  this.logger.debug(`Deleting FSx FileSystem ${logicalId}: ${physicalId}`);
+  const mask = maskerOrIdentity(context?.maskSecrets);
+  const shownId = mask(physicalId);
+  this.logger.debug(safeMsg`Deleting FSx FileSystem ${logicalId}: ${shownId}`);
+  const assertRegion = async () => {
+    try {
+      assertRegionMatch(
+        await this.getClient().config.region(),
+        context?.expectedRegion,
+        resourceType,
+        logicalId,
+        physicalId
+      );
+    } catch (error) {
+      throw markDeleteStarted(markNotGone(error));
+    }
+  };
+  const readStatus = async () => (await describeDeleteTarget(this, physicalId)).lifecycle;
+  const failure = (error: unknown, action: string) =>
+    this.wrapCaughtError(
+      mask,
+      error,
+      (text) =>
+        new ProvisioningError(
+          `${action}: ${mask(text)}`,
+          resourceType,
+          logicalId,
+          physicalId,
+          error instanceof Error ? error : undefined
+        )
+    );
 
   try {
     // Keep the API-default final backup, as CloudFormation does.
@@ -37,58 +70,54 @@ export async function deleteImpl(
         faults: 'any',
         isNotFound: (error) => error instanceof FileSystemNotFound,
         deletingStatuses: ['DELETING'],
-        readStatus: async () =>
-          (
-            await this.getClient().send(
-              new DescribeFileSystemsCommand({ FileSystemIds: [physicalId] })
-            )
-          ).FileSystems?.[0]?.Lifecycle ?? 'unknown',
-        assertRegion: async () =>
-          assertRegionMatch(
-            await this.getClient().config.region(),
-            context?.expectedRegion,
-            resourceType,
-            logicalId,
-            physicalId
-          ),
+        readStatus,
+        assertRegion,
         sleep: deadlineSleep,
         logger: this.logger,
         what: `FSx FileSystem ${logicalId}`,
       }
     );
   } catch (error) {
-    if (error instanceof FileSystemNotFound) {
-      const clientRegion = await this.getClient().config.region();
-      assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
+    if (!(error instanceof FileSystemNotFound)) {
+      throw markIfMisreadAsGone(
+        failure(error, `Failed to delete FSx FileSystem ${logicalId}`),
+        error
+      );
+    }
+
+    const answer = await confirmDeleteMiss(error, {
+      logicalId,
+      physicalId,
+      resourceType,
+      shownAs: shownId,
+      noun: 'FSx FileSystem',
+      deleteCall: 'DeleteFileSystem',
+      readCall: 'DescribeFileSystems',
+      mask,
+      logger: this.logger,
+      assertRegion,
+      readStatus,
+      isNotFound: (readError) => readError instanceof FileSystemNotFound,
+      deletingStatuses: ['DELETING'],
+      wrap: failure,
+    });
+    if (answer === 'gone') {
       if (context?.failedCreateOrphan === true) {
         this.logger.info(
-          safeMsg`  FSx file system ${physicalId} (${logicalId}), which a failed deploy created, is already gone; nothing to delete`
+          safeMsg`  FSx file system ${shownId} (${logicalId}), which a failed deploy created, is already gone; nothing to delete`
         );
-      } else {
-        this.logger.debug(`FSx FileSystem ${physicalId} does not exist, skipping deletion`);
       }
       return;
     }
-    const cause = error instanceof Error ? error : undefined;
-    const thrown = this.wrapCaughtError(
-      context?.maskSecrets,
-      error,
-      (text) =>
-        new ProvisioningError(
-          `Failed to delete FSx FileSystem ${logicalId}: ${text}`,
-          resourceType,
-          logicalId,
-          physicalId,
-          cause
-        )
-    );
-    // Delete classifiers read `NotFound` in a message as already deleted; only the typed
-    // `FileSystemNotFound` above is.
-    throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 
   // A delete timeout must stay a hard error: a lingering file system keeps billing.
-  await this.waitForFileSystemDeleted(physicalId, logicalId, resourceType, context?.maskSecrets);
+  try {
+    await this.waitForFileSystemDeleted(physicalId, logicalId, resourceType, context?.maskSecrets);
+    if (context?.expectedRegion) await assertRegion();
+  } catch (error) {
+    throw markDeleteAccepted(markNotGone(error));
+  }
 
   this.logger.debug(`Successfully deleted FSx FileSystem ${logicalId}`);
 }

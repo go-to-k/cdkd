@@ -1,8 +1,9 @@
+import { textsBetween } from '../../utils/regexp.js';
 import { identityKeyFor } from './identity-keys.js';
 import { SECRET_MASK } from './pairs.js';
 import { isMaskLeaf, mentionsMask } from './recorded-secrecy.js';
 import { dynamicReferenceSpans } from './redact-path/reference-tokens.js';
-import { escapeRegExp, isPlainObject } from './rules.js';
+import { isPlainObject } from './rules.js';
 
 /**
  * A secret that state holds only as the mask can be found in AWS by its place alone. Once that
@@ -134,9 +135,9 @@ const memberOf = (path: Path): string =>
 function referenceValuesIn(text: string, value: string): string[] {
   const spans = dynamicReferenceSpans(text);
   const around = [0, ...spans.map(({ end }) => end)].map((from, i) =>
-    escapeRegExp(text.slice(from, spans[i]?.start))
+    text.slice(from, spans[i]?.start)
   );
-  return new RegExp(`^${around.join('(.+?)')}$`, 's').exec(value)?.slice(1) ?? [];
+  return textsBetween(around, value, { min: 1 }) ?? [];
 }
 
 /** `value` as it stands in base64, at any offset, in a URL and in JSON. */

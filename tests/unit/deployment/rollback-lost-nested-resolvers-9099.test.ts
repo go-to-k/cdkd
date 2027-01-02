@@ -399,3 +399,25 @@ it('every resolver is back or named, over kept deploys, whichever stack holds it
     { numRuns: 80 }
   );
 });
+
+describe('a nested stack row a newer record holds is left as it is (#9469)', () => {
+  it("re-creates no resolver of a held nested stack's after the schema revert", async () => {
+    const h = harness();
+    const heldChild: CompletedOperation = {
+      logicalId: 'Child',
+      changeType: 'UPDATE',
+      resourceType: STACK,
+      provisionedBy: 'sdk',
+      physicalId: 'arn:cdkd:S~Child',
+      previousState: record(STACK, 'arn:cdkd:S~Child'),
+      properties: {},
+    };
+    await replayRollback([completed(), heldChild], h.state, 'S', h.ctx, {
+      heldForNewer: new Set(['Child']),
+    });
+    expect(h.update.mock.calls.map((c) => c[0])).toEqual(['Schema']);
+    expect(h.create).not.toHaveBeenCalled();
+    expect(h.getState.mock.calls.map((c) => c[0])).not.toContain('S~Child');
+    expect(h.stacks).toEqual(h.before);
+  });
+});

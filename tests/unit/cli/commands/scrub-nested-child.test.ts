@@ -192,7 +192,7 @@ function parentStack(
     stackName: PARENT,
     displayName: PARENT,
     artifactId: PARENT,
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: REGION,
     template: { Resources: resources },
     nestedTemplates,
@@ -801,7 +801,7 @@ describe('cdkd scrub - nested-stack child records (go-to-k/cdkd#2252)', () => {
       stackName: `${PARENT}~Prebuilt`,
       displayName: `${PARENT}~Prebuilt`,
       artifactId: 'Prebuilt',
-      dependencyNames: [],
+      dependencyNames: [], dependencyIds: [],
       region: REGION,
       template: { Resources: {} },
     });

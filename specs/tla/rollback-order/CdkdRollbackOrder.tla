@@ -13,6 +13,7 @@
      src/deployment/rollback-executor/plan/classify.ts
      src/deployment/rollback-executor/plan/failed-ops.ts
      src/deployment/rollback-executor/replay-completed.ts
+     src/deployment/rollback-executor/replay-wave.ts              #9995
      src/deployment/rollback-executor/replay-reverse-replacement.ts
      src/deployment/rollback-executor/replay-revert.ts
      src/deployment/rollback-executor/unrestored-replacements.ts
@@ -247,6 +248,11 @@
      A2  No standalone inline policy (#4821 walls), no regenerated secret
          (#6591), no moved revision (#7292), no Retain, no orphan flag, no
          nested stack, no interrupt: their reorders are identities here.
+     A2b Waves (#9995) wait here for plan edges and dependencies only.  What else waitsOf orders
+         (one object under two ids, a slot given up and taken back, a literal name, a policy
+         name, a secret's first reader) is pinned by tests/unit rollback-waves-9995.
+         A step refused beside an unfinished earlier one runs again behind it (runWaveSteps):
+         the same step, longer running, since what waits for it still waits.
      A3  A failed deploy journals no DELETE op: template removals run only in
          the post-success cleanup pass (execute.ts#executeDeploymentBody), and a journaled one
          classifies 'unrecoverable-delete' (classify.ts#classifyRollbackOp).
@@ -311,6 +317,14 @@ Fix9531Off == FALSE
 \* old record reaches, though no record orders the two (role-policy-order.ts#rolePoliciesBehind).
 Fix9947 == TRUE
 Fix9947Off == FALSE
+\* #9995: neighbouring in-place reverts, or neighbouring CREATE deletes, run together
+\* (replay-wave.ts#waveFrom): one may take effect before an earlier one it does not wait for.
+Waves == FALSE
+WavesOn == TRUE
+\* ... and waits for each earlier one the plan's edges or a dependency relate it to
+\* (replay-wave.ts#waitsOf).
+WaveWaits == TRUE
+WaveWaitsOff == FALSE
 
 \* ---------------------------------------------------------------- helpers
 SetOf(s) == {s[i] : i \in DOMAIN s}
@@ -901,7 +915,26 @@ StepAround ==
         /\ Unrun(r)
   /\ UNCHANGED <<kind, edge, needs, done, acts>>
 
-Next == (\E r \in Res : Complete(r)) \/ Fail \/ Step \/ StepAround \/ Drain
+NodeAt(a) == CHOOSE i \in 1..Len(UNodes) : UNodes[i] = a
+\* #9995: a step of the running wave takes effect ahead of the ones before it.
+WaveKind(a) == IF a.a = "revert" /\ kind[a.r] = "inplace" THEN "revert"
+               ELSE IF a.a = "delete" THEN "delete" ELSE "none"
+BothDepsF == [x \in Res |-> UOldDepsF[x] \cup CurDeps(x)]
+Related(a, b) ==
+  \/ a.r \in Closure(b.r, BothDepsF) \/ b.r \in Closure(a.r, BothDepsF)
+  \/ <<NodeAt(a), NodeAt(b)>> \in UGraph \/ <<NodeAt(b), NodeAt(a)>> \in UGraph
+Overtake ==
+  /\ Waves
+  /\ phase = "replay"
+  /\ \E i \in (pc + 1)..Len(acts) :
+       /\ WaveKind(acts[i]) # "none"
+       /\ \A j \in pc..(i - 1) :
+            /\ WaveKind(acts[j]) = WaveKind(acts[i])
+            /\ WaveWaits => ~Related(acts[j], acts[i])
+       /\ acts' = InsertAt(RemoveAt(acts, i), pc, acts[i])
+  /\ UNCHANGED <<kind, edge, needs, done, phase, live, pc, refused, unrun, kept, dangling>>
+
+Next == (\E r \in Res : Complete(r)) \/ Fail \/ Step \/ StepAround \/ Drain \/ Overtake
 
 Spec == Init /\ [][Next]_vars
 
@@ -923,7 +956,6 @@ NoDanglingWrite == ~dangling
 \* new copy of a reversal that cannot keep it (delete-first, or "cfGoneU") -- unless the plan
 \* must run the reader after that reversal's early step (its write needs the re-create;
 \* accepted: delete-first-readers.ts#warnReaderOfDeletedCopy).
-NodeAt(a) == CHOOSE i \in 1..Len(UNodes) : UNodes[i] = a
 EarlyAct(r) == IF JournaledDF(r) THEN Act("dfReverse", r) ELSE Act("recreateOld", r)
 \* x's steps run after r's early step only where the plan's edges force them there.
 ForcedAfter(x, r) ==

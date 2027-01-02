@@ -28,6 +28,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'which keys a left failed update may have sent (go-to-k/cdkd#9838); a wrong yes names one more key, which the guard then reads or holds on, never a redaction decision',
   },
+  'src/deployment/rollback-executor/shared-name-neighbours.ts#readable#mentionsDynamicReference(value)': {
+    count: 1,
+    why: 'a reference only makes a recorded string unreadable, so it keys as any and names no id; the string is never printed, compared as a value or persisted (#9469)',
+  },
   'src/provisioning/providers/codebuild/drift.ts#withSecondaryAuthFromTemplate#mentionsMask(declaredAuth)': {
     count: 1,
     why: 'a mask or reference only stops the declared Auth from being copied or compared as a value; whether AWS or nothing stands there, no text is printed or proven public (#9920)',
@@ -912,6 +916,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   'src/deployment/nested-outside-reads.ts#asRecordedMasks#mentionsMask(recorded)': {
     count: 1,
     why: "a masked value cannot show whether it moved; a hit at most runs the nested stack's own deploy, and nothing is saved or printed",
+  },
+  'src/deployment/nested-outside-reads.ts#publishesEarlierNumber#mentionsMask(recorded)': {
+    count: 1,
+    why: 'a masked output cannot show a spelling, so it is left alone; nothing is saved or printed',
   },
   'src/deployment/nested-outside-reads.ts#readsMaskedImport#mentionsMask(await resolve(node))': {
     count: 1,

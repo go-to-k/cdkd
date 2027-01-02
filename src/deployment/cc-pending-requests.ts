@@ -1,6 +1,7 @@
 import type { FailedOperation } from './rollback-executor.js';
+import type { PendingCloudControlRequest } from './rollback-executor/types.js';
 import { type CcCreateHistory, CcCreateKeys } from './cc-create-keys.js';
-import { samePhysicalId } from './replacement-name-holder/name-keys.js';
+import { sameRecordedId } from './replacement-name-holder/name-keys.js';
 import type { RollbackJournal, RollbackJournalSegment } from '../types/rollback-journal.js';
 import type { AbandonedRequestOutcome } from '../provisioning/cloud-control-provider.js';
 import { logicalIdShown, resourceTypeShown } from '../provisioning/composite-id.js';
@@ -15,7 +16,9 @@ import {
   valueMentionsDynamicReference,
 } from './secret-redaction/recorded-secrecy.js';
 import { getPrimaryIdentifierFields } from '../provisioning/cc-import-identifier.js';
+import { creationTimeProperties } from '../provisioning/cloud-control/created-by-request.js';
 import { getTopLevelReadOnlyProperties } from '../provisioning/read-only-properties.js';
+import { storedName, type RecordedId } from '../provisioning/stored-name.js';
 import { isNameGeneration, looksLikeCdkdGeneratedName } from '../provisioning/resource-name.js';
 import type { Logger } from '../types/config.js';
 
@@ -26,6 +29,18 @@ export interface AbandonedRequestReader {
     resourceType: string
   ): Promise<AbandonedRequestOutcome>;
   buildResumeCommand(requestToken: string): Promise<string>;
+  createdByRequest?(
+    resourceType: string,
+    identifier: string,
+    acceptedAt: number,
+    completedAt: number
+  ): Promise<boolean | 'unanswered'>;
+}
+
+/** The proof for an identifier that is a name: check it again before relying on it later. */
+export interface RequestRun {
+  readonly acceptedAt: number;
+  readonly completedAt: number;
 }
 
 export interface PendingRequestJournal {
@@ -43,7 +58,7 @@ type Settlement =
   | { kind: 'keep' }
   | { kind: 'resume' };
 
-type PendingOp = FailedOperation & { pendingCloudControlRequest: { requestToken: string } };
+type PendingOp = FailedOperation & { pendingCloudControlRequest: PendingCloudControlRequest };
 
 export function hasPendingCloudControlRequest(op: FailedOperation): op is PendingOp {
   return op.pendingCloudControlRequest !== undefined;
@@ -81,7 +96,7 @@ export async function resolvePendingCloudControlRequests(params: {
    * `resume` returning true keeps the request journaled for the deploy's CREATE to take over;
    * false makes it a proven orphan.
    */
-  resume?: (op: FailedOperation, identifier: string) => boolean;
+  resume?: (op: FailedOperation, identifier: string, createdWithin?: RequestRun) => boolean;
   onRewritten?: (segments: RollbackJournalSegment[]) => void;
   ownRun?: boolean;
   onlyTokens?: ReadonlySet<string>;
@@ -163,7 +178,7 @@ async function settlePending(
         >
       | undefined;
     stackInstanceId: StackInstanceIdSource;
-    resume?: (op: FailedOperation, identifier: string) => boolean;
+    resume?: (op: FailedOperation, identifier: string, createdWithin?: RequestRun) => boolean;
     identifierUnique?: IdentifierUniqueness;
     onRewritten?: (segments: RollbackJournalSegment[]) => void;
     ownRun?: boolean;
@@ -197,8 +212,8 @@ async function settlePending(
       case 'succeeded':
       case 'failed':
       case 'cancelled': {
-        const made = outcome.status === 'succeeded' ? outcome.identifier : outcome.remnant;
-        if (made === undefined) {
+        const reported = outcome.status === 'succeeded' ? outcome.identifier : outcome.remnant;
+        if (reported === undefined) {
           logger.info(
             safeMsg`The CREATE of ${named} ${outcome.status === 'cancelled' ? 'was cancelled' : 'failed'} ` +
               'in AWS and made nothing.'
@@ -206,11 +221,14 @@ async function settlePending(
           settlements.set(token, { kind: 'drop' });
           break;
         }
+        const made = storedName(op.resourceType, reported);
         // Mask by the op's properties: an identifier can carry a `{{resolve:...}}` value.
         const madeShown =
-          displacedPhysicalIdShown({ ...op, physicalId: made }, logger, made) ?? 'a resource';
+          displacedPhysicalIdShown({ ...op, physicalId: reported }, logger, reported) ??
+          'a resource';
+        const madeCopy = { resourceType: op.resourceType, physicalId: made };
         const held = params.stateResources?.[op.logicalId];
-        if (held !== undefined && held.physicalId === made) {
+        if (held !== undefined && sameRecordedId(held as RecordedId, madeCopy)) {
           logger.info(
             safeMsg`The CREATE of ${named} made ${madeShown}, which state already records.`
           );
@@ -218,10 +236,7 @@ async function settlePending(
           break;
         }
         const replacing = op.pendingReplacementOf;
-        if (
-          replacing !== undefined &&
-          samePhysicalId(replacing.resourceType, replacing.physicalId, made)
-        ) {
+        if (replacing !== undefined && sameRecordedId(replacing, madeCopy)) {
           // A new copy with the replaced copy's id cannot be told apart, and the journal parser
           // refuses an orphan that names itself as replaced.
           logger.warn(
@@ -259,12 +274,21 @@ async function settlePending(
             : outcome.status === 'cancelled'
               ? 'was cancelled'
               : 'failed';
-        if (
-          outcome.status === 'succeeded' &&
-          unique &&
-          held === undefined &&
-          params.resume?.(op, made)
-        ) {
+        const resumable =
+          outcome.status === 'succeeded' && held === undefined && params.resume !== undefined;
+        const ran =
+          resumable && !unique ? requestRunOf(reader, op, outcome.completedAt) : undefined;
+        const proof =
+          ran &&
+          (await reader.createdByRequest!(op.resourceType, made, ran.acceptedAt, ran.completedAt));
+        if (proof === 'unanswered') {
+          settlements.set(token, { kind: 'keep' });
+          unresolved.push(
+            safeMsg`  - ${named} (its create made ${madeShown}, which AWS did not let cdkd read just now)`
+          );
+          break;
+        }
+        if (resumable && (unique || proof === true) && params.resume!(op, made, ran)) {
           logger.info(
             safeMsg`The CREATE of ${named} completed in AWS after cdkd stopped waiting, and made ` +
               safeMsg`${madeShown}; this deploy's CREATE of it takes that resource over when it sends ` +
@@ -414,6 +438,49 @@ async function settlePending(
       'CC_PENDING_REQUEST_UNRESOLVED'
     );
   }
+}
+
+/** A name proves nothing by itself; a creation time inside the request's run does. */
+function requestRunOf(
+  reader: AbandonedRequestReader,
+  op: PendingOp,
+  completedAt: number | undefined
+): RequestRun | undefined {
+  const { acceptedAt } = op.pendingCloudControlRequest;
+  if (
+    reader.createdByRequest === undefined ||
+    typeof acceptedAt !== 'number' ||
+    completedAt === undefined ||
+    op.attemptedProperties === undefined ||
+    holdsSecretReference(op.attemptedProperties)
+  ) {
+    return undefined;
+  }
+  return { acceptedAt, completedAt };
+}
+
+/** Whether the next deploy can take over what this running create makes, without an import. */
+export async function nextDeployTakesOver(op: FailedOperation): Promise<boolean> {
+  if (
+    !hasPendingCloudControlRequest(op) ||
+    op.pendingReplacementOf !== undefined ||
+    op.attemptedProperties === undefined ||
+    holdsSecretReference(op.attemptedProperties)
+  ) {
+    return false;
+  }
+  if (
+    op.pendingCloudControlRequest.acceptedAt !== undefined &&
+    (await creationTimeProperties(op.resourceType)).length > 0
+  ) {
+    return true;
+  }
+  const [fields, readOnly] = await Promise.all([
+    getPrimaryIdentifierFields(op.resourceType),
+    getTopLevelReadOnlyProperties(op.resourceType),
+  ]);
+  // An ARN can be built from a name, which proves nothing.
+  return (fields ?? []).some((field) => readOnly?.has(field) === true && !/arn$/i.test(field));
 }
 
 function holdsSecretReference(properties: unknown): boolean {

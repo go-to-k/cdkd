@@ -191,7 +191,7 @@ function stackInfo(name: string, tmpl: CloudFormationTemplate) {
     displayName: name,
     artifactId: name,
     template: tmpl,
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: 'us-east-1',
   };
 }
@@ -339,6 +339,27 @@ describe('cdkd import --migrate-from-cloudformation keeps a nested child its Clo
     expect(warnSpy.mock.calls.flat().join('\n')).toContain(
       'Could not read the CloudFormation stack name of nested stack P~Child'
     );
+  });
+
+  it('a re-import of a child keeps the spelling its record has for a database name (#9987)', async () => {
+    writeFileSync(
+      join(dir, 'Child.nested.template.json'),
+      JSON.stringify({
+        Resources: { Q: { Type: 'AWS::RDS::DBInstance', Properties: { DBInstanceIdentifier: 'MyDb' } } },
+      })
+    );
+    const source = tree(CHILD_ARN, GRAND_ARN);
+    source.nested.get('Child')!.resources = new Map([['Q', 'mydb']]);
+    source.nested.get('Child')!.nested = new Map();
+    mockGetCfnResourceTree.mockResolvedValue(source);
+    const run = async (): Promise<unknown> => {
+      mockSaveState.mockClear();
+      await runImport(['P', '--app', 'x', '--yes', '--force', '--migrate-from-cloudformation', 'Src']);
+      return (saved('P~Child').resources['Q'] as { physicalId?: string }).physicalId;
+    };
+    expect(await run()).toBe('mydb');
+    (store.get('P~Child') as { resources: { Q: { physicalId: string } } }).resources.Q.physicalId = 'MyDb';
+    expect(await run()).toBe('MyDb');
   });
 
   it('a re-import whose child StackId is unreadable drops the name an earlier record carried', async () => {

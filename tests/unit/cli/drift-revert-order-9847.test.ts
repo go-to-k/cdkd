@@ -101,4 +101,24 @@ describe('runInDependencyOrder', () => {
     );
     await expect(run).rejects.toThrow('boom');
   });
+
+  it('starts nothing once stopped, waits for what runs, and names what never started', async () => {
+    let stopped = false;
+    const ended: string[] = [];
+    const left = await runInDependencyOrder(
+      ids.map((id) => ({
+        id,
+        run: async () => {
+          if (id === 'b') stopped = true;
+          await new Promise((resolve) => setTimeout(resolve, 1));
+          ended.push(id);
+        },
+      })),
+      () => [],
+      2,
+      () => stopped
+    );
+    expect(ended.sort()).toEqual(['a', 'b']);
+    expect(left).toEqual(['c', 'd', 'e', 'f']);
+  });
 });

@@ -356,6 +356,59 @@ resource the value comes from in one deploy.
   the nested stack. The operation fails and the journal is kept. Set the
   property yourself, or write the reference as a full ARN.
 
+## When the credentials expire during a deploy
+
+Temporary credentials that nothing renews can end before the deploy does:
+exported `AWS_*` variables, or the session of a GitHub Actions job (1 hour by
+default). cdkd can then neither save its state nor roll back, while AWS goes on
+with the creates it has accepted. The deploy stops waiting, says that the
+credentials expired, and prints the commands to run next. The first one is
+`cdkd force-unlock`, because the deploy could not release its lock, nor those of
+its nested stacks.
+
+cdkd writes the creates in progress to the rollback journal before the
+credentials expire:
+
+| What cdkd knows | When it writes the journal |
+| --- | --- |
+| When the credentials end, from the provider or `AWS_CREDENTIAL_EXPIRATION` | 90 seconds before that, and again when another create starts or an operation finishes |
+| Only that they are temporary | After 10 minutes, and again when another create starts |
+
+`cdkd rollback` after the expiry reverts only what that journal holds, which can
+lack operations that finished after its last write. Deploying again is the way
+to go on.
+
+A deploy that ends before that writes nothing extra. The next deploy reads the
+journal and finishes the stack: it takes over a create that Cloud Control ran,
+and deletes and creates again any other resource AWS still holds from that
+deploy.
+
+It takes over a Cloud Control create only with proof that the resource is the
+one that deploy made: an id AWS generated, or a creation time that falls inside
+the request's run. cdkd finds a creation time by its property name, such as
+`CreateTime` or `CreatedAt`.
+
+Some creates need you to import them. The deploy lists them, with the filled-in
+`cdkd import` command where it knows the physical id. In a nested stack there is
+no import command: delete the listed resource in AWS.
+
+- a create that started too late for the journal;
+- a resource made without Cloud Control whose `DeletionPolicy` is `Retain` or
+  `Snapshot`, which cdkd does not delete to create it again;
+- a Cloud Control create without that proof, such as one whose properties hold a
+  secret;
+- a resource cdkd could not prove to be the one that deploy created.
+
+A listed new copy of a replacement cannot be imported, because the state still
+holds the old one. Delete the copy in AWS; the next deploy replaces again.
+
+Credentials that renew themselves, such as an SSO login, can stop before the
+time they announce. The journal is then not written in time.
+
+Set `AWS_CREDENTIAL_EXPIRATION` to the session's expiration time, in ISO 8601,
+when you export credentials yourself. A session that ends within 10 minutes of
+the deploy's start is then covered too.
+
 ## A deploy that was killed
 
 A deploy records its rollback journal when it stops. A deploy you interrupt

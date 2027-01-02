@@ -60,6 +60,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 5,
     reason: 'the deadline itself: its timers and the plain sleep deadlineSleep slices',
   },
+  'src/deployment/same-id-holder.ts': {
+    count: 1,
+    reason: 'one bounded wait for another stack\'s write; the caller checks the deadline right after it',
+  },
   'src/deployment/retry.ts': {
     count: 1,
     reason: "withRetry's default sleep; stopAtResourceDeadline slices it",
@@ -175,6 +179,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
   'src/deployment/deploy-engine/execute/helpers.ts': {
     count: 1,
     reason: 'runs after the deadline fired: a bounded wait for an answer already on its way',
+  },
+  'src/deployment/deploy-engine/execute/expiry-checkpoint.ts': {
+    count: 1,
+    reason: 'watches the credentials of the whole deploy, outside any resource deadline',
   },
   'src/deployment/deploy-engine/execute/force-quit-flush.ts': {
     count: 1,

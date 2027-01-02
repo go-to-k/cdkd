@@ -1,3 +1,5 @@
+import { LOWER_CASE_NAME_TYPES, type RecordedId } from '../../provisioning/stored-name.js';
+
 /**
  * `name` lists alternative paths, first hit wins; a differing `scope` means another resource; an
  * absent scope reads as `scopeDefaults[i]`.
@@ -308,6 +310,8 @@ export const CASE_INSENSITIVE_NAME_TYPES: ReadonlySet<string> = new Set([
   'AWS::Neptune::DBSubnetGroup',
   'AWS::RDS::DBCluster',
   'AWS::RDS::DBInstance',
+  'AWS::RDS::DBProxy',
+  'AWS::RDS::DBProxyEndpoint',
   'AWS::RDS::DBSubnetGroup',
 ]);
 
@@ -319,15 +323,30 @@ export const ASCII_CASE_INSENSITIVE_NAME_TYPES: ReadonlySet<string> = new Set(['
 
 /** A case fold can merge ids, so use a match only to keep a resource, never to license a delete. */
 export function physicalIdKey(resourceType: string, physicalId: string): string {
-  if (CASE_INSENSITIVE_NAME_TYPES.has(resourceType)) return physicalId.toLowerCase();
+  if (CASE_INSENSITIVE_NAME_TYPES.has(resourceType) || LOWER_CASE_NAME_TYPES.has(resourceType)) {
+    return physicalId.toLowerCase();
+  }
   if (ASCII_CASE_INSENSITIVE_NAME_TYPES.has(resourceType)) {
     return physicalId.replace(/[A-Z]/g, (c) => c.toLowerCase());
   }
   return physicalId;
 }
 
-export function samePhysicalId(resourceType: string, a: string, b: string): boolean {
+/** `===` on two recorded ids, where the spellings AWS folds into one resource are equal too. */
+export function samePhysicalId(
+  resourceType: string,
+  a: string | undefined,
+  b: string | undefined
+): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string') return a === b;
   return physicalIdKey(resourceType, a) === physicalIdKey(resourceType, b);
+}
+
+/** `samePhysicalId` of two records; across types only an equal id counts. */
+export function sameRecordedId(a: RecordedId, b: RecordedId): boolean {
+  return a.resourceType !== undefined && a.resourceType === b.resourceType
+    ? samePhysicalId(a.resourceType, a.physicalId, b.physicalId)
+    : a.physicalId === b.physicalId;
 }
 
 /** A `<database>|<table>` id proves no name, since either part may contain `|`. */

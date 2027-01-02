@@ -674,6 +674,10 @@
       "meaning": "a replay call threw: every caller keeps the whole segment"
     },
     {
+      "field": "heldForNewer",
+      "meaning": "the ops the replay left for a newer record that still reads them, closed over its own order: `cdkd rollback` keeps the segment and holds them"
+    },
+    {
       "field": "heldLogicalIds",
       "meaning": "the automatic rollback's failed ops held behind a replacement not restored: left out of the end-of-rollback read and its `--revert-failed` remedy"
     },

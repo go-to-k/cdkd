@@ -94,7 +94,7 @@ function makeStack(stackName: string) {
     displayName: stackName,
     artifactId: stackName,
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: 'us-east-1',
   };
 }

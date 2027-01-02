@@ -1,3 +1,4 @@
+import { samePhysicalId } from '../../deployment/replacement-name-holder/name-keys.js';
 import { DescribeDBProxiesCommand, RDSClient } from '@aws-sdk/client-rds';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
@@ -285,7 +286,9 @@ export class RDSDBProxyProvider implements ResourceProvider {
         const { DBProxies } = await client.send(
           new DescribeDBProxiesCommand({ DBProxyName: physicalId })
         );
-        return DBProxies?.[0]?.DBProxyName === physicalId ? false : undefined;
+        return samePhysicalId('AWS::RDS::DBProxy', DBProxies?.[0]?.DBProxyName, physicalId)
+          ? false
+          : undefined;
       },
       (error) => errorNamed(error, 'DBProxyNotFoundFault')
     );

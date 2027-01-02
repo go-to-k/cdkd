@@ -291,6 +291,61 @@ describe('ElastiCacheProvider removal semantics (issues #1160, #5004)', () => {
       );
       expect(mockSend.mock.calls[1][0].input.CacheSubnetGroupDescription).toBe('kept');
     });
+
+    // An update of Tags alone modifies nothing, and ElastiCache refuses that.
+    const TYPE = 'AWS::ElastiCache::SubnetGroup';
+    const ARN = 'arn:aws:elasticache:us-east-1:123456789012:subnetgroup:my-subnet-group';
+    const refused = (message: string, name = 'InvalidParameterValueException'): Error =>
+      Object.assign(new Error(message), { name });
+    const tagged = (value: string): Record<string, unknown> => ({
+      SubnetIds: ['subnet-1'],
+      Description: 'd',
+      Tags: [{ Key: 'team', Value: value }],
+    });
+    const sent = (): string[] => mockSend.mock.calls.map((c) => c[0].constructor.name);
+
+    it('writes the tags when ElastiCache says no modification was requested', async () => {
+      mockSend.mockRejectedValueOnce(refused('No modifications were requested.'));
+      mockSend.mockResolvedValueOnce({ CacheSubnetGroups: [{ ARN }] });
+      mockSend.mockResolvedValueOnce({ TagList: [{ Key: 'team', Value: 'a' }] });
+      mockSend.mockResolvedValueOnce({});
+
+      await provider.update('G', 'my-subnet-group', TYPE, tagged('b'), tagged('a'));
+
+      expect(sent()).toEqual([
+        'ModifyCacheSubnetGroupCommand',
+        'DescribeCacheSubnetGroupsCommand',
+        'ListTagsForResourceCommand',
+        'AddTagsToResourceCommand',
+      ]);
+      expect(mockSend.mock.calls[1]![0].input).toEqual({
+        CacheSubnetGroupName: 'my-subnet-group',
+      });
+      expect(mockSend.mock.calls[3]![0].input).toEqual({
+        ResourceName: ARN,
+        Tags: [{ Key: 'team', Value: 'b' }],
+      });
+    });
+
+    it('writes no tag when the group is not found after that answer', async () => {
+      mockSend.mockRejectedValueOnce(refused('No modifications were requested.'));
+      mockSend.mockResolvedValueOnce({ CacheSubnetGroups: [] });
+      await expect(
+        provider.update('G', 'my-subnet-group', TYPE, tagged('b'), tagged('a'))
+      ).rejects.toThrow();
+      expect(sent()).toEqual(['ModifyCacheSubnetGroupCommand', 'DescribeCacheSubnetGroupsCommand']);
+    });
+
+    it.each([
+      refused('The subnet ID subnet-1 does not exist.'),
+      refused('No modifications were requested.', 'ThrottlingException'),
+    ])('still fails on another refusal: $name $message', async (error) => {
+      mockSend.mockRejectedValueOnce(error);
+      await expect(
+        provider.update('G', 'my-subnet-group', TYPE, tagged('b'), tagged('a'))
+      ).rejects.toThrow('Failed to update CacheSubnetGroup G');
+      expect(sent()).toEqual(['ModifyCacheSubnetGroupCommand']);
+    });
   });
 
   describe('readCurrentState notification gate (post-removal round-trip)', () => {

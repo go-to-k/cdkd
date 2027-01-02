@@ -1,11 +1,11 @@
 /**
  * The newer-reader pre-flight (#9400) and the replay's guard over newer failed updates (#9838)
  * against the real `cdkd rollback` replay over generated failed deploys. Oracle, for every segment
- * the pre-flight lets run: where a newer deploy's value still lives on a record the segment leaves,
- * nothing that record reads in AWS changes, directly or through other records that carry one; and
- * a newer failed update the run leaves as AWS holds it is not changed either. The pre-flight stays
- * main's rule (`_newer-readers-base.ts`) on every call, and every hold the guard makes is earned:
- * the run with the guard off at that segment harms it.
+ * the run starts (`startSegment`, which holds what a newer record reads): where a newer deploy's
+ * value still lives on a record the segment leaves, nothing that record reads in AWS changes,
+ * directly or through other records that carry one; and a newer failed update the run leaves as AWS
+ * holds it is not changed either. Every hold the guard makes is earned: AWS holds a value the
+ * newer attempt sent.
  *
  * Replay a failure with the `{ seed, path, endOnFailure: true }` fast-check prints.
  */
@@ -59,7 +59,9 @@ vi.mock('../../../src/cli/commands/state.js', async () => {
 });
 /** The pre-flight's calls, and the guard's, as the run makes them. */
 const calls = vi.hoisted(() => ({
-  on: null as null | ((args: never, hit: unknown, replay: boolean) => void),
+  /** The reads each admit makes: admits of one wave run at once. */
+  admitReads: new (process.getBuiltinModule('node:async_hooks').AsyncLocalStorage)<{ n: number }>(),
+  on: null as null | ((args: never, refused: boolean) => void),
   /** Set: whether the segment now replaying runs with the guard off (the base run). */
   guardOff: null as null | (() => boolean),
   /** The revision of the segment now replaying. */
@@ -89,27 +91,24 @@ const calls = vi.hoisted(() => ({
   admits: 0,
   matched: 0,
 }));
-vi.mock(
-  '../../../src/deployment/rollback-executor/newer-readers-preflight.js',
-  async (importOriginal) => {
-    const actual =
-      await importOriginal<
-        typeof import('../../../src/deployment/rollback-executor/newer-readers-preflight.js')
-      >();
-    return {
-      ...actual,
-      newerReaderHit: (args: Parameters<typeof actual.newerReaderHit>[0]) => {
-        const stack = new Error().stack ?? '';
-        // The run's own check: the plan it prints first asks the rule too.
-        const replay = stack.includes('rollback/replay.') && !stack.includes('rollback/preview.');
-        const snapshot = structuredClone(args.stateResources);
-        const hit = actual.newerReaderHit(args);
-        calls.on?.({ ...args, stateResources: snapshot } as never, hit, replay);
-        return hit;
-      },
-    };
-  }
-);
+vi.mock('../../../src/cli/commands/rollback/segment-finish.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/cli/commands/rollback/segment-finish.js')>();
+  return {
+    ...actual,
+    // Where the run starts each segment: it holds what a newer record reads and runs the rest.
+    startSegment: (...args: Parameters<typeof actual.startSegment>) => {
+      const [run, failedToReplay] = args;
+      const snapshot = structuredClone(run.stateResources);
+      const start = actual.startSegment(...args);
+      calls.on?.(
+        { ...run, stateResources: snapshot, failedOperations: [...failedToReplay] } as never,
+        start.kind === 'refused'
+      );
+      return start;
+    },
+  };
+});
 vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('../../../src/deployment/rollback-executor/attempt-guard.js')>();
@@ -179,10 +178,11 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
               if (!left.has(entry) && landedOn(entry)) calls.missed?.(revision, `retires ${entry.logicalId}`);
             }
           };
+          const own = { n: 0 };
           try {
-            const verdict = await guard.admit(target);
+            const verdict = await calls.admitReads.run(own, () => guard.admit(target));
             checkRetired();
-            if (verdict === 'none' && calls.guardReads > reads) calls.readOnUnmatched++;
+            if (verdict === 'none' && own.n > 0) calls.readOnUnmatched++;
             if (verdict !== 'none') {
               calls.matched++;
               calls.decided?.(revision);
@@ -224,12 +224,11 @@ vi.mock('../../../src/deployment/rollback-executor/attempt-guard.js', async (imp
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { resetLetGoForTests } from '../../../src/deployment/dependent-release-wait.js';
 import { getLogger } from '../../../src/utils/logger.js';
-import { baseNewerReaderHit } from './_newer-readers-base.js';
 import type {
   CompletedOperation,
   FailedOperation,
 } from '../../../src/deployment/rollback-executor.js';
-import type { newerReaderHit } from '../../../src/deployment/rollback-executor/newer-readers-preflight.js';
+import type { NewerReaderArgs } from '../../../src/deployment/rollback-executor/newer-readers-preflight.js';
 import { addSuperseded } from '../../../src/deployment/superseded-resources.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction/pairs.js';
 import {
@@ -804,6 +803,8 @@ function install(w: World, refused: Set<string>, refusedUpdates: Set<string>, ga
       if (proving) {
         reach.guardReads++;
         calls.guardReads++;
+        const own = calls.admitReads.getStore();
+        if (own !== undefined) own.n++;
       }
       if (proving && w.readMode === 'denied') {
         throw Object.assign(new Error('test: denied'), {
@@ -904,7 +905,7 @@ function install(w: World, refused: Set<string>, refusedUpdates: Set<string>, ga
   return { store, box };
 }
 
-type PreflightArgs = Parameters<typeof newerReaderHit>[0];
+type PreflightArgs = NewerReaderArgs;
 interface Passed {
   args: PreflightArgs;
   liveBefore: Map<string, Record<string, unknown>>;
@@ -1199,27 +1200,22 @@ async function runWorld(
     out.unprovedAt.set(revision, new Set([...(out.unprovedAt.get(revision) ?? []), logicalId]));
   calls.fullRead = () => w.readShape === 'full' && w.readMode === 'live';
   calls.retired = (revision) => out.retiredAt.add(revision);
-  calls.on = (args: PreflightArgs, hit, replay) => {
+  calls.on = (args: PreflightArgs, refused) => {
     try {
-      observe(args, hit, replay);
+      observe(args, refused);
     } catch (error) {
       // The run catches what the hook throws: report it.
       out.findings.push(`the oracle failed: ${String(error)}`);
     }
   };
-  const observe = (args: PreflightArgs, hit: unknown, replay: boolean) => {
+  const observe = (args: PreflightArgs, refused: boolean) => {
     reach.preflightCalls++;
-    // The pre-flight is main's rule, the plan's calls included.
-    if (JSON.stringify(baseNewerReaderHit(args)) !== JSON.stringify(hit)) {
-      out.findings.push(`the pre-flight differs from main's rule at run-${revisionNow()}`);
-    }
-    if (!replay) return;
     settle();
     if (!base) {
       reach.calls++;
       if (args.newerIds.size > 0) reach.newer++;
     }
-    if (hit !== undefined) {
+    if (refused) {
       if (!base) out.refusedAt.add(revisionNow());
     } else {
       w.refusedCalls.clear();

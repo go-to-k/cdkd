@@ -233,7 +233,25 @@ export async function raiseResolvedCreateOnlyReplacements(
     ...Object.fromEntries([...emptied].map((key) => [key, ''])),
   };
   const bags = { ...inputs, desired };
-  if (change.propertyChanges?.some((pc) => pc.requiresReplacement) === true) return;
+  const onlyRespelled = (key: string): boolean =>
+    readsInputs(inputs.templateProperties[key], engine.replacementRun.numberSpellings.readers) &&
+    differsOnlyInNumberText(
+      current[key],
+      desired[key],
+      engine.replacementRun.numberSpellings.respellings
+    );
+  const planned = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
+  // The plan replaces for a nested stack's output before it knows the value.
+  const respelledRows = planned.filter((pc) => onlyRespelled(pc.path.split('.')[0]!));
+  if (respelledRows.length > 0) {
+    throw numberSpellingRefusal(
+      inputs.stackName,
+      logicalId,
+      respelledRows.map((pc) => pc.path),
+      { midDeploy: true }
+    );
+  }
+  if (planned.length > 0) return;
   const candidates = [...new Set([...Object.keys(current), ...Object.keys(desired)])].filter(
     (key) =>
       !inputs.judged(key) &&
@@ -247,20 +265,13 @@ export async function raiseResolvedCreateOnlyReplacements(
     else if (move.verdict === 'replace') raised.push({ key, paths: move.paths });
   }
   if (raised.length === 0) return;
-  const respelled = raised.filter(
-    ({ key }) =>
-      readsInputs(inputs.templateProperties[key], engine.replacementRun.numberSpellings.readers) &&
-      differsOnlyInNumberText(
-        current[key],
-        desired[key],
-        engine.replacementRun.numberSpellings.respellings
-      )
-  );
+  const respelled = raised.filter(({ key }) => onlyRespelled(key));
   if (respelled.length > 0) {
     throw numberSpellingRefusal(
       inputs.stackName,
       logicalId,
-      respelled.flatMap(({ paths }) => paths)
+      respelled.flatMap(({ paths }) => paths),
+      { midDeploy: true }
     );
   }
   const rows: PropertyChange[] = raised.map(({ key }) => {

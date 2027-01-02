@@ -39,7 +39,7 @@ export const UNMEASURED_NESTED = 'unmeasured';
 type Evidence = `#${number}` | typeof UNMEASURED_NESTED;
 
 /** Exactly the number of `UNMEASURED_NESTED` rows below; only ever lowered. */
-export const MAX_NESTED_UNMEASURED = 645;
+export const MAX_NESTED_UNMEASURED = 642;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -1522,7 +1522,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'OpenZFSConfiguration.ThroughputCapacity': '#9760',
     'OpenZFSConfiguration.WeeklyMaintenanceStartTime': '#9760',
     'WindowsConfiguration.Aliases': '#9760',
-    'WindowsConfiguration.AuditLogConfiguration': UNMEASURED_NESTED,
+    'WindowsConfiguration.AuditLogConfiguration': '#9934',
     'WindowsConfiguration.AuditLogConfiguration.AuditLogDestination': '#7683',
     'WindowsConfiguration.AutomaticBackupRetentionDays': '#9760',
     'WindowsConfiguration.DailyAutomaticBackupStartTime': '#9760',
@@ -1532,8 +1532,8 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'WindowsConfiguration.FsrmConfiguration': '#9760',
     'WindowsConfiguration.FsrmConfiguration.EventLogDestination': '#7683',
     'WindowsConfiguration.SelfManagedActiveDirectoryConfiguration': '#9760',
-    'WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.DnsIps': UNMEASURED_NESTED,
-    'WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.DomainJoinServiceAccountSecret': UNMEASURED_NESTED,
+    'WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.DnsIps': '#9931',
+    'WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.DomainJoinServiceAccountSecret': '#9931',
     'WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.DomainName': '#9760',
     'WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.FileSystemAdministratorsGroup': '#9760',
     'WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.OrganizationalUnitDistinguishedName': '#7683',

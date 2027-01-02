@@ -474,3 +474,26 @@ describe('what the resolver check leaves alone (#9068)', () => {
     expect(h.create).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('a resolver a newer record holds is left as it is (#9469)', () => {
+  it('re-creates no held resolver after the schema revert, and reads none', async () => {
+    const h = harness();
+    const heldOld: CompletedOperation = {
+      logicalId: 'Old',
+      changeType: 'UPDATE',
+      resourceType: RESOLVER,
+      provisionedBy: 'sdk',
+      physicalId: 'api1|Query|old',
+      previousState: { ...resolver('old'), properties: { ...resolver('old').properties, Code: 'before' } },
+      properties: resolver('old').properties,
+    };
+    const result = await replayRollback([completed(), heldOld], h.state, 'S', h.ctx, {
+      heldForNewer: new Set(['Old']),
+    });
+    expect(h.update.mock.calls.map((c) => c[0])).toEqual(['Schema']);
+    expect(h.create).not.toHaveBeenCalled();
+    expect(h.reads()).not.toContain('Old');
+    expect(h.reads()).toContain('Get');
+    expect(result.heldForNewer).toEqual(new Set(['Old']));
+  });
+});

@@ -871,6 +871,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-oversized-update",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-patch-absent-key",
       "annotated": false,
       "scenarios": []
@@ -1223,6 +1228,11 @@
       "scenarios": []
     },
     {
+      "name": "cognito-ui-customization",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cognito-userpool-user-ref",
       "annotated": false,
       "scenarios": []
@@ -1274,6 +1284,11 @@
       "scenarios": []
     },
     {
+      "name": "create-lost-answer",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "create-only-resolved-move",
       "annotated": false,
       "scenarios": []
@@ -1309,6 +1324,11 @@
       "scenarios": []
     },
     {
+      "name": "cross-region-same-name-dependency",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cross-region-state-bucket",
       "annotated": true,
       "scenarios": [
@@ -1330,6 +1350,11 @@
     },
     {
       "name": "cross-stack-export-in-use",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "cross-stack-move-holder",
       "annotated": false,
       "scenarios": []
     },
@@ -1444,6 +1469,11 @@
       "scenarios": []
     },
     {
+      "name": "database-name-case",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "datasync-location-role",
       "annotated": false,
       "scenarios": []
@@ -1455,6 +1485,11 @@
     },
     {
       "name": "declared-default-in-place",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "declared-empty-lists",
       "annotated": false,
       "scenarios": []
     },
@@ -1495,6 +1530,11 @@
     },
     {
       "name": "depends-on-flip",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "deploy-credential-expiry",
       "annotated": false,
       "scenarios": []
     },
@@ -1764,6 +1804,11 @@
     },
     {
       "name": "drift-revert-firehose",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "drift-revert-interrupt",
       "annotated": false,
       "scenarios": []
     },
@@ -4171,6 +4216,11 @@
       "scenarios": []
     },
     {
+      "name": "rollback-parallel",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-recreate-marker-types",
       "annotated": false,
       "scenarios": []
@@ -4825,6 +4875,11 @@
     },
     {
       "name": "synthetics-canary",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "tag-only-updates",
       "annotated": false,
       "scenarios": []
     },
@@ -5876,6 +5931,7 @@
     "cc-nat-secondary-count",
     "cc-nested-create-only-update",
     "cc-notification-rule-removals",
+    "cc-oversized-update",
     "cc-patch-absent-key",
     "cc-patch-read-back-paths",
     "cc-rds-instance-updates",
@@ -5937,10 +5993,12 @@
     "cognito-lambda-triggers",
     "cognito-remove-protection-temp-password",
     "cognito-schema-rollback",
+    "cognito-ui-customization",
     "cognito-userpool-user-ref",
     "connect-campaigns",
     "connect-instance",
     "context-lookups",
+    "create-lost-answer",
     "create-only-resolved-move",
     "create-only-tags",
     "created-before-failure-revert",
@@ -5948,8 +6006,10 @@
     "cross-backend-same-stack",
     "cross-backend-same-stack-migration",
     "cross-region-concurrent-stacks",
+    "cross-region-same-name-dependency",
     "cross-stack-early-delete-consumer",
     "cross-stack-export-in-use",
+    "cross-stack-move-holder",
     "cross-stack-replace-consumer-rollback",
     "custom-resource-failed-create",
     "custom-resource-noecho-answer",
@@ -5960,10 +6020,13 @@
     "custom-resource-service-token-change",
     "custom-resource-url-expiry",
     "customer-profiles-intent-definition",
+    "database-name-case",
     "datasync-location-role",
     "db-cluster-major-upgrade",
     "declared-default-in-place",
+    "declared-empty-lists",
     "depends-on-flip",
+    "deploy-credential-expiry",
     "deploy-first-force-quit",
     "deploy-force-quit-rollback",
     "destroy-cr-provider-log-group",
@@ -6003,6 +6066,7 @@
     "drift-revert-events-connection-basic",
     "drift-revert-exclusive-modes",
     "drift-revert-firehose",
+    "drift-revert-interrupt",
     "drift-revert-nested-write-only",
     "drift-revert-readback-placeholders",
     "drift-revert-storage-lens",
@@ -6308,6 +6372,7 @@
     "rollback-masked-user-data",
     "rollback-minted-id-survivor",
     "rollback-orphan-reader-keep",
+    "rollback-parallel",
     "rollback-recreate-marker-types",
     "rollback-recreated-connection-readers",
     "rollback-regenerated-secret",
@@ -6383,6 +6448,7 @@
     "superseded-sg-destroy-order",
     "superseded-stage-equal-id",
     "synthetics-canary",
+    "tag-only-updates",
     "template-rules",
     "termination-protection",
     "unrecognized-key-autoroute",

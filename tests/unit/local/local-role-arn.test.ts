@@ -66,9 +66,9 @@ afterEach(() => {
 describe('applyRoleArnForLocal', () => {
   const opts = { roleArn: 'arn:aws:iam::222222222222:role/deploy', region: 'us-east-1' };
 
-  it('forwards its options to applyRoleArnIfSet', async () => {
+  it('forwards its options to applyRoleArnIfSet, which renews no session here', async () => {
     await applyRoleArnForLocal(opts);
-    expect(mocks.applyRoleArnIfSet).toHaveBeenCalledExactlyOnceWith(opts);
+    expect(mocks.applyRoleArnIfSet).toHaveBeenCalledExactlyOnceWith({ ...opts, refresh: false });
   });
 
   it("records the assume with the caller's pre-assume snapshot and the role triple (go-to-k/cdkd#5001)", async () => {

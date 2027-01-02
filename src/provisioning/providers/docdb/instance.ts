@@ -1,4 +1,6 @@
 import type { DocDBProvider } from '../docdb-provider.js';
+import { joinUnlessDatabaseGone } from '../../confirm-delete-miss.js';
+import { rethrowDeleteStarted } from '../../delete-started.js';
 import {
   CreateDBInstanceCommand,
   DeleteDBInstanceCommand,
@@ -12,6 +14,7 @@ import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { storedName } from '../../stored-name.js';
 import type {
   CreateContext,
   ResourceCreateResult,
@@ -72,9 +75,11 @@ export async function createDBInstance(
     }
   );
 
-  const dbInstanceIdentifier =
+  const dbInstanceIdentifier = storedName(
+    'AWS::DocDB::DBInstance',
     (properties['DBInstanceIdentifier'] as string | undefined) ||
-    generatedNameFor('AWS::DocDB::DBInstance', logicalId);
+      generatedNameFor('AWS::DocDB::DBInstance', logicalId)
+  );
 
   let instanceCreated = false;
   let createdResourceId: string | undefined;
@@ -298,7 +303,7 @@ export async function deleteDBInstance(
   resourceType: string,
   context?: DeleteContext
 ): Promise<void> {
-  this.logger.debug(`Deleting DocDB DBInstance ${logicalId}: ${physicalId}`);
+  this.logger.debug(`Deleting DocDB DBInstance ${logicalId}`);
 
   try {
     await sendDeleteOrJoin(
@@ -319,11 +324,29 @@ export async function deleteDBInstance(
         logger: this.logger,
         what: `DocDB DBInstance ${logicalId}`,
       }
-    );
+    ).catch(async (deleteError: unknown) => {
+      if (!isDbInstanceGone(deleteError)) throw deleteError;
+      await joinUnlessDatabaseGone(
+        this,
+        deleteError,
+        {
+          logicalId,
+          physicalId,
+          resourceType,
+          noun: 'DocDB DBInstance',
+          deleteCall: 'DeleteDBInstance',
+          readCall: 'DescribeDBInstances',
+          readStatus: async () => (await this.describeDBInstance(physicalId))?.DBInstanceStatus,
+          isNotFound: isDbInstanceGone,
+        },
+        context
+      );
+      return 'joined' as const;
+    });
 
     this.logger.debug(`Successfully initiated deletion of DocDB DBInstance ${logicalId}`);
 
-    await this.waitForInstanceDeleted(physicalId);
+    await this.waitForInstanceDeleted(logicalId, physicalId).catch(rethrowDeleteStarted);
   } catch (error) {
     if (isDbInstanceGone(error)) {
       const clientRegion = await this.getClient().config.region();
@@ -333,7 +356,7 @@ export async function deleteDBInstance(
           safeMsg`  DocDB DB instance ${physicalId} (${logicalId}), which a failed deploy created, is already gone; nothing to delete`
         );
       } else {
-        this.logger.debug(`DocDB DBInstance ${physicalId} does not exist, skipping deletion`);
+        this.logger.debug(`DocDB DBInstance ${logicalId} does not exist, skipping deletion`);
       }
       return;
     }

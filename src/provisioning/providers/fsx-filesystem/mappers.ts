@@ -45,15 +45,11 @@ export function toSelfManagedAdConfigurationUpdates(
   config: Record<string, unknown> | undefined
 ): SelfManagedActiveDirectoryConfigurationUpdates | undefined {
   if (!config) return undefined;
+  // The shared SDK shape includes domain, OU and group, but Windows rejects them on update.
   return {
     UserName: config['UserName'] as string | undefined,
     Password: config['Password'] as string | undefined,
     DnsIps: config['DnsIps'] as string[] | undefined,
-    DomainName: config['DomainName'] as string | undefined,
-    OrganizationalUnitDistinguishedName: config['OrganizationalUnitDistinguishedName'] as
-      | string
-      | undefined,
-    FileSystemAdministratorsGroup: config['FileSystemAdministratorsGroup'] as string | undefined,
     DomainJoinServiceAccountSecret: config['DomainJoinServiceAccountSecret'] as string | undefined,
   };
 }

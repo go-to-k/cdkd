@@ -274,6 +274,7 @@ const ROLLBACK_ORDER = [
   'replay-context.ts',
   'replay-journal-load.ts',
   'replay.ts',
+  'segment-finish.ts',
   'held-state-save.ts',
   'outcome.ts',
   'deferred-readers.ts',

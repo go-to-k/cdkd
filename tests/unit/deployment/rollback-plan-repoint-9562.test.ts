@@ -269,7 +269,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
       state: { X: upstream('x-new-2', 'new'), A: a('new'), T: t },
     };
     const shown = await planText(journal);
-    expect(shown).toMatch(/May be REFUSED at run time: Not rolling back this journal segment: T,/);
+    expect(shown).toMatch(/May be HELD [^\n]*because T, which a newer deploy wrote/);
     expect(shown).not.toMatch(/^ {4}REFUSED:/m);
     expect(shown.slice(shown.indexOf('Segment 1/2'))).toMatch(/decided at run time\) A\b[^\n]*may revert it/);
   });
@@ -388,7 +388,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
       state: { X: upstream('x-new-2', 'new'), A: a('new'), T: t },
     };
     const shown = await planText(journal);
-    expect(shown).toMatch(/May be REFUSED at run time/);
+    expect(shown).toMatch(/May be HELD/);
     expect(shown.slice(shown.indexOf('Segment 1/2'))).toMatch(/decided at run time\) A\b/);
   });
 
@@ -412,7 +412,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
       revertFailed: true,
     };
     const shown = await planText(journal);
-    expect(shown).toMatch(/May be REFUSED at run time: a resource this rollback may move/);
+    expect(shown).toMatch(/May be HELD at run time: a resource this rollback may move/);
     // The failed row's own label stays beside its worst case.
     expect(shown).toMatch(/decided at run time\) F \(/);
     expect(shown).toMatch(/^ {2}- (?!\()\S+ +F \(/m);
@@ -959,7 +959,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         revertFailed: true,
       };
       const older = (await planText(journal)).split('Segment 1/2')[1] ?? '';
-      expect(older).toMatch(/^ {4}May be REFUSED at run time/m);
+      expect(older).toMatch(/^ {4}May be HELD/m);
       expect(older).not.toMatch(/^ {4}REFUSED:/m);
     });
 
@@ -1034,7 +1034,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         revertFailed: true,
       };
       const older = (await planText(journal)).split('Segment 1/2')[1] ?? '';
-      expect(older).toMatch(/^ {4}May be REFUSED at run time/m);
+      expect(older).toMatch(/^ {4}May be HELD/m);
       expect(older).not.toMatch(/^ {4}REFUSED:/m);
     });
 
@@ -1246,7 +1246,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
         state: { A: a('new'), T: t },
       };
       const older = (await planText(journal)).split('Segment 1/2')[1] ?? '';
-      expect(older).toMatch(/May be REFUSED at run time: Not rolling back this journal segment: T,/);
+      expect(older).toMatch(/May be HELD [^\n]*because T, which a newer deploy wrote/);
       expect(older).toMatch(/A \(AWS::SNS::Topic\)/);
     });
   });
@@ -2147,7 +2147,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
           b
         );
         // Main's plan stops at this refusal; this one shows it as possible and walks on.
-        expect(shown).toMatch(/^ {4}May be REFUSED at run time: Not rolling back this journal segment: K,/m);
+        expect(shown).toMatch(/^ {4}May be HELD [^\n]*because K, which a newer deploy wrote/m);
         expect(shown).toContain(
           '(nested stack S~Rev: its revert is decided at run time, so the plan does not preview it)'
         );
@@ -2189,7 +2189,7 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
           },
           b
         );
-        expect(shown).toMatch(/^ {4}May be REFUSED at run time/m);
+        expect(shown).toMatch(/^ {4}May be HELD/m);
         expect(shown).toMatch(/\(decided at run time\) N \(/);
         expect(reads(b)).toEqual([]);
       });
@@ -2368,8 +2368,8 @@ describe('the plan shows the deletes a re-point sends (#9562)', () => {
       });
       // The run strips the orphan and its update before the pop, so the newer rollback's proof of
       // Subscription stands unless that save fails: the older segment's check is the run's.
-      expect(shown).not.toMatch(/^ *REFUSED: /m);
-      expect(shown).toMatch(/May be REFUSED at run time: Not rolling back this journal segment: Subscription,/);
+      expect(shown).not.toMatch(/^ *(?:REFUSED: |HELD )/m);
+      expect(shown).toMatch(/May be HELD [^\n]*because Subscription, which a newer deploy wrote/);
       expect(shown).toMatch(/- revert +Topic \(AWS::SNS::Topic\)/);
     });
 

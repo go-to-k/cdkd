@@ -9,6 +9,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { confirmOrRefuse } from '../confirm-prompt.js';
+import { throwIfInterruptHeld } from '../../../state/lock-interrupt-guard.js';
 import { STABLE_TERMINAL_STATUSES } from '../../cfn-stack-states.js';
 import { MIGRATE_TMP_PREFIX } from '../../upload-cfn-template.js';
 import type { TemplateFormat } from '../../yaml-cfn.js';
@@ -178,6 +179,7 @@ export async function prepareCloudFormationStackRetirement(
       s3Cleanup = uploaded.cleanup;
     }
     try {
+      throwIfInterruptHeld('The CloudFormation stack was not changed, and nothing was imported.');
       logger.info(`[3/4] Updating CloudFormation stack with Retain policies...`);
       let updateRan = false;
       try {

@@ -1,3 +1,4 @@
+import { FileSystemNotFound } from '@aws-sdk/client-fsx';
 import { describe, expect, it } from 'vite-plus/test';
 import {
   ACCOUNT,
@@ -403,7 +404,6 @@ const FSX_CASE: TypeCase = {
           'WindowsConfiguration.WeeklyMaintenanceStartTime': CFN_UNMEASURED,
           'WindowsConfiguration.DailyAutomaticBackupStartTime': CFN_UNMEASURED,
           'WindowsConfiguration.AutomaticBackupRetentionDays': CFN_UNMEASURED,
-          'WindowsConfiguration.AuditLogConfiguration': CFN_UNMEASURED,
           'WindowsConfiguration.DiskIopsConfiguration': CFN_UNMEASURED,
           'WindowsConfiguration.FsrmConfiguration': CFN_UNMEASURED,
         }),
@@ -432,6 +432,12 @@ const FSX_CASE: TypeCase = {
           'WindowsConfiguration.SelfManagedActiveDirectoryConfiguration': CFN_UNMEASURED,
         }),
         ...blockVary('WindowsConfiguration', ['ThroughputCapacity']),
+        ...Object.fromEntries(
+          ['DomainName', 'FileSystemAdministratorsGroup', 'OrganizationalUnitDistinguishedName'].map(key => [
+            `update-vary:WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.${key}`,
+            `Changing ${key} replaces the file system (src/analyzer/replacement-rules/evidence-fsx.ts); Windows refuses it in UpdateFileSystem, so only create sends it (${SRC}/mappers.ts)`,
+          ])
+        ),
       },
       expectedRemovalThrows: { 'create:FileSystemType': UNSUPPORTED_TYPE },
     },
@@ -1597,8 +1603,9 @@ export function describeFsxExtras(): void {
   describe('AWS::FSx::FileSystem delete', () => {
     const deleteWire = async (properties: Bag): Promise<string> => {
       armFs();
-      // An empty DescribeFileSystems answer is "gone", so the wait returns at once.
-      setOutputOverrides({ DescribeFileSystemsCommand: () => ({ FileSystems: [] }) });
+      setOutputOverrides({ DescribeFileSystemsCommand: () => {
+        throw new FileSystemNotFound({ message: 'gone', $metadata: {} });
+      } });
       const outcome = await record(() =>
         new FSxFileSystemProvider({ pollIntervalMs: 0 }).delete('L', FS_ID, TYPE, properties)
       );

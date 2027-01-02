@@ -74,4 +74,19 @@ describe('installPipeCloseHandler', () => {
 
     expect(exit).toHaveBeenCalledTimes(2);
   });
+
+  it('keeps running once the run took a stack lock (go-to-k/cdkd#10006)', async () => {
+    vi.resetModules();
+    const { installPipeCloseHandler: install } = await import(
+      '../../../src/cli/pipe-close-handler.js'
+    );
+    const { noteStackLockTaken } = await import('../../../src/utils/stack-lock-taken.js');
+    const stream = fakeStream();
+    const exit = vi.fn() as unknown as (code: number) => never;
+    install([stream], exit);
+    noteStackLockTaken();
+    const epipe = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+    expect(() => stream.emit('error', epipe)).not.toThrow();
+    expect(exit).not.toHaveBeenCalled();
+  });
 });

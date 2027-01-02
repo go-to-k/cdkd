@@ -1,0 +1,12 @@
+{
+  "reason": "verify.sh makes a <Stack>-* role that lacks one permission and runs cdkd under it",
+  "verifyActions": [
+    "iam:CreateRole",
+    "iam:DeleteRole",
+    "iam:DeleteRolePolicy",
+    "iam:GetRole",
+    "iam:PutRolePolicy",
+    "iam:TagRole",
+    "sts:AssumeRole"
+  ]
+}

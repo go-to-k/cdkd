@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { coerceCfnBoolean } from '../../provisioning/config-shape.js';
+import { withoutRefusedEmptyLists } from '../../provisioning/refused-empty-lists.js';
 import type { ReplacementSiblings } from './types.js';
 
 export interface DeclaredDefault {
@@ -80,6 +81,13 @@ export const DECLARED_DEFAULTS: ReadonlyMap<string, DeclaredDefault> = new Map<
   ],
 ]);
 
+/** Whether create sends the same request for both, because AWS refuses the empty list. */
+function bothSentAsOmitted(type: string, key: string, a: unknown, b: unknown): boolean {
+  const sent = (value: unknown): unknown =>
+    withoutRefusedEmptyLists(type, { [key]: value }, 'create')[key];
+  return isDeepStrictEqual(sent(a), sent(b));
+}
+
 /**
  * Whether two different texts of a property name the value AWS already holds. False for two equal
  * ones: that is the probe of a moved reference or of two masked values.
@@ -91,8 +99,10 @@ export function namesSameCreateTimeValue(
   newValue: unknown,
   siblings?: ReplacementSiblings
 ): boolean {
+  if (isDeepStrictEqual(oldValue, newValue)) return false;
+  if (bothSentAsOmitted(resourceType, key, oldValue, newValue)) return true;
   const row = DECLARED_DEFAULTS.get(`${resourceType}#${key}`);
-  if (row === undefined || isDeepStrictEqual(oldValue, newValue)) return false;
+  if (row === undefined) return false;
   const fold = (value: unknown): unknown =>
     value === undefined ? row.value : row.spelling ? row.spelling(value, siblings) : value;
   if (!isDeepStrictEqual(fold(oldValue), fold(newValue))) return false;

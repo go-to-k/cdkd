@@ -1,3 +1,5 @@
+import { stackLockTaken } from '../utils/stack-lock-taken.js';
+
 export function installPipeCloseHandler(
   streams: NodeJS.WriteStream[] = [process.stdout, process.stderr],
   exit: (code: number) => never = (code) => process.exit(code)
@@ -10,6 +12,8 @@ export function installPipeCloseHandler(
       if (err.code !== 'EPIPE') {
         throw err;
       }
+      // A reader that left (Ctrl-C ends `tee` too) must not end a run that changes a stack.
+      if (stackLockTaken()) return;
       exit(0);
     });
   }

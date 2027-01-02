@@ -235,7 +235,7 @@ function makeStack(stackName: string, overrides: Record<string, unknown> = {}) {
     displayName: stackName,
     artifactId: stackName,
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: 'us-east-1',
     ...overrides,
   };

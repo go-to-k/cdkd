@@ -225,6 +225,7 @@ interface FakeStack {
   artifactId: string;
   template: { Resources: Record<string, unknown> };
   dependencyNames: string[];
+  dependencyIds: string[];
   region?: string;
   assetManifestPath?: string;
 }
@@ -234,7 +235,7 @@ function stageStack(
   id: string,
   stackName: string,
   region: string | undefined,
-  dependencyNames: string[] = []
+  dependencyIds: string[] = []
 ): FakeStack {
   return {
     stackName,
@@ -242,7 +243,8 @@ function stageStack(
     stagePath: stage,
     artifactId: `${stage}${id}`,
     template: { Resources: {} },
-    dependencyNames,
+    dependencyNames: [],
+    dependencyIds,
     ...(region !== undefined && { region }),
     assetManifestPath: `/tmp/${stage}${id}.assets.json`,
   };
@@ -287,7 +289,7 @@ describe('cdkd deploy beside a dependency CloudFormation manages (#9178)', () =>
     cfnStatus.value = 'CREATE_COMPLETE';
     synthStacks.value = [
       stageStack('S', 'Shared', 'Shared', 'us-east-1'),
-      stageStack('S', 'App', 'App', 'us-east-1', ['Shared']),
+      stageStack('S', 'App', 'App', 'us-east-1', ['SShared']),
     ];
   });
 
@@ -368,8 +370,8 @@ describe('cdkd deploy beside a dependency CloudFormation manages (#9178)', () =>
 
   it('keeps the order a left-out stack gave: a failed C skips A', async () => {
     synthStacks.value = [
-      stageStack('S', 'A', 'A', 'us-east-1', ['Shared']),
-      stageStack('S', 'Shared', 'Shared', 'us-east-1', ['C']),
+      stageStack('S', 'A', 'A', 'us-east-1', ['SShared']),
+      stageStack('S', 'Shared', 'Shared', 'us-east-1', ['SC']),
       stageStack('S', 'C', 'C', 'us-east-1'),
     ];
     failing.add('C');

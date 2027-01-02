@@ -1,3 +1,5 @@
+import { joinUnlessDatabaseGone } from '../../confirm-delete-miss.js';
+import { rethrowDeleteStarted } from '../../delete-started.js';
 import {
   DeleteDBInstanceCommand,
   DescribeDBSnapshotsCommand,
@@ -225,13 +227,31 @@ export async function deleteDBInstanceOnce(
         await sendDelete();
       }
     } catch (deleteError) {
-      if (
-        !(await joinsInFlightDelete(
+      const site = dbInstanceInFlightSite.call(this, physicalId, resourceType);
+      if (isDbInstanceGone(deleteError)) {
+        await joinUnlessDatabaseGone(
+          this,
           deleteError,
-          finalSnapshotId,
-          dbInstanceInFlightSite.call(this, physicalId, resourceType)
-        ))
-      ) {
+          {
+            logicalId,
+            physicalId,
+            resourceType,
+            noun: 'RDS DBInstance',
+            deleteCall: 'DeleteDBInstance',
+            readCall: 'DescribeDBInstances',
+            readStatus: async () =>
+              ((await confirmIdentity()) ?? (await this.describeDBInstance(physicalId)))
+                ?.DBInstanceStatus,
+            isNotFound: isDbInstanceGone,
+            takesFinalSnapshot:
+              finalSnapshotId === undefined
+                ? undefined
+                : () =>
+                    joinsInFlightDelete(deleteError, finalSnapshotId, { ...site, faults: 'any' }),
+          },
+          context
+        );
+      } else if (!(await joinsInFlightDelete(deleteError, finalSnapshotId, site))) {
         throw deleteError;
       }
       joinedInFlight = true;
@@ -251,7 +271,7 @@ export async function deleteDBInstanceOnce(
       logicalId,
       physicalId,
       sdkWaitCapMs('AWS::RDS::DBInstance', RDS_DELETE_WAIT_MS)
-    );
+    ).catch(rethrowDeleteStarted);
     flip.deleteAccepted = true;
     const left = replicatedBackupsWarning(logicalId, replicated, context?.maskSecrets);
     if (left !== undefined) this.logger.warn(left);

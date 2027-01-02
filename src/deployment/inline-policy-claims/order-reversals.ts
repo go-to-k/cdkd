@@ -6,11 +6,17 @@ import {
   isStandaloneInlinePolicyType,
   nameKey,
   policiesNames,
+  policyPrincipalsOf,
   principalKindOf,
   standaloneInlinePolicyOf,
 } from './names.js';
 
-function recordInlinePolicyKeys(record: ResourceState | undefined): string[] {
+/** `[kind, principal, policy name]` keys a record may write; an unreadable part keys as `ANY`. */
+export function recordInlinePolicyKeys(
+  record: ResourceState | undefined,
+  /** Also the principal an older listless record's `<policy>:<principal>` id names. */
+  legacyPrincipals = false
+): string[] {
   if (record === undefined || record === null || typeof record !== 'object') return [];
   const props = record.properties ?? {};
   const keys: string[] = [];
@@ -29,8 +35,14 @@ function recordInlinePolicyKeys(record: ResourceState | undefined): string[] {
     ];
     for (const kind of ['role', 'group', 'user'] as const) {
       const listed = props[POLICY_LIST_FIELDS[kind]];
-      if (listed === undefined || listed === null) continue;
-      const principals = Array.isArray(listed) ? (listed as unknown[]) : [undefined];
+      const principals =
+        listed === undefined || listed === null
+          ? legacyPrincipals
+            ? policyPrincipalsOf(record, kind)
+            : []
+          : Array.isArray(listed)
+            ? (listed as unknown[])
+            : [undefined];
       for (const p of principals) for (const n of names) add(kind, p, n);
     }
     return keys;
@@ -39,6 +51,29 @@ function recordInlinePolicyKeys(record: ResourceState | undefined): string[] {
   if (kind === undefined) return keys;
   for (const name of policiesNames(props['Policies'])) add(kind, record.physicalId, name);
   return keys;
+}
+
+const meets = (a: string, b: string): boolean => a === ANY || b === ANY || a === b;
+
+function collide(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  for (const ka of a) {
+    const [kindA, pA, nA] = JSON.parse(ka) as [string, string, string];
+    for (const kb of b) {
+      const [kindB, pB, nB] = JSON.parse(kb) as [string, string, string];
+      if (kindA === kindB && meets(pA, pB) && meets(nA, nB)) return true;
+    }
+  }
+  return false;
+}
+
+/** Whether two resources' records may write one inline policy name of one principal. */
+export function inlinePolicyRecordsCollide(
+  a: readonly (ResourceState | undefined)[],
+  b: readonly (ResourceState | undefined)[]
+): boolean {
+  const keys = (records: readonly (ResourceState | undefined)[]): Set<string> =>
+    new Set(records.flatMap((record) => recordInlinePolicyKeys(record)));
+  return collide(keys(a), keys(b));
 }
 
 /**
@@ -64,17 +99,6 @@ export function orderInlinePolicyReversals<
     if (keys.length > 0) keysOf.set(op, new Set(keys));
   }
   if (keysOf.size < 2) return [...replay];
-  const meets = (a: string, b: string): boolean => a === ANY || b === ANY || a === b;
-  const collide = (a: Set<string>, b: Set<string>): boolean => {
-    for (const ka of a) {
-      const [kindA, pA, nA] = JSON.parse(ka) as [string, string, string];
-      for (const kb of b) {
-        const [kindB, pB, nB] = JSON.parse(kb) as [string, string, string];
-        if (kindA === kindB && meets(pA, pB) && meets(nA, nB)) return true;
-      }
-    }
-    return false;
-  };
   const dependsOn = (a: T, b: T): boolean =>
     [current(a), a.previousState].some(
       (r) => Array.isArray(r?.dependencies) && r.dependencies.includes(b.logicalId)

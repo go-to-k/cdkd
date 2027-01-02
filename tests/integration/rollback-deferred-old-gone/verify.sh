@@ -750,7 +750,7 @@ aws s3api delete-bucket --bucket "${LISTED_A}" --region "${REGION}"
 assert_gone "premise: the old bucket ${LISTED_A} is still there" aws s3api head-bucket --bucket "${LISTED_A}" --region "${REGION}"
 printf 'keeps the bucket' | aws s3 cp - "s3://${LISTED_B}/keep.txt" --region "${REGION}" >/dev/null
 
-echo "==> Phase 29: THE ARM -- cdkd rollback replays the newer segment, keeps Reader, then refuses the older segment before it runs"
+echo "==> Phase 29: THE ARM -- cdkd rollback replays the newer segment, keeps Reader, then holds ReadRole in the older segment"
 set +e
 SRB_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
 SRB_RC=$?
@@ -759,10 +759,20 @@ printf '%s\n' "${SRB_OUT}"
 SRB_FLAT=$(sed 's/\x1b\[[0-9;]*m//g' <<<"${SRB_OUT}" | tr '\n' ' ' | tr -s ' ')
 grep -qF "keeping created Reader (${READER_NAME}): Listed, whose other copy state keeps for the next deploy to delete, still uses it" <<<"${SRB_FLAT}" ||
   { echo "FAIL: premise: the newer segment's replay did not keep Reader for the listed copy (rc=${SRB_RC})" >&2; exit 1; }
-grep -qF "Not rolling back this journal segment: Reader, which a newer deploy wrote and its rollback left in state, depends on ReadRole, which this segment's rollback would change" <<<"${SRB_FLAT}" ||
-  { echo "FAIL: the older segment was not refused although the kept Reader names ReadRole (issue #9400)" >&2; exit 1; }
+HELD_LINE="HELD ReadRole: left as the newer deploy left them, because Reader, which a newer deploy wrote and its rollback left in state, reads ReadRole"
+grep -qF "${HELD_LINE}" <<<"${SRB_FLAT}" ||
+  { echo "FAIL: the run did not hold ReadRole although the kept Reader names it (issues #9400, #9469)" >&2; exit 1; }
+# The plan cannot know what the newer segment's run keeps, so it says the hold is decided then.
+grep -qE "May be HELD at run time: (ReadRole:|what an earlier row decided at run time leaves|a resource this rollback may move)" <<<"${SRB_FLAT}" ||
+  { echo "FAIL: the plan did not say the older segment may be held at run time (issue #9469)" >&2; exit 1; }
+grep -qF "Rollback held 1 operation(s) that a newer deploy's resources still read" <<<"${SRB_FLAT}" ||
+  { echo "FAIL: the exit message does not name the one held operation (issue #9469)" >&2; exit 1; }
+if grep -qF "Not rolling back this journal segment" <<<"${SRB_FLAT}"; then
+  echo "FAIL: the older segment was refused whole instead of finishing around the hold (issue #9469)" >&2
+  exit 1
+fi
 if grep -qF -- "deleting old ReadRole" <<<"${SRB_FLAT}" || grep -qF "Reversing replacement of ReadRole" <<<"${SRB_FLAT}"; then
-  echo "FAIL: the refused segment still acted on ReadRole (issue #9400)" >&2
+  echo "FAIL: the held operation still acted on ReadRole (issue #9400)" >&2
   exit 1
 fi
 [ "$(aws iam get-role --role-name "${READ_ROLE}" --query Role.Path --output text 2>/dev/null)" = "/cdkd-9393/" ] ||
@@ -773,11 +783,36 @@ fi
   { echo "FAIL: state does not record Reader after the rollback kept it (issue #9400)" >&2; exit 1; }
 AWS_CLI_AUTO_PROMPT=off AWS_PAGER= aws ssm get-parameter --name "${READER_NAME}" --region "${REGION}" >/dev/null 2>&1 ||
   { echo "FAIL: the rollback deleted Reader, which the listed ${LISTED_B} still names (issue #9400)" >&2; exit 1; }
-# The refusal is a failure: exit 2, the newer segment popped, the refused older one kept.
-[ "${SRB_RC}" -eq 2 ] || { echo "FAIL: cdkd rollback exited ${SRB_RC}, expected 2 (a failed operation)" >&2; exit 1; }
+# A hold is a partial failure: exit 2, the newer segment popped, the held older one kept.
+[ "${SRB_RC}" -eq 2 ] || { echo "FAIL: cdkd rollback exited ${SRB_RC}, expected 2 (a hold)" >&2; exit 1; }
 [ "$(journal_json | jq -c '[.segments[] | [.operations[].logicalId] | sort]')" = '[["ReadRole"]]' ] ||
-  { echo "FAIL: the journal does not keep only the refused older segment: $(journal_json | jq -c '[.segments[]?.operations[]?.logicalId]')" >&2; exit 1; }
-echo "    OK: the older segment refused before it ran; ReadRole and Reader kept, journal kept (rollback rc=${SRB_RC})"
+  { echo "FAIL: the journal does not keep only the held older segment: $(journal_json | jq -c '[.segments[]?.operations[]?.logicalId]')" >&2; exit 1; }
+echo "    OK: ReadRole held in the older segment; ReadRole and Reader kept, journal kept (rollback rc=${SRB_RC})"
+
+echo "==> Phase 29b: re-run cdkd rollback while Reader still names ReadRole -- it holds again, acting on nothing"
+# Premise: the popped newer segment carried Reader onto the held one, so it still counts as newer.
+journal_json | jq -e '.segments[0].supersededLogicalIds // [] | index("Reader") != null' >/dev/null ||
+  { echo "FAIL: premise: the held segment does not carry Reader from the popped newer one: $(journal_json | jq -c '.segments[0].supersededLogicalIds')" >&2; exit 1; }
+set +e
+RRB_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
+RRB_RC=$?
+set -e
+printf '%s\n' "${RRB_OUT}"
+RRB_FLAT=$(sed 's/\x1b\[[0-9;]*m//g' <<<"${RRB_OUT}" | tr '\n' ' ' | tr -s ' ')
+grep -qF "${HELD_LINE}" <<<"${RRB_FLAT}" ||
+  { echo "FAIL: the re-run did not hold ReadRole again (rc=${RRB_RC}, issue #9469)" >&2; exit 1; }
+grep -qF "Rollback held 1 operation(s) that a newer deploy's resources still read" <<<"${RRB_FLAT}" ||
+  { echo "FAIL: the re-run's exit message does not name the one held operation (issue #9469)" >&2; exit 1; }
+if grep -qF "Not rolling back this journal segment" <<<"${RRB_FLAT}" || grep -qF "Reversing replacement of ReadRole" <<<"${RRB_FLAT}"; then
+  echo "FAIL: the re-run refused the segment whole or acted on ReadRole (issues #9400, #9469)" >&2
+  exit 1
+fi
+[ "${RRB_RC}" -eq 2 ] || { echo "FAIL: the re-run exited ${RRB_RC}, expected 2 (a hold)" >&2; exit 1; }
+[ "$(aws iam get-role --role-name "${READ_ROLE}" --query Role.Path --output text)" = "/cdkd-9393/" ] ||
+  { echo "FAIL: the re-run changed ReadRole, which Reader still names (issue #9400)" >&2; exit 1; }
+[ "$(journal_json | jq -c '[.segments[] | [.operations[].logicalId] | sort]')" = '[["ReadRole"]]' ] ||
+  { echo "FAIL: the re-run did not keep the held segment: $(journal_json | jq -c '[.segments[]?.operations[]?.logicalId]')" >&2; exit 1; }
+echo "    OK: the re-run held ReadRole again (rc=${RRB_RC})"
 
 echo "==> Phase 30: empty the new bucket; the next deploy deletes it, then Reader, puts ReadRole back and clears the journal"
 aws s3 rm "s3://${LISTED_B}/keep.txt" --region "${REGION}" >/dev/null

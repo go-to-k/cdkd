@@ -132,12 +132,15 @@ describe.each(cases)('$label readiness under --no-wait (#6940)', (c) => {
     expect(c.waiter()).not.toHaveBeenCalled();
     expect([...scope.deferred.keys()]).toStrictEqual([c.id]);
 
-    const signal = new AbortController().signal;
-    await scope.deferred.get(c.id)!.wait(signal);
+    const controller = new AbortController();
+    await scope.deferred.get(c.id)!.wait(controller.signal);
     expect(c.waiter()).toHaveBeenCalledTimes(1);
     const [config, input] = c.waiter().mock.calls[0]!;
     expect(input).toStrictEqual(c.input);
-    expect((config as { abortSignal?: AbortSignal }).abortSignal).toBe(signal);
+    const { abortSignal } = config as { abortSignal: AbortSignal };
+    expect(abortSignal.aborted).toBe(false);
+    controller.abort();
+    expect(abortSignal.aborted).toBe(true);
   });
 
   it('the default mode waits during the create and defers nothing', async () => {

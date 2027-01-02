@@ -1,3 +1,5 @@
+import { sameStoredId } from '../../../provisioning/stored-name.js';
+import type { PendingCloudControlRequest } from '../../rollback-executor/types.js';
 import { forwardUnsettledField } from '../../../state/unsettled-properties.js';
 import { markReaderStarted } from '../../rollback-executor/started-credential-readers.js';
 import { awaitCreationSignals, refuseUnservedSignalWait } from '../signal-receiver-run.js';
@@ -8,6 +10,7 @@ import {
 } from '../../../provisioning/resource-name.js';
 import { timePhase } from '../../../utils/phase-timings.js';
 import { type ResourceChange, type ResourceState } from '../../../types/state.js';
+import { getAppStackRecords } from '../../app-stack-records.js';
 import { DagExecutor } from '../../dag-executor.js';
 import { recordAfterMovedFailure } from '../../../provisioning/cloud-control/moved-identifier.js';
 import { extractTemplateAttributes } from '../record-shape.js';
@@ -30,6 +33,7 @@ import {
 } from '../../../provisioning/auxiliary-failure.js';
 import {
   CreatedResourceSink,
+  type AcceptedCreateRequest,
   collectCreatedResources,
 } from '../../../provisioning/created-resource-sink.js';
 import { provisionResource } from '../provision.js';
@@ -60,6 +64,7 @@ import {
 } from '../../unfinished-nested-creates.js';
 import { isUnfinishedCreateRow } from '../../../state/nested-child-record.js';
 import type { DeployRun } from './run.js';
+import { InterruptedError } from '../../deploy-engine.js';
 import { enqueueReadersOfInPlaceReplacement } from './fallback-replaced-readers.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { journaledUpdatePolicy } from '../update-policy.js';
@@ -107,6 +112,13 @@ export async function provisionCreateUpdateNode(
     ? withoutVersionAttestation({ ...currentState.resources[logicalId] })
     : undefined;
 
+  // Before this write is listed as in flight: a delete that is sent may wait for the listed ones.
+  const app = getAppStackRecords();
+  for (let wait; (wait = app?.runningDeletes(engine.stackRegion, change.resourceType));) {
+    await wait;
+    // Not for a sibling's failure: this error could be taken for the cause and skip the rollback.
+    if (engine.userInterrupted) throw new InterruptedError('user');
+  }
   if (change.changeType === 'UPDATE') startedUpdates.add(logicalId);
   let settle!: (ok: boolean) => void;
   const settled = new Promise<boolean>((resolve) => {
@@ -123,7 +135,13 @@ export async function provisionCreateUpdateNode(
   });
   // Settle on every exit, or a twin waiting on this write hangs.
   let succeeded = false;
-  const createdSink = new CreatedResourceSink(logicalId, change.resourceType);
+  const createdSink = new CreatedResourceSink(
+    logicalId,
+    change.resourceType,
+    change.changeType === 'CREATE' && getCurrentStackInstanceId() !== undefined
+      ? (currentNameGeneration(logicalId) ?? 0)
+      : undefined
+  );
   const parentScope = currentDeferredReadinessScope();
   const readinessScope: DeferredReadinessScope = {
     logicalId,
@@ -248,7 +266,10 @@ export async function provisionCreateUpdateNode(
     const orphanedBy =
       replaced !== undefined &&
       replacementCreatedId !== undefined &&
-      replacementCreatedId !== replaced.physicalId
+      !sameStoredId(
+        { resourceType: change.resourceType, physicalId: replacementCreatedId },
+        replaced
+      )
         ? { record: replaced, createdId: replacementCreatedId }
         : undefined;
     const abandoned =
@@ -259,7 +280,7 @@ export async function provisionCreateUpdateNode(
     // entry.
     const pendingRequest =
       abandoned?.operation === 'CREATE' && /^[-A-Za-z0-9+/=]{1,128}$/.test(abandoned.requestToken)
-        ? { requestToken: abandoned.requestToken, abandonedAt: Date.now() }
+        ? pendingRequestField(createdSink.request, abandoned.requestToken)
         : undefined;
     // At the deadline the provider still waits, and its marks come after this record.
     if (deadlineFiredFor(provisionError, logicalId)) {
@@ -360,22 +381,20 @@ export async function provisionCreateUpdateNode(
       engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) &&
       deadRecord !== undefined
     ) {
-      const madeIdentity =
-        markedCreatedId === deadRecord.physicalId
-          ? createdResourceIdentityBeforeFailure(provisionError, logicalId, change.resourceType)
-          : undefined;
+      const madeUnderOldId = sameStoredId(
+        { resourceType: change.resourceType, physicalId: markedCreatedId },
+        deadRecord
+      );
+      const madeIdentity = madeUnderOldId
+        ? createdResourceIdentityBeforeFailure(provisionError, logicalId, change.resourceType)
+        : undefined;
       const attributes = replaceDeadIdentity(
         deadRecord.resourceType,
         deadRecord.attributes,
         previousState?.attributes,
         madeIdentity
       );
-      const left = forwardCopyLeft(
-        provisionError,
-        logicalId,
-        markedCreatedId,
-        deadRecord.physicalId
-      );
+      const left = forwardCopyLeft(provisionError, logicalId, madeUnderOldId);
       if (left !== undefined) failedOp.forwardCopyLeft = left;
       if (attributes !== deadRecord.attributes) {
         newResources[logicalId] = { ...deadRecord, ...(attributes && { attributes }) };
@@ -631,6 +650,18 @@ function notInvokedError(
   );
 }
 
+export function pendingRequestField(
+  request: AcceptedCreateRequest | undefined,
+  requestToken: string
+): PendingCloudControlRequest {
+  const acceptedAt = request?.requestToken === requestToken ? request.acceptedAt : undefined;
+  return {
+    requestToken,
+    abandonedAt: Date.now(),
+    ...(acceptedAt !== undefined && { acceptedAt }),
+  };
+}
+
 export function pendingReplacementOpFor(
   engine: DeployRun['engine'],
   template: CloudFormationTemplate,
@@ -639,14 +670,15 @@ export function pendingReplacementOpFor(
   record: ResourceState,
   requestToken: string,
   refused: boolean,
-  nameGeneration: number | undefined
+  nameGeneration: number | undefined,
+  request?: AcceptedCreateRequest
 ): FailedOperation {
   return {
     logicalId,
     changeType: 'CREATE',
     resourceType,
     provisionedBy: 'cc-api',
-    pendingCloudControlRequest: { requestToken, abandonedAt: Date.now() },
+    pendingCloudControlRequest: pendingRequestField(request, requestToken),
     ...journaledReads(template, logicalId),
     pendingReplacementOf: {
       physicalId: record.physicalId,

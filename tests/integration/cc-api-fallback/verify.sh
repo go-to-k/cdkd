@@ -149,10 +149,10 @@ case "${DEFS_RUN_TOKEN}" in
     exit 1
     ;;
 esac
-DEFS_BUCKET="cdkd-cc-api-fallback-defs-${ACCOUNT_ID}-${REGION}-${DEFS_RUN_TOKEN}"
+DEFS_BUCKET="cdkdccapifallback-defs-${ACCOUNT_ID}-${REGION}-${DEFS_RUN_TOKEN}"
 # WARN, not FAIL: a leftover-looking bucket may belong to a concurrent run.
 DEFS_LEFTOVERS="$(aws s3api list-buckets \
-  --query "Buckets[?starts_with(Name, 'cdkd-cc-api-fallback-defs-${ACCOUNT_ID}-${REGION}-')].Name" \
+  --query "Buckets[?starts_with(Name, 'cdkdccapifallback-defs-${ACCOUNT_ID}-${REGION}-')].Name" \
   --output text)"
 case "${DEFS_LEFTOVERS}" in
   '' | None) ;;

@@ -311,6 +311,31 @@ enis=$(aws ec2 describe-network-interfaces --region "${REGION}" --filters "Name=
   || { echo "FAIL (issue #5433): the ENI probe on auth VPC ${AUTH_VPC_ID} failed" >&2; exit 1; }
 echo "    NOTE (issue #5433): ${enis} resource gateway interface(s) in auth VPC ${AUTH_VPC_ID} after the private endpoint was removed (expected: kept until the runtime is deleted)"
 
+echo "==> Delete a runtime outside cdkd (go-to-k/cdkd#9978)"
+aws bedrock-agentcore-control delete-agent-runtime --agent-runtime-id "${COPY_TAGS_RUNTIME_ID}" --region "${REGION}" >/dev/null
+gone=false
+for _ in $(seq 1 90); do
+  if gone_probe aws bedrock-agentcore-control get-agent-runtime --agent-runtime-id "${COPY_TAGS_RUNTIME_ID}" --region "${REGION}"; then
+    gone=true
+    break
+  fi
+  sleep 5
+done
+if [ "${gone}" != true ]; then
+  echo "FAIL: premise: runtime '${COPY_TAGS_RUNTIME_ID}' still exists 450s after its delete" >&2
+  exit 1
+fi
+# AWS answers this delete with AccessDeniedException, so the destroy below fails without the read.
+if denied=$(aws bedrock-agentcore-control delete-agent-runtime --agent-runtime-id "${COPY_TAGS_RUNTIME_ID}" --region "${REGION}" 2>&1); then
+  echo "FAIL: premise: AWS accepted the delete of a runtime that is gone" >&2
+  exit 1
+elif grep -q 'ResourceNotFoundException' <<<"${denied}"; then
+  echo "    NOTE: AWS now answers ResourceNotFoundException for a missing runtime, so the destroy no longer needs the read"
+elif ! grep -q 'AccessDeniedException' <<<"${denied}"; then
+  echo "FAIL: premise: the delete of a missing runtime answered neither AccessDeniedException nor ResourceNotFoundException" >&2
+  exit 1
+fi
+
 echo "==> Phase 3: destroy"
 env -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \

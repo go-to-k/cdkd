@@ -1,5 +1,5 @@
 import { S3Client, ListObjectsV2Command } from '@aws-sdk/client-s3';
-import type { ResourceState, StackState } from '../types/state.js';
+import type { StackState } from '../types/state.js';
 import type { StateBackendConfig } from '../types/config.js';
 import type {
   ImportedResourceMark,
@@ -125,6 +125,7 @@ import {
 import {
   loadRollbackJournal,
   appendRollbackJournalSegment,
+  type AppendSegmentRest,
   setRollbackJournalFailedOperations,
   dropRollbackJournalFailedOperations,
   rewriteRollbackJournalFailedOperations,
@@ -137,6 +138,7 @@ import {
   dropRollbackJournalSegments,
   deleteRollbackJournal,
 } from './s3-state-backend/rollback-journal.js';
+import { inJournalTurn } from './s3-state-backend/journal-turn.js';
 import { keepLostKeysOfState } from './s3-state-backend/kept-keys.js';
 import {
   adoptKeyRegion,
@@ -285,15 +287,7 @@ export class S3StateBackend {
     return legacyStateKey(this.config.prefix, stackName);
   }
 
-  /**
-   * Get the rollback-journal S3 key — a sibling of `state.json` (issue
-   * #1183). Only the region-scoped layout is used: journals are new objects
-   * only ever written by journal-aware binaries, and the deploy failure path
-   * migrates legacy-layout state before the journal write, so a legacy-key
-   * journal can never exist.
-   *
-   * @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835).
-   */
+  /** Region-scoped only: no binary that writes journals writes the legacy layout. */
   getRollbackJournalKey(stackName: string, region: string): string {
     // All journal access except `loadRollbackJournal` must go through here, which voids the "read
     // absent" fact.
@@ -767,10 +761,9 @@ export class S3StateBackend {
     stackName: string,
     region: string,
     segment: RollbackJournalSegment,
-    settled?: (op: FailedOperation, segment: RollbackJournalSegment) => boolean,
-    saved?: () => Readonly<Record<string, ResourceState>>
+    ...rest: AppendSegmentRest
   ): Promise<void> {
-    return appendRollbackJournalSegment.call(this, stackName, region, segment, settled, saved);
+    return appendRollbackJournalSegment.call(this, stackName, region, segment, ...rest);
   }
 
   setRollbackJournalFailedOperations(
@@ -812,7 +805,9 @@ export class S3StateBackend {
     region: string,
     rewrite: (op: CompletedOperation, segment: RollbackJournalSegment) => CompletedOperation
   ): Promise<number> {
-    return rewriteRollbackJournalOperations.call(this, stackName, region, rewrite);
+    return inJournalTurn(this, stackName, region, () =>
+      rewriteRollbackJournalOperations.call(this, stackName, region, rewrite)
+    );
   }
 
   reduceRollbackJournalToFailedOperations(
@@ -840,7 +835,9 @@ export class S3StateBackend {
     evidence: Parameters<typeof addRollbackJournalEvidence>[2],
     at?: { timestamp: number; runId?: string }
   ): Promise<boolean | void> {
-    return addRollbackJournalEvidence.call(this, stack, region, evidence, at);
+    return inJournalTurn(this, stack, region, () =>
+      addRollbackJournalEvidence.call(this, stack, region, evidence, at)
+    );
   }
 
   popRollbackJournalSegment(

@@ -1,3 +1,4 @@
+import { sentSubnetGroupName } from '../../stored-name.js';
 import {
   DescribeDBClusterAutomatedBackupsCommand,
   DescribeDBClusterSnapshotsCommand,
@@ -487,7 +488,10 @@ function sharedRestoreMembers(
     }),
     ...(multiAz.Iops !== undefined && { Iops: multiAz.Iops }),
     ...(string('DBSubnetGroupName') !== undefined && {
-      DBSubnetGroupName: string('DBSubnetGroupName'),
+      DBSubnetGroupName: sentSubnetGroupName(
+        'AWS::RDS::DBSubnetGroup',
+        string('DBSubnetGroupName')
+      ),
     }),
     ...(logExports !== undefined &&
       logExports.length > 0 && { EnableCloudwatchLogsExports: logExports }),

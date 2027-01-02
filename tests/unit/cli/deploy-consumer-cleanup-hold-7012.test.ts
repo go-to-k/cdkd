@@ -271,7 +271,7 @@ function makeStack(stackName: string, overrides: Record<string, unknown> = {}) {
     displayName: stackName,
     artifactId: stackName,
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: 'us-east-1',
     ...overrides,
   };
@@ -418,7 +418,7 @@ describe('deploy holds a producer cleanup for its in-run consumers (#7012)', () 
     synthStacks.value = [
       producer(),
       consumer('Consumer'),
-      makeStack('Late', { dependencyNames: ['Producer'] }),
+      makeStack('Late', { dependencyNames: ['Producer'], dependencyIds: ['Producer'] }),
     ];
     failingStacks.add('Consumer');
     let sawAbandon = false;
@@ -508,7 +508,7 @@ describe('deploy holds a producer cleanup for its in-run consumers (#7012)', () 
   });
 
   it('a manifest-only dependency imports no value and gets no queue', async () => {
-    synthStacks.value = [makeStack('Base'), makeStack('Top', { dependencyNames: ['Base'] })];
+    synthStacks.value = [makeStack('Base'), makeStack('Top', { dependencyNames: ['Base'], dependencyIds: ['Base'] })];
     await runDeploy(['--all', '--yes']);
     expect(engineOptions.get('Base')?.['consumerCleanupQueue']).toBeUndefined();
   });
@@ -529,9 +529,10 @@ describe('deploy holds a producer cleanup for its in-run consumers (#7012)', () 
   });
 
   describe('a consumer whose import only its nested template names', () => {
-    const nestedConsumer = (dependencyNames: string[]) =>
+    const nestedConsumer = (dependencyIds: string[]) =>
       makeStack('Consumer', {
-        dependencyNames,
+        dependencyNames: [],
+        dependencyIds,
         nestedTemplates: { Kid: '/nowhere/kid.nested.template.json' },
         template: { Resources: { Kid: { Type: 'AWS::CloudFormation::Stack', Properties: {} } } },
       });
@@ -540,7 +541,7 @@ describe('deploy holds a producer cleanup for its in-run consumers (#7012)', () 
       ['directly', [producer(), nestedConsumer(['Producer'])]],
       [
         'through another stack',
-        [producer(), makeStack('Middle', { dependencyNames: ['Producer'] }), nestedConsumer(['Middle'])],
+        [producer(), makeStack('Middle', { dependencyNames: ['Producer'], dependencyIds: ['Producer'] }), nestedConsumer(['Middle'])],
       ],
     ])('ordered after the producer %s: its failure keeps the old copies', async (_label, stacks) => {
       synthStacks.value = stacks;

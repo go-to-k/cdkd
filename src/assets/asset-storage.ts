@@ -4,6 +4,7 @@ import { CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import { getLogger } from '../utils/logger.js';
 import { awsClientDefaults } from '../utils/aws-client-defaults.js';
 import { CdkdError } from '../utils/error-handler.js';
+import { isInterruptedQuestion } from '../utils/interrupt-signals.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import type { S3StateBackend } from '../state/s3-state-backend.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
@@ -165,7 +166,8 @@ export class AssetModeResolver {
     let confirmed: boolean;
     try {
       confirmed = await this.autoCreate!.confirm(region);
-    } catch {
+    } catch (error) {
+      if (isInterruptedQuestion(error)) throw error;
       confirmed = false;
     }
     if (!confirmed) {

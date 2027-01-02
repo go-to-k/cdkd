@@ -13,6 +13,7 @@ import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { deferReadiness } from '../../deferred-readiness.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { storedName } from '../../stored-name.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { dbInstanceAttributes } from './instance-attributes.js';
@@ -99,9 +100,11 @@ export function instanceCreatePreflight(
     pointInTime === undefined && replicaSource === undefined
       ? readInstanceSnapshotRestore(properties, resourceType, logicalId)
       : undefined;
-  const dbInstanceIdentifier =
+  const dbInstanceIdentifier = storedName(
+    'AWS::RDS::DBInstance',
     (properties['DBInstanceIdentifier'] as string | undefined) ||
-    generatedNameFor('AWS::RDS::DBInstance', logicalId);
+      generatedNameFor('AWS::RDS::DBInstance', logicalId)
+  );
   if (snapshotRestore !== undefined || pointInTime !== undefined) {
     refuseRestoreFromItself(resourceType, properties, dbInstanceIdentifier, logicalId, {});
   }

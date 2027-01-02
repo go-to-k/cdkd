@@ -266,14 +266,18 @@ export function innermostCause(error: unknown): unknown {
 }
 
 export interface RoleArnReference {
-  readonly consumer: string;
+  readonly consumer: {
+    readonly stackName: string;
+    readonly region?: string | undefined;
+    readonly account?: string | undefined;
+  };
   readonly args: Record<string, unknown>;
 }
 
 export function refuseUnreadableCdkCrossAccountRefs(
   refs: readonly RoleArnReference[],
-  deployed: ReadonlySet<string>,
-  consumerOf: (stackName: string) => { region?: string | undefined; account?: string | undefined },
+  deployed: ReadonlySet<RoleArnReference['consumer']>,
+  agnosticRegion: string | undefined,
   lookup: ProducerLookup
 ): void {
   for (const { consumer, args } of refs) {
@@ -282,8 +286,7 @@ export function refuseUnreadableCdkCrossAccountRefs(
     if (shape === undefined) continue;
     const stackName = args['StackName'];
     const outputName = args['OutputName'];
-    const consumerStack = consumerOf(consumer);
-    const region = args['Region'] ?? consumerStack.region;
+    const region = args['Region'] ?? consumer.region ?? agnosticRegion;
     if (typeof stackName !== 'string' || typeof outputName !== 'string') continue;
     if (typeof region !== 'string' || region === '') continue;
     const verdict = classifyCdkCrossAccountRef(shape, stackName, region, lookup);
@@ -296,13 +299,13 @@ export function refuseUnreadableCdkCrossAccountRefs(
     throw markNonRetryable(
       new Error(
         cdkCrossAccountRefRefusal({
-          consumer: displayStackName(consumer),
+          consumer: displayStackName(consumer.stackName),
           output: displayIdent(outputName),
           producer: displayStackName(stackName),
           region: displayIdent(region),
           producerAccount: shape.accountId,
           roleName: displayIdent(shape.roleName),
-          consumerAccount: consumerStack.account,
+          consumerAccount: consumer.account,
           reason,
           noLookupRole: verdict.kind === 'generated',
         })

@@ -33,7 +33,7 @@ export async function importCacheCluster(
       );
       const c = resp.CacheClusters?.[0];
       return c?.CacheClusterId
-        ? { physicalId: c.CacheClusterId, attributes: cacheClusterAttributes(c) }
+        ? { physicalId: explicit, attributes: cacheClusterAttributes(c) }
         : null;
     } catch (err) {
       if (this.isNotFoundError(err, 'CacheClusterNotFoundFault')) return null;
@@ -56,9 +56,7 @@ export async function importSubnetGroup(
         new DescribeCacheSubnetGroupsCommand({ CacheSubnetGroupName: explicit })
       );
       const g = resp.CacheSubnetGroups?.[0];
-      return g?.CacheSubnetGroupName
-        ? { physicalId: g.CacheSubnetGroupName, attributes: {} }
-        : null;
+      return g?.CacheSubnetGroupName ? { physicalId: explicit, attributes: {} } : null;
     } catch (err) {
       if (this.isNotFoundError(err, 'CacheSubnetGroupNotFoundFault')) return null;
       throw err;

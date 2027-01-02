@@ -655,7 +655,8 @@ jobs:
   # counterexample with the committed MBT trace.
   tla-models:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # finish-segment alone takes 15-23 min, over 25 on a slow runner.
+    timeout-minutes: 40
     permissions:
       contents: read
     strategy:
@@ -663,7 +664,7 @@ jobs:
       matrix:
         # `run.sh ci <part>/<job-total>`: one part per CI_SPLIT_MODELS entry in
         # run.sh plus the rest; run.sh refuses a job-total that does not match.
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5]
     env:
       # The runner's 4 vCPUs; run.sh defaults to 2 for a developer's machine.
       TLC_WORKERS: 4

@@ -1160,17 +1160,17 @@ describe('FSxFileSystemProvider delete', () => {
     expect(callsOf(DescribeFileSystemsCommand).length).toBeGreaterThanOrEqual(2);
   });
 
-  it('treats an empty Describe response as deleted', async () => {
+  it('refuses an empty Describe response during deletion', async () => {
     routeSend({
       DeleteFileSystemCommand: {},
       DescribeFileSystemsCommand: { FileSystems: [] },
     });
 
-    await expect(newProvider().delete('MyFs', FS_ID, RESOURCE_TYPE)).resolves.toBeUndefined();
+    await expect(newProvider().delete('MyFs', FS_ID, RESOURCE_TYPE)).rejects.toThrow(/DescribeFileSystems/);
   });
 
   it('is idempotent when the file system is already gone (region matches)', async () => {
-    routeSend({ DeleteFileSystemCommand: notFound() });
+    routeSend({ DeleteFileSystemCommand: notFound(), DescribeFileSystemsCommand: notFound() });
 
     await expect(
       newProvider().delete('MyFs', FS_ID, RESOURCE_TYPE, undefined, {
@@ -3239,6 +3239,35 @@ describe('FSxFileSystemProvider WINDOWS variant', () => {
     // No sibling variant blocks leak onto the create call.
     expect(create.input['OntapConfiguration']).toBeUndefined();
     expect(create.input['OpenZFSConfiguration']).toBeUndefined();
+  });
+
+  it('turns off both Windows audit levels and clears the destination on removal', async () => {
+    routeSend({ UpdateFileSystemCommand: {}, DescribeFileSystemsCommand: { FileSystems: [availableFs()] } });
+    const audit = { FileAccessAuditLogLevel: 'FAILURE_ONLY', FileShareAccessAuditLogLevel: 'SUCCESS_AND_FAILURE', AuditLogDestination: 'arn:log' };
+    const prev = { ...WINDOWS_PROPS, WindowsConfiguration: { ...WINDOWS_PROPS.WindowsConfiguration, AuditLogConfiguration: audit } };
+    await newProvider().update('MyFs', FS_ID, RESOURCE_TYPE, WINDOWS_PROPS, prev);
+    expect(callsOf(UpdateFileSystemCommand)[0].input.WindowsConfiguration).toEqual({
+      AuditLogConfiguration: { FileAccessAuditLogLevel: 'DISABLED', FileShareAccessAuditLogLevel: 'DISABLED' },
+    });
+    expect(childLogger.warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { removed: { DnsIps: ['10.0.0.1'] }, kept: { UserName: 'svc', Password: 'secret' } },
+    { removed: { DomainJoinServiceAccountSecret: 'arn:secret' }, kept: { DnsIps: ['10.0.0.1'] } },
+  ])('only forwards mutable Windows directory settings after removing $removed', async ({ removed, kept }) => {
+    routeSend({ UpdateFileSystemCommand: {}, DescribeFileSystemsCommand: { FileSystems: [availableFs()] } });
+    const directory = (fields: Record<string, unknown>) => ({
+      FileSystemType: 'WINDOWS',
+      WindowsConfiguration: { SelfManagedActiveDirectoryConfiguration: {
+        DomainName: 'corp.example.com', FileSystemAdministratorsGroup: 'admins',
+        OrganizationalUnitDistinguishedName: 'OU=fsx,DC=corp,DC=example,DC=com', ...fields,
+      } },
+    });
+    await newProvider().update('MyFs', FS_ID, RESOURCE_TYPE, directory(kept), directory({ ...removed, ...kept }));
+    expect(callsOf(UpdateFileSystemCommand)[0].input.WindowsConfiguration).toEqual({
+      SelfManagedActiveDirectoryConfiguration: kept,
+    });
   });
 
   it('maps FsrmConfiguration on create (incl. FsrmServiceEnabled boolean coercion)', async () => {

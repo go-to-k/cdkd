@@ -179,6 +179,7 @@ import {
   regeneratedSecretsSoFar,
   withRegeneratedSecrets,
 } from '../../../src/deployment/rollback-executor/regenerated-scope.js';
+import { NestedCleanupQueue, withNestedCleanupQueue } from '../../../src/deployment/nested-cleanup-scope.js';
 import { noteRetainedResource, noteTokenCreated } from '../../../src/provisioning/providers/create-token-ledger.js';
 import { currentAttemptGuard, withAttemptGuard } from '../../../src/deployment/rollback-executor/attempt-guard.js';
 
@@ -317,6 +318,39 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     await h.run('run-1');
 
     expect(replay.calls.map((c) => c.ops)).toEqual([['New1'], ['Old1']]);
+  });
+
+  it('replays at the concurrency of the run, and its saves never overlap (#9995)', async () => {
+    let writing = 0;
+    let most = 0;
+    const real = vi.mocked(replayRollback).getMockImplementation()!;
+    vi.mocked(replayRollback).mockImplementationOnce((async (...args: Parameters<typeof real>) => {
+      const { afterOp } = args[4] as { afterOp: (id: string) => Promise<void> };
+      await Promise.all(['a', 'b', 'c'].map((id) => afterOp(id)));
+      return real(...args);
+    }) as never);
+    const h = harness({
+      segments: [seg('run-1', ['Old1'])],
+      ctxExtra: { options: { concurrency: 3 } },
+    });
+    h.stateBackend.saveState.mockImplementation(async () => {
+      most = Math.max(most, ++writing);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      writing--;
+      return 'e2';
+    });
+    await h.run('run-1');
+    expect(vi.mocked(replayRollback).mock.lastCall![4]).toMatchObject({ concurrency: 3 });
+    expect(most).toBe(1);
+  });
+
+  it('shows the other stacks the records it works on, not those the deploy left (go-to-k/cdkd#9983)', async () => {
+    const queue = new NestedCleanupQueue();
+    const h = harness({ segments: [seg('run-1', ['Old1'])] });
+    await withNestedCleanupQueue(queue, () => h.run('run-1'));
+    const shown = [...queue.tree.rewound.get(CHILD)!()].map(([id]) => id).sort();
+    const last = h.stateBackend.saveState.mock.calls.at(-1)?.find((a: unknown) => typeof a === 'object' && a !== null && 'resources' in a) as { resources: object };
+    expect(shown).toEqual(Object.keys(last.resources).sort());
   });
 
   it("starts from the secrets the child's own journal says were regenerated (#9096)", async () => {

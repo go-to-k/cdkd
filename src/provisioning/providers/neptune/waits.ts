@@ -259,6 +259,7 @@ export async function waitForInstanceAvailable(
 
 export async function waitForInstanceDeleted(
   this: NeptuneProvider,
+  logicalId: string,
   dbInstanceIdentifier: string,
   maxWaitMs = sdkWaitCapMs('AWS::Neptune::DBInstance', 1_800_000)
 ): Promise<void> {
@@ -270,22 +271,21 @@ export async function waitForInstanceDeleted(
       const instance = await this.describeDBInstance(dbInstanceIdentifier);
       const status = instance?.DBInstanceStatus;
 
-      this.logger.debug(`Neptune DBInstance ${dbInstanceIdentifier} status: ${status}`);
+      this.logger.debug(`Neptune DBInstance ${logicalId} status: ${status}`);
 
       if (!instance) return;
     } catch (error) {
       if (isDbInstanceGone(error)) {
         return;
       }
-      if (!readsStatusAgain(error, this.logger, `Neptune DBInstance ${dbInstanceIdentifier}`))
-        throw error;
+      if (!readsStatusAgain(error, this.logger, `Neptune DBInstance ${logicalId}`)) throw error;
     }
 
     await this.sleep(delay);
     delay = Math.min(delay * 2, 10_000);
   }
 
-  throw new Error(`Timed out waiting for Neptune DBInstance ${dbInstanceIdentifier} to be deleted`);
+  throw new Error(`Timed out waiting for Neptune DBInstance ${logicalId} to be deleted`);
 }
 
 export function sleep(this: NeptuneProvider, ms: number): Promise<void> {

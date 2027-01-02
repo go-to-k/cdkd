@@ -1032,7 +1032,8 @@ describe('a rollback puts back an inline policy its removal took from a record t
   it('an interrupted replay still puts back what its completed ops removed', async () => {
     const state: Record<string, ResourceState> = {
       Old: policyRecord('n', 'docOld'),
-      New: policyRecord('n', 'docNew'),
+      // Deleted before what it depends on, never beside it.
+      New: { ...policyRecord('n', 'docNew'), dependencies: ['Later'] },
       Later: policyRecord('q', 'docLater'),
     };
     put('n', 'docNew');

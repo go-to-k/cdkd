@@ -137,7 +137,7 @@ from template parameter DEFAULTS and degrades to `{}`, so a key present in
 `state.outputs` proves the deploy wrote that output whatever this run concluded.
 
 `orderScrubTargets` sorts a multi-stack run producer-before-consumer
-(`dependencyNames` + `inferCrossStackStackDeps`) and runs AFTER
+(`declaredDependencies` + `inferCrossStackDepsByStack`) and runs AFTER
 `expandMacrosForStacks`, so a macro-introduced `Fn::ImportValue` is visible to
 the sort.
 

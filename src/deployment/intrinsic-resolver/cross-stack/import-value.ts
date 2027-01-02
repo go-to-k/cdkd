@@ -17,6 +17,7 @@ import { type ResolverContext, carriesDynamicReference, quotedRender } from '../
 import { crossStackSourceKey } from '../../secret-redaction.js';
 import { reresolveCrossStackValue } from './reresolve.js';
 import { cfnStackNameOfStackId } from '../cfn-fallback.js';
+import { exportNameText, givenNumberText } from '../number-text.js';
 import { refuseSecretDerivedName } from './derived-name.js';
 import { recordMarkedExportNeedles } from './producer-credentials.js';
 import { credentialValueJudgeOf } from '../../../provisioning/nested-output-credentials.js';
@@ -30,7 +31,9 @@ export async function resolveImportValue(
   // keys must match.
   const sourceKey = crossStackSourceKey({ 'Fn::ImportValue': importValueArg });
 
-  const exportName = await resolver.resolveValue(importValueArg, context);
+  const resolvedName = await resolver.resolveValue(importValueArg, context);
+  const exportName =
+    givenNumberText(context, importValueArg, resolvedName) ?? exportNameText(resolvedName);
 
   if (typeof exportName !== 'string') {
     throw markNonRetryable(

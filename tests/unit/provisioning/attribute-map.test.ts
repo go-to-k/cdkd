@@ -434,7 +434,9 @@ const FLOORS = {
 // which wrote nothing copies back as recorded (#8998).
 // So are the detector, version and event type behind each detector attribute (#9003).
 // And the Ctrl-C mode an EMR and an FSx wait are passed, a literal (#9884).
-const DEPTH_DROPPED_CAP = 94;
+// And the two arms of the declared-or-generated name a subnet group attribute carries, which
+// `storedName` wraps (#9987).
+const DEPTH_DROPPED_CAP = 98;
 
 function allowListVerdict(
   scan: Scan,

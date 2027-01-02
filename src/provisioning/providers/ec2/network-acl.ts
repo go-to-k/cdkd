@@ -40,6 +40,7 @@ import type {
 } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { EC2_NETWORK_ACL_ENTRY_ID_FORMAT, networkAclEntryRuleParams } from './network-support.js';
+import { isGoneAnswer } from './gone-answer.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import type { ResourceState } from '../../../types/state.js';
 import {
@@ -153,7 +154,7 @@ export async function deleteNetworkAcl(
     await this.ec2Client.send(new DeleteNetworkAclCommand({ NetworkAclId: physicalId }));
     this.logger.debug(`Successfully deleted NetworkAcl ${logicalId}`);
   } catch (error) {
-    if (this.isNotFoundError(error)) {
+    if (isGoneAnswer(error, resourceType, physicalId)) {
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       this.logger.debug(`NetworkAcl ${physicalId} does not exist, skipping deletion`);
@@ -311,7 +312,7 @@ export async function deleteNetworkAclEntry(
     );
     this.logger.debug(`Successfully deleted NetworkAclEntry ${logicalId}`);
   } catch (error) {
-    if (this.isNotFoundError(error)) {
+    if (isGoneAnswer(error, resourceType, physicalId)) {
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       this.logger.debug(`NetworkAclEntry ${physicalId} does not exist, skipping deletion`);
@@ -699,10 +700,15 @@ export async function deleteSubnetNetworkAclAssociation(
       return;
     }
     if (!acl && typeof recordedAclId === 'string' && recordedAclId !== '') {
-      const recorded = await this.ec2Client.send(
-        new DescribeNetworkAclsCommand({ NetworkAclIds: [recordedAclId] })
-      );
-      acl = recorded.NetworkAcls?.[0];
+      try {
+        const recorded = await this.ec2Client.send(
+          new DescribeNetworkAclsCommand({ NetworkAclIds: [recordedAclId] })
+        );
+        acl = recorded.NetworkAcls?.[0];
+      } catch (error) {
+        // An ACL cannot be deleted while a subnet is associated with it.
+        if (!isGoneAnswer(error, 'AWS::EC2::NetworkAcl', recordedAclId)) throw error;
+      }
     }
     if (!acl?.VpcId) {
       await gone();
@@ -738,7 +744,7 @@ export async function deleteSubnetNetworkAclAssociation(
     );
   } catch (error) {
     if (error instanceof ProvisioningError) throw error;
-    if (this.isNotFoundError(error)) {
+    if (isGoneAnswer(error, resourceType, physicalId)) {
       await gone();
       return;
     }

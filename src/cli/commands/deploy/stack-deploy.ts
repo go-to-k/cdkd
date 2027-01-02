@@ -10,6 +10,7 @@ import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { DeploymentRunResult } from '../../../types/deployment-events.js';
 import { startRunRecorder, recordRunOutcome, recordRunFailed } from '../deployment-events-run.js';
 import { LockManager } from '../../../state/lock-manager.js';
+import type { AppStackRecords } from '../../../deployment/app-stack-records.js';
 import { withNestedStackContext } from '../../../provisioning/nested-stack-context.js';
 import { DeployEngine, type DeployEngineOptions } from '../../../deployment/deploy-engine.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -22,7 +23,7 @@ import {
   crossPrefixEngineOptions,
 } from '../cross-prefix-gate.js';
 import { splitUpdatePartial } from './helpers.js';
-import type { StackInfo } from '../../../synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../../synthesis/assembly-reader.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import type { ProviderClasses } from '../../../provisioning/register-providers.js';
 import type { ProducerLookup } from '../../../deployment/intrinsic-resolver/cdk-cross-account-ref.js';
@@ -52,7 +53,7 @@ export interface DeployStackContext {
   refusalRecovery: LockRecoveryContext;
   crossPrefixGuard: CrossPrefixGuard;
   preflightStateBackend: S3StateBackend;
-  stackRedirects: Map<StackInfo, AssetRedirectMap>;
+  stackRedirects: Map<AssemblyStack, AssetRedirectMap>;
   producerLookup: ProducerLookup;
   approveDeployment: DeploymentApprover | undefined;
   requireApproval: RequireApprovalLevel;
@@ -67,15 +68,16 @@ export interface DeployStackContext {
   addUnaddressed: (stackUnaddressed: number, crossPrefixKept: number) => void;
   addCancelledStack: () => void;
   inRunStacks: ReadonlySet<string>;
-  inRunConsumers: (stack: StackInfo) => InRunConsumers;
+  inRunConsumers: (stack: AssemblyStack) => InRunConsumers;
   /** Validated and confirmed before the run started. */
-  recreateTargets: ReadonlyMap<StackInfo, PlannedRecreate>;
-  consumerHold?: ConsumerCleanupHold<StackInfo>;
+  recreateTargets: ReadonlyMap<AssemblyStack, PlannedRecreate>;
+  consumerHold?: ConsumerCleanupHold<AssemblyStack>;
+  appStackRecords: AppStackRecords;
 }
 
 export async function deployStackInScope(
   ctx: DeployStackContext,
-  stackInfo: StackInfo,
+  stackInfo: AssemblyStack,
   stackRegion: string,
   stackAwsClients: AwsClients
 ): Promise<void> {
@@ -386,6 +388,7 @@ export async function deployStackInScope(
     throw deployError;
   } finally {
     consumerCleanupQueue?.abandon('failed');
+    ctx.appStackRecords.finished({ stackName: stackInfo.stackName, region: stackRegion });
     await Promise.all([
       eventRecorder?.finalize(runResult),
       stackLockManager.settleDeferredPurges(),

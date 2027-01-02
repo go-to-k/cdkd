@@ -742,6 +742,25 @@ describe('a nested child cleanup phase runs at the root (go-to-k/cdkd#6398)', ()
     expect(printed.warn.some((l) => l.includes('names its physical id again'))).toBe(false);
   });
 
+  it('an in-memory deferral is not deleted while a re-read child record names it in another case AWS folds', async () => {
+    const group = 'AWS::RDS::DBSubnetGroup';
+    const child = childEngine();
+    const queue = new NestedCleanupQueue();
+
+    await withNestedCleanupQueue(queue, () => deployStack(child, CHILD, 'C'));
+    child.replacementRun.supersededEntries.delete('CRev');
+    Object.assign(child.replacementRun.deferredReplacedDeletes!.get('CRev')!, { resourceType: group });
+    const stored = store.get(CHILD)!;
+    const { supersededResources: _dropped, ...rest } = stored.state;
+    store.set(CHILD, { ...stored, state: rest as StackState });
+    store.get(CHILD)!.state.resources['Other'] = record('crev-old', group, {});
+
+    await queue.runAll({ interrupted: () => false }, { info: vi.fn(), warn: vi.fn() });
+
+    expect(deletesOf('CRev-old')).toBe(0);
+    expect(printed.warn.some((l) => l.includes('names its physical id again'))).toBe(true);
+  });
+
   it('a carried entry no longer listed in the persisted child state is not deleted', async () => {
     const child = childEngine();
     const queue = new NestedCleanupQueue();

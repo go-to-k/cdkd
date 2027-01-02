@@ -867,7 +867,24 @@ and its nested stack. A stack that did not run in the deploy may hold a record
 from an interrupted one, so its saved state is read. `cdkd destroy` removes the
 whole tree and does not ask. A nested stack that is itself being removed is not a
 holder, whatever it keeps with `Retain` (issue
-[#9720](https://github.com/go-to-k/cdkd/issues/9720)). An inline IAM policy
+[#9720](https://github.com/go-to-k/cdkd/issues/9720)).
+
+A type whose create also takes over an object of another CloudFormation stack
+(`ADOPTED_ACROSS_STACKS_TYPES`), and any Cloud Control resource, counts the
+records of the other top-level stacks too
+(`src/deployment/app-stack-records.ts`): those of the app for `cdkd deploy` and
+`cdkd destroy`, and every stack in the state bucket for `cdkd rollback` and
+`cdkd state destroy`, which know no app. `cdkd destroy` asks here as well, as it
+removes one stack at a time. The states are read once per run, when the first
+such delete comes. For the listed types, a delete and the writes of stacks that
+deploy at the same time also wait for each other, and two stacks' deletes that may
+be of one object take turns. For every type that asks, a record whose delete is
+past its last look no longer counts as a holder, so two stacks that drop one
+object do not each leave it to the other. A new `cfn-adopts` row in
+`scripts/held-key-creates.ts` needs its type in that list, unless its delete
+sends nothing (issue [#9983](https://github.com/go-to-k/cdkd/issues/9983)).
+
+An inline IAM policy
 counts as held when another stack declares it as a policy resource or in the
 principal's own `Policies`
 (`src/deployment/inline-policy-claims/other-stacks.ts`), written or being

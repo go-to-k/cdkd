@@ -254,7 +254,7 @@ output_value() {
   state_json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write((j.state.outputs&&j.state.outputs[process.argv[1]])||"")})' "$1"
 }
 
-echo "==> Phase 1: deploy single-node cluster + standalone TASK group (this takes ~10-20 min)"
+echo "==> Phase 1: deploy a cluster with one master and one core node + standalone TASK group (this takes ~10-20 min)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 

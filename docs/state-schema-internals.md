@@ -428,6 +428,11 @@ secret-exposure class). Every writer holds the lock of the stack whose journal
 it writes — for a nested child's journal, the child's lock — so no optimistic
 locking is needed.
 
+A deploy on temporary credentials also writes it mid-run, shortly before they
+expire (see [the limits](cli-rollback-limitations.md#when-the-credentials-expire-during-a-deploy)).
+A success removes that segment, and a failure before the expiry replaces it. A
+failure after the expiry leaves it for the next command.
+
 **Deleting the journal purges its noncurrent versions too**, on every one of
 those paths. The bucket is
 versioned, so a plain `DeleteObject` would leave each earlier body readable

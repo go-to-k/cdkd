@@ -44,6 +44,8 @@ import { createSecretMasker, SECRET_MASK } from '../../../src/deployment/secret-
 
 const RESOURCE_TYPE = 'AWS::RDS::DBProxy';
 const PROXY_NAME = 'AuroraProxy';
+/** As AWS stores it, and so as the record holds it. */
+const PROXY_ID = PROXY_NAME.toLowerCase();
 const PROXY_ARN = 'arn:aws:rds:us-east-1:123456789012:db-proxy:prx-aaaa';
 const PROXY_ENDPOINT = 'auroraproxy.proxy-abcdef.us-east-1.rds.amazonaws.com';
 const ROLE_ARN = 'arn:aws:iam::123456789012:role/AuroraProxyRole';
@@ -93,11 +95,11 @@ describe('RDSDBProxyProvider', () => {
 
     it('creates and polls until available', async () => {
       mockSend
-        .mockResolvedValueOnce({ DBProxy: { DBProxyName: PROXY_NAME } }) // CreateDBProxy
+        .mockResolvedValueOnce({ DBProxy: { DBProxyName: PROXY_ID } }) // CreateDBProxy
         .mockResolvedValueOnce({
           DBProxies: [
             {
-              DBProxyName: PROXY_NAME,
+              DBProxyName: PROXY_ID,
               DBProxyArn: PROXY_ARN,
               Endpoint: PROXY_ENDPOINT,
               VpcId: 'vpc-xxx',
@@ -108,7 +110,7 @@ describe('RDSDBProxyProvider', () => {
 
       const result = await provider.create('Proxy', RESOURCE_TYPE, validProps);
 
-      expect(result.physicalId).toBe(PROXY_NAME);
+      expect(result.physicalId).toBe(PROXY_ID);
       expect(result.attributes).toEqual({
         DBProxyArn: PROXY_ARN,
         Endpoint: PROXY_ENDPOINT,
@@ -135,7 +137,7 @@ describe('RDSDBProxyProvider', () => {
     const availableDescribe = {
       DBProxies: [
         {
-          DBProxyName: PROXY_NAME,
+          DBProxyName: PROXY_ID,
           DBProxyArn: PROXY_ARN,
           Endpoint: PROXY_ENDPOINT,
           VpcId: 'vpc-xxx',
@@ -212,7 +214,7 @@ describe('RDSDBProxyProvider', () => {
 
     it('throws terminal failure when DBProxyStatus reports incompatible-network', async () => {
       mockSend
-        .mockResolvedValueOnce({ DBProxy: { DBProxyName: PROXY_NAME } })
+        .mockResolvedValueOnce({ DBProxy: { DBProxyName: PROXY_ID } })
         .mockResolvedValueOnce({
           DBProxies: [{ Status: 'incompatible-network' }],
         });
@@ -226,10 +228,10 @@ describe('RDSDBProxyProvider', () => {
     // own messages go through the deploy's masker like the rest of create().
     it('masks a secret-derived proxy name in the terminal-state message', async () => {
       const maskSecrets = createSecretMasker(
-        new Map([[PROXY_NAME, `{{resolve:secretsmanager:${PROXY_NAME}}}`]])
+        new Map([[PROXY_ID, `{{resolve:secretsmanager:${PROXY_ID}}}`]])
       );
       mockSend
-        .mockResolvedValueOnce({ DBProxy: { DBProxyName: PROXY_NAME } })
+        .mockResolvedValueOnce({ DBProxy: { DBProxyName: PROXY_ID } })
         .mockResolvedValueOnce({ DBProxies: [{ Status: 'incompatible-network' }] });
 
       const error = await provider
@@ -241,7 +243,7 @@ describe('RDSDBProxyProvider', () => {
       expect((error as Error).message).toContain(
         `DBProxy ${SECRET_MASK} entered terminal failure state: incompatible-network`
       );
-      expect((error as Error).message).not.toContain(PROXY_NAME);
+      expect((error as Error).message).not.toContain(PROXY_ID);
     });
   });
 
@@ -1178,7 +1180,7 @@ describe('RDSDBProxyProvider', () => {
         properties: { DBProxyName: PROXY_NAME },
       } as never);
 
-      expect(result).toMatchObject({ physicalId: PROXY_NAME });
+      expect(result).toMatchObject({ physicalId: PROXY_ID });
     });
   });
 });

@@ -35,7 +35,9 @@
      KilledCleanup  a deploy that changed nothing here, killed after its
                   Deletes and before its last save. StampFirst = TRUE:
                   `stampsJournalBeforeCleanup` had state name the journal's
-                  segments superseded first, so no rollback replays them. *)
+                  segments superseded first, so no rollback replays them. The
+                  segment this deploy journals before its own credentials
+                  expire is expiry-checkpoint/CdkdExpiryCheckpoint.tla's. *)
 EXTENDS Naturals, Sequences
 
 CONSTANTS Readopt, HoldOlder, StampFirst, MaxObjects

@@ -16,6 +16,7 @@ import {
 } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 import { acquireIdempotencyToken } from '../idempotency-token.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import type {
@@ -41,6 +42,7 @@ import {
   planNatZoneAddressUpdate,
   readNatZoneAddresses,
 } from './nat-support.js';
+import { isGoneAnswer } from './gone-answer.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { sdkWaitPolls, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
 import {
@@ -61,6 +63,7 @@ export function createNatGatewayPreflight(
   subnetId: string | undefined;
   zoneAddresses: Exclude<ReturnType<typeof readNatZoneAddresses>, { kind: 'unusable' }>;
 } {
+  properties = withoutRefusedEmptyLists(resourceType, properties, 'create');
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
   const regional = properties['AvailabilityMode'] === 'regional';
@@ -228,6 +231,9 @@ export async function updateNatGateway(
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(safeMsg`Updating NatGateway ${logicalId}: ${physicalId}`);
+  // An empty zone list is no zone list on either side; adding or removing a real one is refused below.
+  properties = withoutRefusedEmptyLists(resourceType, properties, 'create');
+  previousProperties = withoutRefusedEmptyLists(resourceType, previousProperties, 'create');
   const refuse = (property: string): never => {
     throw new ResourceUpdateNotSupportedError(
       resourceType,
@@ -616,7 +622,7 @@ export async function deleteNatGateway(
   try {
     await this.ec2Client.send(new DeleteNatGatewayCommand({ NatGatewayId: physicalId }));
   } catch (error) {
-    if (this.isNotFoundError(error)) {
+    if (isGoneAnswer(error, resourceType, physicalId)) {
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       if (context?.failedCreateOrphan === true) {

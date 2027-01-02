@@ -146,6 +146,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'copy',
     why: "The journaled rotation's recorded properties, on the kept row of a key no state save recorded.",
   },
+  'src/deployment/rollback-executor/shared-name-neighbours.ts#opKeys': {
+    sites: 1,
+    kind: 'transient',
+    why: "A failed op's attempted bag read as a record only to key the names it writes, never saved.",
+  },
   'src/deployment/rollback-executor/listed-copy-readers.ts#stampedDeletedNewCopy': {
     sites: 1,
     kind: 'transient',

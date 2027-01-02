@@ -10,6 +10,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { unchangedBehindSecretReference } from '../../secret-reference-immutable.js';
+import { namesSameCreateTimeValue } from '../../../analyzer/replacement-rules/declared-defaults.js';
 import { withRemovalDefaults } from '../../update-removal.js';
 import { replacedDeleteFailureVerdict } from '../../../deployment/rollback-executor/replaced-survivor.js';
 import { certificateInUseByName, isCertificateInUseError } from './shared.js';
@@ -57,6 +58,7 @@ export async function update(
   let changedImmutable: (typeof immutableFields)[number] | undefined;
   for (const k of immutableFields) {
     if (JSON.stringify(properties[k]) === JSON.stringify(previousProperties[k])) continue;
+    if (namesSameCreateTimeValue(resourceType, k, previousProperties[k], properties[k])) continue;
     // ACM lists DomainName among the SANs it reports, so on a revert that echo alone is no change.
     if (
       k === 'SubjectAlternativeNames' &&

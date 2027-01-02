@@ -59,20 +59,29 @@ export function stackNameRegionCollisions<T extends StackLike & { account?: stri
   return groups;
 }
 
-/** An extra ordering edge is safe, a missing one is not. */
-export function stacksForDependency<T extends StackLike & { region?: string | undefined }>(
-  depName: string,
-  dependent: T,
+/** What identifies a stack in the cloud assembly; a `stackName` can be shared by two Regions. */
+export interface StackWithDependencies {
+  artifactId: string;
+  stagePath?: string | undefined;
+  outerStagePaths?: readonly string[] | undefined;
+  dependencyIds: readonly string[];
+}
+
+/** The stacks of `pool` that `dependent` declares a dependency on in the cloud assembly. */
+export function declaredDependencies<T extends StackWithDependencies>(
+  dependent: StackWithDependencies,
   pool: readonly T[]
 ): T[] {
-  if (depName === dependent.stackName) return [];
-  const candidates = pool.filter((s) => s.stackName === depName);
-  if (candidates.length <= 1) return candidates;
-  const sameStage = candidates.filter((s) => s.stagePath === dependent.stagePath);
-  const inStage = sameStage.length > 0 ? sameStage : candidates;
-  if (inStage.length === 1) return inStage;
-  const sameRegion = inStage.filter((s) => s.region === dependent.region);
-  return sameRegion.length > 0 ? sameRegion : inStage;
+  if (dependent.dependencyIds.length === 0) return [];
+  const ids = new Set(dependent.dependencyIds);
+  // A Stage is its own assembly: the same artifact id in another Stage is another stack.
+  const assembly = assemblyOf(dependent);
+  return pool.filter((s) => ids.has(s.artifactId) && assemblyOf(s) === assembly);
+}
+
+/** The outer Stages too: a manifest without display names repeats a nested Stage's id. */
+function assemblyOf(stack: StackWithDependencies): string {
+  return JSON.stringify([...(stack.outerStagePaths ?? []), stack.stagePath ?? null]);
 }
 
 export function renderStackNameRegionCollision(

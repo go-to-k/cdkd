@@ -106,6 +106,7 @@ import {
   markedAtOf,
 } from '../../../state/destroy-unsettled.js';
 import type { DestroyUnsettledMarker } from '../../../types/state.js';
+import { getNestedCleanupQueue } from '../../../deployment/nested-cleanup-scope.js';
 import { destroyMarkerNow, holdsDeletableRecord, newDeleteProgress } from './unsettled-marker.js';
 
 export interface UnderLockFrame {
@@ -186,6 +187,7 @@ export async function destroyStackUnderLock({
   });
 
   const remainingResources: Record<string, ResourceState> = { ...state.resources };
+  getNestedCleanupQueue()?.tree.rewound.set(stackName, () => Object.entries(remainingResources));
   const priorSuspects = destroySuspectsOf(state);
   const priorStamps = markedAtOf(state.destroyUnsettled);
   const deleteProgress = newDeleteProgress();

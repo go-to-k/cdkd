@@ -79,9 +79,11 @@ CloudFormation reads it again on every stack update. Such a read is a
 `{{resolve:ssm:...}}` reference without a version, an SSM-typed parameter with
 its own `Default` (CDK's `valueForStringParameter`), an `Fn::ImportValue` or an
 `Fn::GetStackOutput`. Its row is listed with `[nested stack deployed again: a
-value it reads from outside the stack may have changed]` only while the value
-differs from the one deployed. As in a top-level stack, a rotated secret is not
-a change by itself.
+value it reads from outside the stack may have changed, or an earlier cdkd
+published a Number parameter in another spelling]` only while the value differs
+from the one deployed. The second case runs the nested stack once, to publish
+an output as the text its `Number` parameter was given (`15.10`, not `15.1`).
+As in a top-level stack, a rotated secret is not a change by itself.
 
 Where such a value is used together with one a state record holds masked, such
 as `${NoEchoParameter}/{{resolve:ssm:/path}}` in one string, cdkd cannot tell

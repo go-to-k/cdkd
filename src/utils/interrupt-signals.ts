@@ -1,3 +1,4 @@
+import { CdkdError } from './error-handler.js';
 import { pasteableCommand } from './pasteable-command.js';
 import {
   beginCommandInterruptScope,
@@ -48,6 +49,16 @@ function installSigtermForwarder(): () => void {
   };
 }
 
+export const QUESTION_INTERRUPTED = 'QUESTION_INTERRUPTED';
+
+/** Ctrl-C at a question: neither a yes nor a no. */
+export function isInterruptedQuestion(error: unknown): boolean {
+  return error instanceof CdkdError && error.code === QUESTION_INTERRUPTED;
+}
+
+/** A question's own listeners: they end the question, and own no run. */
+export const questionListeners = new WeakSet<(...args: unknown[]) => void>();
+
 export interface CommandInterruptWatch {
   interrupted(): boolean;
   runStack<T>(fn: () => Promise<T>): Promise<T>;
@@ -76,6 +87,7 @@ export function watchCommandInterrupt(opts: { command: string }): CommandInterru
         (l) =>
           l !== handler &&
           !postCleanupListeners.has(l as (...args: unknown[]) => void) &&
+          !questionListeners.has(l as (...args: unknown[]) => void) &&
           !isInterruptWatchSigintListener(l)
       );
   }

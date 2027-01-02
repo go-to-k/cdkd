@@ -13,6 +13,8 @@ export function rollbackOutcomeError(run: {
   keptForLinks: boolean;
   newerRefused: boolean;
   failedTail: () => string;
+  /** The stop a segment's held ops end the run with, when it held any. */
+  heldError: (() => Error) | undefined;
 }): Error | undefined {
   if (run.declinedRewrite) {
     return new PartialFailureError(
@@ -32,6 +34,7 @@ export function rollbackOutcomeError(run: {
           : run.failedTail())
     );
   }
+  if (run.heldError !== undefined) return run.heldError();
   if (run.totalWarnings > 0) {
     return new PartialFailureError(
       `Rollback completed with ${run.totalWarnings} skipped/unrecoverable operation(s) (see warnings above).` +

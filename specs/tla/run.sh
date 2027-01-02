@@ -51,12 +51,16 @@ BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9531-prefix:NoStrandedReader"
 # #9641: a custom resource whose revert moves its id; its moved-off copy goes before the deletes of what it reads.
 CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9641 rollback-order/O3-9886"
 BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9641-prefix:CopyRefusalJustified rollback-order/O3-9641-order-prefix:CopyRefusalJustified rollback-order/O3-9886-prefix:KeptOnlyForReaders"
+# #9995: steps that do not depend on each other replay together.
+CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9995 rollback-order/O3-9995-fails"
+BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9995-nowait-prefix:NoRefusal"
 # cognito-removals/CdkdCognitoRemovals.tla (#8325, #8326 and #9692).
 CI_CONFIGS="$CI_CONFIGS cognito-removals/C"
 BUG_CONFIGS="$BUG_CONFIGS cognito-removals/C-prefix:NoStaleText cognito-removals/W-prefix:VerificationParity"
 BUG_CONFIGS="$BUG_CONFIGS cognito-removals/R-prefix:NoUnrelatedRestore cognito-removals/D-prefix:NoSiblingLoss"
 # observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
 CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1 observed-restore/LL observed-restore/RX"
+CI_CONFIGS="$CI_CONFIGS observed-restore/Audit"
 CI_CONFIGS="$CI_CONFIGS create-settle/S"
 # capture-baseline/CdkdCaptureBaseline.tla (#8569, #8661, #8963, #8969, #8986, #9001, #9060, #9067, #9094, #9141, #9184, #9606, #9673, #9789).
 CI_CONFIGS="$CI_CONFIGS capture-baseline/B"
@@ -69,7 +73,7 @@ BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/R-prefix:ObserveBoundedCreate"
 CI_CONFIGS="$CI_CONFIGS cc-create-budget/X"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/RJ-prefix:KeepRequest"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/X-prefix:ObserveWithinExplicit cc-create-budget/G-prefix:KeepRequest cc-create-budget/B-prefix:RollbackFollowsCreate"
-CI_CONFIGS="$CI_CONFIGS delete-in-flight/A delete-in-flight/P delete-in-flight/N"
+CI_CONFIGS="$CI_CONFIGS delete-in-flight/A delete-in-flight/P delete-in-flight/N delete-in-flight/F delete-in-flight/D"
 CI_CONFIGS="$CI_CONFIGS segments/S-7746"
 BUG_CONFIGS="$BUG_CONFIGS segments/S-7746-prefix:ReplayConverges segments/S-7746-persist-prefix:ReplayConverges segments/S-9446-save-prefix:ReplayConverges"
 # stale-update/CdkdStaleUpdate.tla (#9435).
@@ -86,6 +90,9 @@ CI_CONFIGS="$CI_CONFIGS live-identity/LI-9741"
 BUG_CONFIGS="$BUG_CONFIGS live-identity/LI-9741-acts:NeverActs live-identity/LI-9741-acts-carried:NeverActsCarried live-identity/LI-9741-nocheck-prefix:NoStaleAct live-identity/LI-9741-compare-record-not-aws-prefix:NoStaleAct live-identity/LI-9741-chain-without-replaced-identity-prefix:NoStaleAct live-identity/LI-9741-same-id-unchecked-prefix:NoStaleAct live-identity/LI-9445-stamp-on-skip-prefix:DoneSettled"
 CI_CONFIGS="$CI_CONFIGS kept-creates/K kept-creates/K-chain"
 BUG_CONFIGS="$BUG_CONFIGS kept-creates/K-prefix:NoDeleteReadByNewer kept-creates/K-chain-prefix:NoDeleteReadByNewer kept-creates/K-restored-prefix:RefusesOnlyForLeft kept-creates/K-stale-proof:NoDeleteReadByNewer kept-creates/K-uncontained-prefix:OwnSegmentRuns kept-creates/K-unrecorded-prefix:NoDeleteReadByNewer kept-creates/K-leave-prefix:NoDeleteReadByNewer"
+# finish-segment/CdkdFinishSegment.tla (#9469): a segment a newer record reads runs all but what it holds.
+CI_CONFIGS="$CI_CONFIGS finish-segment/F finish-segment/F-failed finish-segment/F-inert finish-segment/F-moved finish-segment/F-shares finish-segment/F-shares-inert"
+BUG_CONFIGS="$BUG_CONFIGS finish-segment/F-prefix:FinishesUnheld finish-segment/F-anyway:NoReadOfGone finish-segment/F-walk:NoReadOfGone finish-segment/F-order:NoReadOfGone finish-segment/F-drop:NoReadOfGone finish-segment/F-await:NoReadOfGone finish-segment/F-forget:NoOrphan finish-segment/F-plan:PlanShowsEveryAct finish-segment/F-stale-prefix:NoReadOfGone finish-segment/F-moved-prefix:NoReadOfGone finish-segment/F-moved-plan:PlanShowsEveryAct finish-segment/F-shares-prefix:NoReadOfGone"
 # moved-id-cleanup/CdkdMovedIdCleanup.tla (#9470).
 CI_CONFIGS="$CI_CONFIGS moved-id-cleanup/M moved-id-cleanup/M-forget"
 BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-prefix:NoReaderOnDeletedId moved-id-cleanup/M-left-prefix:NoReaderOnDeletedId moved-id-cleanup/M-seg-prefix:NoReaderOnDeletedId"
@@ -109,7 +116,7 @@ BUG_CONFIGS="$BUG_CONFIGS repoint-plan/R-prefix:PlanShowsEveryDelete repoint-pla
 CI_CONFIGS="$CI_CONFIGS queued-reader-hold/Q queued-reader-hold/Q-registry"
 BUG_CONFIGS="$BUG_CONFIGS queued-reader-hold/Q-prefix:NoUnusedKept queued-reader-hold/Q-release-prefix:NoDeleteUnderReader queued-reader-hold/A-prefix:NoDeleteUnderReader"
 BUG_CONFIGS="$BUG_CONFIGS create-settle/S-prefix:NoPropagationFailureSurfaced create-settle/S-9884-prefix:NoThrottleFailsCreate"
-BUG_CONFIGS="$BUG_CONFIGS delete-in-flight/A-prefix:OwnRetryJoins delete-in-flight/P-prefix:SnapshotBehindOk delete-in-flight/N-prefix:OwnRetryJoins delete-in-flight/N-message:WaitsOnADelete"
+BUG_CONFIGS="$BUG_CONFIGS delete-in-flight/A-prefix:OwnRetryJoins delete-in-flight/P-prefix:SnapshotBehindOk delete-in-flight/N-prefix:OwnRetryJoins delete-in-flight/N-message:WaitsOnADelete delete-in-flight/F-prefix:GoneOnlyOnAbsence delete-in-flight/D-prefix:GoneOnlyOnAbsence delete-in-flight/F-read-prefix:NoAdoptDuringDelete"
 CI_CONFIGS="$CI_CONFIGS esm-residue/E esm-residue/E-cc"
 BUG_CONFIGS="$BUG_CONFIGS esm-residue/E-prefix:NoSgFailure esm-residue/E-wait-prefix:NoSgFailure esm-residue/E-clean-prefix:NoStrandedEni esm-residue/E-late-foreign-prefix:NoStrandedEniAnywhere esm-residue/E-cc-prefix:NoStrandedEniAnywhere"
 CI_CONFIGS="$CI_CONFIGS global-table-capacity/C global-table-capacity/R global-table-capacity/I"
@@ -128,6 +135,9 @@ BUG_CONFIGS="$BUG_CONFIGS late-default/LD-prefix:NoPhantomDrift"
 # late-supplier/CdkdLateSupplier.tla (#9507).
 CI_CONFIGS="$CI_CONFIGS late-supplier/LS"
 BUG_CONFIGS="$BUG_CONFIGS late-supplier/LS-prefix:NoReadBeforeSupply"
+# pool-default/CdkdPoolDefault.tla (#9979).
+CI_CONFIGS="$CI_CONFIGS pool-default/PD"
+BUG_CONFIGS="$BUG_CONFIGS pool-default/PD-prefix:NoRefusedClient"
 # sibling-derived/CdkdSiblingDerived.tla (#9426).
 CI_CONFIGS="$CI_CONFIGS sibling-derived/SD"
 BUG_CONFIGS="$BUG_CONFIGS sibling-derived/SD-prefix:NoPhantomDrift"
@@ -186,9 +196,10 @@ BUG_CONFIGS="$BUG_CONFIGS gc-scan/R-relist-prefix:ReusedAssetKept gc-scan/R-chec
 # failed-update-revert/CdkdFailedUpdateRevert.tla (#8642).
 CI_CONFIGS="$CI_CONFIGS failed-update-revert/FR failed-update-revert/FR-sdk failed-update-revert/FR-custom failed-update-revert/FR-revert-failed"
 BUG_CONFIGS="$BUG_CONFIGS failed-update-revert/FR-moot-prefix:NextDeployConverges failed-update-revert/FR-paired-prefix:NextDeployConverges failed-update-revert/FR-sdk-prefix:RevertsOwnFailure failed-update-revert/FR-custom-prefix:RevertsOwnFailure failed-update-revert/FR-custom-order-prefix:RevertsOwnFailure failed-update-revert/FR-prefix:RollbackTruthful failed-update-revert/FR-recreate-prefix:RollbackTruthful failed-update-revert/FR-claim-prefix:RollbackTruthful failed-update-revert/FR-stale-prefix:KeepsOutsideDeletion failed-update-revert/FR-revert-failed-prefix:RevertFailedTruthful failed-update-revert/FR-stop-prefix:RunsAfterFailedUpdate failed-update-revert/FR-refusal-prefix:NextDeployConverges failed-update-revert/FR-legacy-prefix:NextDeployConverges failed-update-revert/FR-second-call-prefix:AppliedIsNotFailed failed-update-revert/FR-respelled-prefix:NextDeployConverges failed-update-revert/FR-missing-prefix:KeepsOutsideDeletion"
-CI_CONFIGS="$CI_CONFIGS retained-reference/R retained-reference/Connect retained-reference/ApiGateway"
+CI_CONFIGS="$CI_CONFIGS retained-reference/R retained-reference/Connect retained-reference/ApiGateway retained-reference/Stay"
 BUG_CONFIGS="$BUG_CONFIGS retained-reference/ApiGateway-prefix:NoDeleteInUse"
 BUG_CONFIGS="$BUG_CONFIGS retained-reference/Connect-prefix:NoDeleteInUse"
+BUG_CONFIGS="$BUG_CONFIGS retained-reference/Stay-prefix:NoDeleteInUse"
 BUG_CONFIGS="$BUG_CONFIGS retained-reference/R-prefix:NoDeleteInUse retained-reference/R-slot-prefix:NoDeleteInUse"
 CI_CONFIGS="$CI_CONFIGS parent-slot/S"
 BUG_CONFIGS="$BUG_CONFIGS parent-slot/S-prefix:StateMatchesSlot parent-slot/S-delete-prefix:StateMatchesSlot parent-slot/S-probe-prefix:StateMatchesSlot"
@@ -199,7 +210,9 @@ observed-restore/BlindUnsettledReset:UnsettledRetryNeverInvents
 observed-restore/K1-prefix:DeclaredIsApplied observed-restore/K2:RollbackRestoresPreDeployStrict
 observed-restore/L:UnsettledRetryNeverInvents
 observed-restore/LL-prefix:RollbackRestoresPreDeploy
-observed-restore/RX-prefix:RevertCompletes"
+observed-restore/RX-prefix:RevertCompletes
+observed-restore/Audit-prefix:RemovalKeepsLive
+observed-restore/AuditRetry-prefix:DeclaredIsApplied"
 # late-apply/CdkdLateApply.tla (#8098; SR: #8453; removals: #8464, #8493, #8509; DR: #8610; LV: #9108).
 CI_CONFIGS="$CI_CONFIGS late-apply/LA late-apply/SR late-apply/DR late-apply/DR-add late-apply/LV"
 BUG_CONFIGS="$BUG_CONFIGS late-apply/LA-prefix:RollbackRestores late-apply/LA-mark-prefix:RollbackRestores late-apply/LA-gate-prefix:RollbackRestores late-apply/LA-nomark-prefix:RollbackRestores late-apply/LA-confirm-prefix:RollbackRestores late-apply/SR-prefix:SettledShown late-apply/LA-removal-prefix:RollbackRestores late-apply/LA-detect-removal-prefix:RecordTruthful late-apply/LA-fwd-prefix:RollbackRestores late-apply/DR-prefix:RecordTruthful late-apply/DR-add-prefix:RecordTruthful late-apply/LV-prefix:RevertKeepsDeploy late-apply/LV-partial-prefix:RevertKeepsDeploy late-apply/LV-removal-cc-prefix:RevertKeepsRemoval"
@@ -257,6 +270,9 @@ BUG_CONFIGS="$BUG_CONFIGS sibling-recapture/R-prefix:NoPhantomDrift sibling-reca
 CI_CONFIGS="$CI_CONFIGS wiring-lifetime/W"
 BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-prefix:MountedImpliesExists wiring-lifetime/W-order-prefix:MountedImpliesExists wiring-lifetime/W-keep-prefix:MountedImpliesExists"
 BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-fwd-prefix:MountedImpliesExists wiring-lifetime/W-notice-prefix:NamedBeforeEnd"
+# held-interrupt/CdkdHeldInterrupt.tla (#10004: the lock manager holds a signal while it holds a lock; H-prefix: nobody does).
+CI_CONFIGS="$CI_CONFIGS held-interrupt/H"
+BUG_CONFIGS="$BUG_CONFIGS held-interrupt/H-prefix:OneSignalLeavesNoLock"
 # interrupt-latch/CdkdInterruptLatch.tla (#8860: the shared SIGINT handler armed at scope entry; L-prefix: armed at the first watch).
 CI_CONFIGS="$CI_CONFIGS interrupt-latch/L"
 BUG_CONFIGS="$BUG_CONFIGS interrupt-latch/L-prefix:LateWatchInterrupted"
@@ -291,7 +307,8 @@ BUG_CONFIGS="$BUG_CONFIGS response-url/U-prefix:NoLostAnswer response-url/U-stop
 CI_CONFIGS="$CI_CONFIGS dependent-release/W"
 BUG_CONFIGS="$BUG_CONFIGS dependent-release/W-prefix:NoLeftover dependent-release/W-9887-prefix:NoLeftover dependent-release/W-always:NoLongWaitOnStandingHold dependent-release/W-named:NoLongWaitOnStandingHold"
 # deadline-retry/CdkdDeadlineRetry.tla (#8836).
-CI_CONFIGS="$CI_CONFIGS deadline-retry/D"
+CI_CONFIGS="$CI_CONFIGS deadline-retry/D deadline-retry/Elapsed"
+BUG_CONFIGS="$BUG_CONFIGS deadline-retry/Elapsed-prefix:NoEarlyPollTimeout"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-prefix:NoAttemptAfterTimeout"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-unshared-final:NoGuardLeftStripped"
 # #8837: provider loops stop at the deadline; cleanups keep going.
@@ -316,15 +333,21 @@ BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-kill-prefix:ReadoptCopiesTracked"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-listed-prefix:EveryCopyTracked"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-early-prefix:EveryCopyTracked"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-destroy-prefix:DestroyLeavesNothing"
-# create-over-leftover/CdkdCreateOverLeftover.tla (#8968, #9792).
+# create-over-leftover/CdkdCreateOverLeftover.tla (#8968, #9792, #9977).
 CI_CONFIGS="$CI_CONFIGS create-over-leftover/C"
-BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete create-over-leftover/C-custom-prefix:NoLeftoverAfterSuccess create-over-leftover/C-custom-settle:MadeSurvives"
-# shared-create/CdkdSharedCreate.tla (#9709, #9720, #9727).
+BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete create-over-leftover/C-custom-prefix:NoLeftoverAfterSuccess create-over-leftover/C-custom-settle:MadeSurvives create-over-leftover/C-late-prefix:ResumeCompletes"
+# expiry-checkpoint/CdkdExpiryCheckpoint.tla (#9977).
+CI_CONFIGS="$CI_CONFIGS expiry-checkpoint/X"
+BUG_CONFIGS="$BUG_CONFIGS expiry-checkpoint/X-prefix:NoCreateLost expiry-checkpoint/X-replace:NoCheckpointLeft expiry-checkpoint/X-record:NoRecordedDelete expiry-checkpoint/X-drop:NoReplayAfterCleanup"
+# shared-create/CdkdSharedCreate.tla (#9709, #9720, #9727, #9983).
 CI_CONFIGS="$CI_CONFIGS shared-create/N"
-BUG_CONFIGS="$BUG_CONFIGS shared-create/N-prefix:RecordedIsLive shared-create/N-race-prefix:RecordedIsLive shared-create/N-tree-prefix:RecordedIsLive shared-create/N-types-prefix:RecordedIsLive"
+BUG_CONFIGS="$BUG_CONFIGS shared-create/N-prefix:RecordedIsLive shared-create/N-race-prefix:RecordedIsLive shared-create/N-tree-prefix:RecordedIsLive shared-create/N-types-prefix:RecordedIsLive shared-create/N-app-prefix:RecordedIsLive shared-create/N-gate-prefix:RecordedIsLive"
 # created-replay/CdkdCreatedReplay.tla (#9344).
 CI_CONFIGS="$CI_CONFIGS created-replay/R"
 BUG_CONFIGS="$BUG_CONFIGS created-replay/R-prefix:NoResendOverOwn"
+# lost-create-answer/CdkdLostCreateAnswer.tla (#9992).
+CI_CONFIGS="$CI_CONFIGS lost-create-answer/L"
+BUG_CONFIGS="$BUG_CONFIGS lost-create-answer/L-prefix:OwnNotRefused lost-create-answer/L-alike:HeldFirstNotAdopted"
 # generated-name-order/CdkdGeneratedNameOrder.tla (#9017, #9133, #9704).
 CI_CONFIGS="$CI_CONFIGS generated-name-order/N"
 BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-strategy-prefix:FailsOnlyWhenTaken generated-name-order/N-slot-moved-prefix:RefusedCreateKeepsOld generated-name-order/N-prefix:RefusedCreateKeepsOld generated-name-order/N-order-prefix:RefusedCreateKeepsOld generated-name-order/N-holder-prefix:RefusedCreateKeepsOld generated-name-order/N-inuse-prefix:FailsOnlyWhenTaken generated-name-order/N-slot-prefix:FailsOnlyWhenTaken"
@@ -358,7 +381,7 @@ BUG_CONFIGS="$BUG_CONFIGS pending-id-add/P-prefix:RecordIsLive"
 # force-quit-update/CdkdForceQuitUpdate.tla (#9940).
 CI_CONFIGS="$CI_CONFIGS force-quit-update/Q"
 BUG_CONFIGS="$BUG_CONFIGS force-quit-update/Q-note-prefix:SuccessIsDeployed force-quit-update/Q-wait-prefix:NeverRefused"
-# busy-call/CdkdBusyCall.tla (#9924, #9927).
+# busy-call/CdkdBusyCall.tla (#9924, #9927, #9994).
 CI_CONFIGS="$CI_CONFIGS busy-call/B busy-call/B-create"
 BUG_CONFIGS="$BUG_CONFIGS busy-call/B-prefix:BusyNeverFails busy-call/B-create-prefix:BusyNeverFails busy-call/B-create-long:BusyNeverFails"
 # endpoint-change/CdkdEndpointChange.tla (#9367).
@@ -379,6 +402,9 @@ BUG_CONFIGS="$BUG_CONFIGS drift-revert-order/V-prefix:OneRunReverts"
 # recorded-cycle/CdkdRecordedCycle.tla (#9519).
 CI_CONFIGS="$CI_CONFIGS recorded-cycle/RC"
 BUG_CONFIGS="$BUG_CONFIGS recorded-cycle/RC-prefix:NeverRefused"
+# declared-destroy-order/CdkdDeclaredDestroyOrder.tla (#9975).
+CI_CONFIGS="$CI_CONFIGS declared-destroy-order/DD"
+BUG_CONFIGS="$BUG_CONFIGS declared-destroy-order/DD-prefix:DeclaredOrder"
 # destroy-consumer-recheck/CdkdDestroyConsumerRecheck.tla (#9169).
 CI_CONFIGS="$CI_CONFIGS destroy-consumer-recheck/R"
 BUG_CONFIGS="$BUG_CONFIGS destroy-consumer-recheck/R-prefix:NoImportedProducerDestroyed destroy-consumer-recheck/R-orphans-prefix:NoUnlistedOrphanDropped destroy-consumer-recheck/R-empty-prefix:NoImportedProducerDestroyed"
@@ -438,6 +464,7 @@ module_for() {
     reboot-busy) echo CdkdRebootBusy.tla ;;
     late-default) echo CdkdLateDefault.tla ;;
     late-supplier) echo CdkdLateSupplier.tla ;;
+    pool-default) echo CdkdPoolDefault.tla ;;
     sibling-derived) echo CdkdSiblingDerived.tla ;;
     late-fill) echo CdkdLateFill.tla ;;
     late-role-refusal) echo CdkdLateRoleRefusal.tla ;;
@@ -478,6 +505,7 @@ module_for() {
     run-task-creds-teardown) echo CdkdRunTaskCredsTeardown.tla ;;
     local-creds-guard) echo CdkdLocalCredsGuard.tla ;;
     wiring-lifetime) echo CdkdWiringLifetime.tla ;;
+    held-interrupt) echo CdkdHeldInterrupt.tla ;;
     interrupt-latch) echo CdkdInterruptLatch.tla ;;
     arming-identity) echo CdkdArmingIdentity.tla ;;
     destroy-holdback) echo CdkdDestroyHoldback.tla ;;
@@ -493,14 +521,17 @@ module_for() {
     superseded-entries) echo CdkdSupersededEntries.tla ;;
     kept-creates) echo CdkdKeptCreates.tla ;;
     attempt-guard) echo CdkdAttemptGuard.tla ;;
+    finish-segment) echo CdkdFinishSegment.tla ;;
     moved-id-cleanup) echo CdkdMovedIdCleanup.tla ;;
     retained-copies) echo CdkdRetainedCopies.tla ;;
     repoint-plan) echo CdkdRepointPlan.tla ;;
     queued-reader-hold) echo CdkdQueuedReaderHold.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
     create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
+    expiry-checkpoint) echo CdkdExpiryCheckpoint.tla ;;
     shared-create) echo CdkdSharedCreate.tla ;;
     created-replay) echo CdkdCreatedReplay.tla ;;
+    lost-create-answer) echo CdkdLostCreateAnswer.tla ;;
     generated-name-order) echo CdkdGeneratedNameOrder.tla ;;
     create-intent) echo CdkdCreateIntent.tla ;;
     unfinished-child) echo CdkdUnfinishedChild.tla ;;
@@ -521,6 +552,7 @@ module_for() {
     destroy-consumer-recheck) echo CdkdDestroyConsumerRecheck.tla ;;
     drift-revert-order) echo CdkdDriftRevertOrder.tla ;;
     recorded-cycle) echo CdkdRecordedCycle.tla ;;
+    declared-destroy-order) echo CdkdDeclaredDestroyOrder.tla ;;
     export-index-removal) echo CdkdExportIndexRemoval.tla ;;
     export-index-region) echo CdkdExportIndexRegion.tla ;;
     import-destroy-race) echo CdkdImportDestroyRace.tla ;;
@@ -727,7 +759,7 @@ mbt() {
 # checks the i-th model of CI_SPLIT_MODELS, and part n every other model, so
 # the parts cover CI_CONFIGS whatever is added to it. n must be one more than
 # the models listed, so a matrix that drops a part is refused, not left short.
-CI_SPLIT_MODELS="rollback-order lock repoint-plan"
+CI_SPLIT_MODELS="rollback-order lock repoint-plan finish-segment"
 
 ci_configs() {
   local sel=${1:-} split i n entry model m hit

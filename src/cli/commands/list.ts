@@ -11,9 +11,9 @@ import { applyRoleArnIfSet } from '../../utils/role-arn.js';
 import { foldRegionOption } from '../region-options.js';
 import { withErrorHandling } from '../../utils/error-handler.js';
 import { Synthesizer, type SynthesisOptions } from '../../synthesis/synthesizer.js';
-import type { StackInfo } from '../../synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../synthesis/assembly-reader.js';
 import { resolveApp } from '../config-loader.js';
-import { matchStacks, renderNoStackMatch, stacksForDependency } from '../stack-matcher.js';
+import { matchStacks, renderNoStackMatch, declaredDependencies } from '../stack-matcher.js';
 import { toYaml } from '../../utils/yaml.js';
 import { displaySafe, stringifyJsonPayload } from '../../utils/display-safe.js';
 import { writeStdout } from '../../utils/terminal-write.js';
@@ -33,18 +33,16 @@ interface DependencyRecord {
   dependencies: string[];
 }
 
-function sortByDependency(stacks: StackInfo[]): StackInfo[] {
+function sortByDependency(stacks: AssemblyStack[]): AssemblyStack[] {
   // Key by object: stacks in two Stages can share a physical name.
-  const visited = new Set<StackInfo>();
-  const result: StackInfo[] = [];
+  const visited = new Set<AssemblyStack>();
+  const result: AssemblyStack[] = [];
 
-  const visit = (stack: StackInfo, ancestors: Set<StackInfo>): void => {
+  const visit = (stack: AssemblyStack, ancestors: Set<AssemblyStack>): void => {
     if (visited.has(stack)) return;
     if (ancestors.has(stack)) return;
     ancestors.add(stack);
-    for (const depName of stack.dependencyNames) {
-      for (const dep of stacksForDependency(depName, stack, stacks)) visit(dep, ancestors);
-    }
+    for (const dep of declaredDependencies(stack, stacks)) visit(dep, ancestors);
     ancestors.delete(stack);
     if (!visited.has(stack)) {
       visited.add(stack);
@@ -63,7 +61,7 @@ function sortByDependency(stacks: StackInfo[]): StackInfo[] {
  * Manifest fields need displaySafe: neither JSON.stringify nor yaml escapes DEL, C1, U+2028/U+2029
  * or bidi overrides.
  */
-function toLongRecord(stack: StackInfo, includeDeps: boolean): LongStackRecord {
+function toLongRecord(stack: AssemblyStack, includeDeps: boolean): LongStackRecord {
   const record: LongStackRecord = {
     id: displaySafe(stack.displayName),
     name: displaySafe(stack.stackName),
@@ -171,7 +169,7 @@ async function listCommand(
  * Not describeStack: this is CDK CLI's display-id order, fed back to `cdkd deploy`, and must not
  * be quoted.
  */
-function formatDisplayId(stack: StackInfo): string {
+function formatDisplayId(stack: AssemblyStack): string {
   const displayName = displaySafe(stack.displayName);
   // Compare RAW values: sanitizing can collapse two different names into one.
   return stack.displayName === stack.stackName

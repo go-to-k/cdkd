@@ -608,7 +608,8 @@ export function parseWebsiteConfiguration(
   }
 
   const routingRules = websiteConfig['RoutingRules'] as Array<Record<string, unknown>> | undefined;
-  if (routingRules && Array.isArray(routingRules)) {
+  // S3 refuses an empty list (`REFUSED_EMPTY_LISTS`).
+  if (Array.isArray(routingRules) && routingRules.length > 0) {
     sdkConfig['RoutingRules'] = routingRules.map((rule, index) => {
       const condition = rule['RoutingRuleCondition'] as Record<string, unknown> | undefined;
       const redirect = rule['RedirectRule'] as Record<string, unknown> | undefined;

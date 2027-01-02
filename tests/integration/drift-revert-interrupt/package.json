@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-drift-revert-interrupt",
+  "version": "1.0.0",
+  "private": true,
+  "description": "One Ctrl-C or SIGTERM during drift --revert: the lock is released and the finished reverts stay (issue #10004)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.269.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

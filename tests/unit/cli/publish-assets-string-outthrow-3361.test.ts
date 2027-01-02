@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
-import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../../src/synthesis/assembly-reader.js';
 
 /**
  * Issue [#3361](https://github.com/go-to-k/cdkd/issues/3361), the
@@ -89,13 +89,13 @@ import { createPublishAssetsCommand } from '../../../src/cli/commands/publish-as
 
 const PLACEHOLDER = 'a value that could not be converted to text';
 
-function makeStack(stackName: string): StackInfo {
+function makeStack(stackName: string): AssemblyStack {
   return {
     stackName,
     artifactId: stackName,
     displayName: stackName,
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: 'us-east-1',
     account: '111111111111',
     assetManifestPath: `/tmp/cdk.out/${stackName}.assets.json`,

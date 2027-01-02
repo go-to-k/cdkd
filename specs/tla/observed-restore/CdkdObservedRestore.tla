@@ -28,6 +28,7 @@
      src/deployment/rollback-executor/replay-observed-refresh.ts
      src/deployment/rollback-executor/replay-revert-unapplied.ts
      src/cli/commands/rollback/replay.ts
+     src/provisioning/providers/fsx-filesystem/update.ts
      src/provisioning/providers/s3-bucket/accelerate-restore.ts
      src/provisioning/providers/s3-bucket/apply-diffs.ts
      src/provisioning/providers/kinesis/retention-restore.ts
@@ -95,7 +96,7 @@
             only under replayingState, appconfig-environment-provider.ts#update
             -- P diffs as unchanged; a reference whose referent this deploy
             deletes, apigateway/removal-restore.ts#withKeptRemovals (or one kept by
-            an earlier deploy, #keptReferentDetachOps, and on the
+            an earlier deploy, on the
             referent's refused delete, stage-referent-detach.ts, which also
             drops P from a capture still pending, dropPendingObservedKey in
             stack-records-scope.ts, #7784), is detached instead: the model
@@ -596,6 +597,33 @@ Next ==
   \/ Oob
 
 Spec == Init /\ [][Next]_vars
+
+\* A failed audit change may have reached AWS. Only a previously declared
+\* audit configuration can justify a reset on removal (#9934).
+FsxInit ==
+  /\ n = 0 /\ oob = 0 /\ drift = FALSE /\ preAttempt = None
+  /\ ev = Ev("init")
+  /\ \E v \in Vals \ {Default} :
+      \/ /\ phase = "retry" /\ live \in Vals
+         /\ rec = Rec(None, live, FALSE)
+         /\ seg = [NoSeg EXCEPT !.failedDecl = v]
+      \/ /\ phase = "retry" /\ live \in Vals
+         /\ rec = Rec(v, live, FALSE)
+         /\ seg = [NoSeg EXCEPT !.failedDecl = Default]
+
+FsxRecover(trustAttempt) ==
+  /\ phase = "retry"
+  /\ LET prior == IF BlindUnsettledReset THEN seg.failedDecl ELSE rec.decl
+         \* The last attempt may not have reached AWS.
+         skip == trustAttempt /\ seg.failedDecl = Default
+     IN /\ live' = IF prior = None \/ skip THEN live ELSE Default
+        /\ ev' = [Ev("deploy") EXCEPT !.fwdDone = TRUE, !.before = live, !.mid = live',
+                   !.t = IF rec.decl = None THEN None ELSE Default]
+  /\ phase' = "idle"
+  /\ UNCHANGED <<rec, seg, n, oob, drift, preAttempt>>
+
+FsxSpec == FsxInit /\ [][FsxRecover(FALSE)]_vars
+FsxRetryPrefixSpec == FsxInit /\ [][FsxRecover(TRUE)]_vars
 
 \* ------------------------------------------------- properties
 TypeOK ==

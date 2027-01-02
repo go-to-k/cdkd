@@ -223,6 +223,38 @@ describe('the automatic rollback feeds the moved-id cleanup (#9515)', () => {
     });
   }
 
+  it('reverts at most `--concurrency` resources at once (#9995)', async () => {
+    let running = 0;
+    let most = 0;
+    provider.update = vi.fn(async (_id: string, physicalId: string) => {
+      most = Math.max(most, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      running--;
+      return { physicalId, wasReplaced: false };
+    });
+    const ids = ['P0', 'P1', 'P2', 'P3', 'P4', 'P5'];
+    const own = (value: string) =>
+      Object.fromEntries(ids.map((id) => [id, ssm(`/app/${id}`, value, { dependencies: [] })]));
+    const state = own('new');
+    const before = own('old');
+    const ops = ids.map(
+      (id): CompletedOperation => ({
+        logicalId: id,
+        changeType: 'UPDATE',
+        resourceType: SSM,
+        provisionedBy: 'sdk',
+        physicalId: `/app/${id}`,
+        properties: state[id]!.properties,
+        previousState: before[id]!,
+      })
+    );
+    const deps = engine().rollbackDeps();
+    Object.assign(deps.options, { concurrency: 2 });
+    await performRollback(deps, ops, state, 'S', previousState(before), [], [], undefined, false, undefined);
+    expect(provider.update).toHaveBeenCalledTimes(6);
+    expect(most).toBe(2);
+  });
+
   it('keeps the id an update call it abandoned, still running, may write', async () => {
     const state: Record<string, ResourceState> = {
       Res: record('name-2', { ServiceToken: TOKEN, Name: 'name-2' }),

@@ -12,6 +12,7 @@ import {
 } from '@aws-sdk/client-rds';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { generatedNameFor } from '../../resource-name.js';
+import { storedName } from '../../stored-name.js';
 import {
   refuseMalformedDesiredTags,
   DBPROXY_TAG_OPTIONS,
@@ -49,9 +50,11 @@ export function createPreflight(
     DBPROXY_TAGS_WHAT,
     DBPROXY_TAG_OPTIONS
   );
-  const dbProxyName =
-    (properties['DBProxyName'] as string | undefined) ??
-    generatedNameFor('AWS::RDS::DBProxy', logicalId);
+  const dbProxyName = storedName(
+    'AWS::RDS::DBProxy',
+    (properties['DBProxyName'] as string | undefined) ||
+      generatedNameFor('AWS::RDS::DBProxy', logicalId)
+  );
   const engineFamily = properties['EngineFamily'] as EngineFamily | undefined;
   if (!engineFamily) {
     throw new ProvisioningError(

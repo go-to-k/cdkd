@@ -259,7 +259,7 @@ export async function expectOnlyAdded(journal: Journal): Promise<void> {
   // Past the first worst case the plain plan lacks (a moved check, or a row after a move), every
   // row shows its worst case.
   const cut = shown.findIndex(
-    (l) => /^ {4}May be REFUSED at run time|^ {2}- \(decided at run time\)/.test(l) && !plain.includes(l) && !isRepoint(l)
+    (l) => /^ {4}May be (?:REFUSED|HELD) at run time|^ {2}- \(decided at run time\)/.test(l) && !plain.includes(l) && !isRepoint(l)
   );
   const head = (cut < 0 ? shown : shown.slice(0, cut)).filter((l) => !isRepoint(l));
   const plainKept = plain.filter((l) => !relabeled(l));

@@ -1,14 +1,12 @@
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vite-plus/test';
 import {
   importedExportNames,
   inferCrossStackDepsByStack,
-  inferCrossStackStackDeps,
   staticCrossStackName,
   type CrossStackNameScope,
 } from '../../../src/analyzer/cross-stack-deps.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import { orderDestroyTargets } from '../../../src/cli/commands/destroy/select-targets.js';
 
 const scope = (over: Partial<CrossStackNameScope> = {}): CrossStackNameScope => ({
   stackName: 'Producer',
@@ -23,6 +21,7 @@ const scope = (over: Partial<CrossStackNameScope> = {}): CrossStackNameScope => 
       List: { Type: 'CommaDelimitedList', Default: 'a,b' },
       Padded: { Type: 'Number', Default: '05' },
       Decimal: { Type: 'Number', Default: '1.0' },
+      Hidden: { Type: 'Number', Default: '5', NoEcho: true },
       NotANumber: { Type: 'Number', Default: 'abc' },
       Dynamic: { Type: 'String', Default: '{{resolve:ssm:/name}}' },
     },
@@ -36,8 +35,9 @@ describe('staticCrossStackName: the name an export or import takes at deploy (go
     ['Fn::Sub over AWS::StackName', { 'Fn::Sub': '${AWS::StackName}-QueueArn' }, 'Producer-QueueArn'],
     ['Fn::Sub over a String parameter default', { 'Fn::Sub': '${Env}-QueueArn' }, 'dev-QueueArn'],
     ['Fn::Sub over a Number parameter default', { 'Fn::Sub': 'p${Port}' }, 'p8080'],
-    ['Fn::Sub over a Number default written with a leading zero', { 'Fn::Sub': 'p${Padded}' }, 'p5'],
-    ['Fn::Sub over a Number default written as a decimal', { 'Fn::Sub': 'p${Decimal}' }, 'p1'],
+    ['Fn::Sub over a Number default written with a leading zero', { 'Fn::Sub': 'p${Padded}' }, 'p05'],
+    ['Fn::Sub over a Number default written as a decimal', { 'Fn::Sub': 'p${Decimal}' }, 'p1.0'],
+    ['a NoEcho Number, under which nothing is published', { Ref: 'Hidden' }, undefined],
     ['Fn::Sub over a Number default that is not a number', { 'Fn::Sub': 'p${NotANumber}' }, undefined],
     ['Fn::Sub over region and partition', { 'Fn::Sub': '${AWS::Region}:${AWS::Partition}:${AWS::URLSuffix}' }, 'us-east-1:aws:amazonaws.com'],
     ['Fn::Sub over the account, which the deploy takes from the caller', { 'Fn::Sub': '${AWS::AccountId}-X' }, undefined],
@@ -204,22 +204,25 @@ describe('cross-stack edges over computed names (go-to-k/cdkd#9250)', () => {
     expect([...(inferCrossStackDepsByStack([literal, computed, agnostic]).get(agnostic) ?? [])]).toEqual([literal]);
   });
 
-  it('destroy hands its cross-stack scan each stack synthesized region', () => {
-    const source = readFileSync(
-      fileURLToPath(new URL('../../../src/cli/commands/destroy/select-targets.ts', import.meta.url)),
-      'utf8'
-    );
-    expect(source).toMatch(
-      /synthScanStacks = result\.stacks\.map\(\(s\) => \(\{\s*stackName: s\.stackName,\s*template: s\.template,\s*\.\.\.\(s\.region && \{ region: s\.region \}\),\s*\}\)\);/
-    );
+  it('destroy orders by an export name that holds the Region of its stack', async () => {
+    const app = [
+      { ...producer({ 'Fn::Sub': '${AWS::Region}-QueueArn' }), artifactId: 'P', dependencyIds: [] },
+      { ...consumer('us-east-1-QueueArn'), artifactId: 'C', dependencyIds: [] },
+    ] as unknown as Parameters<typeof orderDestroyTargets>[1];
+    const targets = app.map((synth) => ({ stackName: synth.stackName, synth }));
+    const logger = { info() {}, warn() {}, debug() {}, error() {} } as unknown as Parameters<
+      typeof orderDestroyTargets
+    >[3];
+    const ordered = await orderDestroyTargets(targets, app, async () => 'us-east-1', logger);
+    expect(ordered.targets.map((t) => t.stackName)).toEqual(['Consumer', 'Producer']);
   });
 
   it('orders by a region-based name when the scan stacks carry their region, as destroy passes them', () => {
     const p = producer({ 'Fn::Sub': '${AWS::Region}-QueueArn' });
     const c = consumer('us-east-1-QueueArn');
-    expect([...(inferCrossStackStackDeps([p, c]).get('Consumer') ?? [])]).toEqual(['Producer']);
+    expect([...(inferCrossStackDepsByStack([p, c]).get(c) ?? [])].map((s) => s.stackName)).toEqual(['Producer']);
     const { region: _p, ...agnosticP } = p;
-    expect([...(inferCrossStackStackDeps([agnosticP, c]).get('Consumer') ?? [])]).toEqual([]);
+    expect([...(inferCrossStackDepsByStack([agnosticP, c]).get(c) ?? [])].map((s) => s.stackName)).toEqual([]);
   });
 
   it('adds no edge, and reports the import unresolved, when the name needs a deploy-time value', () => {

@@ -1,3 +1,4 @@
+import { withRecordedNameCase } from '../../../provisioning/stored-name.js';
 import { passEarlierValues } from '../earlier-run.js';
 import { passUntrimmedValues } from '../untrimmed-run.js';
 import { passNumberRespellings } from '../../number-spelling-refusal.js';
@@ -138,7 +139,11 @@ export async function resolveUpdateInputs(
     heldVersionSources(stateResources),
     (value) => engine.resolver.resolve(value, context)
   );
-  const resolvedProps = await coerced(held);
+  const resolvedProps = withRecordedNameCase(
+    resourceType,
+    typeChanged ? undefined : currentResource.properties,
+    await coerced(held)
+  );
   if (held !== current) noteCurrentVersions(resolvedProps, await coerced(current));
   const aliasUpdatePolicy = await resolveAliasUpdatePolicy(
     engine.options.updatePolicy,
@@ -366,7 +371,11 @@ export async function resolveUpdateInputs(
     await passHeldTexts(engine, updateSecrets, desiredProps['Parameters'], context);
     await passEarlierValues(engine, updateSecrets, desiredProps, stateResources, stackName);
     await passUntrimmedValues(engine, updateSecrets, desiredProps, stateResources, stackName);
-    passNumberRespellings(updateSecrets, engine.replacementRun.numberSpellings.respellings);
+    passNumberRespellings(
+      updateSecrets,
+      engine.replacementRun.numberSpellings,
+      desiredProps['Parameters']
+    );
   }
   if (fingerprintSources !== undefined && resourceType === 'AWS::CloudFormation::Stack') {
     recordPassedParameterClasses(

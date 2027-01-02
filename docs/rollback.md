@@ -32,7 +32,13 @@ needs another first, as in CloudFormation's rollback: a step that restores an
 old configuration (an in-place update, a re-created replacement) runs after
 whatever that configuration refers to is restored, also through resources the
 deploy did not change, and a step that deletes a resource (a replacement's new
-copy, a created resource) runs after whatever refers to it has moved off it. A
+copy, a created resource) runs after whatever refers to it has moved off it.
+Neighbouring steps that revert in place, or that delete created resources, run at
+the same time where nothing orders them, up to `--concurrency` at once (20 in
+`cdkd rollback`). A step AWS refuses while others run is tried once more after
+the steps ahead of it. Replacements, nested stacks, custom resources, IAM users and
+access keys and settings of the whole account run one at a time, and so does a revert that gives another resource a
+new value to read (a regenerated secret, a launch template version). A
 Lambda event source mapping whose failure destination needs the function
 role's policy is restored after that policy; a created resource that refers
 to a replacement's new copy is deleted before that copy. A policy that names a

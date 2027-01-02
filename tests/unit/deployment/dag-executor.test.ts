@@ -15,7 +15,7 @@ vi.mock('../../../src/utils/logger.js', () => ({
   }),
 }));
 
-import { DagExecutor, type DagNode } from '../../../src/deployment/dag-executor.js';
+import { DagExecutor, markStoppedBySibling, type DagNode } from '../../../src/deployment/dag-executor.js';
 
 function node(id: string, deps: string[] = []): DagNode<null> {
   return {
@@ -710,5 +710,27 @@ describe('DagExecutor hold (go-to-k/cdkd#7312)', () => {
     executor.add(node('A'));
     await expect(executor.holdOpened()).resolves.toBeUndefined();
     await executor.execute(1, async () => {});
+  });
+});
+
+describe('the reported failure', () => {
+  const run = (stop: Error) => {
+    const dag = new DagExecutor<null>();
+    dag.add(node('stopped'));
+    dag.add(node('cause'));
+    return dag.execute(2, async (n) => {
+      if (n.id === 'stopped') throw stop;
+      await new Promise((resolve) => setImmediate(resolve));
+      throw new Error('REAL CAUSE');
+    });
+  };
+
+  it('is the cause, not an earlier error of a node that stopped because of it', async () => {
+    const wrapped = new Error('Failed to create', { cause: markStoppedBySibling(new Error('stop')) });
+    await expect(run(wrapped)).rejects.toThrow('REAL CAUSE');
+  });
+
+  it('is otherwise the first error', async () => {
+    await expect(run(new Error('first'))).rejects.toThrow('first');
   });
 });

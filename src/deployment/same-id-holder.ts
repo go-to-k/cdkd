@@ -16,6 +16,7 @@ import { safeMsg } from '../utils/display-safe.js';
 import { canonicalJson } from './masked-property-fingerprints/core.js';
 import { claimedAcrossStacks, updateDropsInlinePolicy } from './inline-policy-claims.js';
 import {
+  ADOPTED_ACROSS_STACKS_TYPES,
   ID_NOT_WHOLE_TYPES,
   PROVIDER_SETTLED_SHARED_TYPES,
   REPLACED_IN_UPDATE_TYPES,
@@ -26,7 +27,8 @@ import {
   type InFlightWrite,
   withStackRecords,
 } from './stack-records-scope.js';
-import { treeRecordsFor } from './stack-tree-records.js';
+import { getAppStackRecords, sharedAcrossStacks } from './app-stack-records.js';
+import { ownRootStack, treeRecordsFor } from './stack-tree-records.js';
 import { equalIdNamesDifferentResources } from './type-change-guard.js';
 
 interface DeletedCopy {
@@ -123,6 +125,61 @@ function holderInFlight(
   });
 }
 
+/** Two stacks that each replace the other's object would otherwise wait for each other. */
+const WAIT_INSIDE_OWN_WRITE_MS = 30_000;
+
+/** Keeps this stack's deletes of a type apart from the app's other stacks' writes of it. */
+function otherStacksGate(
+  logicalId: string,
+  { resourceType, physicalId, properties, provisionedBy }: DeletedResource
+): {
+  nextWait: () => (() => Promise<void>) | undefined;
+  send: (
+    remove: () => Promise<ResourceDeleteResult | void>
+  ) => Promise<ResourceDeleteResult | void>;
+} {
+  const app = sharedAcrossStacks(resourceType, provisionedBy) ? getAppStackRecords() : undefined;
+  const root = app && ownRootStack();
+  if (app === undefined || root === undefined) {
+    return { nextWait: () => undefined, send: (remove) => remove() };
+  }
+  const view = getStackRecords();
+  const passed = new Set<Promise<unknown>>();
+  const own = [...((view?.recorded ?? view?.live)?.() ?? [])]
+    .filter(([id, record]) => id === logicalId && record.physicalId === physicalId)
+    .map(([, record]) => record);
+  const gated = ADOPTED_ACROSS_STACKS_TYPES.has(resourceType);
+  return {
+    nextWait: () => {
+      if (!gated) return undefined;
+      const next = [
+        ...app.writesBeside(root, resourceType, properties).map(({ settled }) => settled),
+        ...app.deletesBeside(root, resourceType, properties),
+      ].find((candidate) => !passed.has(candidate));
+      if (next === undefined) return undefined;
+      const inside = [...(view?.inFlight?.() ?? [])].some((w) => w.logicalId === logicalId);
+      return async () => {
+        passed.add(next);
+        await (inside ? settledWithin(next, WAIT_INSIDE_OWN_WRITE_MS) : next);
+      };
+    },
+    send: (remove) =>
+      app.releasing(own, () =>
+        gated ? app.whileDeleting(root, resourceType, properties, remove) : remove()
+      ),
+  };
+}
+
+async function settledWithin(settled: Promise<unknown>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)));
+  try {
+    await Promise.race([settled, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Of the record holding this very copy: a rollback may already have put another one back. */
 function recordedDependencies(
   logicalId: string,
@@ -169,6 +226,13 @@ export function leavingSharedIds(
         await awaitInFlightSibling(view!, logicalId, sibling);
         stopIfLate();
       };
+      const gate = otherStacksGate(logicalId, deleted);
+      const nextWait = (): (() => Promise<void>) | undefined => {
+        const sibling = nextInFlight();
+        if (sibling !== undefined) return () => awaitSibling(sibling);
+        const beside = gate.nextWait();
+        return beside && (() => beside().then(stopIfLate));
+      };
       const findHolder = (): ReturnType<typeof survivorNamingSameResource> =>
         withStackRecords(records, () => survivorNamingSameResource(logicalId, deleted));
       const leaveTo = (
@@ -182,7 +246,7 @@ export function leavingSharedIds(
       };
       // Look again after each wait: another may have started. No await after the last look, a helper
       // that holds this loop included.
-      for (let sibling; (sibling = nextInFlight());) await awaitSibling(sibling);
+      for (let wait; (wait = nextWait());) await wait();
       const holder = findHolder();
       if (holder === undefined) {
         const across = claimedAcrossStacks(
@@ -202,12 +266,14 @@ export function leavingSharedIds(
           },
           async (resend) => {
             if (resend) {
-              for (let sibling; (sibling = nextInFlight());) await awaitSibling(sibling);
+              for (let wait; (wait = nextWait());) await wait();
               const since = findHolder();
-              if (since !== undefined) return leaveTo(since);
+              if (since !== undefined) return gate.send(() => Promise.resolve(leaveTo(since)));
             }
             return await withStackRecords(records, () =>
-              provider.delete(logicalId, physicalId, resourceType, properties, asking)
+              gate.send(() =>
+                provider.delete(logicalId, physicalId, resourceType, properties, asking)
+              )
             );
           }
         );
@@ -217,7 +283,7 @@ export function leavingSharedIds(
         across?.warnOfOtherDocuments();
         return result;
       }
-      return leaveTo(holder);
+      return gate.send(() => Promise.resolve(leaveTo(holder)));
     },
   };
 }

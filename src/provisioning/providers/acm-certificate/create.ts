@@ -1,7 +1,6 @@
 import type { ACMCertificateProvider } from '../acm-certificate-provider.js';
 import {
   RequestCertificateCommand,
-  DeleteCertificateCommand,
   ResourceNotFoundException,
   type RequestCertificateRequest,
 } from '@aws-sdk/client-acm';
@@ -16,8 +15,9 @@ import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js'
 import { acquireIdempotencyToken, type IdempotencyToken } from '../idempotency-token.js';
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
-import { dnsValidationZones } from './shared.js';
+import { dnsValidationZones, sendCertificateDelete } from './shared.js';
 import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 
 /**
  * Must make no AWS call: a destroy-then-create replacement runs this before deleting the old
@@ -63,8 +63,13 @@ export async function create(
   if (properties['ValidationMethod']) {
     input['ValidationMethod'] = properties['ValidationMethod'];
   }
-  if (Array.isArray(properties['SubjectAlternativeNames'])) {
-    input['SubjectAlternativeNames'] = properties['SubjectAlternativeNames'];
+  const alternativeNames = withoutRefusedEmptyLists(
+    'AWS::CertificateManager::Certificate',
+    properties,
+    'create'
+  )['SubjectAlternativeNames'];
+  if (Array.isArray(alternativeNames)) {
+    input['SubjectAlternativeNames'] = alternativeNames;
   }
   if (Array.isArray(properties['DomainValidationOptions'])) {
     // ACM requires both DomainName and ValidationDomain, so drop entries lacking one (CDK writes
@@ -221,7 +226,7 @@ export async function cleanupRequestedCertificate(
   maskSecrets: ((text: string) => string) | undefined
 ): Promise<string | undefined> {
   try {
-    await this.acmClient.send(new DeleteCertificateCommand({ CertificateArn: certificateArn }));
+    await sendCertificateDelete.call(this, certificateArn, logicalId, maskSecrets);
     this.logger.info(
       `Deleted the ACM certificate ${certificateArn} that the failed create of ${logicalId} requested, ` +
         `so nothing is left behind. DNS validation records you have already added stay valid for the retry.`

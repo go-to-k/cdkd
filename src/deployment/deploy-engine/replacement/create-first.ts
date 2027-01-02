@@ -1,3 +1,4 @@
+import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import type { NoEchoDeleteValues } from '../../noecho-delete-reresolution.js';
 import { printingSecretsFor, secretNameBagFor } from '../masking.js';
@@ -180,7 +181,10 @@ export async function createFirstThenDeleteOld(
       )
     );
   }
-  if (input.equalIdIsSameResource && createResult.physicalId === currentResource.physicalId) {
+  if (
+    input.equalIdIsSameResource &&
+    samePhysicalId(resourceType, createResult.physicalId, currentResource.physicalId)
+  ) {
     // A name-idempotent create can return the old resource; deleting it would delete the "new"
     // one.
     throw markNonRetryable(

@@ -1,5 +1,5 @@
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
-import type { StackInfo } from '../../../synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../../synthesis/assembly-reader.js';
 import type { AwsClients } from '../../../utils/aws-clients.js';
 import { getLogger } from '../../../utils/logger.js';
 import { stackRegionResolver, type EffectiveRegion } from '../../region-options.js';
@@ -9,14 +9,14 @@ import type { StackTreeOptions } from './stack-trees.js';
 
 /** The stacks `cdkd deploy` runs for the same selection and flags. */
 export async function stacksTheDeployRuns(input: {
-  selected: StackInfo[];
-  allStacks: StackInfo[];
+  selected: AssemblyStack[];
+  allStacks: AssemblyStack[];
   options: StackTreeOptions;
   effectiveRegion: EffectiveRegion;
   awsClients: AwsClients;
   stateBucket: () => Promise<string>;
-  onIncluded?: (dependency: StackInfo, requiredBy: StackInfo) => void;
-}): Promise<StackInfo[]> {
+  onIncluded?: (dependency: AssemblyStack, requiredBy: AssemblyStack) => void;
+}): Promise<AssemblyStack[]> {
   const { selected, allStacks, options, effectiveRegion } = input;
   if (options.exclusively === true) return selected;
   if (withDependencyStacks(selected, allStacks).length === selected.length) return selected;

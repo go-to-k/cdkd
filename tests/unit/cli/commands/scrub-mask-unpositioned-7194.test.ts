@@ -152,7 +152,7 @@ describe('cdkd scrub --mask-unpositioned (go-to-k/cdkd#7194)', () => {
       stackName: STACK,
       displayName: STACK,
       artifactId: STACK,
-      dependencyNames: [],
+      dependencyNames: [], dependencyIds: [],
       region: REGION,
       template: {
         Parameters: { Pw: { Type: 'String', NoEcho: true, Default: 'q7' } },

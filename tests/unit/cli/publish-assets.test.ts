@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
-import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
+import type { AssemblyStack } from '../../../src/synthesis/assembly-reader.js';
 
 // --- Mocks --------------------------------------------------------------
 
@@ -111,14 +111,14 @@ import { PartialFailureError } from '../../../src/utils/error-handler.js';
 import { stageLoadError } from '../../../src/synthesis/failed-stages.js';
 
 /**
- * Helper to build a StackInfo with sane defaults.
+ * Helper to build a AssemblyStack with sane defaults.
  */
-function makeStack(overrides: Partial<StackInfo> & { stackName: string }): StackInfo {
+function makeStack(overrides: Partial<AssemblyStack> & { stackName: string }): AssemblyStack {
   return {
     artifactId: overrides.stackName,
     displayName: overrides.displayName ?? overrides.stackName,
     template: { Resources: {} },
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     region: 'us-east-1',
     account: '111111111111',
     assetManifestPath: `/tmp/cdk.out/${overrides.stackName}.assets.json`,

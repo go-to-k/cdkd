@@ -3,6 +3,7 @@ import { splitImportedOps } from '../types/rollback-journal.js';
 import type { ResourceState } from '../types/state.js';
 import { displayStackName, safeMsg } from '../utils/display-safe.js';
 import { pasteableCommand } from '../utils/pasteable-command.js';
+import { NESTED_STACK_ROW_TYPE } from '../provisioning/stack-tags.js';
 import { NESTED_PENDING_PARENT_REASON } from './nested-child-journal.js';
 import { revertFailedHasNothingToDo } from './deploy-engine/rollback/applied-nothing.js';
 import {
@@ -229,4 +230,12 @@ export async function rolledBackOnItsOwnHint(args: {
     safeMsg` If ${displayStackName(childStackName)} was already rolled back on its own, finish ` +
     `without --revert-failed: ${plain} (it leaves any other failed operation as it is).`
   );
+}
+
+export function revertedNestedRowIds(
+  ops: ReadonlyArray<{ logicalId: string; resourceType: string; changeType: string }>
+): string[] {
+  return ops
+    .filter((op) => op.resourceType === NESTED_STACK_ROW_TYPE && op.changeType === 'UPDATE')
+    .map((op) => op.logicalId);
 }

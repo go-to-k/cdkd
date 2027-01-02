@@ -73,6 +73,8 @@ export type Records = ReadonlyArray<readonly [string, ResourceState]>;
 export interface StackTreeRecords {
   readonly views: Map<string, StackRecordsView>;
   readonly saved: Map<string, Promise<Records>>;
+  /** The bag a rollback or destroy of a nested stack works on, in place of what its deploy left. */
+  readonly rewound: Map<string, () => Records>;
   /** What the deletes of a rollback left to a record of the tree, for the revert of that record. */
   readonly leftByRollback: Set<string>;
 }
@@ -81,6 +83,7 @@ export class NestedCleanupQueue {
   readonly tree: StackTreeRecords = {
     views: new Map(),
     saved: new Map(),
+    rewound: new Map(),
     leftByRollback: new Set(),
   };
   private readonly entries: QueuedNestedCleanup[] = [];

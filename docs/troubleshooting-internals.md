@@ -62,11 +62,20 @@ during the cleanup phase, after every change and output landed: the deploy
 already succeeded, so it records none, and what the cleanup had not deleted
 stays in state for the next deploy.
 
+A command with no handler of its own (`drift --revert`, `drift --accept`,
+`import`, `orphan`, `scrub`, `state orphan`, `state refresh-observed`) is held
+by the lock itself: from the lock request to the release, the signal waits, and
+it ends the process once the last lock is released. `drift --revert` starts no
+further resource in that time, and `import` stops before the Retain update of
+`--migrate-from-cloudformation` or before it writes state; once it has begun to
+write, it finishes. A confirmation prompt ends at the first signal.
+
 GitHub Actions escalates `SIGINT` to `SIGTERM` about 7.5 s later and to
 `SIGKILL` about 2.5 s after that. A job whose in-flight AWS operation outlasts
 that window is killed before the lock release runs.
 
-A second signal force-quits with exit `130`. `destroy` and `state destroy`
+A second signal force-quits with exit `130` (`143` where the lock holds a
+`SIGTERM`). `destroy` and `state destroy`
 fire an un-awaited lock release. `deploy` does not attempt one, because a
 deploy may hold locks on several stacks. `rollback` has no second-signal path:
 further signals are absorbed by its graceful handler, so stopping it takes
@@ -334,10 +343,14 @@ retry, which first looks for what the failed attempt may have made.
 
 `CreateDistribution` is handled through `CallerReference`, CloudFront's
 idempotency key. cdkd sends a value that is stable across every attempt of
-one logical create, so CloudFront refuses the replay. The first attempt's
-distribution cannot be adopted: `ListDistributions` returns `Comment` but not
-`CallerReference`, and `GetDistribution` needs the `Id` the lost response
-carried.
+one logical create, so CloudFront refuses the replay. `ListDistributions`
+returns `Comment` but not `CallerReference`, so cdkd reads the configuration of
+each distribution with the same `Comment` and uses the one that has the
+reference it sent.
+
+An AppConfig environment has neither a token nor a creation date. After a
+refused replay cdkd uses the existing environment only when this run of the
+same stack created its application.
 
 ## Proxy handling
 

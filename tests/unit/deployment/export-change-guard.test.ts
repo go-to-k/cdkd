@@ -19,6 +19,7 @@ import {
 } from '../../../src/deployment/deploy-engine/deploy-flow/plan-checks.js';
 import { ExportInUseError } from '../../../src/utils/error-handler.js';
 import { inRunConsumersOf } from '../../../src/deployment/in-run-consumers.js';
+import { NO_NUMBER_SPELLINGS } from '../../../src/deployment/number-spelling-refusal.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
@@ -260,6 +261,7 @@ describe('refuseUnsafePlan refuses an in-use export change (go-to-k/cdkd#6088)',
       stackRegion: 'us-east-1',
       logger: { debug: vi.fn(), warn: vi.fn() },
       noEchoRun: { heldReferences: NO_HELD_NOECHO },
+      replacementRun: { numberSpellings: NO_NUMBER_SPELLINGS },
     } as unknown as DeployEngine;
     return { engine, listStacks };
   }

@@ -67,7 +67,13 @@ import { rollbackFailedDeploy } from './execute/rollback-after-failure.js';
 import type { DeployRun } from './execute/run.js';
 import { pruneStoppedSiblingMembersBestEffort } from './observed-capture.js';
 import { refuseDeferredExportChanges } from './deploy-flow/plan-checks.js';
+import { getAppStackRecords } from '../app-stack-records.js';
 import { type ForceQuitFlushRegistrar, withForceQuitFlushScope } from '../force-quit-journal.js';
+import { ExpiryCheckpointer } from './execute/expiry-checkpoint.js';
+import { segmentsToSupersede } from './execute/journal-checkpoint.js';
+import { dropJournalCheckpoint } from './rollback/journal-write.js';
+import { reportExpiredCredentials } from './execute/expired-credentials-report.js';
+import { isExpiredCredentialsError } from '../../utils/expired-credentials.js';
 import { forceQuitFlusher } from './execute/force-quit-flush.js';
 import { RemovalMarking } from './execute/removal-marker.js';
 import type { AffectedExport } from '../export-change-guard.js';
@@ -80,8 +86,13 @@ export function executeDeployment(
   ...args: ExecuteDeploymentArgs
 ): ReturnType<typeof executeDeploymentBody> {
   const [engine] = args;
-  const run = (): ReturnType<typeof executeDeploymentBody> =>
-    withForceQuitFlushScope((register) => executeDeploymentBody(register, ...args));
+  const run = async (): ReturnType<typeof executeDeploymentBody> => {
+    try {
+      return await withForceQuitFlushScope((register) => executeDeploymentBody(register, ...args));
+    } finally {
+      await engine.journalCheckpoint.stop();
+    }
+  };
   if (engine.options.parentStackInfo !== undefined) return run();
   return withNestedCleanupQueue(new NestedCleanupQueue(), run);
 }
@@ -141,6 +152,7 @@ async function executeDeploymentBody(
   // At most one save queues behind the in-flight one; it reads the live records when it starts.
   let queuedSave: string[] | undefined;
   let stateBehind = false;
+  let savedResources: Readonly<Record<string, ResourceState>> = currentState.resources;
   let resolvedOutputFields:
     | Pick<StackState, 'outputs' | 'exportNames' | 'skippedOutputs'>
     | undefined;
@@ -150,6 +162,7 @@ async function executeDeploymentBody(
     { ownWriteRetry = false }: { ownWriteRetry?: boolean } = {}
   ): Promise<void> => {
     const persistedImports = [...engine.recordedImports];
+    const saving = { ...newResources };
     const normalizeName = engine.crossStackReadKeyNormalizer();
     const partialState: StackState = {
       version: STATE_SCHEMA_VERSION_CURRENT,
@@ -200,6 +213,7 @@ async function executeDeploymentBody(
       }
     }
     stateBehind = false;
+    savedResources = saving;
     if (migrate) pendingMigration = false;
     engine.importRecheck.afterSave(persistedImports, normalizeName);
     engine.logger.debug(safeMsg`State saved after ${savedFor}`);
@@ -276,7 +290,12 @@ async function executeDeploymentBody(
       dropPendingObservedEntries(engine.observedCapture, logicalId, key, detached),
     stackName
   );
-  getNestedCleanupQueue()?.tree.views.set(stackName, engine.stackRecordsView);
+  const tree = getNestedCleanupQueue()?.tree;
+  tree?.views.set(stackName, engine.stackRecordsView);
+  tree?.rewound.delete(stackName);
+  if (tree !== undefined && engine.options.parentStackInfo === undefined) {
+    getAppStackRecords()?.started({ stackName, region: engine.stackRegion }, tree);
+  }
   engine.leftoverRun = new LeftoverRun(currentState);
   engine.replacementRun.deferredReplacedDeletes = new Map();
   engine.replacementRun.supersededHost = currentState;
@@ -321,24 +340,39 @@ async function executeDeploymentBody(
   };
 
   let createUpdateExecutor: DagExecutor<ResourceChange> | undefined;
-  const forceQuit = registerForceQuitFlush(
-    forceQuitFlusher(
-      run,
-      {
-        executors: () => [createUpdateExecutor],
-        saveChain: () => saveChain,
-        saveRecords: () => {
-          const save = saveChain.then(() => savePartialState('in-flight records (force-quit)'));
-          saveChain = save.catch(() => undefined);
-          return save.then(
-            () => true,
-            () => false
-          );
-        },
-      },
-      initialDeploy
-    )
+  const checkpointer = new ExpiryCheckpointer(
+    run,
+    { executors: () => [createUpdateExecutor], saveChain: () => saveChain },
+    initialDeploy
   );
+  engine.journalCheckpoint.stop = () => checkpointer.stop();
+  const flush = forceQuitFlusher(
+    run,
+    {
+      executors: () => [createUpdateExecutor],
+      saveChain: () => saveChain,
+      saveRecords: () => {
+        const save = saveChain.then(() => savePartialState('in-flight records (force-quit)'));
+        saveChain = save.catch(() => undefined);
+        return save.then(
+          () => true,
+          () => false
+        );
+      },
+    },
+    initialDeploy
+  );
+  const registration = registerForceQuitFlush(async () => {
+    await checkpointer.stop();
+    return flush();
+  });
+  const forceQuit = {
+    takeOver: async (): Promise<boolean> => {
+      await checkpointer.stop();
+      return registration.takeOver();
+    },
+  };
+  checkpointer.start();
 
   try {
     const createUpdateIds: string[] = [];
@@ -437,7 +471,7 @@ async function executeDeploymentBody(
           },
           stackName
         );
-        return engine.resolver.resolve(value, context);
+        return engine.resolver.resolve(value, { ...context, publishes: true });
       },
     });
   } catch (error) {
@@ -459,6 +493,7 @@ async function executeDeploymentBody(
       template
     );
 
+    let credentialsExpired = false;
     // Save before rollback, or resources that were created can be left in AWS but not in state.
     try {
       const preRollbackState = preRollbackStateOf(engine, currentState, newResources);
@@ -473,6 +508,7 @@ async function executeDeploymentBody(
       if (migrate) pendingMigration = false;
       engine.logger.debug('Partial state saved before rollback (orphaned resource tracking)');
     } catch (saveError) {
+      credentialsExpired = isExpiredCredentialsError(saveError);
       engine.logger.warn(
         safeMsg`Failed to save partial state before rollback: ${asIsMessage(describeAwsFailure(saveError).detail)}`
       );
@@ -482,7 +518,8 @@ async function executeDeploymentBody(
     // operations twice.
     if (await forceQuit.takeOver()) {
       refreshAcceptedWrites(engine, failedOperations);
-      await rollbackFailedDeploy(run, error, initialDeploy, currentEtag);
+      if (credentialsExpired) reportExpiredCredentials(run, savedResources);
+      else await rollbackFailedDeploy(run, error, initialDeploy, currentEtag);
     }
 
     throw error;
@@ -582,6 +619,8 @@ async function executeDeploymentBody(
       await resave;
     } catch (saveError) {
       if (!(await forceQuit.takeOver())) throw new InterruptedError('user');
+      const expired = isExpiredCredentialsError(saveError);
+      if (expired) reportExpiredCredentials(run, savedResources);
       warnUnretriedReplacedDeletes(engine.replacementRun, engine.replacementDeps(), 'failed');
       nestedCleanups?.abandon('failed');
       pruneStoppedSiblingMembersBestEffort(
@@ -604,12 +643,16 @@ async function executeDeploymentBody(
         safeMsg`State could not be saved after every resource was provisioned: ${asIsMessage(describeAwsFailure(saveError).detail)}. ` +
           (journaled
             ? safeMsg`This deploy's operations are recorded in the rollback journal; run ${rollback} to revert them before the next deploy, which does not know the resources this one created and would create them again.`
-            : safeMsg`Writing the rollback journal failed too, so the resources this deploy created are recorded nowhere: check AWS for them before the next deploy, which would create them again.`),
+            : expired
+              ? 'The message above says what to run next.'
+              : safeMsg`Writing the rollback journal failed too, so the resources this deploy created are recorded nowhere: check AWS for them before the next deploy, which would create them again.`),
         saveError instanceof Error ? saveError : undefined
       );
     }
   }
   if (!(await forceQuit.takeOver())) throw new InterruptedError('user');
+  // Every record is saved, and the cleanup deletes what a replay of the checkpoint would go back to.
+  await dropJournalCheckpoint(engine.rollbackDeps(), stackName);
   const removals = removalCleanup(run);
   const marking = removals === undefined ? undefined : new RemovalMarking(removals);
   const saveMarker = (): Promise<void> => {
@@ -670,7 +713,7 @@ async function executeDeploymentBody(
       try {
         try {
           if (stampsJournalBeforeCleanup(engine, currentState)) {
-            stampSupersededJournalSegments(currentState, engine.journalSegmentsAtStart);
+            stampSupersededJournalSegments(currentState, segmentsToSupersede(engine, currentState));
             const stamp = saveChain.then(() =>
               savePartialState('the superseded journal', { ownWriteRetry: true })
             );

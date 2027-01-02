@@ -92,7 +92,7 @@ const SITES: Record<string, Site> = {
     via: [{ at: `${ENGINE}/rollback/adopt-orphans.ts#redactOperationsForJournal`, calls: 'scrubResourceRecord' }],
     count: 1,
   },
-  [`${ENGINE}/rollback/settle.ts#orphanUntakenResumes#<callback:41526ccfc9>`]: { kind: 'carry', why: CC_SETTLE, count: 1 },
+  [`${ENGINE}/rollback/settle.ts#orphanUntakenResumes#<callback:4c580fb3bb>`]: { kind: 'carry', why: CC_SETTLE, count: 1 },
   ['src/deployment/cc-pending-requests.ts#settlePending#<callback:c9c6248da5>']: { kind: 'carry', why: CC_SETTLE, count: 1 },
   [`${ENGINE}/execute/own-update-marks.ts#journalOwnUpdateMarks#<callback:f35cfcec19>`]: {
     kind: 'carry',
@@ -104,7 +104,7 @@ const SITES: Record<string, Site> = {
     why: "rewrites an operation already journaled: sets reversal to two closed words and the new copy's id the op's record named, and maskedValuesLeft to property names",
     count: 1,
   },
-  ['src/deployment/rollback-executor/reversal-stamp.ts#journalCopyDeletedStamp#<callback:79e7f71279>']: {
+  ['src/deployment/rollback-executor/reversal-stamp.ts#journalCopyDeletedStamp#<callback:72d5c98c28>']: {
     kind: 'carry',
     why: 'rewrites an operation already journaled: sets copyDeleted, a literal true',
     count: 1,

@@ -297,7 +297,7 @@ describe.each(TYPES)('EC2Provider.delete of a journaled $type already gone (go-t
     expect(providerLogger.info).not.toHaveBeenCalled();
   });
 
-  it('an error matching only by message is not gone for an orphan: the delete throws and the journal keeps it', async () => {
+  it('an error matching only by message is not gone: the delete throws and the record stays', async () => {
     mockSend.mockImplementation(async (cmd: object) => {
       if (cmd instanceof t.del) throw awsError('SomeOtherFailure', `The thing does not exist yet`);
       throw new Error('unexpected command');
@@ -310,15 +310,10 @@ describe.each(TYPES)('EC2Provider.delete of a journaled $type already gone (go-t
     ).rejects.toThrow('does not exist yet');
     expect(providerLogger.info).not.toHaveBeenCalled();
 
-    // A record's own delete keeps the broad matcher (unchanged): it
-    // resolves, quietly, on the same error.
-    providerLogger.debug.mockClear();
+    // A record's own delete follows the same rule (go-to-k/cdkd#9980).
     await expect(
       provider.delete('Orphan', t.a, t.type, {}, { expectedRegion: 'us-east-1' })
-    ).resolves.toBeUndefined();
-    expect(
-      providerLogger.debug.mock.calls.map(([m]) => String(m)).filter((m) => m.includes('does not exist, skipping deletion'))
-    ).toHaveLength(1);
+    ).rejects.toThrow('does not exist yet');
     expect(providerLogger.info).not.toHaveBeenCalled();
   });
 

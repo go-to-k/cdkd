@@ -16,6 +16,16 @@ import { IntrinsicFunctionResolver } from './intrinsic-function-resolver.js';
 import type { ChildTemplateLoader, NestedTemplate } from './masked-property-fingerprints.js';
 import { declaresUnsentProperty, mayBeUnsentProperty } from './nested-unsent-properties.js';
 import { mayForceNestedRow, type NestedRecordReader } from './nested-ssm-name-check.js';
+import { exportNameText } from './intrinsic-resolver/number-text.js';
+import {
+  differsOnlyInNumberText,
+  numberRespellingsOf,
+  numberSpellingsOf,
+  readsInputs,
+} from './number-spelling-refusal.js';
+import { givenParameterTexts, type GivenTexts } from './child-number-spellings.js';
+import { declaresNoEcho, noEchoParameterNames } from './noecho-declared.js';
+import { exportNameNoEchoParameters, isExportAliasCollision } from './outputs-export-alias.js';
 import { numberParameterText } from './scalar-coerce.js';
 import { givenNumberTexts } from './scalar-spelling.js';
 import {
@@ -176,7 +186,10 @@ async function rowVerdict(
     ? declaresUnsentProperty(child.template, check.allowedUnsupportedProperties, state.resources)
       ? (): boolean => false
       : undefined
-    : outsideReadsOf(child.template, passed);
+    : (outsideReadsOf(child.template, passed) ??
+      (publishesGivenNumber(child.template, givenParameterTexts(child.template, passed), record)
+        ? (): boolean => false
+        : undefined));
   let own: Verdict = 'same';
   if (reads !== undefined) {
     const recorded = state;
@@ -201,18 +214,22 @@ function subjectBelow(
   check: OutsideReadCheck,
   child: NestedTemplate,
   record: ResourceState | undefined,
-  chain: ReadonlySet<string>
+  chain: ReadonlySet<string>,
+  given = givenParameterTexts(child.template, record ? passedParameters(record) : {})
 ): boolean {
   const own =
     check.subject === 'unsent'
       ? declaresUnsentProperty(child.template, check.allowedUnsupportedProperties)
-      : outsideReadsOf(child.template, record && passedParameters(record)) !== undefined;
+      : outsideReadsOf(child.template, record && passedParameters(record)) !== undefined ||
+        publishesGivenNumber(child.template, given, record);
   if (own) return true;
   return Object.entries(child.template.Resources ?? {}).some(([id, resource]) => {
     if (resource?.Type !== NESTED_STACK_TYPE) return false;
     const next = child.childTemplate(id);
     if (next === undefined || chain.has(next.identity)) return false;
-    return subjectBelow(check, next, undefined, new Set(chain).add(next.identity));
+    const passed = (resource.Properties?.['Parameters'] ?? {}) as Record<string, unknown>;
+    const texts = givenParameterTexts(next.template, passed, given);
+    return subjectBelow(check, next, undefined, new Set(chain).add(next.identity), texts);
   });
 }
 
@@ -318,6 +335,118 @@ export function outsideReadsOf(
       reads({ Condition: r?.Condition, Properties: r?.Properties })
     ) || reads(template.Outputs);
   return read ? reads : undefined;
+}
+
+/** Whether an export name may give one of the Number parameters `numbers` itself, not text with it. */
+function mayBeNumber(name: unknown, numbers: ReadonlySet<string>): boolean {
+  if (typeof name !== 'object' || name === null) return false;
+  return Object.entries(name).some(([key, value]: [string, unknown]) =>
+    key === 'Ref'
+      ? typeof value === 'string' && numbers.has(value)
+      : key !== 'Fn::Sub' && key !== 'Fn::Join' && mayBeNumber(value, numbers)
+  );
+}
+
+/**
+ * Whether an output may be recorded as the number of a Number parameter it reads, or an export
+ * named by one be missing. `record`, the nested stack's row, repeats the outputs: one already
+ * published as the text costs no read.
+ */
+function publishesGivenNumber(
+  template: CloudFormationTemplate,
+  given: ReadonlyMap<string, GivenTexts>,
+  record?: ResourceState
+): boolean {
+  const numbers = new Set<string>();
+  const respelled = new Set<string>();
+  const texts = new Set<string>();
+  for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
+    const Type = (definition as { Type?: unknown } | null)?.Type;
+    if (Type !== 'Number' && Type !== 'List<Number>') continue;
+    if (!declaresNoEcho(definition)) numbers.add(name);
+    const { texts: items, open } = given.get(name) ?? { texts: [], open: true };
+    if (open) respelled.add(name);
+    const trimmed = items.map((item) => item.trim());
+    for (const [item] of numberRespellingsOf(new Map([[name, trimmed]]))) {
+      respelled.add(name);
+      texts.add(item);
+    }
+  }
+  if (numbers.size === 0 && respelled.size === 0) return false;
+  const attributes = record?.attributes ?? {};
+  const listed = Object.keys(attributes).some((key) => key.startsWith('Outputs.'));
+  return Object.entries(template.Outputs ?? {}).some(([name, output]) => {
+    if (mayBeNumber(output?.Export?.Name, numbers)) return true;
+    if (respelled.size === 0) return false;
+    if (readsInputs(output?.Export?.Name, respelled)) return true;
+    if (!readsInputs(output?.Value, respelled)) return false;
+    const published = attributes[`Outputs.${name}`];
+    if (published === undefined) return !listed;
+    const plain = isObject(output.Value) && ('Ref' in output.Value || 'Fn::Select' in output.Value);
+    return !(plain && typeof published === 'string' && texts.has(published));
+  });
+}
+
+/**
+ * Whether the record holds an output an earlier cdkd published with a Number parameter's number in
+ * place of its text, or lacks an export it dropped because a Number parameter names it: the child
+ * runs once to publish them.
+ */
+async function publishesEarlierNumber(
+  context: LevelContext,
+  state: StackState,
+  holds: ConditionVerdict,
+  publish: (node: unknown) => Promise<unknown>,
+  /** Without `publishes`: a Number gives its number. */
+  resolve: (node: unknown) => Promise<unknown>
+): Promise<boolean> {
+  const spellings = numberSpellingsOf(context.givenNumberTexts ?? new Map(), undefined, []);
+  if (!isReadableBag(state.outputs)) return false;
+  const outputs = Object.entries(context.template.Outputs ?? {});
+  const parameters = new Set(Object.keys(context.template.Parameters ?? {}));
+  const names = new Set(
+    outputs.flatMap(([name, o]) => (holds(o.Condition) === true ? [name] : []))
+  );
+  for (const [name, output] of outputs) {
+    if (
+      names.has(name) &&
+      Object.hasOwn(state.outputs ?? {}, name) &&
+      !selectsByUnknown(output.Export?.Name, holds)
+    ) {
+      const exportName = output.Export?.Name;
+      const known = namesKnownTo(state);
+      const number =
+        mayBeNumber(exportName, parameters) && (await resolve(exportName).catch(() => undefined));
+      const exported =
+        (Number.isFinite(number) || readsInputs(exportName, spellings.readers)) &&
+        exportNameText(await publish(exportName).catch(() => undefined));
+      if (
+        typeof exported === 'string' &&
+        !known.has(exported) &&
+        (Number.isFinite(number) ||
+          [...known].some((one) =>
+            differsOnlyInNumberText(one, exported, spellings.respellings)
+          )) &&
+        !isExportAliasCollision(exported, name, names) &&
+        !readsNoEcho(exportName, context.template, holds)
+      ) {
+        return true;
+      }
+    }
+    if (spellings.respellings.size === 0) continue;
+    if (!readsInputs(output?.Value, spellings.readers) || holds(output.Condition) !== true)
+      continue;
+    const recorded = Object.hasOwn(state.outputs ?? {}, name) ? state.outputs?.[name] : undefined;
+    if (recorded === undefined || mentionsMask(recorded)) continue;
+    const now = await publish(output.Value).catch(() => undefined);
+    if (
+      now !== undefined &&
+      differsOnlyInNumberText(outputText(recorded), outputText(now), spellings.respellings)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function substituted(text: string): string[] {
@@ -487,6 +616,8 @@ async function ownReadsVerdict(
   let unproven = false;
   const resolve = (node: unknown): Promise<unknown> =>
     resolver.resolve(structuredClone(node), context);
+  const publish = (node: unknown): Promise<unknown> =>
+    resolver.resolve(structuredClone(node), { ...context, publishes: true });
 
   const resources: CloudFormationTemplate['Resources'] = {};
   const records: Record<string, ResourceState> = {};
@@ -535,8 +666,13 @@ async function ownReadsVerdict(
       properties: picked(record.properties, keys),
     } as ResourceState;
   }
-  const outputs = await outputsVerdict(template, state, reads, holds, resolve);
+  const outputs = await outputsVerdict(template, state, reads, holds, publish, resolve);
   if (outputs === 'moved') return outputs;
+  if (
+    check.subject !== 'unsent' &&
+    (await publishesEarlierNumber(context, state, holds, publish, resolve))
+  )
+    return 'moved';
   const settled: Verdict = unproven ? 'unproven' : outputs;
   if (Object.keys(resources).length === 0) return settled;
 
@@ -605,12 +741,12 @@ async function outputsVerdict(
   state: StackState,
   reads: ReadsOutside,
   holds: ConditionVerdict,
-  resolve: (node: unknown) => Promise<unknown>
+  resolve: (node: unknown) => Promise<unknown>,
+  /** Without `publishes`: a Number gives its number. */
+  asNumber: (node: unknown) => Promise<unknown>
 ): Promise<Verdict> {
   const recorded = isReadableBag(state.outputs) ? (state.outputs ?? {}) : {};
-  const exportNames = Array.isArray(state.exportNames)
-    ? new Set(state.exportNames)
-    : new Set(Object.keys(recorded));
+  const exportNames = namesKnownTo(state);
   let verdict: Verdict = 'same';
   for (const [name, output] of Object.entries(template.Outputs ?? {})) {
     const { Value, Condition, Export } = (output ?? {}) as {
@@ -629,8 +765,12 @@ async function outputsVerdict(
     if (!present) continue;
     if (reads(exported) && selectsByUnknown(exported, holds)) {
       verdict = 'unproven';
-    } else if (reads(exported)) {
-      const now = await resolve(exported);
+    } else if (
+      reads(exported) &&
+      // The deploy refuses such a name, so its number is never recorded.
+      !(readsNoEcho(exported, template, holds) && typeof (await asNumber(exported)) === 'number')
+    ) {
+      const now = exportNameText(await resolve(exported));
       // Two exports may have swapped their names.
       if (
         typeof now === 'string' &&
@@ -654,6 +794,26 @@ async function outputsVerdict(
   return verdict;
 }
 
+/** The deploy never publishes under a name that reads a NoEcho parameter. */
+function readsNoEcho(
+  exportName: unknown,
+  template: CloudFormationTemplate,
+  holds: ConditionVerdict
+): boolean {
+  const conditions = Object.fromEntries(
+    Object.keys(template.Conditions ?? {}).flatMap((name) => {
+      const verdict = holds(name);
+      return verdict === undefined ? [] : [[name, verdict]];
+    })
+  );
+  const parameters = noEchoParameterNames(template);
+  return exportNameNoEchoParameters(exportName, { parameters, conditions }).length > 0;
+}
+
+function namesKnownTo(state: StackState): ReadonlySet<string> {
+  return new Set(state.exportNames ?? Object.keys(state.outputs ?? {}));
+}
+
 function outputText(value: unknown): string {
   return typeof value === 'object' ? (JSON.stringify(value) ?? '') : String(value);
 }
@@ -672,7 +832,7 @@ export function markOutsideReadChildRuns(
 }
 
 export function nestedOutsideReadDeferredNote(logicalId: string): string {
-  return safeMsg`Nested stack ${logicalId}: a value its template, or one below it, reads from outside the stack (Parameter Store, or another stack's export or output) may have changed, but its record holds a value cdkd stores masked, so this deploy does not run it to send that value; the next deploy that changes the nested stack does`;
+  return safeMsg`Nested stack ${logicalId}: a value its template, or one below it, reads from outside the stack (Parameter Store, or another stack's export or output), or the spelling of a Number parameter it publishes, may have changed, but its record holds a value cdkd stores masked, so this deploy does not run it to send that value; the next deploy that changes the nested stack does`;
 }
 
 export function nestedOutsideReadUnprovenNote(logicalId: string): string {

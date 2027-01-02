@@ -197,11 +197,12 @@ function makeConsumerState(extra: Partial<StackState>): StackState {
 function consumerStackInfo(properties: Record<string, unknown>): {
   stackName: string;
   dependencyNames: string[];
+  dependencyIds: string[];
   template: CloudFormationTemplate;
 } {
   return {
     stackName: CONSUMER,
-    dependencyNames: [],
+    dependencyNames: [], dependencyIds: [],
     template: {
       Resources: { Db: { Type: 'AWS::RDS::DBInstance', Properties: properties } },
     } as CloudFormationTemplate,
