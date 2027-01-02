@@ -162,7 +162,7 @@ describe('the rollback replay binds its own records around each provider call (#
     } as unknown as RollbackExecutorContext['providerRegistry'],
   });
 
-  it('replayRollback: each delete sees the records still live, so the last holder sees no other', async () => {
+  it('replayRollback: each delete sees the other records still live', async () => {
     const seen: string[][] = [];
     const state: Record<string, ResourceState> = { A: res('a'), B: res('b') };
     const ops: CompletedOperation[] = [
@@ -174,10 +174,28 @@ describe('the rollback replay binds its own records around each provider call (#
       replayRollback(ops, state, 'S', observingCtx(seen))
     );
 
+    // They may run together, so each sees at least itself.
     expect(seen).toHaveLength(2);
-    expect(seen[0]).toEqual(['A', 'B']);
-    expect(seen[1]!).toHaveLength(1);
-    expect(['A', 'B']).toContain(seen[1]![0]);
+    for (const ids of seen) expect(ids.length).toBeGreaterThan(0);
+    expect(seen.flat().every((id) => ['A', 'B'].includes(id))).toBe(true);
+  });
+
+  it('replayRollback: two records of one object are never deleted at once, so the last holder deletes it', async () => {
+    const seen: string[][] = [];
+    const state: Record<string, ResourceState> = { A: res('a'), B: res('a') };
+    const ops: CompletedOperation[] = [
+      { logicalId: 'A', changeType: 'CREATE', resourceType: 'AWS::S3::Bucket', physicalId: 'a' },
+      { logicalId: 'B', changeType: 'CREATE', resourceType: 'AWS::S3::Bucket', physicalId: 'a' },
+    ];
+
+    await withStackRecords({ live: () => [['Outer', res('o')]], survivors: () => [['Outer', res('o')]] }, () =>
+      replayRollback(ops, state, 'S', observingCtx(seen))
+    );
+
+    // The first leaves the object to the other record; only the last one's delete is sent.
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!).toHaveLength(1);
+    expect(['A', 'B']).toContain(seen[0]![0]);
   });
 
   it('replayRollback: a record --orphan dropped still survives for the next delete', async () => {

@@ -588,8 +588,15 @@ describe('the unsettled keys a rollback leaves behind (go-to-k/cdkd#9566)', () =
             };
           }
           const w = ending.build();
+          // Reverts that do not depend on each other run together: the second waits for the first.
+          if (zFirst && ending.interrupt) {
+            for (const r of [w.resources['U']!, w.ops.find((o) => o.logicalId === 'U')!.previousState!]) {
+              r.dependencies = [...(r.dependencies ?? []), 'Z'];
+            }
+          }
           // A replay runs the newest operation first.
           const z = op('Z', rec('z-1', { Tag: 'v1' }));
+          if (!zFirst && ending.interrupt) z.previousState!.dependencies = ['U'];
           w.ops = zFirst ? [...w.ops, z] : [z, ...w.ops];
           if (earlierMark) w.resources['U']!.unsettledProperties = ['Tag'];
           await run(w);
