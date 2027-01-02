@@ -20,7 +20,11 @@ interface Exempt {
 /** By the function whose loop pauses. */
 const NOT_READ_AGAIN: Readonly<Record<string, Exempt>> = {
   'cloud-control/codedeploy-alias-update.ts#createDeployment': {
-    reads: ['send: DescribeServicesCommand', 'send: a command it cannot name'],
+    reads: [
+      'a command it cannot name',
+      'send: DescribeServicesCommand',
+      'send: a command it cannot name',
+    ],
     why: 'the loop sends the write again; its client takes commands with no static type',
   },
   'cloud-control/delete.ts#deleteThroughCloudControl': {

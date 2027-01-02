@@ -8,6 +8,7 @@ import { HELD_KEY_CREATES } from '../../../scripts/held-key-creates.js';
 const ROOT = resolve(__dirname, '../../..');
 const BASE = resolve(ROOT, 'src/provisioning');
 const SAFE_WRAPPER = 'withoutServerErrorRetries';
+const ACCEPTING = 'acceptingOwnReplay';
 
 const verbOf = (command: string): string => /^[A-Z][a-z0-9]+/.exec(command)![0];
 
@@ -24,19 +25,19 @@ const MAKES = new Set([
   'Run',
 ]);
 
-/** Verbs that link, switch or overwrite; such a command counts where it is a type's main create. */
+/** Verbs that link, move or batch objects; such a command counts where a type's create sends it. */
 const LINKS = new Set([
   'Add',
   'Associate',
   'Attach',
   'Authorize',
   'Change',
-  'Enable',
-  'Put',
-  'Set',
-  'Start',
+  'Replace',
   'Subscribe',
 ]);
+
+/** Verbs that switch or overwrite; such a command counts where it is a type's main create. */
+const SETS = new Set(['Enable', 'Put', 'Set', 'Start']);
 
 const NEVER_CREATES = new Set([
   'Assign',
@@ -60,10 +61,10 @@ const NEVER_CREATES = new Set([
   'Monitor',
   'Promote',
   'Reboot',
+  'Reimport',
   'Release',
   'Remove',
   'Rename',
-  'Replace',
   'Replicate',
   'Reset',
   'Revoke',
@@ -84,21 +85,19 @@ const makes = (command: string): boolean =>
   !/^Create(OrUpdate)?TagsCommand$/.test(command) &&
   command !== `${verbOf(command)}Command`;
 
-/** For a type whose create sends no command that makes an object: what it sends instead. */
-function linkingMainCreates(): Set<string> {
-  const found = new Set<string>();
+/** The commands a type's create sends that do not make an object by their verb, but count. */
+function linkingCreates(): { commands: Set<string>; unscannedTypes: string[] } {
+  const commands = new Set<string>();
+  const unscannedTypes: string[] = [];
   for (const [type, sends] of Object.entries(CREATE_SENDS)) {
-    if (sends.some(makes)) continue;
     const refuses = HELD_KEY_CREATES[type]?.verdict === 'refuses';
-    for (const command of sends) {
-      const verb = verbOf(command);
-      if (!LINKS.has(verb)) continue;
-      // An overwrite collides only where the type is known to refuse a held key.
-      if (['Put', 'Set', 'Start', 'Enable'].includes(verb) && !refuses) continue;
-      found.add(command);
-    }
+    const links = sends.filter((c) => LINKS.has(verbOf(c)));
+    // An overwrite collides only where the type is known to refuse a held key.
+    const sets = sends.some(makes) || !refuses ? [] : sends.filter((c) => SETS.has(verbOf(c)));
+    for (const command of [...links, ...sets]) commands.add(command);
+    if (!sends.some(makes) && links.length + sets.length === 0) unscannedTypes.push(type);
   }
-  return found;
+  return { commands, unscannedTypes };
 }
 
 export interface CreateSite {
@@ -111,20 +110,24 @@ export interface CreateSite {
   readonly replaySafe: boolean;
   /** The SDK fills an idempotency token when cdkd sends none, and repeats it on a replay. */
   readonly sdkToken: string | undefined;
-  /** Members of the command's input. */
-  readonly members: readonly string[];
+  /** Sent through `acceptingOwnReplay`, which takes the repeat's refusal for its own first send. */
+  readonly acceptsReplay: boolean;
+  /** Member names in the object literal the command is made with. */
+  readonly sent: readonly string[];
 }
 
 export interface CreateSites {
   readonly sites: readonly CreateSite[];
   readonly unknownVerbs: readonly string[];
+  /** Types whose create sends no command that counts. */
+  readonly unscannedTypes: readonly string[];
 }
 
 const IDEMPOTENCY_TOKEN_TRAIT = 4;
 
 const parsed = new Map<string, ts.SourceFile | undefined>();
 
-function inputOf(pkg: string, command: string): { members: string[]; token: string | undefined } {
+function sdkTokenOf(pkg: string, command: string): string | undefined {
   const sdk = createRequire(resolve(ROOT, 'package.json'))(pkg) as Record<
     string,
     new (input: object) => { schema?: unknown[] }
@@ -140,13 +143,12 @@ function inputOf(pkg: string, command: string): { members: string[]; token: stri
     unknown[],
   ];
   if (!members) throw new Error(`no input schema for ${pkg} ${command}`);
-  const token = members.find((_, i) => {
+  return members.find((_, i) => {
     const traits = Array.isArray(types[i]) ? (types[i] as unknown[])[1] : undefined;
     return typeof traits === 'number'
       ? (traits & IDEMPOTENCY_TOKEN_TRAIT) !== 0
       : (traits as { idempotencyToken?: number } | undefined)?.idempotencyToken === 1;
   });
-  return { members, token };
 }
 
 /** `edit` changes a file under `src/provisioning` before it is read. */
@@ -189,6 +191,8 @@ export function createSites(edit?: (file: string, text: string) => string): Crea
   /** Values put in a `Map` / `WeakMap`. */
   const stored = new Map<ts.Symbol, ts.Expression[]>();
   const calls = new Map<ts.Symbol, ts.CallExpression[]>();
+  /** `object.member = …` */
+  const writtenMembers = new Map<ts.Symbol, string[]>();
   const push = <V>(map: Map<ts.Symbol, V[]>, key: ts.Symbol | undefined, value: V): void => {
     if (key) map.set(key, [...(map.get(key) ?? []), value]);
   };
@@ -209,6 +213,16 @@ export function createSites(edit?: (file: string, text: string) => string): Crea
           }
         } else {
           push(assigned, symbolOf(nameNode(n.left)), n.right);
+          const { left } = n;
+          const member = ts.isPropertyAccessExpression(left)
+            ? left.name.text
+            : ts.isElementAccessExpression(left) && ts.isStringLiteral(left.argumentExpression)
+              ? left.argumentExpression.text
+              : undefined;
+          if (member !== undefined) {
+            const { expression } = left as ts.PropertyAccessExpression;
+            if (ts.isIdentifier(expression)) push(writtenMembers, symbolOf(expression), member);
+          }
         }
       } else if (ts.isPropertyAssignment(n) && ts.isObjectLiteralExpression(n.parent)) {
         const type = checker.getContextualType(n.parent);
@@ -397,37 +411,82 @@ export function createSites(edit?: (file: string, text: string) => string): Crea
     return name;
   };
 
-  const linking = linkingMainCreates();
+  /** The client package and name of the SDK command class `n` names, however it was imported. */
+  const sdkCommand = (n: ts.Node): { pkg: string; command: string } | undefined => {
+    if (!ts.isIdentifier(n) || !/Command$/.test(n.text)) return undefined;
+    const made = checker.getTypeAtLocation(n).symbol as ts.Symbol | undefined;
+    const from = /\/@aws-sdk\/(client-[^/]+)\//.exec(
+      made?.declarations?.[0]?.getSourceFile().fileName ?? ''
+    );
+    return made && from ? { pkg: `@aws-sdk/${from[1]!}`, command: made.name } : undefined;
+  };
+  /** The `new` of the class, or the name itself where the class is handed on as a value. */
+  const useOf = (n: ts.Node): ts.NewExpression | ts.Node | undefined => {
+    const name = ts.isPropertyAccessExpression(n.parent) && n.parent.name === n ? n.parent : n;
+    const { parent } = name;
+    if (ts.isNewExpression(parent) && parent.expression === name) return parent;
+    if (
+      ts.isImportSpecifier(parent) ||
+      ts.isBindingElement(parent) ||
+      ts.isTypeNode(parent) ||
+      ts.isTypeQueryNode(parent)
+    ) {
+      return undefined;
+    }
+    // `error instanceof X` and a property's own name make nothing.
+    if (ts.isBinaryExpression(parent)) return undefined;
+    if (ts.isPropertyAssignment(parent) && parent.name === name) return undefined;
+    return name;
+  };
+  const sentNames = (n: ts.Node): string[] => {
+    const found: string[] = [];
+    if (ts.isNewExpression(n)) {
+      for (let argument of n.arguments ?? []) {
+        while (ts.isAsExpression(argument)) argument = argument.expression;
+        const symbol = ts.isIdentifier(argument) ? symbolOf(argument) : undefined;
+        found.push(...((symbol && writtenMembers.get(symbol)) ?? []));
+        const made = symbol?.declarations?.find(ts.isVariableDeclaration)?.initializer;
+        walk(made ?? argument, (m) => {
+          if (ts.isPropertyAssignment(m) || ts.isShorthandPropertyAssignment(m)) {
+            found.push(m.name.getText());
+          }
+        });
+      }
+    }
+    return found;
+  };
+  const acceptsReplay = (n: ts.Node): boolean =>
+    ts.isCallExpression(n.parent) &&
+    n.parent.arguments[0] === n &&
+    n.parent.expression.getText() === ACCEPTING;
+
+  const { commands: linking, unscannedTypes } = linkingCreates();
   const sites = new Map<string, CreateSite>();
   const unknownVerbs = new Set<string>();
   for (const file of files) {
-    walk(file, (n) => {
-      if (!ts.isNewExpression(n) || !ts.isIdentifier(n.expression)) return;
-      const imported = checker.getSymbolAtLocation(n.expression)?.declarations?.[0];
-      if (!imported || !ts.isImportSpecifier(imported)) return;
-      const command = (imported.propertyName ?? imported.name).text;
-      const pkg = (imported.parent.parent.parent.moduleSpecifier as ts.StringLiteral).text;
-      if (!pkg.startsWith('@aws-sdk/client-') || !command.endsWith('Command')) return;
+    walk(file, (name) => {
+      const named = sdkCommand(name);
+      const n = named && useOf(name);
+      if (!named || !n) return;
+      const { pkg, command } = named;
       const verb = verbOf(command);
-      if (!MAKES.has(verb) && !LINKS.has(verb) && !NEVER_CREATES.has(verb)) unknownVerbs.add(verb);
+      if (![MAKES, LINKS, SETS, NEVER_CREATES].some((set) => set.has(verb))) unknownVerbs.add(verb);
       if (!makes(command) && !linking.has(command)) return;
       const path = relative(BASE, file.fileName);
       const key = `${path.replace(/^providers\//, '')}#${functionOf(n)}:${command}`;
       const clients = sendsOf(n);
       const replaySafe = clients.length > 0 && clients.every((c) => safe(c));
       const earlier = sites.get(key);
-      const { members, token } = earlier
-        ? { members: earlier.members, token: earlier.sdkToken }
-        : inputOf(pkg, command);
       sites.set(key, {
         key,
         api: `${pkg.replace('@aws-sdk/client-', '')}:${command}`,
         file: path,
         replaySafe: replaySafe && earlier?.replaySafe !== false,
-        sdkToken: token,
-        members,
+        sdkToken: earlier ? earlier.sdkToken : sdkTokenOf(pkg, command),
+        acceptsReplay: acceptsReplay(n) && earlier?.acceptsReplay !== false,
+        sent: [...(earlier?.sent ?? []), ...sentNames(n)],
       });
     });
   }
-  return { sites: [...sites.values()], unknownVerbs: [...unknownVerbs].sort() };
+  return { sites: [...sites.values()], unknownVerbs: [...unknownVerbs].sort(), unscannedTypes };
 }

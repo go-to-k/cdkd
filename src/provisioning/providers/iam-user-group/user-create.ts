@@ -16,6 +16,7 @@ import {
   type User,
 } from '@aws-sdk/client-iam';
 import { ProvisioningError } from '../../../utils/error-handler.js';
+import { acceptingOwnReplay } from '../ambiguous-create.js';
 import { generateResourceNameWithFallback } from '../../resource-name.js';
 import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
@@ -196,7 +197,12 @@ export async function createUser(
           ...maxSigninSessionDurationToSend(loginProfile, undefined).members,
         };
         try {
-          await this.iamClient.send(new CreateLoginProfileCommand(profile));
+          await acceptingOwnReplay(
+            new CreateLoginProfileCommand(profile),
+            (command) => this.iamClient.send(command),
+            // The profile of a user this create made can only be what this same call set.
+            (error) => !adopted && isEntityAlreadyExists(error)
+          );
           log.debug(`Created login profile for user ${v(userName)}`);
         } catch (profileError) {
           // Set an adopted user's login profile to the declared one: never succeed on a password

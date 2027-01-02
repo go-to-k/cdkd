@@ -151,6 +151,10 @@ vi.mock('@aws-sdk/client-kms', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   KMSClient: h.fakeClientClass(),
 }));
+vi.mock('@aws-sdk/client-appconfig', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  AppConfigClient: h.fakeClientClass(),
+}));
 vi.mock('@aws-sdk/client-gamelift', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   GameLiftClient: h.fakeClientClass(),
@@ -206,6 +210,7 @@ import { AppSyncProvider } from '../../../src/provisioning/providers/appsync-pro
 import { ApiGatewayProvider } from '../../../src/provisioning/providers/apigateway-provider.js';
 import { ApiGatewayV2Provider } from '../../../src/provisioning/providers/apigatewayv2-provider.js';
 import { KMSProvider } from '../../../src/provisioning/providers/kms-provider.js';
+import { AppConfigEnvironmentProvider } from '../../../src/provisioning/providers/appconfig-environment-provider.js';
 import { GameLiftGameServerGroupProvider } from '../../../src/provisioning/providers/gamelift-game-server-group-provider.js';
 import { LambdaWebFunctionEndpointProvider } from '../../../src/provisioning/providers/lambda-web-function-endpoint-provider.js';
 import { EmulatorLambdaAliasProvider } from '../../../src/provisioning/providers/lambda-alias-provider.js';
@@ -634,6 +639,17 @@ SITES.push(
     'alias/app'
   ),
   named(
+    'AWS::AppConfig::Environment',
+    'CreateEnvironmentCommand',
+    () => new AppConfigEnvironmentProvider(),
+    { ApplicationId: 'app1', Name: 'prod' },
+    input('ApplicationId', 'Name'),
+    'app1/prod',
+    'BadRequestException',
+    'app1|env1',
+    { lateCreateClient: undefined }
+  ),
+  named(
     'AWS::GameLift::GameServerGroup',
     'CreateGameServerGroupCommand',
     () => new GameLiftGameServerGroupProvider(),
@@ -941,6 +957,38 @@ describe('calls that stay on the full-retry shared client (issue #4639)', () => 
     for (const [, config, input] of puts) {
       expect(input['Overwrite']).toBe(true);
       expect(await config.retryStrategy()).toBe(baseStrategy);
+    }
+  });
+
+  it.each([
+    ['a new name', { Name: 'new.example.com.' }, false],
+    ['the same name', { TTL: '300' }, true],
+  ])('a Route 53 record set update to %s', async (_, change, keepsRetry) => {
+    h.state.service = async ({ constructor: { name } }) =>
+      name === 'ListResourceRecordSetsCommand'
+        ? {
+            ResourceRecordSets: [
+              {
+                Name: RECORD_PROPS.Name,
+                Type: 'A',
+                TTL: 60,
+                ResourceRecords: [{ Value: '192.0.2.1' }],
+              },
+            ],
+          }
+        : { ChangeInfo: { Id: 'c', Status: 'INSYNC' } };
+
+    await new Route53Provider().update(
+      'Res',
+      'Z123|www.example.com.|A',
+      'AWS::Route53::RecordSet',
+      { ...RECORD_PROPS, ...change },
+      RECORD_PROPS
+    );
+
+    // A rename is a CREATE, which its own replay collides with; an UPSERT is not.
+    for (const config of configsOf('ChangeResourceRecordSetsCommand')) {
+      expect((await config.retryStrategy()) === baseStrategy).toBe(keepsRetry);
     }
   });
 

@@ -19,7 +19,7 @@ import {
   type AmbiguousCreateWindow,
 } from './ambiguous-create.js';
 
-const TYPE = 'AWS::AppConfig::Environment';
+const APPLICATION = 'AWS::AppConfig::Application';
 
 const MAX_PAGES = 100;
 
@@ -45,13 +45,19 @@ function isEnvironmentNameTaken(error: unknown): boolean {
 const monitorKeys = (monitors: readonly Monitor[] | undefined): string[] =>
   (monitors ?? []).map((m) => JSON.stringify([m.AlarmArn ?? '', m.AlarmRoleArn ?? ''])).sort();
 
-function recordedByThisStack(physicalId: string): boolean {
+/**
+ * An application this run created held no environment before this deploy. One it took over from an
+ * earlier run's create may have been used since.
+ */
+function applicationCreatedByThisRun(applicationId: string): boolean {
   const view = getStackRecords();
-  return [
-    ...(view?.recorded?.() ?? []),
-    ...(view?.previous?.() ?? []),
-    ...(view?.live() ?? []),
-  ].some(([, record]) => record.resourceType === TYPE && record.physicalId === physicalId);
+  return [...(view?.live() ?? [])].some(
+    ([id, record]) =>
+      record.resourceType === APPLICATION &&
+      record.physicalId === applicationId &&
+      view?.writtenFreshThisRun?.(id) === true &&
+      view.ccCreateKeys?.madeByEarlierRun(id, applicationId) !== true
+  );
 }
 
 async function environmentsNamed(
@@ -78,28 +84,36 @@ async function environmentsNamed(
 export interface OwnReplayQuery {
   readonly client: AppConfigClient;
   readonly sent: CreateEnvironmentCommandInput & { ApplicationId: string; Name: string };
-  readonly createError: unknown;
-  readonly carried: AmbiguousCreateWindow | undefined;
   readonly logicalId: string;
   readonly environmentArn: (environmentId: string) => Promise<string>;
   readonly debug: (message: string) => void;
 }
 
+/** The name is taken, and an earlier send of this create, whose answer was lost, may have taken it. */
+export const collidedAfterLostAnswer = (
+  createError: unknown,
+  carried: AmbiguousCreateWindow | undefined
+): boolean =>
+  (carried !== undefined || hasReplayMayCollide(createError)) &&
+  isEnvironmentNameTaken(createError);
+
 /**
  * The id of the environment an earlier send of this create made, or `undefined` to keep AWS's
- * refusal. AppConfig reports no creation date, so a holder must also match everything sent and have
- * no deployment: taking over an identical one of another owner then loses nothing.
+ * refusal. A lost answer does not tell whether that send made anything, and AppConfig reports no
+ * creation date: only an application this run created proves that the holder is not somebody else's.
+ * Call only after `collidedAfterLostAnswer`.
  */
 export async function ownReplayedEnvironment(query: OwnReplayQuery): Promise<string | undefined> {
-  const { client, sent, createError, carried, logicalId, debug } = query;
-  if (carried === undefined && !hasReplayMayCollide(createError)) return undefined;
-  if (!isEnvironmentNameTaken(createError)) return undefined;
+  const { client, sent, logicalId, debug } = query;
   const refuse = (why: string): undefined => {
     debug(
       safeMsg`AppConfig environment ${logicalId}: ${why}, so the environment that holds the name is not taken for this create's own`
     );
     return undefined;
   };
+  if (!applicationCreatedByThisRun(sent.ApplicationId)) {
+    return refuse('its application was not created by this run');
+  }
   try {
     const named = await environmentsNamed(client, sent.ApplicationId, sent.Name);
     if (named?.length !== 1) return refuse('not exactly one environment of that name was listed');
@@ -124,13 +138,9 @@ export async function ownReplayedEnvironment(query: OwnReplayQuery): Promise<str
     if ((deployments.Items ?? []).length > 0 || deployments.NextToken) {
       return refuse('it has deployments');
     }
-    const physicalId = `${sent.ApplicationId}|${environment.Id}`;
     // Keep this check and the claim in one synchronous step after the last read.
-    if (
-      environmentsOfThisProcess.has(injectiveKey(sent.ApplicationId, environment.Id)) ||
-      recordedByThisStack(physicalId)
-    ) {
-      return refuse('another resource of this stack owns it');
+    if (environmentsOfThisProcess.has(injectiveKey(sent.ApplicationId, environment.Id))) {
+      return refuse('another resource of this deploy owns it');
     }
     claimEnvironment(sent.ApplicationId, environment.Id);
     return environment.Id;

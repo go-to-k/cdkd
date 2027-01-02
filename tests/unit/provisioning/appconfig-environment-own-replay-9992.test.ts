@@ -10,6 +10,8 @@ const h = vi.hoisted(() => {
     service: (async () => ({})) as (command: Command) => Promise<unknown>,
     sts: 0,
     debug: [] as string[],
+    /** Per read, whether its client keeps the SDK's 5xx retry. */
+    readsReplay: [] as boolean[],
   };
   const strategy = {
     acquireInitialRetryToken: async () => ({}),
@@ -21,6 +23,8 @@ const h = vi.hoisted(() => {
   };
   /** Models the SDK's own retry inside one `send`. */
   class Client {
+    readonly mayReplay = async (): Promise<boolean> =>
+      (await this.config.retryStrategy()) === strategy;
     config = { region: async () => 'us-east-1', retryStrategy: async () => strategy };
     async send(command: Command): Promise<unknown> {
       const retry = (await this.config.retryStrategy()) as {
@@ -30,6 +34,9 @@ const h = vi.hoisted(() => {
       let token = await retry.acquireInitialRetryToken();
       for (let attempt = 1; ; attempt++) {
         try {
+          if (command.constructor.name !== 'CreateEnvironmentCommand') {
+            state.readsReplay.push(await this.mayReplay());
+          }
           return await state.service(command);
         } catch (error) {
           try {
@@ -71,7 +78,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { withRetry } from '../../../src/deployment/retry.js';
-import { withStackRecords } from '../../../src/deployment/stack-records-scope.js';
+import { deployStackRecordsView, withStackRecords } from '../../../src/deployment/stack-records-scope.js';
 import {
   createEnvironmentLatch,
   resetEnvironmentReplayForTests,
@@ -180,17 +187,26 @@ describe('CreateEnvironment whose own earlier send landed (go-to-k/cdkd#9992)', 
     h.state.service = aws.send;
     h.state.sts = 0;
     h.state.debug.length = 0;
+    h.state.readsReplay.length = 0;
     provider = new AppConfigEnvironmentProvider();
   });
   afterEach(() => vi.useRealTimers());
 
+  const APP = { resourceType: 'AWS::AppConfig::Application', physicalId: 'app1', properties: {} };
+  const freshApp = {
+    live: () => [['App', APP]] as [string, { resourceType: string; physicalId: string }][],
+    writtenFreshThisRun: (id: string): boolean => id === 'App',
+  };
   const create = (
     props: Record<string, unknown> = PROPS,
-    logicalId = 'Env'
+    logicalId = 'Env',
+    records: object | null = freshApp
   ): Promise<{ physicalId: string }> =>
-    withRetry(() => provider.create(logicalId, TYPE, props), logicalId, {
-      sleep: async () => undefined,
-    });
+    withStackRecords(records as never, () =>
+      withRetry(() => provider.create(logicalId, TYPE, props), logicalId, {
+        sleep: async () => undefined,
+      })
+    );
   const sends = (): number => aws.calls.filter((c) => c === 'CreateEnvironmentCommand').length;
 
   /** The two ways a lost answer is seen: the engine sends again, or the SDK does. */
@@ -293,19 +309,103 @@ describe('CreateEnvironment whose own earlier send landed (go-to-k/cdkd#9992)', 
       }
     });
 
-    it('keeps the refusal when a record of this stack names it', async () => {
+    it.each<[string, object | null]>([
+      ['no record names it', { ...freshApp, live: () => [] }],
+      ['there are no records', null],
+      ['it existed before this run', { ...freshApp, writtenFreshThisRun: () => false }],
+      [
+        'another application is the new one',
+        { ...freshApp, live: () => [['App', { ...APP, physicalId: 'app2' }]] },
+      ],
+      [
+        'the fresh record is of another type',
+        { ...freshApp, live: () => [['App', { ...APP, resourceType: TYPE }]] },
+      ],
+    ])('keeps the refusal, with the next step, when %s', async (_why, records) => {
       aws.lose = lost();
-      const record = { resourceType: TYPE, physicalId: 'app1|env1', properties: {} };
 
-      await withStackRecords(
-        {
-          live: () => [['Other', record]],
-        } as never,
-        async () => {
-          await expect(create()).rejects.toThrow(/already exists/);
-        }
+      const error = await create(PROPS, 'Env', records).catch((e: unknown) => e as Error);
+
+      expect((error as Error).message).toMatch(/already exists/);
+      expect((error as Error).message).toContain(
+        "An earlier attempt of this deploy got no definite answer, so it may have made this environment, but cdkd cannot prove that. Check the environment named prod in application app1 (aws appconfig list-environments --application-id app1). If it is this stack's, adopt it with 'cdkd import' (--resource Env=app1|<environment id>) or delete it, and deploy again."
       );
+      // Nothing is read for an environment that cannot be proven this create's.
+      expect(aws.calls).toEqual(['CreateEnvironmentCommand', 'CreateEnvironmentCommand']);
     });
+  });
+
+  // A later run takes over the application whose create an earlier one stopped waiting for.
+  it.each([
+    ['refuses in the application an earlier run made', 'app1', false],
+    ['uses its own in an application made instead of it', 'app0', true],
+  ])('%s', async (_, resumed, taken) => {
+    aws.lose = serverError();
+    const records = { App: APP } as never;
+    const resumes = new Map([['App', { resourceType: APP.resourceType, identifier: resumed }]]);
+    const view = deployStackRecordsView(
+      records,
+      {},
+      new Set(),
+      undefined,
+      undefined,
+      () => true,
+      undefined,
+      new Set(),
+      { state: { resources: records }, segments: [], resumes } as never
+    );
+
+    const result = create(PROPS, 'Env', view);
+
+    if (taken) await expect(result).resolves.toMatchObject({ physicalId: 'app1|env1' });
+    else await expect(result).rejects.toThrow(/may have made this environment/);
+  });
+
+  it('masks the name and the application in the next step', async () => {
+    aws.lose = serverError();
+    const error = await withRetry(
+      () =>
+        provider.create('Env', TYPE, PROPS, {
+          maskSecrets: (text: string) => text.replaceAll('prod', '***').replaceAll('app1', '***'),
+        } as never),
+      'Env',
+      { sleep: async () => undefined }
+    ).catch((e: unknown) => e as Error);
+    expect((error as Error).message).toContain('may have made this environment');
+    expect((error as Error).message).not.toMatch(/prod|app1/);
+  });
+
+  it('keeps the lost answer through a throttle', async () => {
+    aws.lose = serverError();
+    const { send } = aws;
+    h.state.service = async (command) => {
+      if (command.constructor.name === 'CreateEnvironmentCommand' && sends() === 1) {
+        aws.calls.push('CreateEnvironmentCommand');
+        throw clientError('ThrottlingException', 'Rate exceeded');
+      }
+      return send(command);
+    };
+
+    await expect(create()).resolves.toMatchObject({ physicalId: 'app1|env1' });
+    expect(sends()).toBe(3);
+  });
+
+  it('reads through the client that retries a 5xx', async () => {
+    aws.lose = serverError();
+    await create();
+    expect(h.state.readsReplay).toEqual([true, true, true]);
+  });
+
+  it('keeps the refusal when the listed environment has no id', async () => {
+    aws.landed = (env) => ({ ...env, Id: '' });
+    aws.lose = serverError();
+    await expect(create()).rejects.toThrow(/already exists/);
+    expect(h.state.debug.join('\n')).toContain('the listed environment has no id');
+  });
+
+  it('gives no next step for a name taken before anything was lost', async () => {
+    aws.environments = [other('env1', 'prod')];
+    await expect(create()).rejects.not.toThrow(/earlier attempt/);
   });
 
   it('takes one environment for one of two resources that lost their answers', async () => {
@@ -353,18 +453,28 @@ describe('CreateEnvironment whose own earlier send landed (go-to-k/cdkd#9992)', 
     expect(aws.calls).toEqual(['CreateEnvironmentCommand', 'CreateEnvironmentCommand']);
   });
 
-  // Every path of specs/tla/lost-create-answer, against the provider.
+  // Every path of specs/tla/lost-create-answer, against the provider: who holds the name first,
+  // what each lost answer did, who takes the name after them, and whether this run made the
+  // application. In such an application only this deploy can hold a name.
   const HOLDERS = ['none', 'same', 'used', 'differs'] as const;
-  const paths = HOLDERS.flatMap((first) =>
-    LOST.flatMap(([, lost]) =>
-      [[], [true], [false], [false, true], [false, false]].flatMap((answers) =>
-        HOLDERS.map((later) => ({ first, lost, answers, later }))
+  const paths = [true, false].flatMap((fresh) =>
+    (fresh ? (['none'] as const) : HOLDERS).flatMap((first) =>
+      LOST.flatMap(([, lost]) =>
+        [[], [true], [false], [false, true], [false, false]].flatMap((answers) =>
+          (fresh ? (['none'] as const) : HOLDERS).map((later) => ({
+            fresh,
+            first,
+            lost,
+            answers,
+            later,
+          }))
+        )
       )
     )
   );
   it.each(paths)(
-    'holder $first, lost answers that landed: $answers, then $later',
-    async ({ first, lost, answers, later }) => {
+    'application made by this run: $fresh, holder $first, lost answers that landed: $answers, then $later',
+    async ({ fresh, first, lost, answers, later }) => {
       const put = (holder: (typeof HOLDERS)[number]): void => {
         if (holder === 'none' || aws.environments.length > 0) return;
         if (holder === 'used') aws.deployments = { Items: [{ DeploymentNumber: 1 }] };
@@ -381,24 +491,31 @@ describe('CreateEnvironment whose own earlier send landed (go-to-k/cdkd#9992)', 
       const { send } = aws;
       h.state.service = async (command) => {
         if (command.constructor.name !== 'CreateEnvironmentCommand') return send(command);
-        const landed = aws.environments.length > 0 ? undefined : left.shift();
+        const landed = left.shift();
         if (landed === undefined) return send(command);
-        if (landed) await send(command);
+        // A lost answer tells nothing: under a holder the request made nothing either way.
+        if (landed) await send(command).catch(() => undefined);
         if (left.length === 0) put(later);
         throw lost();
       };
 
-      const result = await create().catch((error: unknown) => error as Error);
+      const result = await create(PROPS, 'Env', {
+        ...freshApp,
+        writtenFreshThisRun: () => fresh,
+      }).catch((error: unknown) => error as Error);
 
+      expect(aws.environments).toHaveLength(1);
       const holder = aws.environments[0]!.Id;
-      if (result instanceof Error) {
-        expect(result.message).toMatch(/already exists/);
-        expect(holder).not.toBe('env1');
+      const taken = answers.length > 0 && later !== 'none';
+      const answered = first === 'none' && !answers.includes(true) && !taken;
+      if (answered || (fresh && answers.includes(true))) {
+        expect(result).toMatchObject({ physicalId: 'app1|env1' });
       } else {
-        expect(result.physicalId).toBe(`app1|${holder}`);
-        expect(['env1', 'same']).toContain(holder);
-        if (holder === 'same') expect(first).toBe('none');
+        expect(result).toBeInstanceOf(Error);
+        expect((result as Error).message).toMatch(/already exists/);
       }
+      // Another owner's environment is never taken, whatever was lost.
+      if (!(result instanceof Error)) expect(holder).toBe('env1');
     }
   );
 

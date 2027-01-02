@@ -14,8 +14,16 @@ first.
 cdkd handles this for the calls on this page. It turns off the AWS SDK's own
 retry of a 5xx. Before cdkd retries the create itself, it looks in AWS for a
 resource the failed attempt may have made, and it reports each candidate as a
-warning with a command that reads it. cdkd never adopts or deletes a
+warning with a command that reads it. cdkd never adopts or deletes such a
 candidate. It then creates the resource again.
+
+When AWS refuses the repeated request instead, cdkd uses what the first one
+made in two cases, where AWS proves that it is this create's:
+
+- [an AppConfig environment](#an-already-exists-on-an-appconfig-environment-after-a-server-error)
+  in an application that the same deploy created
+- [a CloudFront distribution](#distributionalreadyexists-on-a-cloudfront-deploy-and-a-distribution-you-did-not-ask-for)
+  that has this create's `CallerReference`
 
 On this page:
 
@@ -28,6 +36,7 @@ On this page:
 - [A warning that an EC2 VPC, subnet, internet gateway or Elastic IP may be an orphan](#a-warning-that-an-ec2-vpc-subnet-internet-gateway-or-elastic-ip-may-be-an-orphan)
 - [`EntityAlreadyExists` on an IAM create after a server error](#entityalreadyexists-on-an-iam-create-after-a-server-error)
 - [An "already exists" on a Lambda, EventBridge bus or ECR create after a server error](#an-already-exists-on-a-lambda-eventbridge-bus-or-ecr-create-after-a-server-error)
+- [An "already exists" on an AppConfig environment after a server error](#an-already-exists-on-an-appconfig-environment-after-a-server-error)
 - [`DistributionAlreadyExists` on a CloudFront deploy, and a distribution you did not ask for](#distributionalreadyexists-on-a-cloudfront-deploy-and-a-distribution-you-did-not-ask-for)
 
 ## What to do with a warning
@@ -246,6 +255,36 @@ After a reset connection or a timeout the request may never have reached the
 service, so the holder can be another resource. Confirm before deleting or
 importing.
 
+## An "already exists" on an AppConfig environment after a server error
+
+AppConfig answered `CreateEnvironment` with a 5xx or not at all, and refused
+the repeated request because the application has an environment of that name.
+
+If the same deploy created the application, nobody else has put an
+environment in it. cdkd then uses the environment, provided its description,
+monitors and tags equal what was sent and it has no deployment. This needs
+`appconfig:ListEnvironments`, `appconfig:ListTagsForResource`,
+`appconfig:ListDeployments` and `sts:GetCallerIdentity`, and only in this case.
+
+Otherwise the deploy fails, because the environment may be another owner's.
+The error names the environment and the application:
+
+::: steps
+1. Find the environment and check whether it is this stack's
+
+   ```bash
+   aws appconfig list-environments --application-id <ApplicationId>
+   ```
+
+2. If it is, adopt it with `cdkd import`, or delete it
+
+   ```bash
+   cdkd import MyStack --resource '<LogicalId>=<ApplicationId>|<EnvironmentId>'
+   ```
+
+3. Re-run the deploy
+:::
+
 ## `DistributionAlreadyExists` on a CloudFront deploy, and a distribution you did not ask for
 
 CloudFront answered a `CreateDistribution` with a 5xx, cdkd retried the
@@ -256,9 +295,13 @@ cdkd sends the same `CallerReference` on every attempt of one create.
 CloudFront recognises the repeated reference and refuses the second request,
 which is why you get this error and not a second distribution.
 
-The deploy fails. The distribution from the first attempt is live and is in
-no state file. CloudFront offers no way to adopt it, so you clean it up by
-hand.
+cdkd then looks for the distribution with that `CallerReference` and uses it.
+This needs `cloudfront:ListDistributions` and
+`cloudfront:GetDistributionConfig`.
+
+If cdkd cannot find it, for example without those permissions, the deploy
+fails. The distribution from the first attempt is live and is in no state
+file, so you clean it up by hand.
 
 ::: steps
 1. Find the distribution by its origin domain or comment

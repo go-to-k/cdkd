@@ -13,11 +13,12 @@ import {
 } from '../../../deployment/resource-deadline.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
-import { markRedactedCause } from '../../../deployment/retryable-errors.js';
+import { hasReplayMayCollide, markRedactedCause } from '../../../deployment/retryable-errors.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
+import { withReplayEvidence } from '../ambiguous-create.js';
 import { isNamedError } from './common.js';
 import {
   type InstanceMemberPlan,
@@ -35,6 +36,7 @@ import type { EC2Provider } from '../ec2-provider.js';
 const IAM_ROLE_NOT_YET_SEEN = 'must associate an IAM role';
 
 const ASSOCIATION_GONE_NAMES: ReadonlySet<string> = new Set(['AssociationDoesNotExist']);
+const ASSOCIATION_EXISTS: ReadonlySet<string> = new Set(['AssociationAlreadyExists']);
 const INVALID_DOCUMENT_NAMES: ReadonlySet<string> = new Set(['InvalidDocument']);
 
 export interface ListedSsmAssociation {
@@ -42,12 +44,14 @@ export interface ListedSsmAssociation {
   Name: string;
 }
 
+/** `noneBefore`: the instance had no association with this document before the call. */
 export async function createInstanceSsmAssociation(
   this: EC2Provider,
   logicalId: string,
   instanceId: string,
   entry: InstanceSsmAssociation,
-  mask: MaskerFn
+  mask: MaskerFn,
+  noneBefore: boolean
 ): Promise<string | undefined> {
   const watch = startInterruptWatch(`EC2 Instance ${logicalId} SSM association`);
   const capAt = Date.now() + SSM_ASSOCIATION_ROLE_WAIT_CAP_MS;
@@ -56,14 +60,22 @@ export async function createInstanceSsmAssociation(
       throwIfDeadlineExpired();
       try {
         const resp = await this.awsClients.ssm.send(
-          new CreateAssociationCommand({
-            Name: entry.DocumentName,
-            InstanceId: instanceId,
-            ...(Object.keys(entry.Parameters).length > 0 && { Parameters: entry.Parameters }),
-          })
+          withReplayEvidence(
+            new CreateAssociationCommand({
+              Name: entry.DocumentName,
+              InstanceId: instanceId,
+              ...(Object.keys(entry.Parameters).length > 0 && { Parameters: entry.Parameters }),
+            })
+          )
         );
         return resp.AssociationDescription?.AssociationId;
       } catch (error) {
+        if (noneBefore && hasReplayMayCollide(error) && isNamedError(error, ASSOCIATION_EXISTS)) {
+          const made = await this.listInstanceSsmAssociations(instanceId, [
+            entry.DocumentName,
+          ]).catch((): ListedSsmAssociation[] => []);
+          if (made.length === 1) return made[0]!.AssociationId;
+        }
         const detail = describeAwsFailure(error).detail;
         if (!detail.includes(IAM_ROLE_NOT_YET_SEEN)) throw error;
         const remaining = Math.min(enclosingDeadlineRemainingMs(), capAt - Date.now());
@@ -197,7 +209,14 @@ export async function applyInstanceSsmAssociationChange(
   }
   if (plan.create === undefined) return;
   try {
-    await this.createInstanceSsmAssociation(logicalId, physicalId, plan.create, mask);
+    const { create } = plan;
+    await this.createInstanceSsmAssociation(
+      logicalId,
+      physicalId,
+      create,
+      mask,
+      plan.documentNames.some((name) => sameSsmDocument(name, create.DocumentName))
+    );
   } catch (error) {
     if (deleted.length === 0 && !plan.recordUnreadable) throw error;
     const cause = error instanceof Error ? error : undefined;

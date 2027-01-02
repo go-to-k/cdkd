@@ -6,6 +6,7 @@ import {
   ModifyDBProxyTargetGroupCommand,
   AddTagsToResourceCommand,
   RemoveTagsFromResourceCommand,
+  DBProxyTargetAlreadyRegisteredFault,
   DBProxyTargetNotFoundFault,
 } from '@aws-sdk/client-rds';
 import {
@@ -13,6 +14,7 @@ import {
   ResourceUpdateNotSupportedError,
 } from '../../../utils/error-handler.js';
 import { markNonRetryable, markRedactedCause } from '../../../deployment/retryable-errors.js';
+import { acceptingOwnReplay } from '../ambiguous-create.js';
 import { assertRegionMatch } from '../../region-check.js';
 import { requireConfigString } from '../../config-shape.js';
 import type { UpdateContext, ResourceUpdateResult } from '../../../types/resource.js';
@@ -356,13 +358,18 @@ export async function update(
       )
     );
     try {
-      await this.getCreateClient().send(
+      // The client that retries a 5xx: after the deregister, one 5xx must not leave the proxy
+      // without a target.
+      // The wait below confirms each target an earlier attempt registered.
+      await acceptingOwnReplay(
         new RegisterDBProxyTargetsCommand({
           DBProxyName: dbProxyName,
           TargetGroupName: targetGroupName,
           DBClusterIdentifiers: clustersToAdd.length > 0 ? clustersToAdd : undefined,
           DBInstanceIdentifiers: instancesToAdd.length > 0 ? instancesToAdd : undefined,
-        })
+        }),
+        (command) => client.send(command),
+        (error) => error instanceof DBProxyTargetAlreadyRegisteredFault
       );
     } catch (error) {
       throw this.wrapError(error, 'UPDATE (register)', resourceType, logicalId, physicalId, mask);

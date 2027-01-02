@@ -5968,7 +5968,6 @@
         }
       ],
       "files": [
-        "src/provisioning/providers/route53/hosted-zone.ts",
         "src/provisioning/providers/route53/zone-config.ts"
       ],
       "units": [

@@ -42,11 +42,13 @@ import { maskerOrIdentity } from '../masked-retry-logger.js';
 import { planTagDiff, refuseMalformedDesiredTags, tagPlanWarning } from '../tag-list.js';
 import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { safeMsg } from '../../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { normalizeAwsTagsToCfn } from '../import-helpers.js';
 import { descriptionToSend } from './appconfig-environment-restore.js';
 import { withoutServerErrorRetries } from './ambiguous-create.js';
 import {
   claimEnvironment,
+  collidedAfterLostAnswer,
   createEnvironmentLatch,
   ownReplayedEnvironment,
 } from './appconfig-environment-own-replay.js';
@@ -220,6 +222,7 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
     );
     this.logger.debug(safeMsg`Creating AppConfig Environment ${logicalId}`);
 
+    let nextStep = '';
     try {
       const monitors = this.monitorsOf(properties['Monitors']);
       const input: CreateEnvironmentCommandInput & { ApplicationId: string; Name: string } = {
@@ -233,7 +236,11 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
           Tags: Object.fromEntries(tags.map((t) => [t.Key, t.Value])),
         }),
       };
-      const environmentId = await this.sendCreate(logicalId, input, context);
+      const environmentId = await this.sendCreate(logicalId, input, context, () => {
+        nextStep = maskerOrIdentity(context?.maskSecrets)(
+          safeMsg` An earlier attempt of this deploy got no definite answer, so it may have made this environment, but cdkd cannot prove that. Check the environment named ${name} in application ${applicationId} (aws appconfig list-environments --application-id ${applicationId}). If it is this stack's, adopt it with ${proseQuoted(cdkdRemedy('cdkd import'))} (--resource ${logicalId}=${applicationId}|<environment id>) or delete it, and deploy again.`
+        );
+      });
       return {
         physicalId: `${applicationId}|${environmentId}`,
         attributes: { EnvironmentId: environmentId },
@@ -245,7 +252,7 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
         error,
         (text) =>
           new ProvisioningError(
-            `Failed to create AppConfig Environment ${logicalId}: ${text}`,
+            `Failed to create AppConfig Environment ${logicalId}: ${text}${nextStep}`,
             resourceType,
             logicalId,
             undefined,
@@ -258,7 +265,8 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
   private async sendCreate(
     logicalId: string,
     input: CreateEnvironmentCommandInput & { ApplicationId: string; Name: string },
-    context: CreateContext | undefined
+    context: CreateContext | undefined,
+    onUnproven: () => void
   ): Promise<string> {
     const carried = createEnvironmentLatch.take(logicalId);
     const attemptStartMs = Date.now();
@@ -268,16 +276,18 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
       claimEnvironment(input.ApplicationId, resp.Id);
       return resp.Id;
     } catch (createError) {
-      const own = await ownReplayedEnvironment({
-        client: this.getClient(),
-        sent: input,
-        createError,
-        carried,
-        logicalId,
-        environmentArn: (id) => this.environmentArn(input.ApplicationId, id),
-        debug: (message) => this.logger.debug(maskerOrIdentity(context?.maskSecrets)(message)),
-      });
+      const lost = collidedAfterLostAnswer(createError, carried);
+      const own = lost
+        ? await ownReplayedEnvironment({
+            client: this.getClient(),
+            sent: input,
+            logicalId,
+            environmentArn: (id) => this.environmentArn(input.ApplicationId, id),
+            debug: (message) => this.logger.debug(maskerOrIdentity(context?.maskSecrets)(message)),
+          })
+        : undefined;
       if (own === undefined) {
+        if (lost) onUnproven();
         createEnvironmentLatch.noteFailure(logicalId, createError, attemptStartMs, carried);
         throw createError;
       }

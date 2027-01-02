@@ -2,8 +2,10 @@
 (* A create with no idempotency token whose request did its work and whose
    answer was lost (a 5xx, a dropped connection), sent again, and refused by
    AWS because the name is taken, by what the create itself made
-   (go-to-k/cdkd#9992).  AppConfig reports no creation date, so what tells an
-   own environment from another owner's is the lost answer plus the holder.
+   (go-to-k/cdkd#9992).  A lost answer does not tell whether the request made
+   anything, and AppConfig reports no creation date, so neither tells an own
+   environment from another owner's equal one.  An application this run created
+   does: nobody else has put an environment in it.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/ambiguous-create.ts
@@ -18,54 +20,71 @@
                (ambiguous-create.ts#AmbiguousCreateLatch) or the replay stamp
                (#markReplayMayCollide); Tracked = FALSE is main before #9992,
                where the shared client repeated a 5xx unseen
-     Settle    appconfig-environment-own-replay.ts#ownReplayedEnvironment;
-               CheckHolder = FALSE takes any holder once an answer was lost
+     fresh     appconfig-environment-own-replay.ts#applicationCreatedByThisRun
+     Settle    #ownReplayedEnvironment.  Proof is what it asks for beyond the
+               lost answer: "new" the application this run created (the code),
+               "alike" a holder equal to what was sent and with no deployment,
+               "any" nothing
      Others    another owner takes the free name between two requests
 
    holder      "same" is another owner's environment equal to what was sent
                and with no deployment; "used" is equal but deployed to;
                "differs" is not equal
 
-   Limits (not modelled): the reads failing (each keeps the refusal), two
-   resources of one process claiming one environment (RecentIdSet and the
-   stack records; appconfig-environment-own-replay-9992.test.ts), the time
-   bound of the window. *)
+   Limits (not modelled): in an application that existed before, an own
+   environment is refused, and the message names the next step; the code also
+   compares the holder as "alike" does, which "new" makes redundant; the reads
+   failing (each keeps the refusal); two resources of one process claiming one
+   environment (RecentIdSet); the time bound of the window.  The tests of these
+   are in appconfig-environment-own-replay-9992.test.ts. *)
 EXTENDS Naturals
 
-CONSTANTS Tracked, CheckHolder, MaxLost
+CONSTANTS Tracked, Proof, MaxLost
 
-VARIABLES holder, lost, seen, phase
+VARIABLES fresh, holder, heldFirst, lost, seen, phase
 
-vars == <<holder, lost, seen, phase>>
+vars == <<fresh, holder, heldFirst, lost, seen, phase>>
 
 Foreign == {"same", "used", "differs"}
 
 Init ==
-  /\ holder \in {"none"} \cup Foreign
+  /\ fresh \in BOOLEAN
+  /\ holder \in {"none"} \cup (IF fresh THEN {} ELSE Foreign)
+  /\ heldFirst = (holder # "none")
   /\ lost = 0 /\ seen = FALSE /\ phase = "send"
 
-Send ==
+Answered ==
   /\ phase = "send"
-  /\ IF holder # "none"
-       THEN phase' = "collision" /\ UNCHANGED <<holder, lost, seen>>
-       ELSE \/ /\ phase' = "done" /\ holder' = "own"
-               /\ UNCHANGED <<lost, seen>>
-            \/ /\ lost < MaxLost  \* the answer is lost, whether or not it landed
-               /\ lost' = lost + 1
-               /\ holder' \in {"none", "own"}
-               /\ seen' = (Tracked \/ seen)
-               /\ UNCHANGED phase
+  /\ IF holder = "none"
+       THEN phase' = "done" /\ holder' = "own"
+       ELSE phase' = "collision" /\ UNCHANGED holder
+  /\ UNCHANGED <<fresh, heldFirst, lost, seen>>
+
+\* The answer is lost, whether or not the request landed; under a holder it
+\* made nothing.
+Lost ==
+  /\ phase = "send" /\ lost < MaxLost
+  /\ lost' = lost + 1
+  /\ holder' \in IF holder = "none" THEN {"none", "own"} ELSE {holder}
+  /\ seen' = (Tracked \/ seen)
+  /\ UNCHANGED <<fresh, heldFirst, phase>>
+
+Send == Answered \/ Lost
 
 Others ==
-  /\ phase = "send" /\ holder = "none" /\ lost > 0
+  /\ phase = "send" /\ holder = "none" /\ lost > 0 /\ ~fresh
   /\ holder' \in Foreign
-  /\ UNCHANGED <<lost, seen, phase>>
+  /\ UNCHANGED <<fresh, heldFirst, lost, seen, phase>>
+
+Proven ==
+  CASE Proof = "new" -> fresh
+    [] Proof = "alike" -> holder \in {"own", "same"}
+    [] OTHER -> TRUE
 
 Settle ==
   /\ phase = "collision"
-  /\ phase' = IF seen /\ (CheckHolder => holder \in {"own", "same"})
-                THEN "adopted" ELSE "refused"
-  /\ UNCHANGED <<holder, lost, seen>>
+  /\ phase' = IF seen /\ Proven THEN "adopted" ELSE "refused"
+  /\ UNCHANGED <<fresh, holder, heldFirst, lost, seen>>
 
 Ended == phase \in {"done", "adopted", "refused"}
 
@@ -74,14 +93,18 @@ Next == Send \/ Others \/ Settle \/ (Ended /\ UNCHANGED vars)
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
+  /\ fresh \in BOOLEAN /\ heldFirst \in BOOLEAN
   /\ holder \in {"none", "own"} \cup Foreign
   /\ lost \in 0..MaxLost /\ seen \in BOOLEAN
   /\ phase \in {"send", "collision", "done", "adopted", "refused"}
 
-\* The deploy never fails on the environment its own create made.
-OwnNotRefused == phase = "refused" => holder # "own"
-\* An environment that is used, or is not what was sent, is never taken over.
-NoUsedAdopted == phase = "adopted" => holder \notin {"used", "differs"}
-\* A name held before the create sent anything is refused.
+\* In an application this run created, the deploy never fails on the
+\* environment its own create made.
+OwnNotRefused == phase = "refused" /\ fresh => holder # "own"
+\* A name held before the create sent anything is never adopted.
+HeldFirstNotAdopted == phase = "adopted" => ~heldFirst
+\* Nor is one another owner took between two requests.
+ForeignNotAdopted == phase = "adopted" => holder = "own"
+\* Nothing is adopted by a create that lost no answer.
 NoEvidenceNoAdopt == phase = "adopted" => lost > 0
 =============================================================================

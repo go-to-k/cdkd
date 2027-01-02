@@ -5,6 +5,7 @@ import {
   ModifyDBClusterCommand,
   DescribeDBSubnetGroupsCommand,
   AddRoleToDBClusterCommand,
+  DBClusterRoleAlreadyExistsFault,
   RemoveRoleFromDBClusterCommand,
   type ModifyDBClusterCommandInput,
 } from '@aws-sdk/client-neptune';
@@ -52,6 +53,7 @@ import {
   stringList,
 } from './shared.js';
 import { keptFields } from '../../kept-list-members.js';
+import { acceptingOwnReplay } from '../ambiguous-create.js';
 
 export async function updateDBCluster(
   this: NeptuneProvider,
@@ -412,8 +414,10 @@ export async function applyClusterRoles(
   for (const role of toAdd) {
     throwIfDeadlineExpired();
     await whenAvailable(() =>
-      this.getClient().send(
-        new AddRoleToDBClusterCommand({ DBClusterIdentifier: physicalId, ...role })
+      acceptingOwnReplay(
+        new AddRoleToDBClusterCommand({ DBClusterIdentifier: physicalId, ...role }),
+        (command) => this.getClient().send(command),
+        (error) => error instanceof DBClusterRoleAlreadyExistsFault
       )
     );
     marks?.markAttempted?.('AssociatedRoles', [associatedRoleKey(role)]);

@@ -9,6 +9,7 @@ import {
   type SecurityGroup,
 } from '@aws-sdk/client-ec2';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { acceptingOwnReplay } from '../ambiguous-create.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
@@ -216,17 +217,22 @@ export async function createSecurityGroup(
   }
 }
 
+/** On a group this create made, a call adds every rule or none. */
+const isDuplicateRule = (error: Error): boolean => error.message.includes('already exists');
+
 export async function authorizeInlineIngress(
   this: EC2Provider,
   groupId: string,
   ingressRules: Array<Record<string, unknown>> | undefined
 ): Promise<void> {
   if (!Array.isArray(ingressRules) || ingressRules.length === 0) return;
-  await this.ec2Client.send(
+  await acceptingOwnReplay(
     new AuthorizeSecurityGroupIngressCommand({
       GroupId: groupId,
       IpPermissions: ingressRules.map((rule) => this.buildIpPermission(rule, 'ingress', true)),
-    })
+    }),
+    (command) => this.ec2Client.send(command),
+    isDuplicateRule
   );
 }
 
@@ -250,11 +256,13 @@ export async function applyInlineEgress(
     await this.revokeDefaultEgress(groupId, 'ipv6');
   }
 
-  await this.ec2Client.send(
+  await acceptingOwnReplay(
     new AuthorizeSecurityGroupEgressCommand({
       GroupId: groupId,
       IpPermissions: egressRules.map((rule) => this.buildIpPermission(rule, 'egress')),
-    })
+    }),
+    (command) => this.ec2Client.send(command),
+    isDuplicateRule
   );
 }
 

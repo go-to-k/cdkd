@@ -2,6 +2,8 @@ import {
   AddRoleToDBClusterCommand,
   RemoveRoleFromDBClusterCommand,
   AddRoleToDBInstanceCommand,
+  DBClusterRoleAlreadyExistsFault,
+  DBInstanceRoleAlreadyExistsFault,
   RemoveRoleFromDBInstanceCommand,
 } from '@aws-sdk/client-rds';
 import {
@@ -27,6 +29,7 @@ import {
   type LiveAssociatedRole,
 } from '../db-associated-roles.js';
 import type { RDSProvider } from '../rds-provider.js';
+import { acceptingOwnReplay } from '../ambiguous-create.js';
 
 /** A malformed list must never read as empty: whatever it lacks against the record gets detached. */
 export function desiredAssociatedRoles(
@@ -143,15 +146,19 @@ export async function applyAssociatedRoles(
     throwIfDeadlineExpired();
     await whenAvailable(() =>
       target === 'cluster'
-        ? this.getClient().send(
-            new AddRoleToDBClusterCommand({ DBClusterIdentifier: physicalId, ...role })
+        ? acceptingOwnReplay(
+            new AddRoleToDBClusterCommand({ DBClusterIdentifier: physicalId, ...role }),
+            (command) => this.getClient().send(command),
+            (error) => error instanceof DBClusterRoleAlreadyExistsFault
           )
-        : this.getClient().send(
+        : acceptingOwnReplay(
             new AddRoleToDBInstanceCommand({
               DBInstanceIdentifier: physicalId,
               RoleArn: role.RoleArn,
               FeatureName: role.FeatureName,
-            })
+            }),
+            (command) => this.getClient().send(command),
+            (error) => error instanceof DBInstanceRoleAlreadyExistsFault
           )
     );
     marks?.markAttempted?.('AssociatedRoles', [associatedRoleKey(role)]);

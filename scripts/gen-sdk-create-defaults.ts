@@ -390,7 +390,7 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   ],
   [
     'AWS::EC2::SubnetNetworkAclAssociation ReplaceNetworkAclAssociation.AssociationId',
-    { kind: 'derived', evidence: 'currentAssociationId = assoc.NetworkAclAssociationId', note: 'the subnet\'s current association, read from EC2' },
+    { kind: 'derived', evidence: 'associationId: held.NetworkAclAssociationId', note: 'the subnet\'s current association, read from EC2' },
   ],
   [
     'AWS::EC2::VPCGatewayAttachment AttachInternetGateway.InternetGatewayId',

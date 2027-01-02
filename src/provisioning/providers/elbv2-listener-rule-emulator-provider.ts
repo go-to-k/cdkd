@@ -1,8 +1,8 @@
 import {
   CreateRuleCommand,
-  ElasticLoadBalancingV2Client,
   DeleteRuleCommand,
   DescribeRulesCommand,
+  ElasticLoadBalancingV2Client,
   ModifyRuleCommand,
   SetRulePrioritiesCommand,
   type Action,
