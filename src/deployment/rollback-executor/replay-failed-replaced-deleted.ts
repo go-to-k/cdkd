@@ -1,3 +1,4 @@
+import { withRecreatedFsxRoutes } from '../../provisioning/fsx-route-tables.js';
 import { replayCreateBags } from '../../provisioning/cloud-control/shared-data-lake-settings.js';
 import { convertReplayedScalars } from '../scalar-coerce.js';
 import { getStackRecords } from '../stack-records-scope.js';
@@ -326,7 +327,7 @@ export async function recreateFailedReplacedDeleted(
   const createProps = (): Record<string, unknown> => ({
     ...(provisionedBy === 'cc-api'
       ? applyDefaultNameForFallback(op.logicalId, oldType, sentPrevProps)
-      : sentPrevProps),
+      : withRecreatedFsxRoutes(prev, sentPrevProps)),
   });
   const token = cause === 'replacement' ? recreateMarkerOf(op, oldType, provisionedBy) : undefined;
   let markedProps =

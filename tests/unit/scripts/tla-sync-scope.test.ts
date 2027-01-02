@@ -112,6 +112,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'failed-update-revert/CdkdFailedUpdateRevert.tla',
       'finish-segment/CdkdFinishSegment.tla',
       'force-quit-update/CdkdForceQuitUpdate.tla',
+      'fsx-route-ownership/CdkdFsxRouteOwnership.tla',
       'gc-scan/CdkdGcScan.tla',
       'generated-name-order/CdkdGeneratedNameOrder.tla',
       'global-table-capacity/CdkdGlobalTableCapacity.tla',

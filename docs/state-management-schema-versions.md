@@ -5,8 +5,8 @@ description: "How cdkd handles state records written by older and newer versions
 
 # Schema versions and upgrades
 
-Every state record carries a schema `version`, and the current one is `19`.
-Versions 17 to 19 are written only for a record that holds what they added
+Every state record carries a schema `version`, and the current one is `20`.
+Versions 17 to 20 are written only for a record that holds what they added
 ([below](#what-each-version-added)); any other record is written as `16`.
 A newer cdkd reads every older version, so upgrading cdkd needs no migration
 step. An older cdkd cannot read a record that a newer one has written, unless
@@ -35,13 +35,13 @@ An older cdkd refuses a record written in a version it does not know, and
 exits:
 
 ```text
-Unsupported state schema version 20 for stack MyStack. This cdkd binary supports versions 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19. Upgrade cdkd to a version that supports schema 20.
+Unsupported state schema version 21 for stack MyStack. This cdkd binary supports versions 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20. Upgrade cdkd to a version that supports schema 21.
 ```
 
-cdkd writes the lowest version from 16 to 19 that holds everything the record
-carries: a record with none of what versions 17 to 19 added is written as 16.
+cdkd writes the lowest version from 16 to 20 that holds everything the record
+carries: a record with none of what versions 17 to 20 added is written as 16.
 So once a newer cdkd has written a stack's record, an older cdkd fails on that
-stack (for versions 17 to 19, only while a record holds what they added).
+stack (for versions 17 to 20, only while a record holds what they added).
 That includes an older cdkd reading the stack as a consumer: a
 `Fn::GetStackOutput` from another stack or account, or a nested stack's
 parent. Upgrade every machine and CI job that deploys a stack, or reads its
@@ -101,6 +101,7 @@ before, so an older cdkd that reads them today still can.
 | 17 | `noEchoValueMacs`: a KMS MAC of each `NoEcho` parameter value a property was last sent, so an unchanged value is not re-sent ([Comparing a value AWS does not report](state-management-secrets.md#how-a-deploy-compares-a-masked-value)). Written only for a record that holds one |
 | 18 | `versionsSent` in `referenceProvenance`: the recorded secret version of a reference was sent to AWS, so an update can leave an unchanged write-only value unsent. Written only for a record that holds one |
 | 19 | `heldForCredentialReaders` on a `supersededResources` entry: the old copy of a replaced credential, such as an access key, kept while a reader may still hold it. Written only for a record that holds one |
+| 20 | An [FSx file system](supported-resources-type-notes.md#fsx-file-systems) keeps its managed routes in `retainedFsxRouteTableIds` during omission and accepted additions or routes a rollback may restore in `unsettledItems` |
 
 [What a state record contains](state-management.md#what-a-state-record-contains)
 says what each field means. The contributor page

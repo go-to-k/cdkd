@@ -104,7 +104,11 @@ export function sentByFailedUpdates(
     if (unsettledPropertiesOf(state.resources[logicalId]!).size === 0) continue;
     // One AWS refused outright changed nothing.
     const sent = sentOf(
-      ops.filter((op) => op.acceptedWrite === true || op.ownUpdateMarked === true)
+      ops.filter(
+        (op) =>
+          op.acceptedWrite === true ||
+          (op.ownUpdateMarked === true && op.resourceType !== 'AWS::FSx::FileSystem')
+      )
     );
     if (sent.length > 0) out.set(logicalId, sent);
   }

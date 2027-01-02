@@ -425,7 +425,7 @@ things are outside its reach:
   record and prints the commands to check. Once the key is deleted, drop the
   stack's remaining state with `cdkd state orphan <stack> --stack-region <region>`,
   never with `--resource`, which drops the current record, not the kept copy. A stack holding such a key writes
-  state schema version 19, which an older cdkd refuses (`Upgrade cdkd`) until
+  state schema version 19 or later, which an older cdkd refuses (`Upgrade cdkd`) until
   the key is gone.
 
   CloudFormation's handler deletes an `AWS::IAM::User`'s remaining access
@@ -547,7 +547,7 @@ things are outside its reach:
   `cdkd state orphan --resource` write it to `retained.json` before they drop the journal or the record that shows the key
   is missing. An explicit `cdkd destroy` deletes it with the stack.
 
-  A state that keeps a key has schema version 19. A cdkd that reads only older
+  A state that keeps a key requires at least schema version 19. A cdkd that reads only older
   versions refuses it with "Upgrade cdkd". That protects the stacks whose own
   state such a cdkd reads: one deleting the key's IAM user from another stack
   does not check for the key and deletes it, so upgrade every cdkd that uses

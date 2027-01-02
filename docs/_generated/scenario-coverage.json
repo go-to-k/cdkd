@@ -4519,6 +4519,11 @@
       ]
     },
     {
+      "name": "schema-v19-to-v20-migration",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "schema-v5-to-v6-migration",
       "annotated": true,
       "scenarios": [
@@ -6418,6 +6423,7 @@
     "schedule-group-rename-rollback",
     "scheduler-custom-group",
     "schema-scalar-coerce",
+    "schema-v19-to-v20-migration",
     "schema-v6-to-v7-migration",
     "schema-v7-to-v8-migration",
     "sdk-to-cc-autoroute",

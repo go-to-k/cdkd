@@ -56,6 +56,7 @@ export interface CompletedOperation {
    * absent: a changed id means replacement.
    */
   wasReplaced?: boolean | undefined;
+  fsxRouteAdoption?: true | undefined;
   forwardUnsettledValues?: Record<string, unknown> | undefined;
   oldPhysicalIdLeftForCleanup?: true | undefined;
   /** The deploy sent the id this update moved off its `Delete` before it failed. */
@@ -186,6 +187,7 @@ export interface FailedOperation {
   nameGeneration?: number | undefined;
   nameTakenAtCreate?: true | undefined;
   nameHeldBy?: string | undefined;
+  fsxRouteAdoption?: true | undefined;
   ownUpdateMarked?: true | undefined;
   /** AWS accepted a write of this UPDATE, and no unsettled mark says which keys it reached. */
   acceptedWrite?: true | undefined;

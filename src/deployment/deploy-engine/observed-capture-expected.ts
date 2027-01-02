@@ -1,3 +1,4 @@
+import { routeBaseline } from '../../provisioning/fsx-route-tables.js';
 import type { Logger } from '../../types/config.js';
 import type { ResourceState } from '../../types/state.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
@@ -40,7 +41,8 @@ export async function installExpectedBaseline(
   keptInAws: readonly ResourceState[] = [],
   journaled?: JournaledBaseline,
   tagSends?: readonly TagSend[],
-  leftOut?: readonly string[]
+  leftOut?: readonly string[],
+  fsxRouteAttempts?: readonly string[][]
 ): Promise<void> {
   let provider: ResourceProvider | undefined;
   try {
@@ -51,12 +53,19 @@ export async function installExpectedBaseline(
   } catch {
     // No route: the seeder answers the read itself.
   }
+  const routes =
+    target.resourceType === 'AWS::FSx::FileSystem' &&
+    routeBaseline(target, read, prior, undefined, fsxRouteAttempts);
+  if (routes) read = routes(read);
   const readContext = buildReadCurrentStateContext({ resources: stateResources }, logicalId);
   const unsentSince = (since: ResourceState): Set<string> =>
     unsentKeys(target.resourceType, since.properties, target.properties);
   // An older snapshot may hold a member with a sibling's secret.
   const recordedOf = (since: ResourceState | undefined): Record<string, unknown> | undefined => {
-    const recorded = since?.observedProperties;
+    const recorded =
+      routes && since?.observedProperties
+        ? routes(since.observedProperties)
+        : since?.observedProperties;
     return (
       recorded &&
       withoutRedactedSiblingMembers(
@@ -220,7 +229,7 @@ export async function installExpectedBaseline(
     installTags(expected, record, before, true, mayRepeat);
     await installMembers(expected, record, before, mayRepeat);
   }
-  const baseline = expected.baseline;
+  const baseline = routes ? routes(expected.baseline) : expected.baseline;
   const seeded = expected.seeded.length > 0;
   if (seeded) {
     deps.logger.debug(

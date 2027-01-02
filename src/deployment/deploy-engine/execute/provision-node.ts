@@ -475,6 +475,9 @@ export async function provisionCreateUpdateNode(
     previousState,
     physicalId: newResources[logicalId]?.physicalId,
     properties: newResources[logicalId]?.properties,
+    ...(engine.replacementRun.fsxRouteAdoptions.has(logicalId) && {
+      fsxRouteAdoption: true as const,
+    }),
     ...journaledReads(template, logicalId),
     // Set on every UPDATE, false included: an absent field means an old journal and triggers the
     // legacy inference.

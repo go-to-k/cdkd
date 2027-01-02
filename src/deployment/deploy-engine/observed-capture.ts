@@ -130,9 +130,8 @@ export interface ObservedCaptureDeps {
 
 export class ObservedCapture {
   /**
-   * In-flight `provider.readCurrentState` promises, drained at the end of
-   * `doDeploy` (success path only) into `observedProperties` before the
-   * final save. Each resolves to the read or `undefined`; never rejects.
+   * In-flight `provider.readCurrentState` calls drain into `observedProperties` before a successful
+   * deploy's final save. Each resolves to the read or `undefined` and never rejects.
    * @internal
    */
   readonly observedCaptureTasks: Map<string, Promise<Record<string, unknown> | undefined>> =
@@ -417,7 +416,8 @@ export class ObservedCapture {
             kept,
             journaled,
             sent?.tagSends,
-            sent?.leftOut
+            sent?.leftOut,
+            sent?.fsxRouteAttempts
           );
         } else {
           const read = settle ? await settle(carried) : carried;

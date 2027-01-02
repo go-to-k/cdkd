@@ -5,7 +5,8 @@
  * replay has returned nothing is in flight: `settle` puts the names of what was sent and not
  * finished on the record itself, which later segments and saves carry, and drops the rest.
  */
-import { withUnsettledProperties } from '../../state/unsettled-properties.js';
+import { fsxRouteContext, routeKey } from '../../provisioning/fsx-route-tables.js';
+import { withUnsettledItems, withUnsettledProperties } from '../../state/unsettled-properties.js';
 import type { ResourceState } from '../../types/state.js';
 import { deepEqual, isReplacementOp, oldAndNewCopyDiffer } from './plan/classify.js';
 import type { CompletedOperation } from './types.js';
@@ -15,6 +16,7 @@ const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 export class RevertWriteMarks {
   private readonly pending = new Map<string, Set<string>>();
   private readonly addressed = new Map<string, string>();
+  private readonly routes = new Map<string, ReadonlyMap<string, readonly string[]>>();
   private readonly sent = new Set<string>();
   private readonly written = new Set<string>();
   private readonly admitted = new Set<string>();
@@ -57,6 +59,23 @@ export class RevertWriteMarks {
       for (const name of names) held.add(name);
       this.pending.set(op.logicalId, held);
       this.addressed.set(op.logicalId, record.physicalId);
+      if (
+        op.resourceType === 'AWS::FSx::FileSystem' &&
+        op.provisionedBy !== 'cc-api' &&
+        previous.resourceType === op.resourceType &&
+        record.resourceType === op.resourceType &&
+        previous.provisionedBy !== 'cc-api' &&
+        record.provisionedBy !== 'cc-api' &&
+        !twoCopies &&
+        !op.wasReplaced &&
+        !isReplacementOp(op)
+      ) {
+        const key = routeKey(before);
+        if (key && names.includes(key) && routeKey(now) === key) {
+          const ids = fsxRouteContext(previous)?.managed;
+          if (ids?.length) this.routes.set(op.logicalId, new Map([[key + '.RouteTableIds', ids]]));
+        }
+      }
     }
   }
 
@@ -81,13 +100,13 @@ export class RevertWriteMarks {
 
   /**
    * The revert passed its identity read, if it needs one: its keys join the overlay. True when that
-   * changed what a save writes (a copy only an earlier run re-created, #9445).
+   * changed what a save writes (a re-created copy or the routes this revert may restore).
    */
   admit(logicalId: string): boolean {
     if (this.admitted.has(logicalId)) return false;
     this.admitted.add(logicalId);
     const id = this.addressed.get(logicalId);
-    return id !== undefined && this.carried(logicalId, id);
+    return this.routes.has(logicalId) || (id !== undefined && this.carried(logicalId, id));
   }
 
   /** The save after `admit` failed: a second try must save again. */
@@ -126,7 +145,9 @@ export class RevertWriteMarks {
       if (record === undefined || record.physicalId !== this.addressed.get(logicalId)) continue;
       if (!this.admitted.has(logicalId) && this.carried(logicalId, record.physicalId)) continue;
       this.written.add(logicalId);
-      out[logicalId] = withUnsettledProperties(record, names);
+      const marked = withUnsettledProperties(record, names);
+      const routes = this.admitted.has(logicalId) && this.routes.get(logicalId);
+      out[logicalId] = routes ? withUnsettledItems(marked, routes) : marked;
     }
     return out;
   }

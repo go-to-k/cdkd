@@ -1,3 +1,5 @@
+import { restoredObservedContext } from './restored-observed-context.js';
+import { routeBaseline } from '../../provisioning/fsx-route-tables.js';
 import { marksNoEchoLeaf, pick, stringLeavesOf, withChangedKeys } from './replay-observed-bags.js';
 import { withoutRecreateMarkerTag } from './recreate-marker-tag.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
@@ -417,9 +419,24 @@ export async function withRefreshedObservedBaseline(
           held = withLeftovers(held, reported, 'earlier');
           return withLeftovers(settled, reported, 'earlier');
         };
+  const routes =
+    inPlace &&
+    record.resourceType === 'AWS::FSx::FileSystem' &&
+    routeBaseline(
+      record,
+      held,
+      forward?.observedProperties &&
+        !forward.observedBaselineRefused &&
+        isReadAlike(forward, record, refresh)
+        ? forward
+        : restored,
+      restored,
+      restoredObservedContext(restored, forward, refresh.op).fsxRoutes?.attempts
+    );
+  if (routes) held = routes(held);
   const { baseline: baselineRead, kept } = await baselineAfterRevert({
     logicalId: refresh.op.logicalId,
-    record,
+    record: routes ? { ...record, properties: routes(record.properties) } : record,
     earlier: record.observedProperties && withoutRedacted(record.observedProperties),
     proof: restored.observedProperties,
     reverted: inPlace ? [...revertedBags(refresh), ...(prior?.later ?? [])] : [],

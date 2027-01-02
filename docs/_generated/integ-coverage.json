@@ -4842,6 +4842,7 @@
         "rollback-minted-id-survivor",
         "rollback-replay-effective-props",
         "rollback-skip-delete-first",
+        "schema-v19-to-v20-migration",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
@@ -5276,6 +5277,9 @@
         ],
         "rollback-skip-delete-first": [
           "l2"
+        ],
+        "schema-v19-to-v20-migration": [
+          "l1"
         ],
         "sg-circular-dependency": [
           "l2"
@@ -6034,6 +6038,7 @@
         "rollback-skip-delete-first",
         "rtbfabric-link-update",
         "sagemaker-domain-vpc",
+        "schema-v19-to-v20-migration",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
         "sg-ingress-source-replacement",
@@ -6585,6 +6590,9 @@
         "sagemaker-domain-vpc": [
           "l1",
           "literal"
+        ],
+        "schema-v19-to-v20-migration": [
+          "l1"
         ],
         "sg-circular-dependency": [
           "l2"
@@ -7465,6 +7473,7 @@
         "rollback-skip-delete-first",
         "rtbfabric-link-update",
         "sagemaker-domain-vpc",
+        "schema-v19-to-v20-migration",
         "servicediscovery",
         "sg-circular-dependency",
         "sg-ingress-secret-source",
@@ -8106,6 +8115,9 @@
         "sagemaker-domain-vpc": [
           "l1",
           "literal"
+        ],
+        "schema-v19-to-v20-migration": [
+          "l1"
         ],
         "servicediscovery": [
           "l1"
@@ -10266,6 +10278,7 @@
         "fsx-ontap",
         "fsx-openzfs",
         "fsx-windows",
+        "schema-v19-to-v20-migration",
         "stack-copy-create-tokens",
         "tag-only-updates"
       ],
@@ -10280,6 +10293,9 @@
           "literal"
         ],
         "fsx-windows": [
+          "literal"
+        ],
+        "schema-v19-to-v20-migration": [
           "literal"
         ],
         "stack-copy-create-tokens": [
@@ -16426,6 +16442,7 @@
         "scheduler-custom-group",
         "schema-scalar-coerce",
         "schema-v11-to-v12-migration",
+        "schema-v19-to-v20-migration",
         "secret-derived-immutable-names",
         "secret-substring-literal",
         "secrets-dynamic-ref",
@@ -17079,6 +17096,9 @@
           "l1"
         ],
         "schema-v11-to-v12-migration": [
+          "l1"
+        ],
+        "schema-v19-to-v20-migration": [
           "l1"
         ],
         "secret-derived-immutable-names": [

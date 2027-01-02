@@ -174,6 +174,16 @@ cannot manage it, so cdkd's SDK provider is the only path for it.
   aliases read back as declared. A change to a property that cannot change is rejected, and the
   error points to `--replace`. That includes Windows `ActiveDirectoryId` and
   `PreferredSubnetId`, which no FSx API can change.
+- **Multi-AZ ONTAP and OpenZFS routes.** Omit `RouteTableIds` to leave
+  associations in place. An explicit list replaces only the associations
+  the stack manages. Use `[]` to clear those associations. For example, if
+  the stack managed A and someone added X, omitting the list and later
+  specifying B leaves B and X.
+  If older state cannot identify the managed routes, check the current
+  list in FSx. Omit the property to leave it alone. To take control of all
+  associations, first deploy exactly the current list (`[]` if empty).
+  Add or remove routes in the next deploy. This keeps a failed handover
+  from changing any routes.
 - **Windows auditing.** Removing `WindowsConfiguration.AuditLogConfiguration`
   disables file and file share auditing and clears the log destination if
   the saved template declared both audit levels. An imported value or a

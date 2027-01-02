@@ -75,7 +75,7 @@ export function putBackAfter(
               expectedRegion: ctx.region,
               markUnsettled,
               replayingState: true,
-              ...restoredObservedContext(restored),
+              ...restoredObservedContext(restored, current),
               recordedAttributes: current.attributes,
               recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
               ...update.shared,

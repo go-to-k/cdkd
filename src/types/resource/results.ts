@@ -38,6 +38,11 @@ interface ResourceUpdateResultBase
   extends EffectivePropertiesResult, NoEchoAttributesResult, SentTopLevelKeysResult {
   physicalId: string;
   wasReplaced: boolean;
+  retainedFsxRouteTableIds?: string[];
+  /** Compare only these associations when confirming an unsettled FSx write. */
+  fsxRouteScope?: ReadonlySet<string>;
+  /** Earlier route lists reconciled by this update, for its own capture only. */
+  fsxRouteAttempts?: readonly string[][];
   attributes?: Record<string, unknown>;
   /** Set only when provably nothing was sent; absent means "may have written". */
   sentNothing?: true;

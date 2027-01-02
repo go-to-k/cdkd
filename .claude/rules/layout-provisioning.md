@@ -1,16 +1,16 @@
 ---
-description: cdkd provisioning layout - registry, helpers, pre-flight tables, providers
+description: cdkd provisioning layout
 paths:
   - 'src/provisioning/**'
 ---
 
-# Key Files and Directories - src/provisioning
+# src/provisioning
 
 Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.md](provider-delete-path.md). Index: [code-layout.md](code-layout.md).
 
-## Important Files
+- **fsx-route-tables.ts** - Managed routes, rollback and drift.
 
-- **register-providers.ts** - Registers lazy **provider-classes.ts** exports. **rds-parameter-group-provider.ts**, **secretsmanager-secret-target-attachment-provider.ts**, **secretsmanager-{resource-policy,rotation-schedule}-provider.ts**, **lambda-{version,alias}-provider.ts**, **elbv2-listener-rule-emulator-provider.ts** (OIDC helpers: **elbv2/oidc-secret.ts**): emulator-only.
+- **register-providers.ts** - Lazy **provider-classes.ts** exports. **rds-parameter-group-provider.ts**, **secretsmanager-secret-target-attachment-provider.ts**, **secretsmanager-{resource-policy,rotation-schedule}-provider.ts**, **lambda-{version,alias}-provider.ts**, **elbv2-listener-rule-emulator-provider.ts** (OIDC helpers: **elbv2/oidc-secret.ts**): emulator-only.
 
 - **provider-registry.ts** - The ROUTING decision: Custom Resource -> CR provider; a `provisionedBy: 'cc-api'` record -> CC, STICKY unless `wouldReturnToSdkProvider` (also `cdkd diff`'s) says no (escapes: `STICKY_CC_MIGRATION_EXEMPT` in **provider-registry/sticky-exempt.ts**, read as TEXT by 2 generators, #2719; differing ids: strict normalizer, **sticky-exempt-physical-id.ts**, #5654); an SDK provider with no SDK-unwired property -> it; else -> CC, unless `NON_PROVISIONABLE` / `disableCcApiFallback` refuse. **DELETE logic too**, `integ-destroy`-scoped. Bodies: **provider-registry/** (#5835), same scope.
 

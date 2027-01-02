@@ -1,3 +1,4 @@
+import { fsxRouteContext } from '../../../provisioning/fsx-route-tables.js';
 import {
   heldBeforeAfterFailure,
   isReplacedEvidencePath,
@@ -20,10 +21,12 @@ export function unsettledObservedContext(
 export function recordObservedContext(
   unsettled: ReadonlySet<string>,
   currentResource: ResourceState,
-  resendKeys?: ReadonlySet<string>
+  resendKeys?: ReadonlySet<string>,
+  attempts?: readonly Readonly<Record<string, unknown>>[]
 ): {
   currentRecordObservedProperties?: Readonly<Record<string, unknown>>;
   recordedFsxAudit?: UpdateContext['recordedFsxAudit'];
+  fsxRoutes?: UpdateContext['fsxRoutes'];
   observedBeforeUpdate?: Readonly<Record<string, unknown>>;
   readModelOmittedKeys?: readonly string[];
 } {
@@ -39,6 +42,7 @@ export function recordObservedContext(
     const audit = windows?.['AuditLogConfiguration'] as Record<string, unknown> | undefined;
     return {
       ...unsettledObservedContext(unsettled, currentResource),
+      fsxRoutes: fsxRouteContext(currentResource, attempts),
       recordedFsxAudit:
         audit && !awsReadRecordedKeys?.includes('WindowsConfiguration')
           ? {

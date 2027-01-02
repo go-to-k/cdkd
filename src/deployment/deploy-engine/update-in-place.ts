@@ -1,3 +1,4 @@
+import { newFsxRoutes } from '../../provisioning/fsx-route-tables.js';
 import { updateCaptureContext } from './update-in-place/capture-context.js';
 import { updateLeavingSharedIds } from '../same-id-holder.js';
 import { ccBaselineOf } from '../complete-live-read.js';
@@ -488,7 +489,17 @@ export async function updateInPlace(
               ...sinks,
               ...(accepted.noteRequest && { noteRequest: accepted.noteRequest }),
               ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
-              ...recordObservedContext(unsettled, currentResource, resent?.keys),
+              ...recordObservedContext(
+                unsettled,
+                currentResource,
+                resent?.keys,
+                sentByFailedUpdates.length ? sentByFailedUpdates : resent?.attempts
+              ),
+              ...(resourceType === 'AWS::FSx::FileSystem' && {
+                noteFsxRouteAdoption: () => {
+                  engine.replacementRun.fsxRouteAdoptions.add(logicalId);
+                },
+              }),
               recordSecretProperties: secretPropertiesOf(currentResource.properties),
               ...removedReferentsContext(engine.stackRecordsView, currentResource),
               ...(unsettledItems.size > 0 && { unsettledItems }),
@@ -666,6 +677,7 @@ export async function updateInPlace(
         desired: updateProps,
         attemptedItems: unsettledItems,
         baseline: deployedBaseline(currentResource, updateProps, shownBefore ?? previousSettled),
+        fsxRouteScope: result.fsxRouteScope,
         heldNames: result.heldNames,
         keptMembers: result.keptMembers,
         sent: sentByFailedUpdates,
@@ -787,6 +799,13 @@ export async function updateInPlace(
       : nameGenerationField(replacedAtGeneration)),
     resourceType,
     properties: recordedProperties,
+    ...(resourceType === 'AWS::FSx::FileSystem' &&
+      resultProvisionedBy === 'sdk' &&
+      (result.wasReplaced
+        ? newFsxRoutes(recordedProperties)
+        : result.retainedFsxRouteTableIds && {
+            retainedFsxRouteTableIds: result.retainedFsxRouteTableIds,
+          })),
     ...acceptedCreateOnlyDropsField(
       recordedProperties,
       resourceType,
