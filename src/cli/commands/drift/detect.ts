@@ -488,28 +488,33 @@ export async function runDriftForStack(
           if (resource.resourceType !== MANAGED_POLICY_TYPE) {
             notComparedPolicyArns ??= notComparedManagedPolicyArns(state.resources, outcomes);
           }
-          await compareDriftReadback({
-            unreadableWriterStacks: unreadableStacksFor(crossStack, resource.resourceType),
-            region,
-            stackName,
-            resolvePrincipalUniqueId,
-            outcomes,
-            logger,
-            secretResolvers,
-            producerRegions,
-            stackSecretNames,
-            resource,
-            logicalId,
-            provider,
-            secrets,
-            printing,
-            aws,
-            readContext,
-            ...(readOnlyPathsLookup && { readOnlyPathsLookup }),
-            ...(writeOnlyPathsLookup && { writeOnlyPathsLookup }),
-            ...(notComparedPolicyArns && { notComparedPolicyArns }),
-            ownStackResources: state.resources,
+          const compared = await readAhead.compare(async () => {
+            const own: DriftOutcome[] = [];
+            await compareDriftReadback({
+              unreadableWriterStacks: unreadableStacksFor(crossStack, resource.resourceType),
+              region,
+              stackName,
+              resolvePrincipalUniqueId,
+              outcomes: own,
+              logger,
+              secretResolvers,
+              producerRegions,
+              stackSecretNames,
+              resource,
+              logicalId,
+              provider,
+              secrets,
+              printing,
+              aws,
+              readContext,
+              ...(readOnlyPathsLookup && { readOnlyPathsLookup }),
+              ...(writeOnlyPathsLookup && { writeOnlyPathsLookup }),
+              ...(notComparedPolicyArns && { notComparedPolicyArns }),
+              ownStackResources: state.resources,
+            });
+            return own;
           });
+          outcomes.push(...compared);
         } catch (err) {
           // Cloud Control can signal a missing READ handler by throwing instead of returning
           // undefined.

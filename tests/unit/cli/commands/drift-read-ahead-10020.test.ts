@@ -28,6 +28,7 @@ vi.mock('../../../../src/cli/commands/drift/read-ahead.js', async (importOrigina
       inTurn.value
         ? {
             read: (_id: string, _type: string, readNow: () => Promise<unknown>) => readNow(),
+            compare: (comparison: () => Promise<unknown>) => comparison(),
             idle: async () => {},
           }
         : actual.createReadAhead(...args),
@@ -66,6 +67,7 @@ type Behavior =
   | 'warnsOnce'
   | 'busyPartly'
   | 'busyPartlyThenThrottled'
+  | 'busyCompare'
   | 'busySlow';
 
 const BEHAVIORS: readonly Behavior[] = [
@@ -85,6 +87,7 @@ const BEHAVIORS: readonly Behavior[] = [
   'warnsOnce',
   'busyPartly',
   'busyPartlyThenThrottled',
+  'busyCompare',
   'busySlow',
 ];
 
@@ -125,6 +128,7 @@ function world(rows: readonly Row[]) {
       const answer = { Size: 1, Mode: 'on' };
       switch (row.behavior) {
         case 'clean':
+        case 'busyCompare':
           return answer;
         case 'drifted':
           return { ...answer, Size: 2 };
@@ -219,7 +223,22 @@ async function drift(rows: readonly Row[], readInTurn: boolean) {
     outputs: {},
     lastModified: 0,
   } as unknown as StackState;
-  const provider = { readCurrentState: read };
+  const provider = {
+    readCurrentState: read,
+    // A comparison's own lookup, which misreads the resource when it is throttled.
+    canonicalizeDriftPair: async (
+      _type: string,
+      baseline: Record<string, unknown>,
+      aws: Record<string, unknown>,
+      _properties: unknown,
+      resource: ResourceState
+    ) => {
+      const row = rows[Number(resource.physicalId.slice(1))];
+      if (row?.behavior !== 'busyCompare' || running() === 0) return { baseline, aws };
+      noteAcceptedCall({ clientName: 'X', commandName: 'GetX', error: throttle() });
+      return { baseline, aws: { ...aws, Size: 9 } };
+    },
+  };
   const report = await runDriftForStack(
     'S',
     'us-east-1',
@@ -290,7 +309,7 @@ describe('drift reads ahead (#10020)', () => {
     expect(new Set(run.started).size).toBe(60);
   });
 
-  it.each(['busyThrows', 'busySwallows', 'busyPartlyThenThrottled'] as const)(
+  it.each(['busyThrows', 'busySwallows', 'busyPartlyThenThrottled', 'busyCompare'] as const)(
     'compares every resource of a service that throttles parallel reads (%s)',
     async (behavior) => {
       const run = await drift(rowsOf(40, behavior), false);

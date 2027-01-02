@@ -27,6 +27,8 @@ interface StartedRead<R> {
 export interface ReadAhead<R> {
   /** The walk's read of `logicalId`, started earlier or now; its warnings print here, in order. */
   read(logicalId: string, resourceType: string, readNow: () => Promise<R>): Promise<R>;
+  /** Runs the comparison, and once more alone when one of its own calls failed beside early reads. */
+  compare<T>(comparison: () => Promise<T>): Promise<T>;
   /** Ends when the early reads the walk skipped have ended. */
   idle(): Promise<void>;
 }
@@ -90,7 +92,7 @@ export function createReadAhead<R>(
     const limit = limitOf(service);
     // Reads started under the same limit met the same throttle: they lower it once.
     const onSlowed = (): void => {
-      if (running > 1 && limit === limitOf(service)) {
+      if (limit === limitOf(service)) {
         serviceLimits.set(service, Math.max(1, Math.floor(limit / 2)));
       }
     };
@@ -120,6 +122,19 @@ export function createReadAhead<R>(
     await Promise.all([...early.values()].map((other) => other.read));
   };
 
+  /** A call sent again must not meet the throttle the early reads cause. */
+  const aloneIfUnsettled = async <T>(
+    first: EarlyRead<T>,
+    send: () => Promise<T>
+  ): Promise<EarlyRead<T>> => {
+    if (!first.unsettled) return first;
+    await idle();
+    const again = await readEarly(send);
+    // A provider that warns once per cause said it the first time.
+    if (again.unsettled && again.warnings.length === 0) again.warnings.push(...first.warnings);
+    return again;
+  };
+
   const settled = ({ outcome }: EarlyRead<R>): R => {
     if ('value' in outcome) {
       atOnce = Math.min(atOnce * 2, DRIFT_READS_AT_ONCE);
@@ -131,6 +146,13 @@ export function createReadAhead<R>(
 
   return {
     idle,
+    async compare(comparison) {
+      if (early.size === 0) return comparison();
+      const { outcome, warnings } = await aloneIfUnsettled(await readEarly(comparison), comparison);
+      for (const warning of warnings) getLogger().warn(warning);
+      if ('error' in outcome) throw outcome.error;
+      return outcome.value;
+    },
     async read(logicalId, resourceType, readNow) {
       const service = serviceOf(resourceType);
       const startedEarly = early.get(logicalId);
@@ -140,14 +162,7 @@ export function createReadAhead<R>(
       const alone = startedEarly === undefined && early.size === 0;
       let answer = await started.read;
       if (answer.throttled) atOnce = 1;
-      if (answer.unsettled && !alone) {
-        // The read sent again must not meet the throttle the early ones cause.
-        await idle();
-        const again = await readEarly(readNow);
-        // A provider that warns once per cause said it in the first read.
-        if (again.unsettled && again.warnings.length === 0) again.warnings.push(...answer.warnings);
-        answer = again;
-      }
+      if (!alone) answer = await aloneIfUnsettled(answer, readNow);
       for (const warning of answer.warnings) getLogger().warn(warning);
       return settled(answer);
     },
