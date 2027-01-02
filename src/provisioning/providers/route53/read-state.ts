@@ -116,6 +116,14 @@ function canonicalRecord(record: Record<string, unknown>): Record<string, unknow
       out['GeoProximityLocation'] = { ...geo, Bias: bias };
     }
   }
+  const alias = record['AliasTarget'];
+  if (isPlainRecord(alias) && typeof alias['DNSName'] === 'string') {
+    const name = normalizeRecordName(alias['DNSName']);
+    if (name !== alias['DNSName']) {
+      out ??= { ...record };
+      out['AliasTarget'] = { ...alias, DNSName: name };
+    }
+  }
   return out ?? record;
 }
 

@@ -203,6 +203,13 @@ export function glueTableRefFromPhysicalId(
   return physicalId.substring(firstPipe + 1);
 }
 
+/** CloudFormation's `Ref` has no trailing dot and is lower-case; an octal escape stays as declared. */
+function cfnRecordName(name: string): string {
+  // A reference to a secret is case-sensitive.
+  if (name.includes('{{resolve:')) return name;
+  return name.toLowerCase().replace(/\.$/, '');
+}
+
 /**
  * Anchor on recorded Type and Name like Route53Provider; an unanchored id can be the record name
  * itself and passes through.
@@ -227,7 +234,7 @@ export function recordSetRefFromPhysicalId(
   if (recordedName !== undefined && carriesSecretMask(recordedName)) return recordedName;
   if (recordedName === undefined) return undefined;
   return canonicalizeRoute53QueryName(name) === canonicalizeRoute53QueryName(recordedName)
-    ? name
+    ? cfnRecordName(name)
     : undefined;
 }
 
@@ -323,7 +330,9 @@ export function cfnRefValueFromPhysicalId(
     const parts = physicalId.split('|');
     if (parts.length === segmentSpec.arity) {
       const segment = parts[segmentSpec.index];
-      if (segment) return segment;
+      if (segment) {
+        return resourceType === 'AWS::Route53::RecordSet' ? cfnRecordName(segment) : segment;
+      }
     }
   }
   const arnAttributeKeys = REF_RETURNS_ARN_FROM_STATE.get(resourceType);
