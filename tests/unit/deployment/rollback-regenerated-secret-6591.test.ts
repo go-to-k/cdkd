@@ -257,7 +257,7 @@ describe('rollback of a regenerated secret (#6591)', () => {
         ops: [late],
         run: async () => {
           ran = true;
-          return { interrupted: false, movedUpstreams: [] };
+          return { interrupted: false, movedUpstreams: [], reverted: [] };
         },
       },
     });

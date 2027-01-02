@@ -930,11 +930,15 @@ describe('DeployEngine — create-first when a replacement moves its name (#3931
           'DELETE'
         );
 
-        const err = await provision(makeEngine(h, { recreateViaCcApi: true }), {
+        vi.useFakeTimers();
+        const provisioned = provision(makeEngine(h, { recreateViaCcApi: true }), {
           ...sameName,
           stateExtra: delivery,
           templateExtra: deliveryTemplate,
         });
+        await vi.advanceTimersByTimeAsync(300_000);
+        vi.useRealTimers();
+        const err = await provisioned;
 
         expect(err!.message).toContain('Failed to destroy old resource Fn (src-1)');
         expect(err!.message).not.toContain('still depend on it');

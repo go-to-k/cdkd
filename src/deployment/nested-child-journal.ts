@@ -61,6 +61,7 @@ import {
   segmentCleanupOptions,
 } from './rollback-executor/replay-moved-id-cleanup.js';
 import { journaledCopiesOf } from './rollback-executor/attempt-reads.js';
+import { childFailedOpPasses } from './nested-child-failed-passes.js';
 import { splitImportedOps, type RollbackJournalSegment } from '../types/rollback-journal.js';
 import {
   STATE_SCHEMA_VERSION_CURRENT,
@@ -816,37 +817,37 @@ async function revertNestedChildScoped(args: {
                       }
                     ),
                   };
-                  const below =
-                    failed &&
-                    (await withPrintingSecrets(
-                      journaledOrphanPrintingBag(failed, stateResources),
-                      () =>
-                        replayFailedOperations(
-                          failed,
-                          stateResources,
+                  const { late, counts } = await childFailedOpPasses(
+                    failed ?? [],
+                    split.replay,
+                    stateResources,
+                    revisionMoves,
+                    async (ops, unrestoredReplacements) => {
+                      const below = await withPrintingSecrets(
+                        journaledOrphanPrintingBag(ops, stateResources),
+                        () =>
+                          replayFailedOperations(ops, stateResources, childStackName, execCtx, {
+                            ...options,
+                            ...(unrestoredReplacements && { unrestoredReplacements }),
+                          })
+                      );
+                      if (!saver.persisted()) await save();
+                      const ids = new Set(ops.map((op) => op.logicalId));
+                      if (saved() && (await evidence.saveReads((id) => ids.has(id)))) {
+                        await dropHandledChildFailedOps({
+                          stateBackend: ctx.stateBackend,
                           childStackName,
-                          execCtx,
-                          options
-                        )
-                    ));
-                  if (below && !saver.persisted()) await save();
-                  if (
-                    below &&
-                    saver.persisted() &&
-                    !displacedUnsaved &&
-                    (await evidence.saveReads((id) => failed.some((op) => op.logicalId === id)))
-                  ) {
-                    await dropHandledChildFailedOps({
-                      stateBackend: ctx.stateBackend,
-                      childStackName,
-                      region,
-                      segment,
-                      ops: failed,
-                      result: below,
-                      entries: failedOps.entries,
-                      logger,
-                    });
-                  }
+                          region,
+                          segment,
+                          ops,
+                          result: below,
+                          entries: failedOps.entries,
+                          logger,
+                        });
+                      }
+                      return below;
+                    }
+                  );
                   const replayed = await withPrintingSecrets(
                     journaledOrphanPrintingBag(
                       completedReplayEntries(split.replay),
@@ -856,13 +857,14 @@ async function revertNestedChildScoped(args: {
                       replayRollback(split.replay, stateResources, childStackName, execCtx, {
                         ...options,
                         failedOperations: segment.failedOperations,
+                        ...late,
                       })
                   );
                   for (const [id, below] of inner.settled) settledBelow.set(id, below);
                   return {
                     ...replayed,
-                    failures: replayed.failures + (below?.failures ?? 0),
-                    warnings: replayed.warnings + (below?.warnings ?? 0) + inner.warnings,
+                    failures: replayed.failures + counts.failures,
+                    warnings: replayed.warnings + counts.warnings + inner.warnings,
                   };
                 })
               )

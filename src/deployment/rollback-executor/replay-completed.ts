@@ -12,7 +12,7 @@ import {
   type NewCopyReaders,
   type ReplayDeferral,
   settleHeldNewCopy,
-  settledReadersWhy,
+  keptWhileRead,
 } from './replay-scope.js';
 import { newMovedIdCleanupQueue, runMovedIdCleanups } from './replay-moved-id-cleanup.js';
 import { readyMovedIdCleanups } from './ready-moved-id-cleanups.js';
@@ -81,7 +81,6 @@ import {
   REVERSAL_ACTIONS,
   settleLostCopyRevert,
   settlesMismatchSkip,
-  stringDependencies,
   warnListedReaders,
 } from './replay-completed-settle.js';
 
@@ -89,6 +88,8 @@ export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
 import type { ReplayRollbackOptions } from './replay-options.js';
 import { type RunAgain, ReplayEdges, runWaveSteps, waveFrom } from './replay-wave.js';
+import { withRevertsAhead } from './reverts-ahead.js';
+import { RevertsAheadRun } from './reverts-ahead-run.js';
 import { sharedSaves } from './shared-saves.js';
 import { newCopyKept, PendingReversalStamps, reversalFact } from './reversal-stamp.js';
 import { noteRestoredMarkedCopy } from './replay-failed-skips.js';
@@ -202,10 +203,14 @@ export async function replayRollbackUnbound(
   const order = heldOrder(options.heldForNewer, options.heldRun, stepArgs);
   // Nothing held: the count comes before any warning the order gives, as with no holds.
   if (!sweepOnly && !order.holding) rollbackStarted(ctx, stackName, operations, undefined);
-  const steps = replaySteps(...stepArgs, (first, then) => {
-    edges.add(first, then);
-    order.onEdge(first, then);
-  });
+  const ahead = options.lateFailedOps?.ahead;
+  const steps = withRevertsAhead(
+    replaySteps(...stepArgs, (first, then) => {
+      edges.add(first, then);
+      order.onEdge(first, then);
+    }),
+    ahead
+  );
   const heldForNewer = order.held();
   if (heldForNewer !== undefined) result.heldForNewer = heldForNewer;
   // A failed op only the run holds: its copy stays live, seeded as the failed pass seeds one.
@@ -393,7 +398,7 @@ export async function replayRollbackUnbound(
   ): string[] {
     return [
       ...new Set(
-        [...failedOps]
+        [...failedOps, ...aheadRun.pending()]
           .filter(
             (failed) =>
               failed !== target &&
@@ -617,7 +622,7 @@ export async function replayRollbackUnbound(
     // record neither version.
     const leftForRerun = new Set([
       ...[...failedOps].filter((f) => !supersededSkips.has(f)).map((failed) => failed.logicalId),
-      ...(options.heldReaders ?? []),
+      ...aheadRun.stillHeld(options.heldReaders),
       ...(heldForNewer ?? []),
     ]);
     const { repoint, ambiguous, nested } = readersToRepoint(
@@ -685,8 +690,7 @@ export async function replayRollbackUnbound(
     (f) => !heldForNewer?.has(f.logicalId)
   );
   const opIds = new Set(operations.map((o) => o.logicalId));
-  // A split reversal's `recreate` part may defer to `delete-new`, so having started is not having
-  // run.
+  // Not when started: a split reversal's `recreate` part may defer to `delete-new`.
   const reversalRan = new Set<string>();
   const runReadyLate = async (all: boolean): Promise<void> => {
     if (lateQueue.length === 0 || options.lateFailedOps === undefined) return;
@@ -699,16 +703,14 @@ export async function replayRollbackUnbound(
         !reads(f, unrestored) &&
         (all ||
           (!reads(f, waiting) &&
-            // Its own dependencies too: their outcome decides whether it is held (#9401).
-            [
-              ...(options.lateFailedOps?.awaits?.get(f) ?? []),
-              ...stringDependencies(f.previousState?.dependencies),
-            ].every((id) => !opIds.has(id) || reversalRan.has(id))))
+            aheadRun
+              .waitsFor(f, options.lateFailedOps?.awaits)
+              .every((id) => !opIds.has(id) || reversalRan.has(id))))
     );
     if (all) {
       for (const f of lateQueue.filter((op) => !ready.includes(op))) {
         ctx.logger.warn(
-          safeMsg`Rollback: ${shownLogicalId(f.logicalId)}${options.lateFailedOps?.awaits?.has(f) ? ' is not reverted' : ', which the failed deploy had deleted, is not re-created'} until the secret it reads is restored, which generates a new value. Run the rollback again once the secret's failure above is fixed, or pass --orphan with the logical id of the secret to leave the secret as it is.`
+          safeMsg`Rollback: ${shownLogicalId(f.logicalId)}${options.lateFailedOps?.awaits?.has(f) || ahead?.has(f) ? ' is not reverted' : ', which the failed deploy had deleted, is not re-created'} until the secret it reads is restored, which generates a new value. Run the rollback again once the secret's failure above is fixed, or pass --orphan with the logical id of the secret to leave the secret as it is.`
         );
         // Counted, so the caller keeps the journal entry that re-creates it.
         result.failures++;
@@ -722,7 +724,17 @@ export async function replayRollbackUnbound(
     const ran = await options.lateFailedOps.run(ready, new Map(unrestoredCopies));
     for (const id of ran.movedUpstreams) reversalUpstreams.add(id);
     if (ran.interrupted) result.interrupted = true;
+    await aheadRun.lateRan(ready, ran);
   };
+  const aheadRun = new RevertsAheadRun({
+    ahead,
+    lateQueue,
+    result,
+    stateResources,
+    where: { stackName, ctx, failedOps },
+    interrupted: () => result.interrupted || options.isInterrupted?.() === true,
+    runOp: (op, counts, again) => runOp(op, undefined, counts, again),
+  });
   const early = readyMovedIdCleanups(movedIdCleanups, {
     ...cleanupScope,
     stepSaved: options.stepSaved,
@@ -778,6 +790,7 @@ export async function replayRollbackUnbound(
     }
     if (heldForNewer?.has(op.logicalId) === true) continue;
     await runReadyLate(false);
+    await aheadRun.beforeStep(op);
     if (result.interrupted) break;
     await sweepReaders();
     if (result.interrupted) break;
@@ -788,9 +801,11 @@ export async function replayRollbackUnbound(
     }
     // A late failed op or a moved-id cleanup may have to run between any two steps.
     const wave =
-      lateQueue.length > 0 || movedIdCleanups.pending.length > 0
+      movedIdCleanups.pending.length > 0
         ? []
-        : waveFrom(steps, at, waveScope);
+        : lateQueue.length === 0
+          ? waveFrom(steps, at, waveScope)
+          : aheadRun.waveOf(waveFrom(steps, at, waveScope));
     if (wave.length > 1) {
       const allRan = await runWaveSteps(
         wave,
@@ -803,8 +818,9 @@ export async function replayRollbackUnbound(
           early.stepDone(member);
           pendingOps.delete(member.logicalId);
           if (member.changeType === 'CREATE') return runCreate(member, counts, again);
-          await runOp(member, undefined, counts, again);
+          const end = await aheadRun.run(member, counts, again);
           reversalRan.add(member.logicalId);
+          return end;
         }
       );
       if (!allRan) {
@@ -870,23 +886,7 @@ export async function replayRollbackUnbound(
         leftLive.wait(op, pending);
       } else if (pending?.keep !== undefined && usedByFailedRevert(op)) {
         const readers = newCopyReaders(op, true);
-        const orphaned = readers.settledOrphaned ?? [];
-        const kept = [
-          ...(readers.settledStarted ?? []),
-          ...(readers.settledHeldKeys ?? []),
-          ...(readers.settledListed ?? []),
-          ...(readers.settledKept ?? []),
-          ...(readers.settledLeftLive ?? []),
-          ...(readers.settledAttempting ?? []),
-        ];
-        await pending.keep(
-          orphaned.length > 0
-            ? safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${orphaned.length === 1 ? 'uses' : 'use'} it`
-            : kept.length > 0
-              ? safeMsg`${readers.settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${readers.settled.length === 1 ? 'uses' : 'use'} it`
-              : 'a resource that references it did not revert',
-          readers.credentialHold?.()
-        );
+        await pending.keep(keptWhileRead(readers), readers.credentialHold?.());
       } else if (pending !== undefined) {
         if (pending.keep !== undefined || !(await leftLive.holdOrWait(op, pending))) {
           await leftLive.finish(op, pending);
@@ -894,12 +894,13 @@ export async function replayRollbackUnbound(
       }
       continue;
     }
-    await runOp(op);
+    await aheadRun.run(op);
     reversalRan.add(op.logicalId);
   }
   // Set it here too: with every step done, nothing else tells the caller to keep the journal.
   if (lateQueue.length > 0 && options.isInterrupted?.()) result.interrupted = true;
   if (!result.interrupted) await runReadyLate(true);
+  await aheadRun.end();
   if (!result.interrupted) await sweepReaders();
   // A re-run reads this op as done and would never delete the pending new copy: record it as
   // superseded or delete it now.

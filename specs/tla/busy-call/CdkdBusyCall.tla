@@ -12,13 +12,15 @@
      src/provisioning/providers/firehose/encryption.ts
      src/provisioning/cloud-control/update-conflict-resend.ts
      src/provisioning/providers/acm-certificate/shared.ts
+     src/deployment/dependent-release-wait.ts
 
    Reads = FALSE is #9927: `resendOnConflict` for a Cloud Control create (an
    AppConfig deployment in an environment that runs another).  It reads nothing,
    and waits twice as long after each refusal, as CloudFormation does.  It is
    also #9994: `sendCertificateDelete`, a delete ACM refuses with
    ConflictException while it works on the certificate (measured to clear in
-   18 s).
+   18 s), and #10014: `deleteOnceReleased`, a Cloud Control delete refused
+   with ResourceConflict (an EKS cluster with an update in progress).
 
    Code map:
      Send     `sendWhenSettled`: the call; a refusal is final once `resends`

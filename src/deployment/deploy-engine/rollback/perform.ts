@@ -19,6 +19,7 @@ import {
 } from '../../rollback-executor/plan.js';
 import { hasLeftCopies, type RevisionMoves } from '../../rollback-executor/revision-readers.js';
 import type { LateFailedOpsRun } from '../../rollback-executor/replay-completed.js';
+import { revertedIds } from '../../rollback-executor/replay-completed-settle.js';
 import type { UnrestoredReplacements } from '../../rollback-executor/unrestored-replacements.js';
 import { snapshotSurvivorIdentities } from '../../rollback-executor/replaced-survivor.js';
 import type { RolledBackCreate } from '../../../state/name-generation.js';
@@ -58,6 +59,7 @@ import {
 import { dropHeldSuperseded } from '../../superseded-resources.js';
 import { withPrintingSecrets } from '../../resource-secrets-scope.js';
 import { handlerChanges } from '../../rollback-executor/failed-after-completed.js';
+import { revertsAhead, withOtherWaits } from '../../rollback-executor/reverts-ahead.js';
 import { completedReplayEntries } from '../../secret-name-needles.js';
 import type { ForeignHolding } from '../../rollback-executor/journaled-orphans.js';
 import { journalRecreateStamp } from '../../rollback-executor/recreate-stamp.js';
@@ -244,17 +246,18 @@ async function performRollbackBody(
   // One cleanup queue for both replays; dropHeldSuperseded must run before the replay moves
   // records.
   dropHeldSuperseded(previousState, stateResources);
+  const mayHold = (logicalId: string): boolean =>
+    unsettledRevert !== undefined &&
+    (unsettledRevert.stillRunning(logicalId) !== undefined ||
+      unsettledRevert.acceptedWrite?.(logicalId) === true ||
+      unsettledRevert.runMarks(logicalId).names.size > 0);
   const cleanup = segmentCleanupOptions(true, supersededHost, previousState, {
     failedOperations,
     journaled: journaledCopiesOf([
       ...(deps.ccCreateSegments?.() ?? []),
       { operations: completedOperations, failedOperations },
     ]),
-    mayHold: (logicalId) =>
-      unsettledRevert !== undefined &&
-      (unsettledRevert.stillRunning(logicalId) !== undefined ||
-        unsettledRevert.acceptedWrite?.(logicalId) === true ||
-        unsettledRevert.runMarks(logicalId).names.size > 0),
+    mayHold,
   });
   const resolvers = resolversBeforeCompleted(completedOperations, stateResources);
   // stateResources is the deploy's live bag, already a source; rows this rollback adds are not.
@@ -311,11 +314,20 @@ async function performRollbackBody(
   // A re-create whose producer a completed op's reversal may re-create must run after that replay.
   const lateOps = failedOpsAfterCompleted(orphanOps, completedOperations);
   const firstOps = orphanOps.filter((op) => !lateOps.includes(op));
-  const awaitsHandler = handlerChanges(
-    failedOperations.filter((_, i) => !orphanIndexes.includes(i)),
-    stateResources,
-    completedOperations
+  const ownUpdates = failedOperations.filter((_, i) => !orphanIndexes.includes(i));
+  const handlers = handlerChanges(ownUpdates, stateResources, completedOperations);
+  const ahead = withOtherWaits(
+    revertsAhead(
+      ownUpdates.filter((op) => mayHold(op.logicalId)),
+      stateResources,
+      completedOperations
+    ),
+    handlers
   );
+  const awaitsHandler = new Map<FailedOperation, ReadonlySet<string>>([
+    ...handlers,
+    ...[...ahead].map(([op, reverts]) => [op, reverts.awaits] as const),
+  ]);
   const awaitingIndexes = failedOperations.flatMap((op, i) => (awaitsHandler.has(op) ? [i] : []));
   const { result, failed, unsettled, run } = await withNestedRevertRun(
     runId,
@@ -347,7 +359,11 @@ async function performRollbackBody(
             })
         );
         lateRuns.push({ ops, result: late });
-        return { interrupted: late.interrupted, movedUpstreams: late.movedUpstreams ?? [] };
+        return {
+          interrupted: late.interrupted,
+          movedUpstreams: late.movedUpstreams ?? [],
+          reverted: revertedIds(ops, late),
+        };
       };
       const mergeFailed = (
         first: FailedOpReplayResult | undefined
@@ -462,7 +478,11 @@ async function performRollbackBody(
           }
         );
         customRuns.push(run);
-        return { interrupted: run.interrupted, movedUpstreams: [] };
+        return {
+          interrupted: run.interrupted,
+          movedUpstreams: [],
+          reverted: run.handled.map((i) => failedOperations[i]!.logicalId),
+        };
       };
       const runLate = async (
         ops: FailedOperation[],
@@ -474,7 +494,11 @@ async function performRollbackBody(
           recreates.length > 0 ? await replayLateRecreates(recreates, unrestored) : undefined;
         if (custom.length === 0 || first?.interrupted === true) return first!;
         const then = await revertAfterHandler(custom, unrestored);
-        return { ...then, movedUpstreams: first?.movedUpstreams ?? [] };
+        return {
+          ...then,
+          movedUpstreams: first?.movedUpstreams ?? [],
+          reverted: [...(first?.reverted ?? []), ...then.reverted],
+        };
       };
       const lateAll = [...lateOps, ...awaitsHandler.keys()];
       const restoredAt = regeneratedRevision();
@@ -500,7 +524,7 @@ async function performRollbackBody(
             reversalUpstreams: failedFirst?.movedUpstreams ?? [],
             heldReaders: heldFromSweep(lateAll, failedOperations, stateResources),
             ...(lateAll.length > 0 && {
-              lateFailedOps: { ops: lateAll, run: runLate, awaits: awaitsHandler },
+              lateFailedOps: { ops: lateAll, run: runLate, awaits: awaitsHandler, ahead },
             }),
             ...cleanup,
           })

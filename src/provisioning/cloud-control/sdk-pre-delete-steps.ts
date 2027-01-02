@@ -1,4 +1,5 @@
 /** Load provider modules on demand; a step makes no AWS call for a record or stack it cannot touch. */
+import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { DeleteContext } from '../region-check.js';
 import type { ResourceDeleteResult, ResourceProvider } from '../../types/resource.js';
@@ -36,7 +37,10 @@ function ccRegion(args: CcDeleteStepArgs): Promise<string> {
   );
 }
 
-export function isCcDeleteRefusal(error: unknown, text: RegExp): boolean {
+export function isCcDeleteRefusal(
+  error: unknown,
+  text: RegExp
+): error is CloudControlOperationFailedError {
   return (
     error instanceof CloudControlOperationFailedError &&
     error.ccOperation === 'DELETE' &&
@@ -223,6 +227,8 @@ export const namespaceSteps: CcDeleteAround = async (args, deleteViaCc) => {
       isInterrupted: watch.isInterrupted,
       onInterrupted: watch.onInterrupted,
     });
+  } catch (error) {
+    throw isCcDeleteRefusal(error, NAMESPACE_HAS_SERVICES) ? markNonRetryable(error) : error;
   } finally {
     watch.dispose();
   }

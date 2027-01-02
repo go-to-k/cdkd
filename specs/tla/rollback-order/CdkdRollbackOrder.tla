@@ -241,7 +241,10 @@
          handler an op here changed runs there too, right after those ops'
          steps (failed-after-completed.ts `handlerChanges`, #9329), and so does an
          Update whose role's policy an op here changed, unless its attempt may
-         read the new copy of a replacement here (#9947).  A skip-mismatch op
+         read the new copy of a replacement here (#9947).  An Update whose old
+         record reaches in-place reverts here runs right after those, which lead
+         the order with all they wait for (reverts-ahead.ts `revertsAhead`,
+         #10010, CdkdFailedUpdateOrder.tla).  A skip-mismatch op
          (a record no scenario kind here produces) orders its readers after
          its step too (replay-order.ts, #7746): the replay may re-read it as
          restored and rebuild its move (CdkdSegments.tla).
@@ -252,7 +255,9 @@
          (one object under two ids, a slot given up and taken back, a literal name, a policy
          name, a secret's first reader) is pinned by tests/unit rollback-waves-9995.
          A step refused beside an unfinished earlier one runs again behind it (runWaveSteps):
-         the same step, longer running, since what waits for it still waits.
+         the same step, longer running, since what waits for it still waits.  One refused
+         ahead of a failed Update runs behind it, with what waits for it
+         (CdkdFailedUpdateOrder.tla).
      A3  A failed deploy journals no DELETE op: template removals run only in
          the post-success cleanup pass (execute.ts#executeDeploymentBody), and a journaled one
          classifies 'unrecoverable-delete' (classify.ts#classifyRollbackOp).

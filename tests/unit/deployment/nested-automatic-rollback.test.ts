@@ -210,7 +210,7 @@ const EXPECTED: Record<string, { fail: string } & Record<Next, string>> = {
   },
   'update applied, depth 1': {
     fail:
-      'fails; wrote /a=two /x=bad /x=one /a=one; holds /a=one /x=one; journals Parent | diff nothing',
+      'fails; wrote /a=two /x=bad /a=one /x=one; holds /a=one /x=one; journals Parent | diff nothing',
     previous:
       'ok; wrote nothing; holds /a=one /x=one; journals none | ok; wrote nothing; holds /a=one /x=one; journals none',
     failed:
@@ -224,7 +224,7 @@ const EXPECTED: Record<string, { fail: string } & Record<Next, string>> = {
   },
   'update applied, depth 2': {
     fail:
-      'fails; wrote /a=two /x=bad /x=one /a=one; holds /a=one /x=one; journals Parent Parent~Child | diff nothing',
+      'fails; wrote /a=two /x=bad /a=one /x=one; holds /a=one /x=one; journals Parent Parent~Child | diff nothing',
     previous:
       'ok; wrote nothing; holds /a=one /x=one; journals none | ok; wrote nothing; holds /a=one /x=one; journals none',
     failed:
@@ -238,7 +238,7 @@ const EXPECTED: Record<string, { fail: string } & Record<Next, string>> = {
   },
   'update applied, masked parameter': {
     fail:
-      'fails; wrote /s=second /a=two /x=bad /x=one /a=one /s=first; holds /a=one /x=one; journals Parent | diff nothing',
+      'fails; wrote /s=second /a=two /x=bad /a=one /x=one /s=first; holds /a=one /x=one; journals Parent | diff nothing',
     previous:
       'ok; wrote nothing; holds /a=one /x=one; journals none | ok; wrote nothing; holds /a=one /x=one; journals none',
     failed:

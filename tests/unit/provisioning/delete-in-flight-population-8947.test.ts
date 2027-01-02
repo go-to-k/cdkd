@@ -108,6 +108,7 @@ const WAITS: Record<string, WaitClass> = {
       `${P}ec2/security-group.ts#deleteSecurityGroup`,
       `${P}ec2/subnet-attributes.ts#deleteSubnet`,
       `${P}ec2/vpc.ts#deleteVpc`,
+      `${P}ecs/cluster-task-definition.ts#deleteClusterAfterItsTasks`,
       `${P}efs/file-system.ts#deleteFileSystem`,
       `${P}eventbridge-bus-delete.ts#deleteBusOnceManagedRulesClear`,
       `${P}firehose/encryption.ts#sendWhenSettled`,

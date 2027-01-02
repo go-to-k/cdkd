@@ -648,7 +648,7 @@ export async function deleteSupersededEntry(
     const attempt = input.removeProtection === true ? () => runDeleteAttempt(true, send) : send;
     result = await input.withDeadline(deletionContext, () =>
       input.once === true
-        ? endingReleaseWaits(input.stop, attempt, stillOursBy(judge))
+        ? endingReleaseWaits(input.stop, attempt, stillOursBy(judge), undefined, false)
         : retryWhileInUse(attempt, input.stop, judge)
     );
   } catch (error) {

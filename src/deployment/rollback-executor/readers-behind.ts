@@ -21,7 +21,7 @@ export function warnIfReaderBehind(
 }
 
 /**
- * Failed updates revert before the completed ops. Waiting for a nested stack instead would delete
+ * Failed updates revert before the completed ops, or from inside that replay, which warns itself. Waiting for a nested stack instead would delete
  * what it created while the failed update may still use it. `restoredAt` is the regenerated
  * revision after they were reverted.
  */

@@ -107,7 +107,7 @@ describe("a late re-create waits for its producer's reversal to run (#7725 final
     } as unknown as Failed;
     const run = vi.fn(() => {
       calls.push('late C');
-      return Promise.resolve({ interrupted: false, movedUpstreams: [] });
+      return Promise.resolve({ interrupted: false, movedUpstreams: [], reverted: [] });
     });
     await replayRollback(ops, state, 'S', ctx, { lateFailedOps: { ops: [failedC], run } });
     expect(run).toHaveBeenCalledOnce();
