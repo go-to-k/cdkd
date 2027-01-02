@@ -677,7 +677,7 @@ echo "    OK: drift --revert restored the view Description, definition unchanged
 assert_db_location() { # usage: assert_db_location <label> <regex>
   local live
   live="$(aws glue get-database --name "${UNNAMED_DB_NAME}" --region "${REGION}" --output json \
-    | jq -r '.Database.LocationUri // "<none>"')" || { echo "FAIL: $1: could not read ${UNNAMED_DB_NAME}" >&2; exit 1; }
+    | jq -r '.Database.LocationUri // "<none>"')" || return 1
   if ! [[ "${live}" =~ $2 ]]; then
     echo "FAIL: $1: LocationUri of ${UNNAMED_DB_NAME} is '${live}', expected $2 (#10022)" >&2
     exit 1

@@ -37,7 +37,7 @@ cleanup() {
   (
     set +eu
     if [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
-      node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+      node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
     fi
     if [ -n "${WORK_DIR}" ]; then rm -rf "${WORK_DIR}"; fi
     :
