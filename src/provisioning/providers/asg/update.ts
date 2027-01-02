@@ -31,6 +31,7 @@ import { runInstanceRefresh, runningRefreshOf, selectInstanceRefresh } from './i
 import { markRefusedBeforeApplying } from '../../../deployment/prior-attempt-scope.js';
 import { launchTemplateRefusal, mixedInstancesPolicyFromReadback } from './core.js';
 import { keptFields } from '../../kept-list-members.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 
 export async function update(
   this: ASGProvider,
@@ -41,6 +42,7 @@ export async function update(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
+  properties = withoutRefusedEmptyLists(resourceType, properties, 'update');
   const startedAt = Date.now();
   properties = withRemovalDefaults(
     this.removalDefaults,

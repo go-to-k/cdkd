@@ -12,6 +12,7 @@ import type { UpdateContext, SecretMasker } from '../../../types/resource.js';
 import type { VectorIndexPlan } from '../../dynamodb-vector-indexes.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
 import { sseSpecificationToSend } from './table-helpers.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 
 export async function applySseAndDeletionProtectionUpdates(
   this: DynamoDBTableProvider,
@@ -243,8 +244,12 @@ export async function applyIndexUpdates(
       physicalId,
       resourceType,
       logicalId,
-      previousProperties['GlobalSecondaryIndexes'] as GlobalSecondaryIndex[] | undefined,
-      properties['GlobalSecondaryIndexes'] as GlobalSecondaryIndex[] | undefined,
+      withoutRefusedEmptyLists(resourceType, previousProperties, 'update')[
+        'GlobalSecondaryIndexes'
+      ] as GlobalSecondaryIndex[] | undefined,
+      withoutRefusedEmptyLists(resourceType, properties, 'update')['GlobalSecondaryIndexes'] as
+        | GlobalSecondaryIndex[]
+        | undefined,
       properties['AttributeDefinitions'] as AttributeDefinition[] | undefined,
       gsiHandledByBillingFlip,
       currentLiveIndexNames,

@@ -2,7 +2,7 @@
   "summary": {
     "targetCount": 28,
     "nestedKeyCount": 1540,
-    "wholeDeliveredPathCount": 772,
+    "wholeDeliveredPathCount": 785,
     "shapeClean": 182,
     "shapeHandled": 50,
     "shapeAllowListed": 8,
@@ -1428,7 +1428,20 @@
         "ReplicationConfiguration.Rules.Filter.TagFilter.Key",
         "ReplicationConfiguration.Rules.Filter.TagFilter.Value",
         "Tags.Key",
-        "Tags.Value"
+        "Tags.Value",
+        "WebsiteConfiguration.ErrorDocument",
+        "WebsiteConfiguration.IndexDocument",
+        "WebsiteConfiguration.RedirectAllRequestsTo",
+        "WebsiteConfiguration.RedirectAllRequestsTo.HostName",
+        "WebsiteConfiguration.RedirectAllRequestsTo.Protocol",
+        "WebsiteConfiguration.RoutingRules",
+        "WebsiteConfiguration.RoutingRules.RedirectRule.HostName",
+        "WebsiteConfiguration.RoutingRules.RedirectRule.HttpRedirectCode",
+        "WebsiteConfiguration.RoutingRules.RedirectRule.Protocol",
+        "WebsiteConfiguration.RoutingRules.RedirectRule.ReplaceKeyPrefixWith",
+        "WebsiteConfiguration.RoutingRules.RedirectRule.ReplaceKeyWith",
+        "WebsiteConfiguration.RoutingRules.RoutingRuleCondition.HttpErrorCodeReturnedEquals",
+        "WebsiteConfiguration.RoutingRules.RoutingRuleCondition.KeyPrefixEquals"
       ],
       "shapeEntries": [
         {

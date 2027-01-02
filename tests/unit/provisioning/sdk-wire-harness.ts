@@ -5,6 +5,8 @@ import { MEMBER_RENAMES, type TypeRenames } from './sdk-wire-member-renames.js';
 import { CALL_ROOTS, type CommandRoot } from './sdk-wire-call-roots.js';
 import { SDK_UNMODELLED_NESTED_PATHS } from '../../../src/provisioning/sdk-unmodelled-nested-paths.js';
 import { describeRevertReadback } from './sdk-wire-revert-readback.js';
+import { EMPTY_LIST_SENDS } from './sdk-wire-empty-lists.js';
+import { REFUSED_EMPTY_LISTS } from '../../../src/provisioning/refused-empty-lists.js';
 import {
   REFUSE_CREATE_EXEMPT_FILE,
   REFUSE_CREATE_UNWIRED,
@@ -618,6 +620,26 @@ const inputsOf = new WeakMap<Outcome, string[]>();
 
 export function inputsOfOutcome(outcome: Outcome): readonly string[] {
   return inputsOf.get(outcome) ?? [];
+}
+
+/** `Command member.path[]` of every empty list an outcome sent. */
+function emptyListsOn(outcome: Outcome): Set<string> {
+  const found = new Set<string>();
+  const walk = (command: string, value: unknown, at: string): void => {
+    if (Array.isArray(value)) {
+      if (value.length === 0) found.add(`${command} ${at}`);
+      for (const entry of value) walk(command, entry, `${at}[]`);
+    } else if (value !== null && typeof value === 'object') {
+      for (const [key, member] of Object.entries(value)) {
+        walk(command, member, at === '' ? key : `${at}.${key}`);
+      }
+    }
+  };
+  for (const line of inputsOfOutcome(outcome)) {
+    const [command, input] = JSON.parse(line) as [string, unknown];
+    walk(command, input, '');
+  }
+  return found;
 }
 
 const errorsOf = new WeakMap<Outcome, unknown>();
@@ -1425,6 +1447,63 @@ export function describeWireCases(cases: TypeCase[]): void {
       // Long timeout: combined removals run three updates per member pair, slow for large bags on
       // loaded runners.
     }, 60_000);
+
+    it('creating with one list empty sends only the empty lists recorded for the type', async () => {
+      const sent = new Map<string, string>();
+      for (const { bag, arm } of t.bags) {
+        const provider = t.provider();
+        const emptiesOf = async (properties: Bag): Promise<Set<string>> => {
+          armFor({ arm: arm ?? t.arm, physicalId: t.physicalId }, {});
+          return emptyListsOn(
+            await record(() => provider.create('L', t.resourceType, structuredClone(properties)))
+          );
+        };
+        const always = await emptiesOf(bag);
+        for (const path of paths(bag)) {
+          const key = path[path.length - 1]!;
+          const value = (parentOf(bag, path) as Record<string | number, unknown>)[key];
+          if (!Array.isArray(value) || value.length === 0) continue;
+          const emptied = structuredClone(bag);
+          (parentOf(emptied, path) as Record<string | number, unknown>)[key] = [];
+          const own = [...(await emptiesOf(emptied))].filter((send) => !always.has(send));
+          if (own.length > 0) sent.set(schemaKey(path), own.join('; '));
+        }
+      }
+      const recorded = Object.keys(EMPTY_LIST_SENDS[t.resourceType] ?? {});
+      // A new row: measure that AWS takes the empty list, or add it to REFUSED_EMPTY_LISTS.
+      expect([...sent.keys()].filter((key) => !recorded.includes(key)).sort()).toEqual([]);
+      expect(recorded.filter((key) => !sent.has(key)).sort()).toEqual([]);
+    }, 60_000);
+
+    it.each((REFUSED_EMPTY_LISTS[t.resourceType]?.update ?? []).map((row) => ({ row })))(
+      'adding $row empty on an update leaves the list out',
+      async ({ row }) => {
+        const top = row.split(/[.[]/)[0]!;
+        const sendsWith = async (emptied: boolean): Promise<string[]> => {
+          const { bag, arm } = t.bags.find((each) => top in each.bag)!;
+          const next = structuredClone(bag);
+          for (const path of paths(next)) {
+            const key = path[path.length - 1]!;
+            if (emptied && schemaKey(path) === row) {
+              (parentOf(next, path) as Record<string | number, unknown>)[key] = [];
+            }
+          }
+          const { [top]: _added, ...previous } = structuredClone(bag);
+          armFor({ arm: arm ?? t.arm, physicalId: t.physicalId }, previous);
+          const outcome = await record(() =>
+            t
+              .provider()
+              .update('L', t.physicalId, t.resourceType, next, previous, t.updateContext)
+          );
+          expect(outcome).toMatchObject({ threw: false });
+          return inputsOfOutcome(outcome).map(String);
+        };
+        const leaf = row.split('.').pop()!;
+        // The filled list reaches AWS, so its absence below is not a skipped call.
+        expect((await sendsWith(false)).join('\n')).toContain(`"${leaf}":[`);
+        expect((await sendsWith(true)).join('\n')).not.toContain(`"${leaf}":[]`);
+      }
+    );
 
     it.each(t.targets)('removing $path sends $command naming only $names', async (target) => {
       const full = t.bags[0]!.bag;

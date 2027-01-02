@@ -44,6 +44,7 @@ import {
   loggingLogsToItself,
 } from './logging-destination.js';
 import { parseCfnTimestamp } from '../../../utils/cfn-timestamp.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 
 export async function applyLifecycleConfiguration(
   this: S3BucketProvider,
@@ -586,6 +587,11 @@ export function parseWebsiteConfiguration(
   websiteConfig: Record<string, unknown>,
   onUnusable?: (message: string) => void
 ): ParsedWebsiteConfiguration {
+  websiteConfig = withoutRefusedEmptyLists(
+    'AWS::S3::Bucket',
+    { WebsiteConfiguration: websiteConfig },
+    'create'
+  )['WebsiteConfiguration'] as Record<string, unknown>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const sdkConfig: any = {};
 

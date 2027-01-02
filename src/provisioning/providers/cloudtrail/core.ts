@@ -36,6 +36,7 @@ import {
   trailAttributes,
 } from './shared.js';
 import { replayCreateWarning, globalEventsForCreate } from './global-events.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 
 /**
  * Thrown messages are persisted: withhold AWS text (it can name role ARNs). `build` runs twice, so
@@ -106,6 +107,7 @@ export async function create(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
+  properties = withoutRefusedEmptyLists(resourceType, properties, 'create');
   this.logger.debug(`Creating CloudTrail Trail ${logicalId}`);
   const { desiredTags, s3BucketName, advancedEventSelectors, aggregationConfigurations } =
     createPreflight.call(this, logicalId, resourceType, properties, context);

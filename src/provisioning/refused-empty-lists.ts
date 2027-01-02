@@ -1,0 +1,79 @@
+type Bag = Record<string, unknown>;
+
+interface RefusedEmptyLists {
+  create: readonly string[];
+  /** Only members an update sends whole. A list an update diffs must arrive, or its entries stay. */
+  update?: readonly string[];
+}
+
+const GSI_NON_KEY = 'GlobalSecondaryIndexes[].Projection.NonKeyAttributes';
+
+/**
+ * Lists whose AWS call refuses `[]` where CloudFormation deploys it as an omitted member. Not every
+ * list belongs here: an empty one can carry meaning (Glue `CreateTableDefaultPermissions`).
+ */
+export const REFUSED_EMPTY_LISTS: Readonly<Record<string, RefusedEmptyLists>> = {
+  'AWS::AutoScaling::AutoScalingGroup': {
+    create: ['AvailabilityZones'],
+    update: ['AvailabilityZones'],
+  },
+  'AWS::CertificateManager::Certificate': { create: ['SubjectAlternativeNames'] },
+  'AWS::CloudTrail::Trail': { create: ['Tags'] },
+  'AWS::DynamoDB::GlobalTable': {
+    create: ['LocalSecondaryIndexes', GSI_NON_KEY],
+    update: [GSI_NON_KEY],
+  },
+  'AWS::DynamoDB::Table': {
+    create: [
+      'GlobalSecondaryIndexes',
+      'LocalSecondaryIndexes',
+      GSI_NON_KEY,
+      'LocalSecondaryIndexes[].Projection.NonKeyAttributes',
+    ],
+    update: [GSI_NON_KEY],
+  },
+  'AWS::DLM::LifecyclePolicy': {
+    create: ['PolicyDetails.Schedules[].ShareRules'],
+    update: ['PolicyDetails.Schedules[].ShareRules'],
+  },
+  'AWS::ElastiCache::CacheCluster': { create: ['SnapshotArns'] },
+  'AWS::FSx::FileSystem': { create: ['Tags'] },
+  'AWS::S3::Bucket': {
+    create: ['WebsiteConfiguration.RoutingRules'],
+    update: ['WebsiteConfiguration.RoutingRules'],
+  },
+  'AWS::SecretsManager::Secret': { create: ['ReplicaRegions'] },
+};
+
+const isBag = (value: unknown): value is Bag =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function dropEmptyAt(value: unknown, path: readonly string[]): unknown {
+  const [head, ...rest] = path;
+  if (head === undefined || !isBag(value)) return value;
+  const each = head.endsWith('[]');
+  const key = each ? head.slice(0, -2) : head;
+  const member = value[key];
+  if (rest.length === 0) {
+    if (!Array.isArray(member) || member.length > 0) return value;
+    const { [key]: _dropped, ...kept } = value;
+    return kept;
+  }
+  if (!each) {
+    const next = dropEmptyAt(member, rest);
+    return next === member ? value : { ...value, [key]: next };
+  }
+  if (!Array.isArray(member)) return value;
+  const next = member.map((entry) => dropEmptyAt(entry, rest));
+  return next.every((entry, i) => entry === member[i]) ? value : { ...value, [key]: next };
+}
+
+/** Returns the same object when nothing is dropped. What state records stays as declared. */
+export function withoutRefusedEmptyLists(
+  resourceType: string,
+  properties: Record<string, unknown>,
+  operation: keyof RefusedEmptyLists
+): Record<string, unknown> {
+  const rows = REFUSED_EMPTY_LISTS[resourceType]?.[operation] ?? [];
+  return rows.reduce<Bag>((bag, path) => dropEmptyAt(bag, path.split('.')) as Bag, properties);
+}

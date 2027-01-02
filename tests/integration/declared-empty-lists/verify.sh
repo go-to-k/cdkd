@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+cd "$(dirname "$0")"
+
+export AWS_PAGER=""
+export AWS_CLI_AUTO_PROMPT=off
+
+STACK="CdkdDeclaredEmptyListsExample"
+REGION="${AWS_REGION:-us-east-1}"
+export CDK_DEFAULT_REGION="${REGION}"
+STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+STATE_JSON=""
+
+if [ -z "${STATE_BUCKET:-}" ]; then echo "FAIL: STATE_BUCKET required" >&2; exit 1; fi
+if [ ! -f "${LOCAL_DIST}" ]; then echo "FAIL: build dist first (vp run build)" >&2; exit 1; fi
+
+read_state() { # $1 = python expression over `s`, the state in STATE_JSON
+  printf '%s' "${STATE_JSON}" | python3 -c "import json, sys; s = json.load(sys.stdin); print($1)"
+}
+load_state() {
+  STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+}
+pid() { # $1 = logical id
+  read_state "s['resources']['$1']['physicalId']"
+}
+empty_trail_bucket() { # CloudTrail writes a marker object when a trail is created
+  local bucket
+  bucket="$(printf '%s' "${STATE_JSON}" | python3 -c "import json, sys; print(json.load(sys.stdin)['resources'].get('TrailBucket', {}).get('physicalId', ''))")"
+  case "${bucket}" in
+    cdkddeclaredemptylists?*) aws s3 rm "s3://${bucket}" --recursive --region "${REGION}" >/dev/null ;;
+    *) echo "WARN: teardown sweep refused: trail bucket '${bucket}' is not this stack's" >&2 ;;
+  esac
+}
+
+CLEANED_UP=0
+cleanup() {
+  if [ "${CLEANED_UP}" = "1" ]; then return 0; fi
+  CLEANED_UP=1
+  echo "==> Cleanup: dropping any leftover state + AWS resources"
+  set +eu
+  if STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" 2>/dev/null)"; then
+    empty_trail_bucket
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes ||
+      echo "WARN: state destroy failed: s3://${STATE_BUCKET}/${STATE_KEY} is kept, and resources of ${STACK} may remain" >&2
+  fi
+  aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+  set -eu
+}
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
+
+echo "==> Installing fixture deps"
+[ -d node_modules ] || npm install
+echo "==> Pre-run cleanup"
+cleanup
+CLEANED_UP=0
+
+expect() { # usage: expect "<what>" "<actual>" "<expected>"
+  [ "$2" = "$3" ] || { echo "FAIL: $1 is '$2', expected '$3'" >&2; exit 1; }
+}
+assert_settled() { # usage: assert_settled <phase> <CDKD_TEST_UPDATE value>
+  local out
+  out="$(CDKD_TEST_UPDATE="$2" node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail 2>&1)" ||
+    { echo "${out}"; echo "FAIL: diff after $1 reports a change" >&2; exit 1; }
+  out="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" ||
+    { echo "${out}"; echo "FAIL: drift after $1 is not clean" >&2; exit 1; }
+}
+table() { # usage: table <logical id> <query under Table>
+  aws dynamodb describe-table --table-name "$(pid "$1")" --region "${REGION}" --query "Table.$2" --output text
+}
+website() {
+  aws s3api get-bucket-website --bucket "$(pid WebsiteBucket)" --region "${REGION}" --query '[IndexDocument.Suffix, RoutingRules]' --output text
+}
+group() {
+  aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$(pid Group)" --region "${REGION}" --query 'AutoScalingGroups[0].DefaultCooldown' --output text
+}
+retained() {
+  aws dlm get-lifecycle-policy --policy-id "$(pid Policy)" --region "${REGION}" --query 'Policy.PolicyDetails.Schedules[0].RetainRule.Count' --output text
+}
+
+echo "==> Phase 1: deploy every list empty"
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+load_state
+TABLE_CREATED="$(table Table CreationDateTime)"
+GLOBAL_CREATED="$(table GlobalTable CreationDateTime)"
+expect "the table's index list" "$(table Table GlobalSecondaryIndexes)" "None"
+expect "the indexed table's indexes" \
+  "$(table IndexedTable '[GlobalSecondaryIndexes[0].IndexName, LocalSecondaryIndexes[0].IndexName]')" "$(printf 'by-owner\tby-date')"
+expect "the secret's replicas" \
+  "$(aws secretsmanager describe-secret --secret-id "$(pid Secret)" --region "${REGION}" --query 'ReplicationStatus' --output text)" "None"
+expect "the website" "$(website)" "$(printf 'index.html\tNone')"
+expect "the group's cooldown" "$(group)" "60"
+expect "the policy's retention" "$(retained)" "1"
+expect "the cache cluster" \
+  "$(aws elasticache describe-cache-clusters --cache-cluster-id "$(pid Cache)" --region "${REGION}" --query 'CacheClusters[0].CacheClusterStatus' --output text)" "available"
+# What the template declares stays in state, or the next diff would report the list.
+expect "the recorded index list" "$(read_state "s['resources']['Table']['properties']['GlobalSecondaryIndexes']")" "[]"
+assert_settled "the create" false
+
+echo "==> Phase 2: update beside the empty lists, and add an index with an empty NonKeyAttributes"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+load_state
+expect "the table's index" "$(table Table 'GlobalSecondaryIndexes[0].IndexName')" "by-owner"
+expect "the global table's index" "$(table GlobalTable 'GlobalSecondaryIndexes[0].IndexName')" "by-owner"
+expect "the website" "$(website)" "$(printf 'home.html\tNone')"
+expect "the group's cooldown" "$(group)" "120"
+expect "the policy's retention" "$(retained)" "2"
+assert_settled "the update" true
+
+echo "==> Phase 3: empty the index list again"
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+load_state
+expect "the table's index list" "$(table Table GlobalSecondaryIndexes)" "None"
+expect "the global table's index list" "$(table GlobalTable GlobalSecondaryIndexes)" "None"
+expect "the table's creation time" "$(table Table CreationDateTime)" "${TABLE_CREATED}"
+expect "the global table's creation time" "$(table GlobalTable CreationDateTime)" "${GLOBAL_CREATED}"
+assert_settled "emptying the list" false
+
+echo "==> Phase 4: destroy"
+TABLE_NAME="$(pid Table)"; GLOBAL_NAME="$(pid GlobalTable)"; WEBSITE="$(pid WebsiteBucket)"; POLICY="$(pid Policy)"; CACHE="$(pid Cache)"
+empty_trail_bucket
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "table ${TABLE_NAME} still exists after destroy" aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}"
+assert_gone "global table ${GLOBAL_NAME} still exists after destroy" aws dynamodb describe-table --table-name "${GLOBAL_NAME}" --region "${REGION}"
+assert_gone "bucket ${WEBSITE} still exists after destroy" aws s3api head-bucket --bucket "${WEBSITE}" --region "${REGION}"
+assert_gone "lifecycle policy ${POLICY} still exists after destroy" aws dlm get-lifecycle-policy --policy-id "${POLICY}" --region "${REGION}"
+assert_gone "cache cluster ${CACHE} still exists after destroy" aws elasticache describe-cache-clusters --cache-cluster-id "${CACHE}" --region "${REGION}"
+assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+
+trap - EXIT INT TERM
+echo "[verify] PASS — lists declared empty created, updated, emptied again and destroyed, with diff and drift clean"

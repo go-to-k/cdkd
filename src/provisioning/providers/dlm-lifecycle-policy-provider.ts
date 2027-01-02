@@ -75,6 +75,7 @@ import {
   keptRemovedNames,
   withScheduleDefaults,
 } from './dlm-lifecycle-policy/policy-fields.js';
+import { withoutRefusedEmptyLists } from '../refused-empty-lists.js';
 
 const createLifecyclePolicyLatch = new AmbiguousCreateLatch('dlm:CreateLifecyclePolicy');
 const policiesCreatedByThisProcess = new RecentIdSet();
@@ -224,6 +225,7 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
   private toSdkFields(
     properties: Record<string, unknown>
   ): Omit<UpdateLifecyclePolicyCommandInput, 'PolicyId'> {
+    properties = withoutRefusedEmptyLists('AWS::DLM::LifecyclePolicy', properties, 'update');
     return {
       ...(properties['ExecutionRoleArn'] != null && {
         ExecutionRoleArn: properties['ExecutionRoleArn'] as string,
