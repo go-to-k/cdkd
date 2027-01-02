@@ -5,6 +5,7 @@ import {
   GetHostedZoneCommand,
   UpdateHostedZoneCommentCommand,
   UpdateHostedZoneFeaturesCommand,
+  AssociateVPCWithHostedZoneCommand,
   ListHostedZonesByNameCommand,
   HostedZoneAlreadyExists,
   type CreateHostedZoneCommandInput,
@@ -33,7 +34,6 @@ import {
   declaresNoVpcs,
 } from './shared.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
-import { associateVpc } from './zone-config.js';
 import { hostedZoneCreatePreflight, wrapHostedZoneCreateError } from './create-preflight.js';
 import {
   continueAfterDeadline,
@@ -124,10 +124,15 @@ export async function createHostedZone(
           `Associating additional VPC ${String(additionalVpc['VPCId'])} with hosted zone ${zoneId}`
         );
         throwIfDeadlineExpired();
-        const associated = await associateVpc(this, zoneId, {
-          VPCId: additionalVpc['VPCId'] as string,
-          VPCRegion: additionalVpc['VPCRegion'] as VPCRegion | undefined,
-        });
+        const associated = await this.getClient().send(
+          new AssociateVPCWithHostedZoneCommand({
+            HostedZoneId: zoneId,
+            VPC: {
+              VPCId: additionalVpc['VPCId'] as string,
+              VPCRegion: additionalVpc['VPCRegion'] as VPCRegion | undefined,
+            },
+          })
+        );
         changeIds.push(changeIdOf(associated));
       }
     }

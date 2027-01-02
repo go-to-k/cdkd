@@ -120,8 +120,10 @@ describe('GameLiftGameServerGroupProvider', () => {
 
   beforeEach(() => {
     provider = new GameLiftGameServerGroupProvider();
-    const client = { send: mockSend, config: { region: () => Promise.resolve('us-east-1') } };
-    Object.assign(provider, { client, createClient: client });
+    (provider as unknown as { client: unknown }).client = {
+      send: mockSend,
+      config: { region: () => Promise.resolve('us-east-1') },
+    };
     provider.groupWait = { pollIntervalMs: 0, timeoutMs: 60_000, sleep: () => Promise.resolve() };
     delete process.env['CDKD_NO_WAIT'];
     deferred.waits.length = 0;

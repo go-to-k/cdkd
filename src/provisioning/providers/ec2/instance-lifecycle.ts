@@ -67,7 +67,6 @@ import {
 } from './instance-support.js';
 import { waitForInstanceProfileAssociationSettled } from './instance-settle-wait.js';
 import { isGoneAnswer } from './gone-answer.js';
-import { acceptingOwnReplay } from '../ambiguous-create.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { waitReads } from '../../status-read-again.js';
 
@@ -335,24 +334,19 @@ export async function applyInstanceProfileChange(
     throwIfDeadlineExpired();
     let sent;
     try {
-      // After an own replay the wait below finds the association by its profile.
       sent =
         current?.AssociationId !== undefined
-          ? await acceptingOwnReplay(
+          ? await this.ec2Client.send(
               new ReplaceIamInstanceProfileAssociationCommand({
                 AssociationId: current.AssociationId,
                 IamInstanceProfile: spec,
-              }),
-              (command) => this.ec2Client.send(command),
-              (error) => error.name === 'InvalidAssociationID.NotFound'
+              })
             )
-          : await acceptingOwnReplay(
+          : await this.ec2Client.send(
               new AssociateIamInstanceProfileCommand({
                 InstanceId: physicalId,
                 IamInstanceProfile: spec,
-              }),
-              (command) => this.ec2Client.send(command),
-              (error) => error.name === 'IncorrectState'
+              })
             );
     } catch (error) {
       const msg = describeAwsFailure(error).detail;

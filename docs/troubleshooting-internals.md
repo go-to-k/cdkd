@@ -340,13 +340,8 @@ each distribution with the same `Comment` and uses the one that has the
 reference it sent.
 
 An AppConfig environment has neither a token nor a creation date. After a
-refused replay cdkd uses the existing environment only when this run created
-its application.
-
-A later step of a create or an update can be refused by its own replay too, for
-example a role attached to a DB cluster or a security group rule. Such a step
-counts as done when the refusal follows a lost answer of the same call and
-states what the call asked for, or a read shows it.
+refused replay cdkd uses the existing environment only when this run of the
+same stack created its application.
 
 ## Proxy handling
 

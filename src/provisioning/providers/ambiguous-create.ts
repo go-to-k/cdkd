@@ -4,6 +4,7 @@ import { ambientRegion } from '../../utils/stack-aws-scope.js';
 import {
   hasReplayMayCollide,
   isAmbiguousOutcomeError,
+  isThrottlingError,
   isTransientServerError,
   markReplayMayCollide,
 } from '../../deployment/retryable-errors.js';
@@ -73,9 +74,8 @@ interface MiddlewareStackLike {
 
 const AMBIGUOUS_REPLAY_MIDDLEWARE = 'cdkdAmbiguousReplayMiddleware';
 
-const trackAmbiguousReplays = (clientOrCommand: object): void => {
-  const stack = (clientOrCommand as { middlewareStack?: Partial<MiddlewareStackLike> })
-    .middlewareStack;
+const trackAmbiguousReplays = (client: object): void => {
+  const stack = (client as { middlewareStack?: Partial<MiddlewareStackLike> }).middlewareStack;
   if (typeof stack?.addRelativeTo !== 'function') return;
   (stack as MiddlewareStackLike).addRelativeTo(
     (next) => async (args) => {
@@ -85,7 +85,6 @@ const trackAmbiguousReplays = (clientOrCommand: object): void => {
         return result;
       } catch (error) {
         if (isAmbiguousOutcomeError(error)) sendsAfterAmbiguous.add(args);
-        else if (sendsAfterAmbiguous.has(args)) markReplayMayCollide(error);
         throw error;
       }
     },
@@ -99,34 +98,6 @@ const trackAmbiguousReplays = (clientOrCommand: object): void => {
 };
 
 /**
- * For a command whose client keeps retrying a 5xx: a refusal that follows an ambiguous attempt of
- * the same `send` then answers true to `hasReplayMayCollide`.
- */
-export function withReplayEvidence<T extends object>(command: T): T {
-  trackAmbiguousReplays(command);
-  return command;
-}
-
-/**
- * Sends a command AWS refuses to repeat through a client that retries a 5xx. `alreadyDone` tells
- * that refusal from others; where it follows an attempt whose answer was lost, that attempt did the
- * work, and the answer is `undefined`.
- */
-export async function acceptingOwnReplay<C extends object, R>(
-  command: C,
-  send: (command: C) => Promise<R>,
-  alreadyDone: (error: Error) => boolean | Promise<boolean>
-): Promise<R | undefined> {
-  try {
-    return await send(withReplayEvidence(command));
-  } catch (error) {
-    if (!(error instanceof Error) || !hasReplayMayCollide(error)) throw error;
-    if (!(await alreadyDone(error))) throw error;
-    return undefined;
-  }
-}
-
-/**
  * The lookup must exclude the returned id, explicitly if it joins `RecentIdSet` only after
  * follow-up calls that can fail.
  */
@@ -134,7 +105,13 @@ export const replayedSendWindow = (
   output: unknown,
   attemptStartMs: number
 ): AmbiguousCreateWindow | undefined =>
-  replayedInSend(output) ? { ...windowSince(attemptStartMs), replayedInSend: true } : undefined;
+  replayedInSend(output)
+    ? {
+        floorMs: attemptStartMs - CREATION_DATE_SKEW_MARGIN_MS,
+        ceilingMs: Date.now() + CREATION_DATE_SKEW_MARGIN_MS,
+        replayedInSend: true,
+      }
+    : undefined;
 
 export const ambiguousAttemptLead = (
   action: string,
@@ -144,12 +121,6 @@ export const ambiguousAttemptLead = (
   window.replayedInSend === true
     ? `The ${action} call for ${logicalId} succeeded only after the AWS SDK sent it again, following an attempt that failed without a definite answer`
     : `An earlier ${action} attempt for ${logicalId} failed without a definite answer`;
-
-/** What an attempt begun at `startMs` may have made by now, allowing for clock skew. */
-export const windowSince = (startMs: number): AmbiguousCreateWindow => ({
-  floorMs: startMs - CREATION_DATE_SKEW_MARGIN_MS,
-  ceilingMs: Date.now() + CREATION_DATE_SKEW_MARGIN_MS,
-});
 
 interface LatchEntry extends AmbiguousCreateWindow {
   readonly armedAtMs: number;
@@ -178,8 +149,8 @@ export class AmbiguousCreateLatch {
   }
 
   /**
-   * Call only from the create call's catch. `carried` (the taken window) is kept whatever this
-   * attempt failed with: a throttle or a refusal says nothing about the earlier one.
+   * Call only from the create call's catch. `carried` (the taken window) is kept after an
+   * ambiguous attempt or a throttle, which says nothing about the earlier one; a refusal spends it.
    */
   noteFailure(
     logicalId: string,
@@ -190,12 +161,16 @@ export class AmbiguousCreateLatch {
     // The replay stamp covers an ambiguous attempt replayed in one `send` that then ends in a
     // definite error.
     const ambiguous = isAmbiguousOutcomeError(error) || hasReplayMayCollide(error);
-    if (!ambiguous && carried === undefined) return;
+    if (!ambiguous && (carried === undefined || !isThrottlingError(error))) return;
     const key = createAttemptKey(this.scope, logicalId);
     const now = Date.now();
     let entry = this.entries.get(key);
     if (ambiguous) {
-      entry = mergeWindow(entry, windowSince(attemptStartMs), now);
+      const window = {
+        floorMs: attemptStartMs - CREATION_DATE_SKEW_MARGIN_MS,
+        ceilingMs: now + CREATION_DATE_SKEW_MARGIN_MS,
+      };
+      entry = mergeWindow(entry, window, now);
     }
     if (carried !== undefined) entry = mergeWindow(entry, carried, now);
     setBounded(this.entries, key, entry!);

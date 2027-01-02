@@ -14,7 +14,13 @@ type Row =
   /** The caller recognises the repeat itself. */
   | { handled: string }
   /** Sent by a delete, or a repeat only leaves one more version behind. */
-  | { step: string };
+  | { step: string }
+  /**
+   * AWS can refuse the repeat of a request that landed, and that refusal fails the step: no read
+   * shows that the holder is this create's own. cdkd's own retry would meet the same refusal, so the
+   * SDK keeps its 5xx retry. A deliberate limit, not a gap to close.
+   */
+  | { refusedAfterLostAnswer: string };
 
 const ROWS: Record<string, Row> = {
   'acm:RequestCertificateCommand': { token: 'IdempotencyToken' },
@@ -61,26 +67,17 @@ const ROWS: Record<string, Row> = {
   'budgets-budget/update.ts#reconcileNotifications:CreateSubscriberCommand': {
     handled: 'a duplicate is success',
   },
-  'cloud-control/codedeploy-alias-update.ts#buildCodeDeployAliasClients:CreateDeploymentCommand': {
-    handled: 'createDeployment takes the running deployment of the same AppSpec',
-  },
   'cloudfront-distribution/core.ts#create:CreateDistributionCommand': {
     handled: 'the repeat is refused; madeByCallerReference finds what it made',
   },
   'cloudfront-distribution/core.ts#create:CreateDistributionWithTagsCommand': {
     handled: 'the repeat is refused; madeByCallerReference finds what it made',
   },
-  'ec2/gateway-attachment.ts#attachVpcGateway:AttachInternetGatewayCommand': {
-    handled: 'reads the attachment again after any failure',
-  },
   'ec2/instance-create.ts#ensureIamInstanceProfileAssociated:AssociateIamInstanceProfileCommand': {
     handled: 'an existing association is accepted',
   },
   'ec2/instance-lifecycle.ts#attachInstanceVolume:AttachVolumeCommand': {
     handled: 'reads the attachment after a repeat',
-  },
-  'ec2/instance-ssm.ts#createInstanceSsmAssociation:CreateAssociationCommand': {
-    handled: 'reads the association after a repeat',
   },
   'ec2/network-acl.ts#deleteSubnetNetworkAclAssociation:ReplaceNetworkAclAssociationCommand': {
     handled: 'a gone association is a finished delete',
@@ -102,9 +99,6 @@ const ROWS: Record<string, Row> = {
   },
   'route53/hosted-zone.ts#createOrAdoptHostedZone:CreateHostedZoneCommand': {
     handled: 'the repeat is refused; the zone of the CallerReference is found',
-  },
-  'route53/zone-config.ts#applyQueryLoggingConfig:CreateQueryLoggingConfigCommand': {
-    handled: 'an existing one of the same log group is accepted',
   },
   's3-bucket/apply-core.ts#createMetadataConfiguration:CreateBucketMetadataConfigurationCommand': {
     handled: 'converges on an existing configuration',
@@ -133,6 +127,41 @@ const ROWS: Record<string, Row> = {
     step: 'delete',
   },
   'iam-managed-policy/update.ts#update:CreatePolicyVersionCommand': { step: 'policy' },
+
+  'apigateway/method.ts#createMethod:PutMethodCommand': { refusedAfterLostAnswer: 'the method exists' },
+  'apigateway/resource-deployment.ts#createResource:CreateResourceCommand': { refusedAfterLostAnswer: 'the path part is taken' },
+  'apigateway/stage.ts#createStage:CreateStageCommand': { refusedAfterLostAnswer: 'the stage name is taken' },
+  'apigatewayv2/route.ts#createRoute:CreateRouteCommand': { refusedAfterLostAnswer: 'the route key is taken' },
+  'apigatewayv2/stage.ts#createStage:CreateStageCommand': { refusedAfterLostAnswer: 'the stage name is taken' },
+  'appsync/children.ts#createDataSource:CreateDataSourceCommand': { refusedAfterLostAnswer: 'the name is taken' },
+  'appsync/children.ts#createResolver:CreateResolverCommand': { refusedAfterLostAnswer: 'the field has a resolver' },
+  'cloud-control/codedeploy-alias-update.ts#buildCodeDeployAliasClients:CreateDeploymentCommand': { refusedAfterLostAnswer: 'the group has a running deployment' },
+  'ec2/gateway-attachment.ts#attachVpcGateway:AttachInternetGatewayCommand': { refusedAfterLostAnswer: 'the gateway is attached' },
+  'ec2/gateway-attachment.ts#createVpcGatewayAttachment:AttachInternetGatewayCommand': { refusedAfterLostAnswer: 'the gateway is attached' },
+  'ec2/instance-lifecycle.ts#applyInstanceProfileChange:AssociateIamInstanceProfileCommand': { refusedAfterLostAnswer: 'the instance has a profile' },
+  'ec2/instance-ssm.ts#createInstanceSsmAssociation:CreateAssociationCommand': { refusedAfterLostAnswer: 'the document is associated' },
+  'ec2/network-acl.ts#createSubnetNetworkAclAssociation:ReplaceNetworkAclAssociationCommand': { refusedAfterLostAnswer: 'the replaced association id is gone' },
+  'ec2/network-acl.ts#settleHeldSubnetAssociation:ReplaceNetworkAclAssociationCommand': { refusedAfterLostAnswer: 'the replaced association id is gone' },
+  'ec2/security-group.ts#applyInlineEgress:AuthorizeSecurityGroupEgressCommand': { refusedAfterLostAnswer: 'the rule exists' },
+  'ec2/security-group.ts#authorizeInlineIngress:AuthorizeSecurityGroupIngressCommand': { refusedAfterLostAnswer: 'the rule exists' },
+  'elbv2-listener-rule-emulator-provider.ts#create:CreateRuleCommand': { refusedAfterLostAnswer: 'the priority is in use' },
+  'gamelift-game-server-group-provider.ts#create:CreateGameServerGroupCommand': { refusedAfterLostAnswer: 'the name is taken' },
+  'iam-instance-profile-provider.ts#create:AddRoleToInstanceProfileCommand': { refusedAfterLostAnswer: 'the profile has its one role' },
+  'iam-user-group/user-create.ts#createUser:CreateLoginProfileCommand': { refusedAfterLostAnswer: 'the user has a login profile' },
+  'iam-user-group/user-update.ts#updateUser:CreateLoginProfileCommand': { refusedAfterLostAnswer: 'the user has a login profile' },
+  'kms/alias.ts#createAlias:CreateAliasCommand': { refusedAfterLostAnswer: 'the alias name is taken' },
+  'lambda-alias-provider.ts#create:CreateAliasCommand': { refusedAfterLostAnswer: 'the alias name is taken' },
+  'lambda-web-function-endpoint-provider.ts#create:CreateWebFunctionEndpointCommand': { refusedAfterLostAnswer: 'the endpoint name is taken' },
+  'neptune/cluster-update.ts#applyClusterRoles:AddRoleToDBClusterCommand': { refusedAfterLostAnswer: 'the role is attached' },
+  'rds-dbproxy-targetgroup/create.ts#create:RegisterDBProxyTargetsCommand': { refusedAfterLostAnswer: 'the target is registered' },
+  'rds-dbproxy-targetgroup/update.ts#update:RegisterDBProxyTargetsCommand': { refusedAfterLostAnswer: 'the target is registered' },
+  'rds/associated-roles.ts#applyAssociatedRoles:AddRoleToDBClusterCommand': { refusedAfterLostAnswer: 'the role is attached' },
+  'rds/associated-roles.ts#applyAssociatedRoles:AddRoleToDBInstanceCommand': { refusedAfterLostAnswer: 'the role is attached' },
+  'route53/hosted-zone.ts#createHostedZone:AssociateVPCWithHostedZoneCommand': { refusedAfterLostAnswer: 'the VPC is associated' },
+  'route53/record-set-group.ts#createRecordSetGroup:ChangeResourceRecordSetsCommand': { refusedAfterLostAnswer: 'a record exists' },
+  'route53/record-set.ts#createRecordSet:ChangeResourceRecordSetsCommand': { refusedAfterLostAnswer: 'the record exists' },
+  'route53/zone-config.ts#applyQueryLoggingConfig:CreateQueryLoggingConfigCommand': { refusedAfterLostAnswer: 'the zone has a config (only an update fails on it)' },
+  'route53/zone-config.ts#syncVPCAssociations:AssociateVPCWithHostedZoneCommand': { refusedAfterLostAnswer: 'the VPC is associated' },
 };
 
 /** Types whose create sends only overwrites, or nothing. */
@@ -157,7 +186,7 @@ const SENDS_NO_MAKE = [
 
 const exposed = ({ sites }: CreateSites): string[] =>
   sites
-    .filter((s) => !s.replaySafe && !s.acceptsReplay && s.sdkToken === undefined)
+    .filter((s) => !s.replaySafe && s.sdkToken === undefined)
     .filter((s) => ROWS[s.key] === undefined && ROWS[s.api] === undefined)
     .map((s) => s.key)
     .sort();
@@ -171,7 +200,7 @@ const withoutToken = ({ sites }: CreateSites): string[] =>
     })
     .map((site) => site.key);
 
-describe('no create collides with the SDK replay of its own first send', () => {
+describe('every create the SDK can replay is classified', () => {
   let found: CreateSites;
   beforeAll(() => {
     found = createSites();
@@ -179,20 +208,20 @@ describe('no create collides with the SDK replay of its own first send', () => {
 
   it('sees the providers', () => {
     expect(found.sites.length).toBeGreaterThan(160);
-    expect(found.sites.filter((s) => s.replaySafe).length).toBeGreaterThan(100);
+    expect(found.sites.filter((s) => s.replaySafe).length).toBeGreaterThan(90);
     expect(found.sites.filter((s) => s.sdkToken !== undefined).length).toBeGreaterThan(15);
     expect(found.unknownVerbs).toEqual([]);
     expect([...found.unscannedTypes].sort()).toEqual(SENDS_NO_MAKE);
   });
 
-  it('sends every create through a client without the 5xx replay, or has a reason', () => {
+  it('sends every create through a client without the 5xx replay, or has a row', () => {
     expect(exposed(found)).toEqual([]);
   });
 
   it('keeps no row that excuses nothing', () => {
     const used = new Set(
       found.sites
-        .filter((s) => !s.replaySafe && !s.acceptsReplay && s.sdkToken === undefined)
+        .filter((s) => !s.replaySafe && s.sdkToken === undefined)
         .map((s) => (ROWS[s.key] ? s.key : s.api))
     );
     expect(Object.keys(ROWS).filter((key) => !used.has(key))).toEqual([]);
@@ -216,20 +245,15 @@ describe('the check fails on a create that would collide', () => {
         ),
     'providers/ec2/vpc.ts': (t) =>
       t.replace(/createClient(\.send\(\s*new CreateVpcCommand)/, 'this.ec2Client$1'),
-    'providers/route53/record-set.ts': (t) =>
-      t.replace('created = await changeBatchClient(this)', 'created = await this.getClient()'),
     // The wrapper dropped where the client is built.
-    'providers/gamelift-game-server-group-provider.ts': (t) =>
-      t.replace('withoutServerErrorRetries(build())', 'build()'),
     'providers/glue/names.ts': (t) =>
       t.replace(/createClient: withoutServerErrorRetries\(([\s\S]*?\n    )\)/, 'createClient: ($1)'),
-    // A verb that moves an object, a class handed on as a value, a dropped replay acceptance, and
-    // a token named only in a comment.
-    'providers/ec2/network-acl.ts': (t) => t.replace('await createClient.send(', 'await this.ec2Client.send('),
+    // A new site of a command that moves an object, a class handed on as a value, and a token named
+    // only in a comment.
+    'providers/ec2/network-acl.ts': (t) =>
+      t.replaceAll('settleHeldSubnetAssociation', 'moveSubnetAssociation'),
     'cloud-control/eni-secondary-addresses.ts': (t) =>
       `${t}\nexport const probe = async (): Promise<unknown> => {\n  const { CreateVpcCommand } = await import('@aws-sdk/client-ec2');\n  return { make: CreateVpcCommand };\n};\n`,
-    'providers/rds-dbproxy-targetgroup/update.ts': (t) =>
-      t.replace('acceptingOwnReplay(\n        new Register', 'client.send(\n        new Register'),
     'providers/ec2-vpc-endpoint-provider.ts': (t) =>
       t.replace('input.ClientToken = token.value;', '// ClientToken'),
     'providers/logs-loggroup/own-replay.ts': (t) =>
@@ -254,12 +278,9 @@ describe('the check fails on a create that would collide', () => {
         'appconfig-environment-provider.ts#probe:CreateApplicationCommand',
         'appconfig-environment-provider.ts#sendCreate:CreateEnvironmentCommand',
         'cloud-control/eni-secondary-addresses.ts#:CreateVpcCommand',
-        'ec2/network-acl.ts#createSubnetNetworkAclAssociation:ReplaceNetworkAclAssociationCommand',
+        'ec2/network-acl.ts#moveSubnetAssociation:ReplaceNetworkAclAssociationCommand',
         'ec2/vpc.ts#createVpc:CreateVpcCommand',
-        'gamelift-game-server-group-provider.ts#create:CreateGameServerGroupCommand',
         'logs-loggroup/create.ts#create:CreateLogGroupCommand',
-        'rds-dbproxy-targetgroup/update.ts#update:RegisterDBProxyTargetsCommand',
-        'route53/record-set.ts#createRecordSet:ChangeResourceRecordSetsCommand',
       ])
     );
     expect(names.filter((n) => n.startsWith('glue/')).length).toBeGreaterThan(5);

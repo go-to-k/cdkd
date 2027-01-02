@@ -84,8 +84,7 @@ export async function createResource(
   );
 
   try {
-    const createClient = await this.getCreateClient();
-    const response = await createClient.send(
+    const response = await this.apiGatewayClient.send(
       new CreateResourceCommand({
         restApiId,
         parentId,

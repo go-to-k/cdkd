@@ -117,8 +117,7 @@ export async function createVpcGatewayAttachment(
   let attachSent = false;
   try {
     if (kind === 'igw') {
-      const createClient = await this.getCreateClient();
-      await createClient.send(
+      await this.ec2Client.send(
         new AttachInternetGatewayCommand({ VpcId: vpcId, InternetGatewayId: gatewayId })
       );
     } else {
@@ -343,24 +342,16 @@ export async function attachVpcGateway(
 ): Promise<void> {
   if (!(await this.isGatewayAttached(kind, gatewayId, vpcId))) {
     throwIfDeadlineExpired();
-    try {
-      // The client that retries a 5xx: this also runs inside a swap, which one 5xx must not end
-      // with no gateway attached.
-      await (kind === 'igw'
-        ? this.ec2Client.send(
-            new AttachInternetGatewayCommand({ VpcId: vpcId, InternetGatewayId: gatewayId })
-          )
-        : this.ec2Client.send(
-            new AttachVpnGatewayCommand({ VpcId: vpcId, VpnGatewayId: gatewayId })
-          ));
-    } catch (error) {
-      // An attach whose answer was lost took effect, and its retry is refused.
-      const attached = await this.isGatewayAttached(kind, gatewayId, vpcId).catch(() => false);
-      if (!attached) throw error;
-      this.logger.debug(
-        safeMsg`VPCGatewayAttachment ${logicalId}: ${gatewayId} is attached to ${vpcId} although the attach failed: ${describeAwsFailure(error).summary}`
+    if (kind === 'igw') {
+      await this.ec2Client.send(
+        new AttachInternetGatewayCommand({ VpcId: vpcId, InternetGatewayId: gatewayId })
       );
+      onAttachSent?.();
+      return;
     }
+    await this.ec2Client.send(
+      new AttachVpnGatewayCommand({ VpcId: vpcId, VpnGatewayId: gatewayId })
+    );
     onAttachSent?.();
   }
   if (kind === 'vgw') {

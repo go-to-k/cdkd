@@ -339,8 +339,7 @@ export async function createInstance(
           logicalId,
           instanceId,
           entry,
-          maskerOrIdentity(context?.maskSecrets),
-          true
+          maskerOrIdentity(context?.maskSecrets)
         );
       }
 

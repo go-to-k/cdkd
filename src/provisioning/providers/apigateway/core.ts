@@ -52,8 +52,8 @@ import { createRestApiPreflight } from './rest-api.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
- * For creates only: it skips SDK retry on 5xx, since a replayed create collides or duplicates. Must
- * use the shared client's region.
+ * Only `CreateAuthorizer` and `CreateDeployment` use this client: it skips SDK retry on 5xx and
+ * must use the shared client's region.
  */
 export function getCreateClient(this: ApiGatewayProvider): Promise<APIGatewayClient> {
   this.createClient ??= this.apiGatewayClient.config.region().then(

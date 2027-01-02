@@ -2,7 +2,6 @@ import { putRespelledInlinePolicy, type PreparedRespell } from '../iam-policy/re
 import type { IAMUserGroupProvider } from '../iam-user-group-provider.js';
 import {
   GetUserCommand,
-  GetLoginProfileCommand,
   AttachUserPolicyCommand,
   DetachUserPolicyCommand,
   PutUserPolicyCommand,
@@ -21,8 +20,6 @@ import {
   UpdateUserCommand,
 } from '@aws-sdk/client-iam';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import { acceptingOwnReplay, isInsideWindow, windowSince } from '../ambiguous-create.js';
-import { isEntityAlreadyExists } from '../iam-replay-adopt.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../tag-list.js';
 import { noteTagsNotSent } from '../../own-write-tags.js';
@@ -205,23 +202,13 @@ export async function updateUser(
       oldLoginProfile != null &&
       loginPasswordChanged(newLoginProfile, oldLoginProfile, changedProperties);
     if (newLoginProfile && !oldLoginProfile) {
-      const startMs = Date.now();
-      await acceptingOwnReplay(
+      await this.iamClient.send(
         new CreateLoginProfileCommand({
           UserName: physicalId,
           Password: newLoginProfile.Password,
           PasswordResetRequired: resetFlag?.value,
           ...duration?.members,
-        }),
-        (command) => this.iamClient.send(command),
-        // Not a profile a person made before this call.
-        async (error) => {
-          if (!isEntityAlreadyExists(error)) return false;
-          const live = await this.iamClient
-            .send(new GetLoginProfileCommand({ UserName: physicalId }))
-            .catch(() => undefined);
-          return isInsideWindow(live?.LoginProfile?.CreateDate, windowSince(startMs));
-        }
+        })
       );
       log.debug(`Created login profile for user ${v(physicalId)}`);
       noteUndeclaredResetFlagSent(physicalId, newLoginProfile, resetFlag?.value);

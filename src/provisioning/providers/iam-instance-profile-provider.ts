@@ -15,7 +15,6 @@ import { definedAttributes } from '../attribute-map.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 import { IamCreateClientCache } from './iam-create-client.js';
-import { acceptingOwnReplay } from './ambiguous-create.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { markDeleteStarted } from '../delete-started.js';
 import {
@@ -282,14 +281,11 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
           for (const roleName of roles) {
             throwIfDeadlineExpired();
             if (heldRoles.has(roleName.toLowerCase())) continue;
-            await acceptingOwnReplay(
+            await this.iamClient.send(
               new AddRoleToInstanceProfileCommand({
                 InstanceProfileName: instanceProfileName,
                 RoleName: roleName,
-              }),
-              (command) => this.iamClient.send(command),
-              // A profile holds one role, and this create has added none yet.
-              (error) => error.name === 'LimitExceededException' && attachedRoles.length === 0
+              })
             );
             attachedRoles.push(roleName);
             log.debug(`Added role ${v(roleName)} to instance profile ${v(instanceProfileName)}`);

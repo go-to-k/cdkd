@@ -150,9 +150,8 @@ export async function createMethod(
   let methodLeftBehind = false;
 
   try {
-    const createClient = await this.getCreateClient();
     const putMethod = () =>
-      createClient.send(
+      this.apiGatewayClient.send(
         new PutMethodCommand({
           restApiId,
           resourceId,

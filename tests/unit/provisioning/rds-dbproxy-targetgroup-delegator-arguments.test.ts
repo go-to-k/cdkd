@@ -57,9 +57,9 @@ describe('RDSDBProxyTargetGroupProvider delegators hand every argument to the mo
         )
     );
     expect(Object.getOwnPropertyNames(RDSDBProxyTargetGroupProvider.prototype).length).toBe(
-      // +9: constructor, getClient, getCreateClient, getAttribute, getDriftReadbackKeys, wrapError and three other
+      // +8: constructor, getClient, getAttribute, getDriftReadbackKeys, wrapError and three other
       // class methods.
-      own.length + 9
+      own.length + 8
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

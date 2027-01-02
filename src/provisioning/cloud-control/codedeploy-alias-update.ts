@@ -4,8 +4,6 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import {
-  hasReplayMayCollide,
-  isAmbiguousOutcomeError,
   markNonRetryable,
   markRedactedCause,
   isRetryableTransientError,
@@ -22,7 +20,6 @@ import type { MaskerFn } from '../masked-retry-logger.js';
 import type { UpdateContext } from '../../types/resource.js';
 import type { IdLogSink } from './id-log.js';
 import { maskCallerIdentity } from './caller-identity.js';
-import { withReplayEvidence } from '../providers/ambiguous-create.js';
 
 export const CODEDEPLOY_ALIAS_POLICY_KEY = 'CodeDeployLambdaAliasUpdate';
 
@@ -374,7 +371,7 @@ export async function shiftAliasThroughCodeDeploy(
     );
     let deploymentId: string;
     try {
-      deploymentId = await createDeployment(clients, host, policy, content, logicalId, mask);
+      deploymentId = await createDeployment(clients, host, policy, content);
     } catch (error) {
       // AWS error text can quote the caller's principal and is persisted in events: mask it.
       throw refuse(
@@ -549,61 +546,28 @@ async function activeDeployments(
   }
 }
 
-async function activeIds(...args: Parameters<typeof activeDeployments>): Promise<string[]> {
-  const active = await activeDeployments(...args);
-  return active === UNREADABLE ? [] : active;
-}
-
-async function deployedAppSpec(
-  clients: CodeDeployAliasClients,
-  deploymentId: string
-): Promise<string | undefined> {
-  try {
-    const { deploymentInfo: info } = (await clients.codeDeploy.send(
-      new clients.commands.GetDeployment({ deploymentId })
-    )) as { deploymentInfo?: { revision?: { appSpecContent?: { content?: string } } } };
-    return info?.revision?.appSpecContent?.content;
-  } catch {
-    return undefined;
-  }
-}
-
 const CREATE_ATTEMPTS = 3;
 
 async function createDeployment(
   clients: CodeDeployAliasClients,
   host: CodeDeployAliasHost,
   policy: AliasDeploymentPolicy,
-  content: string,
-  logicalId: string,
-  mask: MaskerFn
+  content: string
 ): Promise<string> {
   const sha256 = createHash('sha256').update(content).digest('hex');
-  let answerLost = false;
   for (let attempt = 1; ; attempt++) {
     try {
       const response = (await clients.codeDeploy.send(
-        withReplayEvidence(
-          new clients.commands.CreateDeployment({
-            applicationName: policy.applicationName,
-            deploymentGroupName: policy.deploymentGroupName,
-            revision: { revisionType: 'AppSpecContent', appSpecContent: { content, sha256 } },
-          }) as object
-        )
+        new clients.commands.CreateDeployment({
+          applicationName: policy.applicationName,
+          deploymentGroupName: policy.deploymentGroupName,
+          revision: { revisionType: 'AppSpecContent', appSpecContent: { content, sha256 } },
+        })
       )) as { deploymentId?: unknown };
       const id = nonEmptyString(response.deploymentId);
       if (id === undefined) throw new Error('CreateDeployment returned no deploymentId');
       return id;
     } catch (error) {
-      answerLost ||= isAmbiguousOutcomeError(error) || hasReplayMayCollide(error);
-      if (answerLost && (error as Error).name === 'DeploymentLimitExceededException') {
-        // The one deployment a group runs at a time may be what an earlier attempt started.
-        const [running, ...others] = await activeIds(clients, policy, mask, host, logicalId);
-        if (running !== undefined && others.length === 0) {
-          const revision = await deployedAppSpec(clients, running);
-          if (revision === content) return running;
-        }
-      }
       const transient = error instanceof Error && isRetryableTransientError(error, error.message);
       if (!transient || attempt >= CREATE_ATTEMPTS) throw error;
       await deadlineRetrySleep(2_000 * attempt, error, (ms) => host.sleep(ms));

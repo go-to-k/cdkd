@@ -8,7 +8,6 @@ import { HELD_KEY_CREATES } from '../../../scripts/held-key-creates.js';
 const ROOT = resolve(__dirname, '../../..');
 const BASE = resolve(ROOT, 'src/provisioning');
 const SAFE_WRAPPER = 'withoutServerErrorRetries';
-const ACCEPTING = 'acceptingOwnReplay';
 
 const verbOf = (command: string): string => /^[A-Z][a-z0-9]+/.exec(command)![0];
 
@@ -110,8 +109,6 @@ export interface CreateSite {
   readonly replaySafe: boolean;
   /** The SDK fills an idempotency token when cdkd sends none, and repeats it on a replay. */
   readonly sdkToken: string | undefined;
-  /** Sent through `acceptingOwnReplay`, which takes the repeat's refusal for its own first send. */
-  readonly acceptsReplay: boolean;
   /** Member names in the object literal the command is made with. */
   readonly sent: readonly string[];
 }
@@ -455,11 +452,6 @@ export function createSites(edit?: (file: string, text: string) => string): Crea
     }
     return found;
   };
-  const acceptsReplay = (n: ts.Node): boolean =>
-    ts.isCallExpression(n.parent) &&
-    n.parent.arguments[0] === n &&
-    n.parent.expression.getText() === ACCEPTING;
-
   const { commands: linking, unscannedTypes } = linkingCreates();
   const sites = new Map<string, CreateSite>();
   const unknownVerbs = new Set<string>();
@@ -483,7 +475,6 @@ export function createSites(edit?: (file: string, text: string) => string): Crea
         file: path,
         replaySafe: replaySafe && earlier?.replaySafe !== false,
         sdkToken: earlier ? earlier.sdkToken : sdkTokenOf(pkg, command),
-        acceptsReplay: acceptsReplay(n) && earlier?.acceptsReplay !== false,
         sent: [...(earlier?.sent ?? []), ...sentNames(n)],
       });
     });

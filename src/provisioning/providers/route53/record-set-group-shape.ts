@@ -152,9 +152,9 @@ export function sameRecordSet(a: ResourceRecordSet, b: ResourceRecordSet): boole
  * No SDK replay on 5xx; errors after an ambiguous attempt are marked, since an earlier attempt may
  * have committed the batch.
  */
-const changeBatchClients = new WeakMap<Route53Provider, Route53Client>();
-export function changeBatchClient(provider: Route53Provider): Route53Client {
-  let client = changeBatchClients.get(provider);
+const updateBatchClients = new WeakMap<Route53Provider, Route53Client>();
+export function updateBatchClient(provider: Route53Provider): Route53Client {
+  let client = updateBatchClients.get(provider);
   if (!client) {
     client = withoutServerErrorRetries(
       new Route53Client({
@@ -162,7 +162,7 @@ export function changeBatchClient(provider: Route53Provider): Route53Client {
         ...(provider.providerRegion ? { region: provider.providerRegion } : {}),
       })
     );
-    changeBatchClients.set(provider, client);
+    updateBatchClients.set(provider, client);
   }
   return client;
 }

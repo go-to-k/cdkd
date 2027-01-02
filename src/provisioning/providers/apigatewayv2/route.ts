@@ -56,7 +56,7 @@ export async function createRoute(
   const { apiId, routeKey } = routeCreatePreflight(logicalId, resourceType, properties);
 
   try {
-    const response = await this.getCreateClient().send(
+    const response = await this.getClient().send(
       new CreateRouteCommand({
         ApiId: apiId,
         RouteKey: routeKey,

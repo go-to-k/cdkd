@@ -104,14 +104,23 @@ describe('AmbiguousCreateLatch (issue #2080)', () => {
     expect(window?.ceilingMs).toBe(T0 + 20_000 + CREATION_DATE_SKEW_MARGIN_MS);
   });
 
-  it('keeps the carried window when a later attempt fails DEFINITELY', () => {
+  it('drops the carried window when the attempt fails DEFINITELY', () => {
+    latch.noteFailure('Res', transient500(), T0);
+    const carried = latch.take('Res')!;
+
+    latch.noteFailure('Res', client400(), T0 + 15_000, carried);
+
+    expect(latch.take('Res')).toBeUndefined();
+  });
+
+  it('keeps the carried window, no wider, through a throttle', () => {
     latch.noteFailure('Res', transient500(), T0);
     const carried = latch.take('Res')!;
 
     vi.setSystemTime(T0 + 20_000);
-    latch.noteFailure('Res', client400(), T0 + 15_000, carried);
+    const throttle = Object.assign(client400(), { name: 'ThrottlingException' });
+    latch.noteFailure('Res', throttle, T0 + 15_000, carried);
 
-    // Not widened: the later attempt made nothing.
     expect(latch.take('Res')).toEqual(carried);
   });
 

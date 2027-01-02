@@ -100,7 +100,7 @@ export const collidedAfterLostAnswer = (
 /**
  * The id of the environment an earlier send of this create made, or `undefined` to keep AWS's
  * refusal. A lost answer does not tell whether that send made anything, and AppConfig reports no
- * creation date: only an application this run created proves that the holder is not somebody else's.
+ * creation date: only an application this run created makes another owner's environment out of reach.
  * Call only after `collidedAfterLostAnswer`.
  */
 export async function ownReplayedEnvironment(query: OwnReplayQuery): Promise<string | undefined> {

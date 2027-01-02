@@ -40,13 +40,6 @@ vi.mock('../../../src/utils/logger.js', () => {
   };
 });
 
-vi.mock('@aws-sdk/client-api-gateway', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  APIGatewayClient: class {
-    send = mockSend;
-  },
-}));
-
 import { ApiGatewayProvider } from '../../../src/provisioning/providers/apigateway-provider.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import {

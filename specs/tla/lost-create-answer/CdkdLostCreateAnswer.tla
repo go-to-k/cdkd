@@ -5,7 +5,7 @@
    (go-to-k/cdkd#9992).  A lost answer does not tell whether the request made
    anything, and AppConfig reports no creation date, so neither tells an own
    environment from another owner's equal one.  An application this run created
-   does: nobody else has put an environment in it.
+   does, under the assumption in "Limits".
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/ambiguous-create.ts
@@ -31,7 +31,9 @@
                and with no deployment; "used" is equal but deployed to;
                "differs" is not equal
 
-   Limits (not modelled): in an application that existed before, an own
+   Limits (not modelled): somebody else putting an equal environment in the
+   application between this run creating it and the repeat of CreateEnvironment
+   (assumed not to happen); in an application that existed before, an own
    environment is refused, and the message names the next step; the code also
    compares the holder as "alike" does, which "new" makes redundant; the reads
    failing (each keeps the refusal); two resources of one process claiming one

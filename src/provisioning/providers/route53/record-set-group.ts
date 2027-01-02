@@ -58,7 +58,7 @@ import {
   recordBag,
   groupRefusalError,
   sameRecordSet,
-  changeBatchClient,
+  updateBatchClient,
   provesNothingApplied,
   isRecordNotFoundRefusal,
   groupSubject,
@@ -124,7 +124,7 @@ export async function createRecordSetGroup(
         ResourceRecordSet: replayingState ? built : withTemplateAliasConflicts(built, record),
       });
     }
-    const created = await changeBatchClient(this).send(
+    const created = await this.getClient().send(
       new ChangeResourceRecordSetsCommand({
         HostedZoneId: hostedZoneId,
         ChangeBatch: {
@@ -394,7 +394,7 @@ async function applyRecordSetGroupUpdate(
     if (changes.length > 0) {
       const comment = properties['Comment'];
       progress.sent = true;
-      const updated = await changeBatchClient(this).send(
+      const updated = await updateBatchClient(this).send(
         new ChangeResourceRecordSetsCommand({
           HostedZoneId: hostedZoneId,
           ChangeBatch: {

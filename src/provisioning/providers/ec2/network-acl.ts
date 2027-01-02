@@ -19,10 +19,7 @@ import {
   stackRecordHoldingKey,
 } from '../../foreign-create-holder.js';
 import { getPriorAttempts } from '../../../deployment/prior-attempt-scope.js';
-import {
-  hasReplayMayCollide,
-  isAmbiguousOutcomeError,
-} from '../../../deployment/retryable-errors.js';
+import { isAmbiguousOutcomeError } from '../../../deployment/retryable-errors.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import {
@@ -44,7 +41,6 @@ import type {
 import { safeMsg } from '../../../utils/display-safe.js';
 import { EC2_NETWORK_ACL_ENTRY_ID_FORMAT, networkAclEntryRuleParams } from './network-support.js';
 import { isGoneAnswer } from './gone-answer.js';
-import { acceptingOwnReplay } from '../ambiguous-create.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import type { ResourceState } from '../../../types/state.js';
 import {
@@ -53,8 +49,6 @@ import {
   recordSurvivorMovedId,
 } from '../../surviving-holders.js';
 import { getStackRecords } from '../../../deployment/stack-records-scope.js';
-
-const ASSOCIATION_TYPE = 'AWS::EC2::SubnetNetworkAclAssociation';
 
 /** Must make no AWS call: a destroy-then-create replacement runs it before deleting the old ACL. */
 export function createNetworkAclPreflight(
@@ -488,7 +482,10 @@ export async function createSubnetNetworkAclAssociation(
     properties
   );
 
-  const associate = async (): Promise<string> => {
+  // Set once the replace is sent: an ambiguous failure may have moved the subnet, and the retry
+  // must take it back.
+  let replaceSent = false;
+  try {
     const currentAssociationId = await refuseForeignSubnetAssociation.call(
       this,
       logicalId,
@@ -506,31 +503,15 @@ export async function createSubnetNetworkAclAssociation(
       );
     }
 
-    const createClient = await this.getCreateClient();
-    try {
-      const response = await createClient.send(
-        new ReplaceNetworkAclAssociationCommand({
-          AssociationId: currentAssociationId,
-          NetworkAclId: networkAclId,
-        })
-      );
-      return response.NewAssociationId!;
-    } catch (error) {
-      // An ambiguous failure may have moved the subnet to an association of another id, and the
-      // next attempt must take it back.
-      if (isAmbiguousOutcomeError(error) || hasReplayMayCollide(error)) {
-        getPriorAttempts(logicalId)?.notePossiblyLanded();
-      }
-      throw error;
-    }
-  };
-  try {
-    const newAssociationId = await associate().catch((error: unknown) => {
-      // The SDK's own repeat after a lost answer names the association the first send replaced:
-      // read the subnet's association again.
-      if (!hasReplayMayCollide(error) || !isGoneAnswer(error, resourceType, subnetId)) throw error;
-      return associate();
-    });
+    replaceSent = true;
+    const response = await this.ec2Client.send(
+      new ReplaceNetworkAclAssociationCommand({
+        AssociationId: currentAssociationId,
+        NetworkAclId: networkAclId,
+      })
+    );
+
+    const newAssociationId = response.NewAssociationId!;
     this.logger.debug(
       `Successfully created SubnetNetworkAclAssociation ${logicalId}: ${newAssociationId}`
     );
@@ -542,6 +523,9 @@ export async function createSubnetNetworkAclAssociation(
       },
     };
   } catch (error) {
+    if (replaceSent && isAmbiguousOutcomeError(error)) {
+      getPriorAttempts(logicalId)?.notePossiblyLanded();
+    }
     throw wrapAssociationCreateError(this, context, error, logicalId, resourceType);
   }
 }
@@ -574,31 +558,6 @@ export async function refuseSubnetNetworkAclAssociationAfterReads(
   }
 }
 
-/** The association that says which network ACL the subnet is on now. */
-async function subnetAssociation(
-  provider: EC2Provider,
-  subnetId: string
-): Promise<
-  { associationId: string | undefined; aclId: string | undefined; isDefault: boolean } | undefined
-> {
-  const response = await provider.ec2Client.send(
-    new DescribeNetworkAclsCommand({
-      Filters: [{ Name: 'association.subnet-id', Values: [subnetId] }],
-    })
-  );
-  for (const acl of response.NetworkAcls ?? []) {
-    const held = acl.Associations?.find((a) => a.SubnetId === subnetId);
-    if (held) {
-      return {
-        associationId: held.NetworkAclAssociationId,
-        aclId: acl.NetworkAclId,
-        isDefault: acl.IsDefault === true,
-      };
-    }
-  }
-  return undefined;
-}
-
 async function refuseForeignSubnetAssociation(
   this: EC2Provider,
   logicalId: string,
@@ -608,10 +567,26 @@ async function refuseForeignSubnetAssociation(
   context: CreateContext | undefined,
   replaced?: string
 ): Promise<string | undefined> {
-  const current = await subnetAssociation(this, subnetId);
-  const currentAssociationId = current?.associationId;
+  const describeResponse = await this.ec2Client.send(
+    new DescribeNetworkAclsCommand({
+      Filters: [{ Name: 'association.subnet-id', Values: [subnetId] }],
+    })
+  );
 
-  if (current && currentAssociationId && !current.isDefault) {
+  let currentAssociationId: string | undefined;
+  let currentAcl: { id: string | undefined; isDefault: boolean } | undefined;
+  for (const nacl of describeResponse.NetworkAcls ?? []) {
+    for (const assoc of nacl.Associations ?? []) {
+      if (assoc.SubnetId === subnetId) {
+        currentAssociationId = assoc.NetworkAclAssociationId;
+        currentAcl = { id: nacl.NetworkAclId, isDefault: nacl.IsDefault === true };
+        break;
+      }
+    }
+    if (currentAssociationId) break;
+  }
+
+  if (currentAssociationId && currentAcl && !currentAcl.isDefault) {
     const heldAssociation = currentAssociationId;
     if (heldAssociation === replaced) return currentAssociationId;
     const sibling = stackRecordHoldingKey(
@@ -622,13 +597,13 @@ async function refuseForeignSubnetAssociation(
     );
     const own =
       sibling === undefined &&
-      current.aclId === networkAclId &&
+      currentAcl.id === networkAclId &&
       (await ownAttemptLeft(logicalId, heldAssociation));
     if (sibling === undefined && !own) {
       throw foreignHolderRefusal(
         maskerOrIdentity(context?.maskSecrets)(
           `Failed to create SubnetNetworkAclAssociation ${logicalId}: Subnet ${subnetId} is ` +
-            `already associated with network ACL ${current.aclId ?? '(unknown)'} ` +
+            `already associated with network ACL ${currentAcl.id ?? '(unknown)'} ` +
             `(${heldAssociation}), not its VPC's default. Nothing was sent: this stack does not ` +
             `own that association, and replacing it would move the subnet off that network ACL. ` +
             `Associate the subnet back with its VPC's default network ACL first if that ` +
@@ -832,18 +807,10 @@ async function settleHeldSubnetAssociation(
     );
     return;
   }
-  let madeByLostAnswer: string | undefined;
-  const response = await acceptingOwnReplay(
-    new ReplaceNetworkAclAssociationCommand({ AssociationId: physicalId, NetworkAclId: holderAcl }),
-    (command) => this.ec2Client.send(command),
-    async (error) => {
-      if (!isGoneAnswer(error, ASSOCIATION_TYPE, physicalId)) return false;
-      const now = await subnetAssociation(this, subnetId).catch(() => undefined);
-      if (now?.aclId === holderAcl) madeByLostAnswer = now.associationId;
-      return madeByLostAnswer !== undefined;
-    }
+  const response = await this.ec2Client.send(
+    new ReplaceNetworkAclAssociationCommand({ AssociationId: physicalId, NetworkAclId: holderAcl })
   );
-  const minted = response?.NewAssociationId ?? madeByLostAnswer;
+  const minted = response.NewAssociationId;
   const moved =
     typeof minted === 'string' &&
     minted !== '' &&

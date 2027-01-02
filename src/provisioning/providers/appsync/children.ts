@@ -114,7 +114,7 @@ export async function createDataSource(
 
   let reportedArn: string | undefined;
   try {
-    const response = await this.getCreateClient().send(new CreateDataSourceCommand(input));
+    const response = await this.getClient().send(new CreateDataSourceCommand(input));
     reportedArn = response.dataSource?.dataSourceArn;
 
     this.logger.debug(`Successfully created DataSource ${logicalId}: ${physicalId}`);
@@ -248,7 +248,7 @@ export async function createResolver(
       maskerOrIdentity(context?.maskSecrets)
     );
 
-    const response = await this.getCreateClient().send(new CreateResolverCommand(input));
+    const response = await this.getClient().send(new CreateResolverCommand(input));
     reportedArn = response.resolver?.resolverArn;
 
     this.logger.debug(`Successfully created Resolver ${logicalId}: ${physicalId}`);

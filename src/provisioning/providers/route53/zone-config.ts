@@ -3,7 +3,6 @@ import {
   GetHostedZoneCommand,
   ChangeTagsForResourceCommand,
   AssociateVPCWithHostedZoneCommand,
-  type AssociateVPCWithHostedZoneCommandOutput,
   DisassociateVPCFromHostedZoneCommand,
   CreateQueryLoggingConfigCommand,
   DeleteQueryLoggingConfigCommand,
@@ -17,7 +16,6 @@ import type { UpdateContext } from '../../../types/resource.js';
 import { declaredVpcIds, sentence } from './shared.js';
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { changeIdOf, waitForRoute53ChangeInsync } from './change-wait.js';
-import { acceptingOwnReplay } from '../ambiguous-create.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export async function applyHostedZoneTags(
@@ -197,13 +195,11 @@ export async function applyQueryLoggingConfig(
     );
     this.logger.debug(`Applied query logging config to hosted zone ${logicalId}`);
   } catch (error) {
-    // On update the old config may be what exists, its delete swallowed: only one that names the
-    // declared log group is what an earlier attempt of this call made.
+    // On update this is not a replay: the old config's delete was swallowed.
     if (
+      previousProperties === undefined &&
       error instanceof Error &&
-      error.name === 'QueryLoggingConfigAlreadyExists' &&
-      (previousProperties === undefined ||
-        (await zoneLogsTo(this, zoneId, cloudWatchLogsLogGroupArn)))
+      error.name === 'QueryLoggingConfigAlreadyExists'
     ) {
       this.logger.debug(`Query logging config already exists for hosted zone ${logicalId}`);
       return;
@@ -221,21 +217,6 @@ export async function applyQueryLoggingConfig(
           cause
         )
     );
-  }
-}
-
-async function zoneLogsTo(
-  provider: Route53Provider,
-  zoneId: string,
-  logGroupArn: string
-): Promise<boolean> {
-  try {
-    const { QueryLoggingConfigs: configs } = await provider
-      .getClient()
-      .send(new ListQueryLoggingConfigsCommand({ HostedZoneId: zoneId }));
-    return (configs ?? []).some((config) => config.CloudWatchLogsLogGroupArn === logGroupArn);
-  } catch {
-    return false;
   }
 }
 
@@ -312,25 +293,6 @@ export async function deleteQueryLoggingConfigForZone(
   }
 }
 
-export function associateVpc(
-  provider: Route53Provider,
-  zoneId: string,
-  vpc: { VPCId: string; VPCRegion: VPCRegion | undefined }
-): Promise<AssociateVPCWithHostedZoneCommandOutput | undefined> {
-  const client = provider.getClient();
-  return acceptingOwnReplay(
-    new AssociateVPCWithHostedZoneCommand({ HostedZoneId: zoneId, VPC: vpc }),
-    (command) => client.send(command),
-    // The refusal is the same for another zone of the domain that holds the VPC.
-    async () => {
-      const zone = await client
-        .send(new GetHostedZoneCommand({ Id: zoneId }))
-        .catch(() => undefined);
-      return zone?.VPCs?.some((held) => held.VPCId === vpc.VPCId) === true;
-    }
-  );
-}
-
 export async function syncVPCAssociations(
   this: Route53Provider,
   zoneId: string,
@@ -357,10 +319,15 @@ export async function syncVPCAssociations(
         this.logger.debug(`Associating VPC ${vpcId} with hosted zone ${zoneId}`);
         marks?.markUnsettled?.('VPCs');
         throwIfDeadlineExpired();
-        const associated = await associateVpc(this, zoneId, {
-          VPCId: vpcId,
-          VPCRegion: vpc['VPCRegion'] as VPCRegion | undefined,
-        });
+        const associated = await this.getClient().send(
+          new AssociateVPCWithHostedZoneCommand({
+            HostedZoneId: zoneId,
+            VPC: {
+              VPCId: vpcId,
+              VPCRegion: vpc['VPCRegion'] as VPCRegion | undefined,
+            },
+          })
+        );
         marks?.markAttempted?.('VPCs', [vpcId]);
         currentVpcIds.add(vpcId);
         changeIds.push(changeIdOf(associated));

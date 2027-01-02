@@ -375,6 +375,36 @@ describe('CreateEnvironment whose own earlier send landed (go-to-k/cdkd#9992)', 
     expect((error as Error).message).not.toMatch(/prod|app1/);
   });
 
+  it('masks the error text in the debug log of a failed adoption read', async () => {
+    const secret = 'made-up-secret';
+    aws.lose = serverError();
+    const { send } = aws;
+    h.state.service = async (command) => {
+      if (command.constructor.name === 'ListEnvironmentsCommand') {
+        throw new Error(`no ${secret}`);
+      }
+      return send(command);
+    };
+
+    await expect(
+      withStackRecords(freshApp as never, () =>
+        withRetry(
+          () =>
+            provider.create('Env', TYPE, PROPS, {
+              maskSecrets: (text: string) => text.replaceAll(secret, '***'),
+            } as never),
+          'Env',
+          { sleep: async () => undefined }
+        )
+      )
+    ).rejects.toThrow(/already exists/);
+
+    const logged = h.state.debug.filter((line) => line.includes('reading it failed'));
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain('***');
+    expect(logged[0]).not.toContain(secret);
+  });
+
   it('keeps the lost answer through a throttle', async () => {
     aws.lose = serverError();
     const { send } = aws;

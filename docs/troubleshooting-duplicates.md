@@ -18,10 +18,10 @@ warning with a command that reads it. cdkd never adopts or deletes such a
 candidate. It then creates the resource again.
 
 When AWS refuses the repeated request instead, cdkd uses what the first one
-made in two cases, where AWS proves that it is this create's:
+made in two cases:
 
 - [an AppConfig environment](#an-already-exists-on-an-appconfig-environment-after-a-server-error)
-  in an application that the same deploy created
+  in an application that the same stack's deploy created
 - [a CloudFront distribution](#distributionalreadyexists-on-a-cloudfront-deploy-and-a-distribution-you-did-not-ask-for)
   that has this create's `CallerReference`
 
@@ -260,9 +260,10 @@ importing.
 AppConfig answered `CreateEnvironment` with a 5xx or not at all, and refused
 the repeated request because the application has an environment of that name.
 
-If the same deploy created the application, nobody else has put an
-environment in it. cdkd then uses the environment, provided its description,
-monitors and tags equal what was sent and it has no deployment. This needs
+If the same stack's deploy created the application, cdkd assumes that nobody
+else has put an environment in it since. cdkd then uses the environment,
+provided its description, monitors and tags equal what was sent and it has no
+deployment. This needs
 `appconfig:ListEnvironments`, `appconfig:ListTagsForResource`,
 `appconfig:ListDeployments` and `sts:GetCallerIdentity`, and only in this case.
 

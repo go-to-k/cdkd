@@ -41,6 +41,15 @@ describe('a CloudFront create whose own earlier send landed (go-to-k/cdkd#9992)'
         case 'CreateDistributionCommand':
           reference = (input['DistributionConfig'] as { CallerReference: string }).CallerReference;
           throw refused();
+        case 'CreateDistributionWithTagsCommand': {
+          const { DistributionConfig, Tags } = input['DistributionConfigWithTags'] as {
+            DistributionConfig: { CallerReference: string };
+            Tags: unknown;
+          };
+          expect(Tags).toEqual({ Items: [{ Key: 'k', Value: 'v' }] });
+          reference = DistributionConfig.CallerReference;
+          throw refused();
+        }
         case 'ListDistributionsCommand': {
           if (listError) throw listError;
           const page = Number(input['Marker'] ?? 0);
@@ -67,8 +76,8 @@ describe('a CloudFront create whose own earlier send landed (go-to-k/cdkd#9992)'
       }
     });
   };
-  const create = (): Promise<{ physicalId: string }> =>
-    new CloudFrontDistributionProvider().create('Cdn', TYPE, PROPS);
+  const create = (tags: object = {}): Promise<{ physicalId: string }> =>
+    new CloudFrontDistributionProvider().create('Cdn', TYPE, { ...PROPS, ...tags });
 
   beforeEach(() => {
     send.mockReset();
@@ -87,6 +96,16 @@ describe('a CloudFront create whose own earlier send landed (go-to-k/cdkd#9992)'
     });
     // Only those with the sent comment are read.
     expect(configReads).toEqual(['E1', 'E2', 'E4']);
+  });
+
+  it('uses the tagged distribution its CallerReference made', async () => {
+    serve([[{ Id: 'E1', Comment: 'site', own: true }]]);
+    await expect(create({ Tags: [{ Key: 'k', Value: 'v' }] })).resolves.toMatchObject({
+      physicalId: 'E1',
+    });
+    expect(send.mock.calls.map(([c]) => (c as Command).constructor.name)).toContain(
+      'CreateDistributionWithTagsCommand'
+    );
   });
 
   it('takes none that another CallerReference made', async () => {

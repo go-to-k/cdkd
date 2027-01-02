@@ -21,7 +21,6 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => new Proxy({}, { get: () => stubClient() }),
 }));
 for (const [pkg, ctor] of [
-  ['@aws-sdk/client-api-gateway', 'APIGatewayClient'],
   ['@aws-sdk/client-apigatewayv2', 'ApiGatewayV2Client'],
   ['@aws-sdk/client-ecs', 'ECSClient'],
   ['@aws-sdk/client-glue', 'GlueClient'],

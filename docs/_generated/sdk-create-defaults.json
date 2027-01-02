@@ -2389,7 +2389,7 @@
       "member": "AssociationId",
       "cfnProperty": "AssociationId",
       "classification": "derived",
-      "evidence": "associationId: held.NetworkAclAssociationId",
+      "evidence": "currentAssociationId = assoc.NetworkAclAssociationId",
       "note": "the subnet's current association, read from EC2"
     },
     {
