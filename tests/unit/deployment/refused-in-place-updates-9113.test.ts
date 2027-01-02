@@ -82,6 +82,21 @@ describe('updates refused in place (go-to-k/cdkd#9113)', () => {
     expect(rows).toEqual(expect.arrayContaining(CASES.map((c) => `${c.type}#${c.property}`)));
   });
 
+  it('counts an empty NAT gateway zone list as none (#9986)', async () => {
+    const TYPE = 'AWS::EC2::NatGateway';
+    const regional = { AvailabilityMode: 'regional', VpcId: 'vpc-1' };
+    const zones = [{ AvailabilityZone: 'us-east-1a', AllocationIds: ['eipalloc-1'] }];
+    const hitsOf = async (before: Bag, after: Bag) =>
+      (await find(await plan(TYPE, { ...regional, ...before }, { ...regional, ...after }))).map(
+        ({ property }) => property
+      );
+    const KEY = 'AvailabilityZoneAddresses';
+    expect(await hitsOf({ [KEY]: [] }, {})).toEqual([]);
+    expect(await hitsOf({}, { [KEY]: [] })).toEqual([]);
+    expect(await hitsOf({ [KEY]: zones }, {})).toEqual([KEY]);
+    expect(await hitsOf({ [KEY]: zones }, { [KEY]: [] })).toEqual([KEY]);
+  });
+
   it.each(CASES)('$type $evidence is refused without flags', async (c) => {
     const hits = await find(await plan(c.type, c.before, c.after));
     expect(hits.map(({ property }) => property)).toEqual([c.property]);

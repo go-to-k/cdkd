@@ -1464,6 +1464,11 @@
       "scenarios": []
     },
     {
+      "name": "database-name-case",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "datasync-location-role",
       "annotated": false,
       "scenarios": []
@@ -1475,6 +1480,11 @@
     },
     {
       "name": "declared-default-in-place",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "declared-empty-lists",
       "annotated": false,
       "scenarios": []
     },
@@ -5984,9 +5994,11 @@
     "custom-resource-service-token-change",
     "custom-resource-url-expiry",
     "customer-profiles-intent-definition",
+    "database-name-case",
     "datasync-location-role",
     "db-cluster-major-upgrade",
     "declared-default-in-place",
+    "declared-empty-lists",
     "depends-on-flip",
     "deploy-first-force-quit",
     "deploy-force-quit-rollback",

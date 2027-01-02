@@ -32,6 +32,7 @@ import { withPasteableAwsProfile } from '../../../utils/pasteable-aws-profile.js
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
 import { VARIANT_CONFIG_KEY, toNumber, toBoolean } from './shared.js';
 import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 
 export interface FSxCreatePreflight {
   tags: CfnTagEntry[];
@@ -128,7 +129,7 @@ export async function create(
       properties['OpenZFSConfiguration'] as Record<string, unknown> | undefined
     ),
     Tags:
-      properties['Tags'] !== undefined && properties['Tags'] !== null
+      withoutRefusedEmptyLists('AWS::FSx::FileSystem', properties, 'create')['Tags'] != null
         ? tags.map((t) => ({ Key: t.Key, Value: t.Value }))
         : undefined,
   };

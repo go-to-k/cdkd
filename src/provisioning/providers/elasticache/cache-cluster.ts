@@ -21,6 +21,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { storedName } from '../../stored-name.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
@@ -54,6 +55,7 @@ export async function createCacheCluster(
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating CacheCluster ${logicalId}`);
   const { tags } = cacheClusterCreatePreflight(logicalId, resourceType, properties);
+  properties = withoutRefusedEmptyLists(resourceType, properties, 'create');
 
   const cacheClusterId = storedName(
     'AWS::ElastiCache::CacheCluster',

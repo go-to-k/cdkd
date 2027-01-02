@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { SchemaAttributeType } from '@aws-sdk/client-cognito-identity-provider';
 import { isIntrinsicShaped } from '../provisioning/create-only-properties.js';
+import { withoutRefusedEmptyLists } from '../provisioning/refused-empty-lists.js';
 
 export type Bag = Record<string, unknown>;
 
@@ -448,11 +449,19 @@ export const REFUSED_IN_PLACE_UPDATES: ReadonlyMap<string, readonly RefusedUpdat
       anyChange('SecondaryAllocationIds', { oldHolds: natGatewayHolds }),
       anyChange('SecondaryPrivateIpAddresses', { oldHolds: natGatewayHolds }),
       anyChange('SecondaryPrivateIpAddressCount', { oldHolds: natGatewayHolds }),
-      removal(
-        'AvailabilityZoneAddresses',
-        { neverReplaced: 'provider' },
-        { oldHolds: natGatewayHolds }
-      ),
+      {
+        property: 'AvailabilityZoneAddresses',
+        oldHolds: natGatewayHolds,
+        judge: (desired, recorded) => {
+          const zones = (bag: Bag): unknown =>
+            withoutRefusedEmptyLists('AWS::EC2::NatGateway', bag, 'create')[
+              'AvailabilityZoneAddresses'
+            ];
+          return zones(recorded) != null && zones(desired) == null
+            ? { member: 'AvailabilityZoneAddresses', neverReplaced: 'provider' }
+            : undefined;
+        },
+      },
     ],
   ],
   [

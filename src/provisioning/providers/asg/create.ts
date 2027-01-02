@@ -32,6 +32,7 @@ import {
   continueAfterDeadline,
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
+import { withoutRefusedEmptyLists } from '../../refused-empty-lists.js';
 
 /**
  * Must make no AWS call: a destroy-then-create replacement runs this before deleting the old
@@ -97,6 +98,7 @@ export async function create(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
+  properties = withoutRefusedEmptyLists(resourceType, properties, 'create');
   const startedAt = Date.now();
   const groupName =
     (properties['AutoScalingGroupName'] as string | undefined) ||
