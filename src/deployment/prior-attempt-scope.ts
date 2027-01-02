@@ -168,12 +168,17 @@ export async function withChildJournalProbe<T>(
 
 export function noteChildProgress(
   stackName: string,
-  event: 'recorded' | 'written' | 'popped'
+  /** `replaced`: a later write took the place of one already counted. */
+  event: 'recorded' | 'written' | 'replaced' | 'popped'
 ): void {
   const probe = childJournalProbe.getStore();
   if (probe?.stackName !== stackName) return;
   if (event === 'popped') {
     probe.popped = true;
+    probe.segments -= 1;
+    return;
+  }
+  if (event === 'replaced') {
     probe.segments -= 1;
     return;
   }

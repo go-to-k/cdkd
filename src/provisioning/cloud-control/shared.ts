@@ -157,7 +157,7 @@ export class CloudControlWaitAbandonedError extends ProvisioningError {
 }
 
 export type AbandonedRequestOutcome =
-  | { status: 'succeeded'; identifier: string }
+  | { status: 'succeeded'; identifier: string; completedAt?: number }
   | { status: 'failed'; remnant?: string }
   | { status: 'cancelled'; remnant?: string }
   | { status: 'not-found' }

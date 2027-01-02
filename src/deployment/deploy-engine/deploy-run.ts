@@ -5,6 +5,7 @@ import {
   ledgerForStack,
   withCreateTokenLedger,
 } from '../../provisioning/providers/create-token-ledger.js';
+import { JournalCheckpoint } from './execute/journal-checkpoint.js';
 import { ReplacementRunState } from './replacement.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import {
@@ -40,6 +41,7 @@ export function deploy(
   this.resumedCreates = new Map();
   this.writeOnlySecretSkipAllowed = false;
   this.journalSegmentsAtStart = undefined;
+  this.journalCheckpoint = new JournalCheckpoint();
   this.writeAheadRecord = undefined;
   this.saveRecordNow = undefined;
   this.generatedNameGuard = undefined;

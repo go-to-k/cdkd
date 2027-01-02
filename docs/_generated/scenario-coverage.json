@@ -1529,6 +1529,11 @@
       "scenarios": []
     },
     {
+      "name": "deploy-credential-expiry",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "deploy-first-force-quit",
       "annotated": false,
       "scenarios": []
@@ -6000,6 +6005,7 @@
     "declared-default-in-place",
     "declared-empty-lists",
     "depends-on-flip",
+    "deploy-credential-expiry",
     "deploy-first-force-quit",
     "deploy-force-quit-rollback",
     "destroy-cr-provider-log-group",

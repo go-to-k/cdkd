@@ -1,5 +1,5 @@
 import { S3Client, ListObjectsV2Command } from '@aws-sdk/client-s3';
-import type { ResourceState, StackState } from '../types/state.js';
+import type { StackState } from '../types/state.js';
 import type { StateBackendConfig } from '../types/config.js';
 import type {
   ImportedResourceMark,
@@ -125,6 +125,7 @@ import {
 import {
   loadRollbackJournal,
   appendRollbackJournalSegment,
+  type AppendSegmentRest,
   setRollbackJournalFailedOperations,
   dropRollbackJournalFailedOperations,
   rewriteRollbackJournalFailedOperations,
@@ -767,10 +768,9 @@ export class S3StateBackend {
     stackName: string,
     region: string,
     segment: RollbackJournalSegment,
-    settled?: (op: FailedOperation, segment: RollbackJournalSegment) => boolean,
-    saved?: () => Readonly<Record<string, ResourceState>>
+    ...rest: AppendSegmentRest
   ): Promise<void> {
-    return appendRollbackJournalSegment.call(this, stackName, region, segment, settled, saved);
+    return appendRollbackJournalSegment.call(this, stackName, region, segment, ...rest);
   }
 
   setRollbackJournalFailedOperations(

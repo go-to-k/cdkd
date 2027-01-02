@@ -1,3 +1,4 @@
+import { segmentsToSupersede } from './execute/journal-checkpoint.js';
 import { nestedOutputsOf } from '../nested-output-spelling.js';
 import { nameLeftoverChildren } from '../unfinished-nested-creates.js';
 import { unfinishedNestedChildren } from '../unfinished-nested-children.js';
@@ -761,7 +762,7 @@ export async function doDeployWithPrefetch(
       }
     }
     recordNestedStackTags(newState, expectedChildTags);
-    stampSupersededJournalSegments(newState, engine.journalSegmentsAtStart);
+    stampSupersededJournalSegments(newState, segmentsToSupersede(engine, newState));
 
     // A secret recorded late may miss newState.outputs: every consumer after the drain must redact
     // it again.

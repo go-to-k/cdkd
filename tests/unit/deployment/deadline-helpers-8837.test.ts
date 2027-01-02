@@ -211,10 +211,22 @@ describe('deadline helpers at the deadline (#8837 round 1)', () => {
     expect(config.client.region).toBe('us-east-1');
   });
 
-  it('deadlineWaiterConfig outside any deadline passes every send and adds no signal', async () => {
+  it('deadlineWaiterConfig outside any deadline passes every send', async () => {
     const send = vi.fn(async () => 'ok');
     const config = deadlineWaiterConfig({ client: { send } });
-    expect(config.abortSignal).toBeUndefined();
     expect(await config.client.send()).toBe('ok');
+    expect(config.abortSignal?.aborted).toBe(false);
+  });
+
+  it.each([
+    ['ExpiredToken', true],
+    ['ExpiredTokenException', true],
+    ['RequestExpired', true],
+    ['ThrottlingException', false],
+  ])('deadlineWaiterConfig after a %s answer aborts the waiter: %s', async (name, aborted) => {
+    const send = vi.fn(() => Promise.reject(Object.assign(new Error('x'), { name })));
+    const config = deadlineWaiterConfig({ client: { send } });
+    await expect(config.client.send()).rejects.toThrow('x');
+    expect(config.abortSignal?.aborted).toBe(aborted);
   });
 });

@@ -85,7 +85,7 @@ export async function settleJournalAtStart(
         currentStateData?.state === undefined
           ? () => engine.stateBackend.readStackInstanceSibling(stackName, engine.stackRegion)
           : nameScope().stackInstanceId,
-      resume: (op, identifier) => {
+      resume: (op, identifier, createdWithin) => {
         const attempted = op.attemptedProperties;
         if (
           template.Resources?.[op.logicalId]?.Type !== op.resourceType ||
@@ -101,6 +101,7 @@ export async function settleJournalAtStart(
         engine.resumedCreates.set(op.logicalId, {
           requestToken: op.pendingCloudControlRequest.requestToken,
           identifier,
+          ...(createdWithin !== undefined && { createdWithin }),
           resourceType: op.resourceType,
           attemptedProperties: attempted,
         });

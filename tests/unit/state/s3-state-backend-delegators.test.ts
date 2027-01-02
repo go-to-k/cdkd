@@ -84,7 +84,8 @@ const MODULES: Record<string, Record<string, unknown>> = {
  */
 const JOURNAL_ARITY: { [K in RollbackJournalMethod]: Parameters<S3StateBackend[K]>['length'] } = {
   loadRollbackJournal: 2,
-  appendRollbackJournalSegment: 5,
+  // Plus a rest parameter, which its own test below covers.
+  appendRollbackJournalSegment: 4,
   setRollbackJournalFailedOperations: 5,
   dropRollbackJournalFailedOperations: 4,
   rewriteRollbackJournalFailedOperations: 3,
@@ -239,6 +240,14 @@ describe('S3StateBackend delegators hand every argument and the result on', () =
       expect(spy.mock.contexts[0]).toBe(b);
     });
   }
+
+  it('appendRollbackJournalSegment hands on every optional argument', async () => {
+    const spy = MODULES['rollback-journal']!['appendRollbackJournalSegment'] as Spy;
+    spy.mockImplementationOnce(() => undefined);
+    const rest = [vi.fn(), vi.fn(), vi.fn()] as const;
+    await backend().appendRollbackJournalSegment('S', 'us-east-1', {} as never, ...rest);
+    expect(spy.mock.calls.at(-1)).toEqual(['S', 'us-east-1', {}, ...rest]);
+  });
 
   it('the delegators with a default hand on that default', () => {
     const cases: ReadonlyArray<readonly [Spy, () => unknown, unknown[]]> = [

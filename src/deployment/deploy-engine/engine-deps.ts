@@ -376,6 +376,7 @@ export function rollbackDeps(this: DeployEngine): RollbackDeps {
       const now = { ...seed, resources: this.deployStateResources };
       return this.redactStateForPersist(now).resources;
     },
+    journalCheckpoint: () => this.journalCheckpoint,
     resumedCreates: () => this.resumedCreates,
     resetResumedCreates: () => {
       this.resumedCreates = new Map();
