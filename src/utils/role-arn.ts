@@ -357,7 +357,7 @@ export async function applyRoleArnIfSet(opts: {
             logger.warn(
               safeMsg`Could not renew the session of role ${displayRoleArn}, which ends at ` +
                 safeMsg`${getAssumedRoleCredentials()?.expiration?.toISOString() ?? 'an unknown time'}: ` +
-                displayAwsMessage(error instanceof Error ? error.message : String(error))
+                safeMsg`${displayAwsMessage(error instanceof Error ? error.message : String(error))}`
             );
             throw error;
           }

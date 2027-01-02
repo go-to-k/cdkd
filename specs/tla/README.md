@@ -736,10 +736,11 @@ the model changed so that an invariant that held on main no longer does.
 | `create-over-leftover/C-custom-prefix` | `DeleteFirst = FALSE` (main before #9792: a custom resource's failed Create got no Delete) | NoLeftoverAfterSuccess | **violated: #9792**, pre-fix witness |
 | `create-over-leftover/C-custom-settle` | `DeleteFirst = FALSE`, `CustomSettles = TRUE` (the Delete is sent after the new Create succeeded) | MadeSurvives | **violated**, design witness — the handler's Delete removes what the new Create made |
 | `create-over-leftover/C-late-prefix` | `LateFirst = FALSE` (main before #9977: the leftover was deleted only after a refusal) | ResumeCompletes | **violated: #9977**, pre-fix witness |
-| `expiry-checkpoint/X` | `Checkpoints = Replaces = RecordCheck = TRUE` (main), three creates | NoCreateLost, NoCheckpointLeft, NoEarlyWrite, NoRecordedDelete | holds (CI) — #9977 fixed |
+| `expiry-checkpoint/X` | `Checkpoints = Replaces = RecordCheck = DropFirst = TRUE` (main), three creates | NoCreateLost, NoCheckpointLeft, NoReplayAfterCleanup, NoEarlyWrite, NoRecordedDelete | holds (CI) — #9977 fixed |
 | `expiry-checkpoint/X-prefix` | `Checkpoints = FALSE` (main before #9977) | NoCreateLost | **violated: #9977**, pre-fix witness |
 | `expiry-checkpoint/X-replace` | `Replaces = FALSE` (the last segment is added beside the checkpoint) | NoCheckpointLeft | **violated**, design witness — one run is journaled twice |
 | `expiry-checkpoint/X-record` | `RecordCheck = FALSE` (the next deploy deletes what the checkpoint names, recorded since or not) | NoRecordedDelete | **violated**, design witness — a create that ended after the checkpoint is deleted |
+| `expiry-checkpoint/X-drop` | `DropFirst = FALSE` (the checkpoint stays until the cleanup is over) | NoReplayAfterCleanup | **violated**, design witness — a rollback goes back to a copy the cleanup deleted |
 | `shared-create/N` | `Asks = Waits = Tree = App = Gate = TRUE`, a stack, its nested stack and another top-level stack (main) | RecordedIsLive, NothingLeft | holds (CI) — #9709, #9720, #9727, #9983 fixed |
 | `shared-create/N-prefix` | `Asks = Waits = FALSE` (main before #9709: only types with a holder check of their own asked) | RecordedIsLive | **violated: #9709**, pre-fix witness |
 | `shared-create/N-race-prefix` | `Waits = FALSE` (asks the settled records only) | RecordedIsLive | **violated**, design witness — a create in flight is not in the records yet |

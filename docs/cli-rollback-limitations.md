@@ -373,6 +373,10 @@ credentials expire:
 | When the credentials end, from the provider or `AWS_CREDENTIAL_EXPIRATION` | 90 seconds before that, and again when another create starts |
 | Only that they are temporary | After 10 minutes, and again when another create starts |
 
+`cdkd rollback` after the expiry reverts only what that journal holds, which can
+lack operations that finished after its last write. Deploying again is the way
+to go on.
+
 A deploy that ends before that writes nothing extra. The next deploy reads the
 journal and finishes the stack: it takes back a create that Cloud Control ran,
 and deletes and creates again any other resource AWS still holds from that

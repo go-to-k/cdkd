@@ -48,7 +48,8 @@
      delFails    the Delete before the Create fails
 
    Limits (not modelled): a custom resource the template dropped, whose Delete
-   goes before the handler's (no Create follows it); the interrupt itself; the leftover's delete failing
+   goes before the handler's (no Create follows it); the interrupt itself; a NAT gateway
+   leftover whose delete fails; the leftover's delete failing
    (the refusal is then surfaced, as with foreign); AWS never releasing it
    within the cap; a second Ctrl-C.  ResumeCompletes is a safety property: no
    deploy ends failed over a leftover only this stack knows of. *)

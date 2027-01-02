@@ -321,7 +321,7 @@ CI_CONFIGS="$CI_CONFIGS create-over-leftover/C"
 BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete create-over-leftover/C-custom-prefix:NoLeftoverAfterSuccess create-over-leftover/C-custom-settle:MadeSurvives create-over-leftover/C-late-prefix:ResumeCompletes"
 # expiry-checkpoint/CdkdExpiryCheckpoint.tla (#9977).
 CI_CONFIGS="$CI_CONFIGS expiry-checkpoint/X"
-BUG_CONFIGS="$BUG_CONFIGS expiry-checkpoint/X-prefix:NoCreateLost expiry-checkpoint/X-replace:NoCheckpointLeft expiry-checkpoint/X-record:NoRecordedDelete"
+BUG_CONFIGS="$BUG_CONFIGS expiry-checkpoint/X-prefix:NoCreateLost expiry-checkpoint/X-replace:NoCheckpointLeft expiry-checkpoint/X-record:NoRecordedDelete expiry-checkpoint/X-drop:NoReplayAfterCleanup"
 # shared-create/CdkdSharedCreate.tla (#9709, #9720, #9727, #9983).
 CI_CONFIGS="$CI_CONFIGS shared-create/N"
 BUG_CONFIGS="$BUG_CONFIGS shared-create/N-prefix:RecordedIsLive shared-create/N-race-prefix:RecordedIsLive shared-create/N-tree-prefix:RecordedIsLive shared-create/N-types-prefix:RecordedIsLive shared-create/N-app-prefix:RecordedIsLive shared-create/N-gate-prefix:RecordedIsLive"

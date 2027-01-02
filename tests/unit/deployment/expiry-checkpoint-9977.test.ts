@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { startForceQuitFlushes } from '../../../src/deployment/force-quit-journal.js';
 import {
   reportCreatedResource,
   reportCreateRequest,
@@ -66,7 +67,9 @@ interface Session {
 describe('the journal written before the credentials expire (go-to-k/cdkd#9977)', () => {
   let append: ReturnType<typeof vi.fn>;
   let drop: ReturnType<typeof vi.fn>;
+  let saveState: ReturnType<typeof vi.fn>;
   let readSession: ReturnType<typeof vi.fn>;
+  let identityRead: () => Promise<string | undefined>;
   let sessionDead: boolean;
   /** What AWS answers for the slow create's identity; without one the next deploy deletes nothing. */
   let identity: string | undefined;
@@ -77,6 +80,7 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     sessionDead = false;
     identity = 'identity-1';
+    identityRead = async () => identity;
     settleSlow = undefined;
   });
   afterEach(() => vi.useRealTimers());
@@ -99,7 +103,7 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
       }),
       update: vi.fn(),
       delete: vi.fn().mockResolvedValue(undefined),
-      resourceIdentity: vi.fn(async () => identity),
+      resourceIdentity: vi.fn(() => identityRead()),
     };
     const state: StackState = {
       version: 8,
@@ -127,13 +131,14 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
       Resources: { [FAST]: { Type: TYPE, Properties: {} }, [SLOW]: { Type: TYPE, Properties: {} } },
     };
     let etag = 0;
+    saveState = vi.fn(() =>
+      sessionDead ? Promise.reject(expired()) : Promise.resolve(`e${++etag}`)
+    );
     const deploying = new DeployEngine(
       {
         s3Client: { config: { credentials: readSession } },
         getState: vi.fn().mockResolvedValue({ state, etag: 'e0' }),
-        saveState: vi.fn(() =>
-          sessionDead ? Promise.reject(expired()) : Promise.resolve(`e${++etag}`)
-        ),
+        saveState,
         stackInstanceIdForFirstWrite: vi
           .fn()
           .mockResolvedValue('00000000-0000-4000-8000-000000000000'),
@@ -273,6 +278,37 @@ describe('the journal written before the credentials expire (go-to-k/cdkd#9977)'
     const replaces = append.mock.calls[1]![5] as (segment: RollbackJournalSegment) => boolean;
     expect(replaces(segmentOf(0))).toBe(true);
     expect(replaces(segmentOf(1))).toBe(false);
+  });
+
+  it('supersedes the checkpoint before the cleanup deletes when its drop fails', async () => {
+    const deploying = deploy(in20Minutes());
+    await slowInFlight();
+    await vi.advanceTimersByTimeAsync(19 * MINUTE);
+    drop.mockRejectedValue(new Error('503'));
+    saveState.mockClear();
+    settleSlow!.resolve();
+    await expect(deploying).resolves.toMatchObject({ created: 2 });
+    const stamped = saveState.mock.calls
+      .map(([, , state]) => (state as StackState).supersededJournalSegments)
+      .filter((segments) => segments !== undefined);
+    // Once before the cleanup, once in the final save.
+    expect(stamped.length).toBeGreaterThanOrEqual(2);
+    expect(stamped[0]).toEqual([
+      expect.objectContaining({ timestamp: segmentOf(0).timestamp }),
+    ]);
+  });
+
+  it('a force-quit does not wait for the reads before a checkpoint', async () => {
+    identityRead = () => new Promise(() => {});
+    const deploying = deploy(in20Minutes());
+    await slowInFlight();
+    await vi.advanceTimersByTimeAsync(18.6 * MINUTE);
+    const flushed = startForceQuitFlushes().done;
+    await vi.advanceTimersByTimeAsync(10);
+    await expect(flushed).resolves.toEqual([STACK]);
+    expect(append).toHaveBeenCalledOnce();
+    settleSlow!.resolve();
+    await expect(deploying).rejects.toThrow();
   });
 
   const failExpired = (): void => {

@@ -71,6 +71,7 @@ import { getAppStackRecords } from '../app-stack-records.js';
 import { type ForceQuitFlushRegistrar, withForceQuitFlushScope } from '../force-quit-journal.js';
 import { ExpiryCheckpointer } from './execute/expiry-checkpoint.js';
 import { segmentsToSupersede } from './execute/journal-checkpoint.js';
+import { dropJournalCheckpoint } from './rollback/journal-write.js';
 import { reportExpiredCredentials } from './execute/expired-credentials-report.js';
 import { isExpiredCredentialsError } from '../../utils/expired-credentials.js';
 import { forceQuitFlusher } from './execute/force-quit-flush.js';
@@ -646,6 +647,8 @@ async function executeDeploymentBody(
     }
   }
   if (!(await forceQuit.takeOver())) throw new InterruptedError('user');
+  // Every record is saved, and the cleanup deletes what a replay of the checkpoint would go back to.
+  await dropJournalCheckpoint(engine.rollbackDeps(), stackName);
   const removals = removalCleanup(run);
   const marking = removals === undefined ? undefined : new RemovalMarking(removals);
   const saveMarker = (): Promise<void> => {

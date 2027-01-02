@@ -35,7 +35,7 @@ interface Session {
  */
 export class ExpiryCheckpointer {
   private timer: NodeJS.Timeout | undefined;
-  private running: Promise<void> | undefined;
+  private sending: Promise<boolean> | undefined;
   private stopped = false;
   private readonly startedAt = Date.now();
   private journaledOps = 0;
@@ -55,18 +55,21 @@ export class ExpiryCheckpointer {
     this.arm(0);
   }
 
-  /** No checkpoint is written once this resolves. */
+  /**
+   * No checkpoint is written once this resolves. It waits for a write already sent only: the reads
+   * before one can outlast a force-quit's exit budget.
+   */
   async stop(): Promise<void> {
     this.stopped = true;
     if (this.timer !== undefined) clearTimeout(this.timer);
-    await this.running;
+    await this.sending?.catch(() => undefined);
   }
 
   private arm(ms: number): void {
     if (this.stopped) return;
     this.timer = setTimeout(
       () => {
-        this.running = this.look().catch((error: unknown) => {
+        void this.look().catch((error: unknown) => {
           this.run.engine.logger.debug(
             safeMsg`Could not journal the operations in progress before the credentials expire: ${describeAwsFailure(error).summary}`
           );
@@ -118,7 +121,7 @@ export class ExpiryCheckpointer {
     const timestamp = Date.now();
     const completed = [...run.completedOperations];
     const { logger } = engine;
-    const wrote = await writeRollbackJournalSegment(
+    this.sending = writeRollbackJournalSegment(
       {
         ...engine.rollbackDeps(),
         // The deploy goes on, so a failed checkpoint is no news to the user.
@@ -137,7 +140,7 @@ export class ExpiryCheckpointer {
       [],
       () => engine.journalCheckpoint.timestamps.add(timestamp)
     );
-    if (!wrote) return;
+    if (!(await this.sending)) return;
     this.journaledCreates = creates;
     engine.journalCheckpoint.recorded = new Set(
       failed

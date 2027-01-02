@@ -124,12 +124,13 @@ export async function writeRollbackJournalSegment(
   }
 }
 
-/** Best-effort: one left behind reads as the interrupted deploy it describes. */
+/** Best-effort: one that stays is still named by the checkpoint, and the state save supersedes it. */
 export async function dropJournalCheckpoint(deps: RollbackDeps, stackName: string): Promise<void> {
   const drop = isCheckpointSegment(deps.journalCheckpoint?.(), deps.options.eventRecorder?.runId);
   if (drop === undefined) return;
   try {
     await deps.stateBackend.dropRollbackJournalSegments(stackName, deps.stackRegion, drop);
+    deps.journalCheckpoint?.().timestamps.clear();
   } catch (error) {
     deps.logger.debug(
       safeMsg`Could not drop the journal entry written before the credentials expire: ${describeAwsFailure(error).summary}`

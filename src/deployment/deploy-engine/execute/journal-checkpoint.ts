@@ -14,10 +14,11 @@ export function isCheckpointSegment(
   runId: string | undefined
 ): ((segment: RollbackJournalSegment) => boolean) | undefined {
   if (checkpoint === undefined || checkpoint.timestamps.size === 0) return undefined;
+  const timestamps = new Set(checkpoint.timestamps);
   return (segment) =>
     segment.reason === 'interrupted' &&
     segment.runId === runId &&
-    checkpoint.timestamps.has(segment.timestamp);
+    timestamps.has(segment.timestamp);
 }
 
 /** With the checkpoint: its drop after a success can fail once the session has expired. */
