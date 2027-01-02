@@ -36,7 +36,6 @@ import {
   endCommandInterruptScope,
 } from '../../../src/provisioning/interrupt-watch.js';
 import { ACMCertificateProvider } from '../../../src/provisioning/providers/acm-certificate-provider.js';
-import { DELETE_CONFLICT_RETRY } from '../../../src/provisioning/providers/acm-certificate/shared.js';
 import { resetIdempotencyTokensForTests } from '../../../src/provisioning/providers/idempotency-token.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -58,16 +57,19 @@ const busyRefusal = (): ACMServiceException =>
     `Concurrent Delete Certificate request received for this certificate ${NEW}`
   );
 
-const totalWaitMs = Array.from({ length: DELETE_CONFLICT_RETRY.maxRetries }, (_, i) =>
-  Math.min(DELETE_CONFLICT_RETRY.initialDelayMs * 2 ** i, DELETE_CONFLICT_RETRY.maxDelayMs)
-).reduce((sum, ms) => sum + ms, 0);
+const totalWaitMs = 31_000;
 
-/** ACM refuses every delete until `busyMs` from now. */
+let sentAt: number[] = [];
+
+/** ACM refuses every delete until `busyMs` after the first one. */
 function acmBusyFor(busyMs: number): void {
-  const until = Date.now() + busyMs;
+  sentAt = [];
+  let until: number | undefined;
   send.mockReset();
   send.mockImplementation(async (command: { input: { CertificateArn?: string } }) => {
     if (command instanceof DeleteCertificateCommand) {
+      until ??= Date.now() + busyMs;
+      sentAt.push(Date.now() - (until - busyMs));
       if (Date.now() < until) throw busyRefusal();
       return {};
     }
@@ -122,7 +124,7 @@ describe('an ACM certificate delete refused while another operation runs (#9994)
           expect((outcome as Error).message).toContain(
             'Failed to delete ACM certificate Cert: ConflictException.'
           );
-        expect(deletes().length).toBeLessThanOrEqual(1 + DELETE_CONFLICT_RETRY.maxRetries);
+        expect([0, 1_000, 3_000, 7_000, 15_000, 31_000].slice(0, sentAt.length)).toEqual(sentAt);
       }),
       { examples: [[0], [18_000], [totalWaitMs], [totalWaitMs + 1]] }
     );
@@ -179,14 +181,17 @@ describe('an ACM certificate delete refused while another operation runs (#9994)
     expect(retried[0]).not.toContain('certificate/new');
   });
 
-  it('stops waiting on Ctrl-C', async () => {
+  it.each([
+    [1_500, 2],
+    [4_500, 3],
+  ])('stops waiting on a Ctrl-C %i ms after the first refusal', async (afterMs, sends) => {
     acmBusyFor(totalWaitMs * 2);
     beginCommandInterruptScope();
     try {
+      setTimeout(() => process.emit('SIGINT'), afterMs);
       const outcome = settle(provider.delete('Cert', NEW, TYPE));
-      process.emit('SIGINT');
       expect(((await outcome) as Error).message).toContain('interrupted by user');
-      expect(deletes()).toHaveLength(1);
+      expect(deletes()).toHaveLength(sends);
     } finally {
       endCommandInterruptScope();
     }
@@ -242,15 +247,19 @@ describe('an ACM certificate delete refused while another operation runs (#9994)
       )
     );
     expect(result).toMatchObject({ failures: 0 });
+    expect(deletes().length).toBeGreaterThan(1);
     expect(new Set(deletes())).toEqual(new Set([NEW]));
     expect(resources['Cert']!.physicalId).toBe(OLD);
   });
 
-  it('no source file sends a certificate delete of its own', () => {
-    const files = execFileSync('git', ['grep', '-n', 'new DeleteCertificateCommand(', '--', 'src'], {
+  it('only the shared helper names the delete command', { timeout: 60_000 }, () => {
+    const files = execFileSync('git', ['grep', '-l', 'DeleteCertificateCommand', '--', 'src'], {
       encoding: 'utf8',
+      timeout: 50_000,
     });
-    expect(files.trim().split('\n').map((l) => l.split(':')[0])).toEqual([
+    expect(files.trim().split('\n')).toEqual([
+      // The delete-blocker table names the command as a string.
+      'src/provisioning/delete-blocker-rows-services.ts',
       'src/provisioning/providers/acm-certificate/shared.ts',
     ]);
   });
