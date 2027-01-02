@@ -179,6 +179,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'stale-update/CdkdStaleUpdate.tla',
       'state-destroy-order/CdkdStateDestroyOrder.tla',
       'superseded-entries/CdkdSupersededEntries.tla',
+      'survivor-order/CdkdSurvivorOrder.tla',
       'table-tags/CdkdTableTags.tla',
       'throttled-destroy/CdkdThrottledDestroy.tla',
       'topic-recreate/CdkdTopicRecreate.tla',

@@ -60,6 +60,7 @@ import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js
 import {
   SURVIVOR_IDENTITY_ATTRIBUTES,
   isForeignSurvivor,
+  oldCopiesExist,
   probeReplacedSurvivor,
   unverifiedIdentityCause,
   type ForeignSurvivorVerdict,
@@ -340,10 +341,16 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
   );
   // Delete-first avoids uniqueness collisions; not if retained or blocked (create-first keeps the
   // new one). Warn by logical id only: physical ids may hold secrets.
-  const deleteFirstBlocked =
+  let deleteFirstBlocked =
     op.oldDeletedBeforeCreate === true && !rollbackRetainsNewResource(current)
       ? deleteFirstBlocker(op)
       : undefined;
+  if (
+    deleteFirstBlocked?.maySurvive !== undefined &&
+    (await oldCopiesExist(s, deleteFirstBlocked.maySurvive))
+  ) {
+    deleteFirstBlocked = undefined;
+  }
   if (deleteFirstBlocked !== undefined) {
     logger.warn(
       mask(

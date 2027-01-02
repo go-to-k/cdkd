@@ -3,7 +3,7 @@ import type { CompletedOperation } from '../types.js';
 import type { NewCopyReaders } from '../replay-scope.js';
 import { canRecordSuperseded } from '../../superseded-resources.js';
 import { rollbackRetainsNewResource } from '../messages.js';
-import { deleteFirstBlocker } from './delete-first.js';
+import type { DeleteFirstBlocker } from './delete-first.js';
 import { isReplacementOp } from './classify.js';
 
 /**
@@ -43,7 +43,7 @@ export function reversalOrder(
   op: CompletedOperation,
   current: ResourceState,
   readers: NewCopyReaders | undefined,
-  blocker: unknown = deleteFirstBlocker(op)
+  blocker: DeleteFirstBlocker | undefined
 ): { deletedFirst: boolean; keepsHeldNewKey: boolean } {
   const deleteFirst =
     op.oldDeletedBeforeCreate === true &&
