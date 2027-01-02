@@ -7,6 +7,7 @@ import {
   TagResourceCommand,
   UntagResourceCommand,
   UpdateEnvironmentCommand,
+  type CreateEnvironmentCommandInput,
   type DeletionProtectionCheck,
   type Monitor,
 } from '@aws-sdk/client-appconfig';
@@ -43,6 +44,12 @@ import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { safeMsg } from '../../utils/display-safe.js';
 import { normalizeAwsTagsToCfn } from '../import-helpers.js';
 import { descriptionToSend } from './appconfig-environment-restore.js';
+import { withoutServerErrorRetries } from './ambiguous-create.js';
+import {
+  claimEnvironment,
+  createEnvironmentLatch,
+  ownReplayedEnvironment,
+} from './appconfig-environment-own-replay.js';
 
 const TYPE = 'AWS::AppConfig::Environment';
 
@@ -66,6 +73,7 @@ const ENVIRONMENT_KEYS: readonly string[] = [
  */
 export class AppConfigEnvironmentProvider implements ResourceProvider {
   private appConfigClient?: AppConfigClient;
+  private createClient?: AppConfigClient;
   private readonly providerRegion = ambientRegion();
   private logger = getLogger().child('AppConfigEnvironmentProvider');
 
@@ -85,12 +93,21 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
 
   private getClient(): AppConfigClient {
     if (!this.appConfigClient) {
-      this.appConfigClient = new AppConfigClient({
-        ...ambientClientDefaults(),
-        ...(this.providerRegion ? { region: this.providerRegion } : {}),
-      });
+      const build = (): AppConfigClient =>
+        new AppConfigClient({
+          ...ambientClientDefaults(),
+          ...(this.providerRegion ? { region: this.providerRegion } : {}),
+        });
+      // Both clients must be built in this one call so they capture the same identity.
+      this.appConfigClient = build();
+      this.createClient = withoutServerErrorRetries(build());
     }
     return this.appConfigClient;
+  }
+
+  private getCreateClient(): AppConfigClient {
+    this.getClient();
+    return this.createClient as AppConfigClient;
   }
 
   private assertType(resourceType: string, logicalId: string, physicalId?: string): void {
@@ -205,25 +222,21 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
 
     try {
       const monitors = this.monitorsOf(properties['Monitors']);
-      const resp = await this.getClient().send(
-        new CreateEnvironmentCommand({
-          ApplicationId: applicationId,
-          Name: name,
-          ...(properties['Description'] !== undefined && {
-            Description: properties['Description'] as string,
-          }),
-          ...(monitors && monitors.length > 0 && { Monitors: monitors }),
-          ...(tags.length > 0 && {
-            Tags: Object.fromEntries(tags.map((t) => [t.Key, t.Value])),
-          }),
-        })
-      );
-      if (!resp.Id) {
-        throw new Error('CreateEnvironment returned no environment id');
-      }
+      const input: CreateEnvironmentCommandInput & { ApplicationId: string; Name: string } = {
+        ApplicationId: applicationId,
+        Name: name,
+        ...(properties['Description'] !== undefined && {
+          Description: properties['Description'] as string,
+        }),
+        ...(monitors && monitors.length > 0 && { Monitors: monitors }),
+        ...(tags.length > 0 && {
+          Tags: Object.fromEntries(tags.map((t) => [t.Key, t.Value])),
+        }),
+      };
+      const environmentId = await this.sendCreate(logicalId, input, context);
       return {
-        physicalId: `${applicationId}|${resp.Id}`,
-        attributes: { EnvironmentId: resp.Id },
+        physicalId: `${applicationId}|${environmentId}`,
+        attributes: { EnvironmentId: environmentId },
       };
     } catch (error) {
       const cause = error instanceof Error ? error : undefined;
@@ -239,6 +252,39 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
             cause
           )
       );
+    }
+  }
+
+  private async sendCreate(
+    logicalId: string,
+    input: CreateEnvironmentCommandInput & { ApplicationId: string; Name: string },
+    context: CreateContext | undefined
+  ): Promise<string> {
+    const carried = createEnvironmentLatch.take(logicalId);
+    const attemptStartMs = Date.now();
+    try {
+      const resp = await this.getCreateClient().send(new CreateEnvironmentCommand(input));
+      if (!resp.Id) throw new Error('CreateEnvironment returned no environment id');
+      claimEnvironment(input.ApplicationId, resp.Id);
+      return resp.Id;
+    } catch (createError) {
+      const own = await ownReplayedEnvironment({
+        client: this.getClient(),
+        sent: input,
+        createError,
+        carried,
+        logicalId,
+        environmentArn: (id) => this.environmentArn(input.ApplicationId, id),
+        debug: (message) => this.logger.debug(maskerOrIdentity(context?.maskSecrets)(message)),
+      });
+      if (own === undefined) {
+        createEnvironmentLatch.noteFailure(logicalId, createError, attemptStartMs, carried);
+        throw createError;
+      }
+      this.logger.debug(
+        safeMsg`AppConfig environment ${logicalId} was created by an earlier send of this create whose answer was lost: using it`
+      );
+      return own;
     }
   }
 

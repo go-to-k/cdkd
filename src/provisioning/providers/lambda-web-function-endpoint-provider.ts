@@ -16,7 +16,9 @@ import { readAbsenceInRegion } from '../resource-absence.js';
 import { arnInRegion, isResourceNotFound } from './orphan-absence-ids.js';
 import { getLogger } from '../../utils/logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
+import { withoutServerErrorRetries } from './ambiguous-create.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { isPlainImportValue, VALUE_NOT_SHOWN } from '../import-helpers.js';
@@ -68,10 +70,25 @@ const ENDPOINT_READBACK_KEYS = [
  */
 export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
   private client: LambdaWebClient;
+  private createClient: Promise<LambdaWebClient> | undefined;
   private logger = getLogger().child('LambdaWebFunctionEndpointProvider');
 
   constructor() {
     this.client = getAwsClients().lambdaWeb;
+  }
+
+  private getCreateClient(): Promise<LambdaWebClient> {
+    const shared = this.client;
+    if (!(shared instanceof LambdaWebClient)) return Promise.resolve(shared);
+    this.createClient ??= shared.config.region().then(
+      (region) =>
+        withoutServerErrorRetries(new LambdaWebClient({ ...ambientClientDefaults(), region })),
+      (error: unknown) => {
+        this.createClient = undefined;
+        throw error;
+      }
+    );
+    return this.createClient;
   }
 
   handledProperties = new Map<string, ReadonlySet<string>>([
@@ -197,7 +214,8 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
 
     let createdArn: string | undefined;
     try {
-      const response = await this.client.send(new CreateWebFunctionEndpointCommand(input));
+      const createClient = await this.getCreateClient();
+      const response = await createClient.send(new CreateWebFunctionEndpointCommand(input));
       createdArn = response.endpointArn;
       if (!createdArn) {
         throw new ProvisioningError(

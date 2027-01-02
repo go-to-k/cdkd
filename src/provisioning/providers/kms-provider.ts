@@ -105,8 +105,8 @@ export class KMSProvider implements ResourceProvider {
   }
 
   /**
-   * CreateKey has no idempotency token: this client skips SDK retry on 5xx; other calls keep full
-   * retry.
+   * CreateKey and CreateAlias have no idempotency token: this client skips SDK retry on 5xx; other
+   * calls keep full retry.
    */
   getCreateClient(): KMSClient {
     if (!this.createClient) {

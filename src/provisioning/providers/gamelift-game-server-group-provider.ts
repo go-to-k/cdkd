@@ -26,6 +26,7 @@ import { arnInRegion } from './orphan-absence-ids.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { describeAwsFailure, verbosePointerTail } from '../../utils/aws-failure-text.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
+import { withoutServerErrorRetries } from './ambiguous-create.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
 import {
   CdkdError,
@@ -214,6 +215,7 @@ function readSubnets(value: unknown): string[] | string {
  */
 export class GameLiftGameServerGroupProvider implements ResourceProvider {
   private client: GameLiftClient | undefined;
+  private createClient: GameLiftClient | undefined;
   private readonly providerRegion = ambientRegion();
   private logger = getLogger().child('GameLiftGameServerGroupProvider');
 
@@ -258,11 +260,22 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
   };
 
   getClient(): GameLiftClient {
-    this.client ??= new GameLiftClient({
-      ...ambientClientDefaults(),
-      ...(this.providerRegion ? { region: this.providerRegion } : {}),
-    });
+    if (!this.client) {
+      const build = (): GameLiftClient =>
+        new GameLiftClient({
+          ...ambientClientDefaults(),
+          ...(this.providerRegion ? { region: this.providerRegion } : {}),
+        });
+      // Both clients must be built in this one call so they capture the same identity.
+      this.client = build();
+      this.createClient = withoutServerErrorRetries(build());
+    }
     return this.client;
+  }
+
+  private getCreateClient(): GameLiftClient {
+    this.getClient();
+    return this.createClient as GameLiftClient;
   }
 
   /**
@@ -381,7 +394,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     );
     let arn: string | undefined;
     try {
-      const response = await this.getClient().send(new CreateGameServerGroupCommand(input));
+      const response = await this.getCreateClient().send(new CreateGameServerGroupCommand(input));
       arn = response.GameServerGroup?.GameServerGroupArn;
       if (!arn) {
         throw new ProvisioningError(

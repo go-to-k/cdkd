@@ -112,7 +112,8 @@ export async function createStage(
   try {
     // Unquoted YAML gives the number 0.5, but AWS takes the string enum.
     const rawCacheClusterSize = properties['CacheClusterSize'] as string | number | undefined;
-    await this.apiGatewayClient.send(
+    const createClient = await this.getCreateClient();
+    await createClient.send(
       new CreateStageCommand({
         restApiId,
         stageName,

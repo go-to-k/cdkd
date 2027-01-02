@@ -20,6 +20,13 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   }),
 }));
 
+vi.mock('@aws-sdk/client-api-gateway', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  APIGatewayClient: class {
+    send = mockSend;
+  },
+}));
+
 import { ApiGatewayProvider } from '../../../src/provisioning/providers/apigateway-provider.js';
 import { withStackScope } from '../../../src/provisioning/resource-name.js';
 

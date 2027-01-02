@@ -27,6 +27,13 @@ import { PutRolePolicyCommand } from '@aws-sdk/client-iam';
 
 const mockSend = vi.hoisted(() => vi.fn());
 
+vi.mock('@aws-sdk/client-api-gateway', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  APIGatewayClient: class {
+    send = mockSend;
+  },
+}));
+
 vi.mock('../../../src/utils/aws-clients.js', () => {
   const client = { send: mockSend, config: { region: () => Promise.resolve('us-east-1') } };
   return {

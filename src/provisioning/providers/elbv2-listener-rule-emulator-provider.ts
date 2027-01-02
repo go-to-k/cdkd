@@ -1,5 +1,6 @@
 import {
   CreateRuleCommand,
+  ElasticLoadBalancingV2Client,
   DeleteRuleCommand,
   DescribeRulesCommand,
   ModifyRuleCommand,
@@ -24,6 +25,7 @@ import {
 } from '../../types/resource.js';
 import { wrapMaskedAwsError } from '../../deployment/retryable-errors.js';
 import { markNonRetryable } from '../../deployment/retryable-errors/marks.js';
+import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
@@ -44,6 +46,7 @@ import {
   withoutOidcClientSecret,
   withoutOidcSecretMembers,
 } from './elbv2/oidc-secret.js';
+import { withoutServerErrorRetries } from './ambiguous-create.js';
 import { recordedWithSkipped } from './lambda-emulator-qualified.js';
 
 const TYPE = 'AWS::ElasticLoadBalancingV2::ListenerRule';
@@ -175,12 +178,30 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
 
   private readonly elbv2: ListenerRuleElbv2Host;
 
+  private createClient: Promise<ElasticLoadBalancingV2Client> | undefined;
+
   constructor(elbv2: ListenerRuleElbv2Host) {
     this.elbv2 = elbv2;
   }
 
   private client(): ReturnType<ELBv2Provider['getClient']> {
     return this.elbv2.getClient();
+  }
+
+  private getCreateClient(): Promise<ElasticLoadBalancingV2Client> {
+    const shared = this.client();
+    if (!(shared instanceof ElasticLoadBalancingV2Client)) return Promise.resolve(shared);
+    this.createClient ??= shared.config.region().then(
+      (region) =>
+        withoutServerErrorRetries(
+          new ElasticLoadBalancingV2Client({ ...ambientClientDefaults(), region })
+        ),
+      (error: unknown) => {
+        this.createClient = undefined;
+        throw error;
+      }
+    );
+    return this.createClient;
   }
 
   private wrapCallError(
@@ -273,7 +294,8 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
     }
     const transforms = sentTransforms(req.values.get('Transforms'));
     try {
-      const out = await this.client().send(
+      const createClient = await this.getCreateClient();
+      const out = await createClient.send(
         new CreateRuleCommand({
           ListenerArn: req.listenerArn,
           Priority: req.values.get('Priority') as number,

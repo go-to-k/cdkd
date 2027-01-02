@@ -135,6 +135,46 @@ vi.mock('@aws-sdk/client-secrets-manager', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   SecretsManagerClient: h.fakeClientClass(),
 }));
+vi.mock('@aws-sdk/client-appsync', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  AppSyncClient: h.fakeClientClass(),
+}));
+vi.mock('@aws-sdk/client-api-gateway', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  APIGatewayClient: h.fakeClientClass(),
+}));
+vi.mock('@aws-sdk/client-apigatewayv2', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  ApiGatewayV2Client: h.fakeClientClass(),
+}));
+vi.mock('@aws-sdk/client-kms', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  KMSClient: h.fakeClientClass(),
+}));
+vi.mock('@aws-sdk/client-gamelift', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  GameLiftClient: h.fakeClientClass(),
+}));
+vi.mock('@aws-sdk/client-lambda', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  LambdaClient: h.fakeClientClass(),
+}));
+vi.mock('@aws-sdk/client-lambda-web', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  LambdaWebClient: h.fakeClientClass(),
+}));
+vi.mock('@aws-sdk/client-rds', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  RDSClient: h.fakeClientClass(),
+}));
+vi.mock('@aws-sdk/client-route-53', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  Route53Client: h.fakeClientClass(),
+}));
+vi.mock('@aws-sdk/client-elastic-load-balancing-v2', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  ElasticLoadBalancingV2Client: h.fakeClientClass(),
+}));
 
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import { AwsClients, getAwsClients, setAwsClients } from '../../../src/utils/aws-clients.js';
@@ -162,6 +202,18 @@ import { AgentCoreEvaluatorProvider } from '../../../src/provisioning/providers/
 import { ServiceDiscoveryProvider } from '../../../src/provisioning/providers/servicediscovery-provider.js';
 import { LambdaMicrovmImageProvider } from '../../../src/provisioning/providers/lambda-microvm-image-provider.js';
 import { SecretsManagerSecretProvider } from '../../../src/provisioning/providers/secretsmanager-secret-provider.js';
+import { AppSyncProvider } from '../../../src/provisioning/providers/appsync-provider.js';
+import { ApiGatewayProvider } from '../../../src/provisioning/providers/apigateway-provider.js';
+import { ApiGatewayV2Provider } from '../../../src/provisioning/providers/apigatewayv2-provider.js';
+import { KMSProvider } from '../../../src/provisioning/providers/kms-provider.js';
+import { GameLiftGameServerGroupProvider } from '../../../src/provisioning/providers/gamelift-game-server-group-provider.js';
+import { LambdaWebFunctionEndpointProvider } from '../../../src/provisioning/providers/lambda-web-function-endpoint-provider.js';
+import { EmulatorLambdaAliasProvider } from '../../../src/provisioning/providers/lambda-alias-provider.js';
+import { RDSDBProxyTargetGroupProvider } from '../../../src/provisioning/providers/rds-dbproxy-targetgroup-provider.js';
+import { Route53Provider } from '../../../src/provisioning/providers/route53-provider.js';
+import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
+import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
+import { EmulatorListenerRuleProvider } from '../../../src/provisioning/providers/elbv2-listener-rule-emulator-provider.js';
 import { VERBOSE_POINTER } from '../../../src/utils/aws-failure-text.js';
 
 const { sentVia, baseStrategy } = h;
@@ -246,6 +298,10 @@ interface CreateSite {
   sharedFromAwsClients: boolean;
   /** The provider field holding that shared `getAwsClients()` client. */
   sharedField?: string;
+  /** The create client is built at the first create, not with the other calls' client. */
+  lateCreateClient?: true;
+  /** The region of every client, where neither provider field tells it. */
+  expectedRegion?: string;
 }
 
 const read =
@@ -435,6 +491,259 @@ const SITES: CreateSite[] = [
   },
 ];
 
+const API_ID = 'abcdefghij1234567890123456';
+const FN_ARN = 'arn:aws:lambda:eu-west-3:123456789012:function:fn';
+const LISTENER_ARN =
+  'arn:aws:elasticloadbalancing:eu-west-3:123456789012:listener/app/lb/0123456789abcdef/0123456789abcdef';
+const RULE_ARN = `${LISTENER_ARN.replace(':listener/', ':listener-rule/')}/0123456789abcdef`;
+
+/** A create AWS refuses with `name` / "already exists" when `keyOf` names a taken key. */
+const named = (
+  type: string,
+  command: string,
+  provider: () => ResourceProvider,
+  props: Record<string, unknown>,
+  keyOf: (input: Record<string, unknown>) => string,
+  key: string,
+  error: string,
+  physicalId: string,
+  rest: Partial<CreateSite> = {}
+): CreateSite => ({
+  type,
+  command,
+  provider,
+  props,
+  keyOf,
+  key,
+  collision: (taken) => awsError(error, `${taken} already exists`, 409),
+  prose: true,
+  created: {},
+  other: read(physicalId, type, props),
+  sharedFromAwsClients: false,
+  lateCreateClient: true,
+  ...rest,
+});
+const input =
+  (...members: string[]) =>
+  (sent: Record<string, unknown>): string =>
+    members.map((m) => String(sent[m])).join('/');
+const shared = (sharedField: string): Partial<CreateSite> => ({
+  sharedFromAwsClients: true,
+  sharedField,
+});
+
+const RECORD_PROPS = {
+  HostedZoneId: 'Z123',
+  Name: 'www.example.com.',
+  Type: 'A',
+  TTL: '60',
+  ResourceRecords: ['192.0.2.1'],
+};
+const recordKey = (sent: Record<string, unknown>): string => {
+  const [change] = (
+    sent['ChangeBatch'] as {
+      Changes: { Action: string; ResourceRecordSet: { Name: string; Type: string } }[];
+    }
+  ).Changes;
+  expect(change!.Action).toBe('CREATE');
+  return `${change!.ResourceRecordSet.Name}/${change!.ResourceRecordSet.Type}`;
+};
+
+SITES.push(
+  named(
+    'AWS::AppSync::DataSource',
+    'CreateDataSourceCommand',
+    () => new AppSyncProvider(),
+    { ApiId: API_ID, Name: 'ds', Type: 'NONE' },
+    input('apiId', 'name'),
+    `${API_ID}/ds`,
+    'BadRequestException',
+    `${API_ID}|ds`
+  ),
+  named(
+    'AWS::AppSync::Resolver',
+    'CreateResolverCommand',
+    () => new AppSyncProvider(),
+    { ApiId: API_ID, TypeName: 'Query', FieldName: 'get', DataSourceName: 'ds' },
+    input('apiId', 'typeName', 'fieldName'),
+    `${API_ID}/Query/get`,
+    'BadRequestException',
+    `${API_ID}|Query|get`
+  ),
+  named(
+    'AWS::ApiGateway::Resource',
+    'CreateResourceCommand',
+    () => new ApiGatewayProvider(),
+    { RestApiId: 'api', ParentId: 'root', PathPart: 'items' },
+    input('restApiId', 'parentId', 'pathPart'),
+    'api/root/items',
+    'ConflictException',
+    'api|res',
+    shared('apiGatewayClient')
+  ),
+  named(
+    'AWS::ApiGateway::Stage',
+    'CreateStageCommand',
+    () => new ApiGatewayProvider(),
+    { RestApiId: 'api', DeploymentId: 'dep', StageName: 'prod' },
+    input('restApiId', 'stageName'),
+    'api/prod',
+    'ConflictException',
+    'api|prod',
+    shared('apiGatewayClient')
+  ),
+  named(
+    'AWS::ApiGateway::Method',
+    'PutMethodCommand',
+    () => new ApiGatewayProvider(),
+    { RestApiId: 'api', ResourceId: 'res', HttpMethod: 'GET', AuthorizationType: 'NONE' },
+    input('restApiId', 'resourceId', 'httpMethod'),
+    'api/res/GET',
+    'ConflictException',
+    'api|res|GET',
+    shared('apiGatewayClient')
+  ),
+  named(
+    'AWS::ApiGatewayV2::Stage',
+    'CreateStageCommand',
+    () => new ApiGatewayV2Provider(),
+    { ApiId: 'api', StageName: 'prod' },
+    input('ApiId', 'StageName'),
+    'api/prod',
+    'ConflictException',
+    'api|prod'
+  ),
+  named(
+    'AWS::ApiGatewayV2::Route',
+    'CreateRouteCommand',
+    () => new ApiGatewayV2Provider(),
+    { ApiId: 'api', RouteKey: 'GET /items' },
+    input('ApiId', 'RouteKey'),
+    'api/GET /items',
+    'ConflictException',
+    'api|route'
+  ),
+  named(
+    'AWS::KMS::Alias',
+    'CreateAliasCommand',
+    () => new KMSProvider(),
+    { AliasName: 'alias/app', TargetKeyId: 'key-1' },
+    input('AliasName'),
+    'alias/app',
+    'AlreadyExistsException',
+    'alias/app'
+  ),
+  named(
+    'AWS::GameLift::GameServerGroup',
+    'CreateGameServerGroupCommand',
+    () => new GameLiftGameServerGroupProvider(),
+    {
+      GameServerGroupName: 'group',
+      RoleArn: 'arn:aws:iam::123456789012:role/group',
+      MinSize: 0,
+      MaxSize: 1,
+      LaunchTemplate: { LaunchTemplateId: 'lt-1', Version: '1' },
+      InstanceDefinitions: [{ InstanceType: 'c5.large' }, { InstanceType: 'c5a.large' }],
+    },
+    input('GameServerGroupName'),
+    'group',
+    'ConflictException',
+    'arn:aws:gamelift:eu-west-3:123456789012:gameservergroup/group',
+    // Its wrap withholds AWS's text without relaying the collision.
+    { lateCreateClient: undefined, prose: false }
+  ),
+  named(
+    'AWS::Lambda::WebFunctionEndpoint',
+    'CreateWebFunctionEndpointCommand',
+    () => new LambdaWebFunctionEndpointProvider(),
+    { FunctionName: 'web', EndpointName: 'live', EndpointType: 'PUBLIC', AuthType: 'NONE' },
+    input('functionName', 'endpointName'),
+    'web/live',
+    'ResourceConflictException',
+    'arn:aws:lambda:eu-west-3:123456789012:web-function/web/endpoint/live',
+    shared('client')
+  ),
+  named(
+    'AWS::RDS::DBProxyTargetGroup',
+    'RegisterDBProxyTargetsCommand',
+    () => new RDSDBProxyTargetGroupProvider(),
+    { DBProxyName: 'proxy', TargetGroupName: 'default', DBInstanceIdentifiers: ['db'] },
+    input('DBProxyName', 'DBInstanceIdentifiers'),
+    'proxy/db',
+    'DBProxyTargetAlreadyRegisteredFault',
+    'arn:aws:rds:eu-west-3:123456789012:target-group:prx-tg-1',
+    {
+      lateCreateClient: undefined,
+      collision: () =>
+        awsError('DBProxyTargetAlreadyRegisteredFault', 'The target is already registered'),
+      prose: false,
+    }
+  ),
+  named(
+    'AWS::EC2::VPCGatewayAttachment',
+    'AttachInternetGatewayCommand',
+    () => new EC2Provider(),
+    { VpcId: 'vpc-1', InternetGatewayId: 'igw-1' },
+    input('InternetGatewayId', 'VpcId'),
+    'igw-1/vpc-1',
+    'Resource.AlreadyAssociated',
+    'IGW|vpc-1',
+    {
+      ...shared('ec2Client'),
+      collision: () =>
+        awsError('Resource.AlreadyAssociated', 'resource igw-1 is already attached to vpc-1'),
+      prose: false,
+    }
+  ),
+  named(
+    'AWS::Route53::RecordSet',
+    'ChangeResourceRecordSetsCommand',
+    () => new Route53Provider(),
+    RECORD_PROPS,
+    recordKey,
+    'www.example.com./A',
+    'InvalidChangeBatch',
+    'Z123|www.example.com.|A'
+  ),
+  named(
+    'AWS::Route53::RecordSetGroup',
+    'ChangeResourceRecordSetsCommand',
+    () => new Route53Provider(),
+    { HostedZoneId: 'Z123', RecordSets: [{ ...RECORD_PROPS, HostedZoneId: undefined }] },
+    recordKey,
+    'www.example.com./A',
+    'InvalidChangeBatch',
+    'Z123|group'
+  ),
+  named(
+    'AWS::Lambda::Alias',
+    'CreateAliasCommand',
+    () => new EmulatorLambdaAliasProvider(),
+    { FunctionName: 'fn', Name: 'live', FunctionVersion: '1' },
+    input('FunctionName', 'Name'),
+    'fn/live',
+    'ResourceConflictException',
+    `${FN_ARN}:live`,
+    { expectedRegion: 'ap-southeast-2' }
+  ),
+  named(
+    'AWS::ElasticLoadBalancingV2::ListenerRule',
+    'CreateRuleCommand',
+    () => new EmulatorListenerRuleProvider(new ELBv2Provider()),
+    {
+      ListenerArn: LISTENER_ARN,
+      Priority: 1,
+      Actions: [{ Type: 'fixed-response', FixedResponseConfig: { StatusCode: '200' } }],
+      Conditions: [{ Field: 'path-pattern', Values: ['/a'] }],
+    },
+    input('ListenerArn', 'Priority'),
+    `${LISTENER_ARN}/1`,
+    'PriorityInUse',
+    RULE_ARN,
+    { collision: () => awsError('PriorityInUse', 'Priority 1 is currently in use'), prose: false }
+  )
+);
+
 /** The stack region the suite stubs, distinct from every client default. */
 const STACK_REGION = 'eu-west-3';
 /** The region the `AwsClients`-built shared clients are pinned to, distinct from the stack's. */
@@ -538,14 +847,15 @@ describe.each(SITES)('$type create retry safety (issue #4639)', (site) => {
     for (const [, config] of others) expect(await config.retryStrategy()).toBe(baseStrategy);
     // The create lands in the region of the calls around it: the shared
     // client's when it comes from `AwsClients`, else the stack's.
-    const region = site.sharedFromAwsClients ? SHARED_REGION : STACK_REGION;
+    const region =
+      site.expectedRegion ?? (site.sharedFromAwsClients ? SHARED_REGION : STACK_REGION);
     for (const [name, config] of sentVia) {
       if (name === 'GetCallerIdentityCommand') continue;
       expect(await config.region()).toBe(region);
     }
   });
 
-  it('builds the create client with the identity of the client every other call uses', async () => {
+  it.skipIf(site.lateCreateClient)('builds the create client with the identity of the client every other call uses', async () => {
     setAwsClients(new AwsClients({ profile: 'first-profile', region: SHARED_REGION }));
     // A provider holding a shared `AwsClients` client binds it at
     // construction; one building its own binds at its first call.

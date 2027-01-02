@@ -356,7 +356,7 @@ export async function update(
       )
     );
     try {
-      await client.send(
+      await this.getCreateClient().send(
         new RegisterDBProxyTargetsCommand({
           DBProxyName: dbProxyName,
           TargetGroupName: targetGroupName,

@@ -16,7 +16,7 @@ export async function createAlias(
   const { aliasName, targetKeyId } = aliasCreatePreflight(logicalId, resourceType, properties);
 
   try {
-    await this.getClient().send(
+    await this.getCreateClient().send(
       new CreateAliasCommand({
         AliasName: aliasName,
         TargetKeyId: targetKeyId,

@@ -61,7 +61,7 @@ export async function createStage(
   const { apiId, stageName, tags } = stageCreatePreflight(logicalId, resourceType, properties);
 
   try {
-    await this.getClient().send(
+    await this.getCreateClient().send(
       new CreateStageCommand({
         ApiId: apiId,
         StageName: stageName,

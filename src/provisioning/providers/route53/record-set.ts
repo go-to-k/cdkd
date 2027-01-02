@@ -42,7 +42,7 @@ import {
   isRecordValuesMismatchRefusal,
   provesNothingApplied,
   recordSetKey,
-  updateBatchClient,
+  changeBatchClient,
 } from './record-set-group-shape.js';
 import {
   getPriorAttempts,
@@ -102,7 +102,7 @@ export async function createRecordSet(
       replayingState &&
       (await takesBackRecordSet(this, logicalId, resourceType, hostedZoneId, properties));
 
-    const created = await this.getClient().send(
+    const created = await changeBatchClient(this).send(
       new ChangeResourceRecordSetsCommand({
         HostedZoneId: hostedZoneId,
         ChangeBatch: {
@@ -330,7 +330,7 @@ export async function updateRecordSet(
     ];
 
     rename.sent = true;
-    const client = identityChanged ? updateBatchClient(this) : this.getClient();
+    const client = identityChanged ? changeBatchClient(this) : this.getClient();
     const updated = await client.send(
       new ChangeResourceRecordSetsCommand({
         HostedZoneId: hostedZoneId,

@@ -27,6 +27,7 @@ import type {
   ResourceImportResult,
 } from '../../types/resource.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
+import { withoutServerErrorRetries } from './ambiguous-create.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
@@ -46,6 +47,7 @@ export {
 
 export class RDSDBProxyTargetGroupProvider implements ResourceProvider {
   rdsClient?: RDSClient;
+  createClient?: RDSClient;
   readonly providerRegion = ambientRegion();
   logger: ConsoleLogger = getLogger().child('RDSDBProxyTargetGroupProvider');
 
@@ -65,12 +67,22 @@ export class RDSDBProxyTargetGroupProvider implements ResourceProvider {
 
   getClient(): RDSClient {
     if (!this.rdsClient) {
-      this.rdsClient = new RDSClient({
-        ...ambientClientDefaults(),
-        ...(this.providerRegion ? { region: this.providerRegion } : {}),
-      });
+      const build = (): RDSClient =>
+        new RDSClient({
+          ...ambientClientDefaults(),
+          ...(this.providerRegion ? { region: this.providerRegion } : {}),
+        });
+      // Both clients must be built in this one call so they capture the same identity.
+      this.rdsClient = build();
+      this.createClient = withoutServerErrorRetries(build());
     }
     return this.rdsClient;
+  }
+
+  /** For `RegisterDBProxyTargets`, which refuses a target its own earlier send registered. */
+  getCreateClient(): RDSClient {
+    this.getClient();
+    return this.createClient as RDSClient;
   }
 
   create(

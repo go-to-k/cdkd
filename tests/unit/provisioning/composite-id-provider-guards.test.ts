@@ -73,6 +73,13 @@ vi.mock('@aws-sdk/client-sts', async (importOriginal) => {
   };
 });
 
+vi.mock('@aws-sdk/client-api-gateway', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  APIGatewayClient: class {
+    send = mockApiGatewaySend;
+  },
+}));
+
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     ec2: { send: mockEc2Send, config: { region: () => Promise.resolve('us-east-1') } },

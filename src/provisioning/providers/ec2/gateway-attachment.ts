@@ -117,7 +117,8 @@ export async function createVpcGatewayAttachment(
   let attachSent = false;
   try {
     if (kind === 'igw') {
-      await this.ec2Client.send(
+      const createClient = await this.getCreateClient();
+      await createClient.send(
         new AttachInternetGatewayCommand({ VpcId: vpcId, InternetGatewayId: gatewayId })
       );
     } else {
@@ -343,7 +344,8 @@ export async function attachVpcGateway(
   if (!(await this.isGatewayAttached(kind, gatewayId, vpcId))) {
     throwIfDeadlineExpired();
     if (kind === 'igw') {
-      await this.ec2Client.send(
+      const createClient = await this.getCreateClient();
+      await createClient.send(
         new AttachInternetGatewayCommand({ VpcId: vpcId, InternetGatewayId: gatewayId })
       );
       onAttachSent?.();

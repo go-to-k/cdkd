@@ -28,6 +28,13 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 const { logWarn, mockSend } = vi.hoisted(() => ({ logWarn: vi.fn(), mockSend: vi.fn() }));
 
+vi.mock('@aws-sdk/client-api-gateway', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  APIGatewayClient: class {
+    send = mockSend;
+  },
+}));
+
 vi.mock('../../../src/utils/aws-clients.js', () => {
   const client = { send: mockSend, config: { region: () => Promise.resolve('us-east-1') } };
   return {

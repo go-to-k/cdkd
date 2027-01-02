@@ -20,6 +20,7 @@ import {
 import { wrapMaskedAwsError } from '../../deployment/retryable-errors.js';
 import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
+import { LambdaCreateClientCache } from './lambda-create-client.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
@@ -110,6 +111,8 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
   private readonly logger = getLogger().child('EmulatorLambdaAliasProvider');
 
   private readonly startedAliasDeployments = new Map<string, string>();
+
+  private readonly createClient = new LambdaCreateClientCache(() => this.client());
 
   private client(): LambdaClient {
     return getAwsClients().lambda;
@@ -215,7 +218,8 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
     const req = this.read(logicalId, p, context?.replayingState === true);
     let created: string | undefined;
     try {
-      const out = await this.client().send(
+      const createClient = await this.createClient.get();
+      const out = await createClient.send(
         new CreateAliasCommand({
           FunctionName: req.functionName,
           Name: req.name,
