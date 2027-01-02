@@ -74,6 +74,18 @@ describe('refusal edges awaited under --no-wait (#6962)', () => {
     expect(asked).toStrictEqual([RUNTIME_ID]);
   });
 
+  it('a VPC link waits for every load balancer it targets (#10034)', async () => {
+    const asked: string[] = [];
+    await withDeferredReadinessScope(
+      scope((physicalId) => {
+        asked.push(physicalId);
+        return Promise.resolve();
+      }, 'AWS::ApiGateway::VpcLink'),
+      () => awaitRefusalEdgeTarget('Endpoint', 'AWS::ApiGateway::VpcLink', { TargetArns: ['a', 'b'] })
+    );
+    expect(asked).toStrictEqual(['a', 'b']);
+  });
+
   it('an ARN-shaped runtime reference is tried by its last segment too', async () => {
     const asked: string[] = [];
     await withDeferredReadinessScope(

@@ -7,6 +7,7 @@ import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import { withDeferredReadinessScope } from '../../../src/provisioning/deferred-readiness.js';
 import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -67,6 +68,24 @@ function makeEngine(): DeployEngine {
 }
 
 describe('DeployEngine.withRetry under --resource-timeout (#8836)', () => {
+  it('tells withRetry what the resource waits for (#10034)', async () => {
+    seen.length = 0;
+    const engine = makeEngine() as unknown as {
+      withRetry: (op: () => Promise<string>, logicalId: string) => Promise<string>;
+    };
+    const awaitUpstream = async (): Promise<void> => undefined;
+    let read: unknown;
+    await withDeferredReadinessScope(
+      { logicalId: 'Res', unreadyUpstream: () => awaitUpstream } as never,
+      () =>
+        engine.withRetry(async () => {
+          read = (seen[0]!['unreadyUpstream'] as () => unknown)();
+          return 'ok';
+        }, 'Res')
+    );
+    expect(read).toBe(awaitUpstream);
+  });
+
   it('asks withRetry to stop at the enclosing resource deadline', async () => {
     seen.length = 0;
     const engine = makeEngine() as unknown as {

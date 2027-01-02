@@ -2705,6 +2705,7 @@
         "getatt-cache-kinesis-lambda-ec2",
         "import-migrate-vpc",
         "inline-parent-move",
+        "no-wait-refused-dependents",
         "propagation-races-2",
         "remove-protection",
         "remove-protection-compensation",
@@ -2755,6 +2756,9 @@
         ],
         "inline-parent-move": [
           "l1"
+        ],
+        "no-wait-refused-dependents": [
+          "l2"
         ],
         "propagation-races-2": [
           "l1"
@@ -2892,6 +2896,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "no-wait-refused-dependents",
         "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
@@ -3275,6 +3280,9 @@
         "no-wait-cr-nat-egress": [
           "l2"
         ],
+        "no-wait-refused-dependents": [
+          "l2"
+        ],
         "pcs-cluster-serial-create": [
           "l2"
         ],
@@ -3507,6 +3515,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "no-wait-refused-dependents",
         "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
@@ -3864,6 +3873,9 @@
           "l2",
           "literal"
         ],
+        "no-wait-refused-dependents": [
+          "l2"
+        ],
         "pcs-cluster-serial-create": [
           "l2"
         ],
@@ -4197,6 +4209,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "no-wait-refused-dependents",
         "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
@@ -4558,6 +4571,11 @@
         "no-wait-cr-nat-egress": [
           "l2"
         ],
+        "no-wait-refused-dependents": [
+          "l1",
+          "l2",
+          "literal"
+        ],
         "pcs-cluster-serial-create": [
           "l2"
         ],
@@ -4790,6 +4808,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "no-wait-refused-dependents",
         "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
@@ -5165,6 +5184,9 @@
           "l2"
         ],
         "no-wait-cr-nat-egress": [
+          "l2"
+        ],
+        "no-wait-refused-dependents": [
           "l2"
         ],
         "pcs-cluster-serial-create": [
@@ -5967,6 +5989,7 @@
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
+        "no-wait-refused-dependents",
         "orphan-getatt-takeover",
         "partial-create-handback",
         "pcs-cluster-serial-create",
@@ -6441,6 +6464,9 @@
         "no-wait-getatt-rds-endpoint": [
           "l1"
         ],
+        "no-wait-refused-dependents": [
+          "l2"
+        ],
         "orphan-getatt-takeover": [
           "l1",
           "literal"
@@ -6733,6 +6759,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "no-wait-refused-dependents",
         "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
@@ -7092,6 +7119,9 @@
         "no-wait-cr-nat-egress": [
           "l2"
         ],
+        "no-wait-refused-dependents": [
+          "l2"
+        ],
         "pcs-cluster-serial-create": [
           "l2"
         ],
@@ -7378,6 +7408,7 @@
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
+        "no-wait-refused-dependents",
         "orphan-getatt-takeover",
         "partial-create-handback",
         "pcs-cluster-serial-create",
@@ -7933,6 +7964,9 @@
         "no-wait-getatt-rds-endpoint": [
           "l1"
         ],
+        "no-wait-refused-dependents": [
+          "l2"
+        ],
         "orphan-getatt-takeover": [
           "l1",
           "literal"
@@ -8260,6 +8294,7 @@
         "nlb-quic-server-id",
         "nlb-source-nat",
         "no-wait-cr-nat-egress",
+        "no-wait-refused-dependents",
         "pcs-cluster-serial-create",
         "propagation-races-2",
         "rds-aurora",
@@ -8638,6 +8673,9 @@
           "l2"
         ],
         "no-wait-cr-nat-egress": [
+          "l2"
+        ],
+        "no-wait-refused-dependents": [
           "l2"
         ],
         "pcs-cluster-serial-create": [
@@ -9497,7 +9535,8 @@
         "database-name-case",
         "declared-empty-lists",
         "elasticache-snapshot-arns",
-        "getatt-cache-kinesis-lambda-ec2"
+        "getatt-cache-kinesis-lambda-ec2",
+        "no-wait-refused-dependents"
       ],
       "signals": {
         "cache-streaming": [
@@ -9527,6 +9566,11 @@
           "l1",
           "l2",
           "literal"
+        ],
+        "no-wait-refused-dependents": [
+          "l1",
+          "l2",
+          "literal"
         ]
       }
     },
@@ -9541,6 +9585,7 @@
         "elasticache-replicationgroup-getatt",
         "elasticache-snapshot-arns",
         "getatt-cache-kinesis-lambda-ec2",
+        "no-wait-refused-dependents",
         "tag-only-updates"
       ],
       "signals": {
@@ -9573,6 +9618,10 @@
           "l2"
         ],
         "getatt-cache-kinesis-lambda-ec2": [
+          "l1",
+          "l2"
+        ],
+        "no-wait-refused-dependents": [
           "l1",
           "l2"
         ],
@@ -9833,6 +9882,7 @@
         "local-start-alb",
         "local-start-alb-from-state",
         "nlb-quic-server-id",
+        "no-wait-refused-dependents",
         "partial-create-handback",
         "perf-cross-backend-check",
         "replacement-rename-onto-holder",
@@ -9896,6 +9946,9 @@
         ],
         "nlb-quic-server-id": [
           "l1",
+          "literal"
+        ],
+        "no-wait-refused-dependents": [
           "literal"
         ],
         "partial-create-handback": [
@@ -14399,6 +14452,7 @@
         "global-cluster-and-force-options",
         "local-aws-emulator",
         "no-wait-getatt-rds-endpoint",
+        "no-wait-refused-dependents",
         "rds-aurora",
         "rds-cluster-endpoint-member-removal",
         "rds-dbinstance-additional-storage-volumes",
@@ -14447,6 +14501,9 @@
         "no-wait-getatt-rds-endpoint": [
           "l1",
           "literal"
+        ],
+        "no-wait-refused-dependents": [
+          "l2"
         ],
         "rds-aurora": [
           "l1",
@@ -14552,6 +14609,7 @@
         "import-attribute-readback-final",
         "list-parameters",
         "no-wait-getatt-rds-endpoint",
+        "no-wait-refused-dependents",
         "rds-aurora",
         "rds-cluster-az-removal",
         "rds-cluster-endpoint-member-removal",
@@ -14599,6 +14657,9 @@
         ],
         "no-wait-getatt-rds-endpoint": [
           "l1"
+        ],
+        "no-wait-refused-dependents": [
+          "l2"
         ],
         "rds-aurora": [
           "l2"
@@ -18686,6 +18747,7 @@
     "AWS::ApiGateway::GatewayResponse",
     "AWS::ApiGateway::Model",
     "AWS::ApiGateway::RequestValidator",
+    "AWS::ApiGateway::VpcLink",
     "AWS::ApiGatewayV2::VpcLink",
     "AWS::AppConfig::Application",
     "AWS::AppConfig::ConfigurationProfile",

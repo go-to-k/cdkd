@@ -12,6 +12,7 @@
      src/provisioning/providers/firehose/encryption.ts
      src/provisioning/cloud-control/update-conflict-resend.ts
      src/provisioning/providers/acm-certificate/shared.ts
+     src/provisioning/providers/elasticache/cache-cluster.ts
 
    Reads = FALSE is #9927: `resendOnConflict` for a Cloud Control create (an
    AppConfig deployment in an environment that runs another).  It reads nothing,
@@ -19,6 +20,11 @@
    also #9994: `sendCertificateDelete`, a delete ACM refuses with
    ConflictException while it works on the certificate (measured to clear in
    18 s).
+
+   #10035 is Reads = TRUE for `AWS::ElastiCache::CacheCluster`
+   (`sendWhenCacheClusterAvailable`): ModifyCacheCluster and DeleteCacheCluster
+   are refused while the cluster is not `available`.  Its re-sends end with its
+   time limit, not a count.
 
    Code map:
      Send     `sendWhenSettled`: the call; a refusal is final once `resends`

@@ -14,11 +14,17 @@ export interface DeferredReadinessEntry {
   readonly inContext: <R>(fn: () => R) => R;
   readonly kind?: ReadinessKind;
   readonly remainingMs?: () => number;
+  readonly notAfterRefusal?: boolean;
 }
 
 export interface DeferReadinessOptions {
   readonly kind?: ReadinessKind;
   readonly remainingMs?: () => number;
+  /**
+   * A refused dependent does not run this wait: it can last until somebody acts, or AWS accepts
+   * every reference to the resource before it ends.
+   */
+  readonly notAfterRefusal?: boolean;
 }
 
 export type ReadinessKind = 'skipped-wait' | 'iam-propagation';
@@ -55,6 +61,11 @@ export interface DeferredReadinessScope {
   readonly awaitUpstreamReadiness: () => Promise<void>;
   readonly awaitUpstreamReadinessRaw: () => Promise<void>;
   readonly awaitDeferredResource: (physicalId: string, reason: string) => Promise<void> | undefined;
+  /**
+   * The waits still open for the resources this one depends on directly, read as its call is sent.
+   * Undefined when there is none. Running it resolves once they are ready.
+   */
+  readonly unreadyUpstream?: () => (() => Promise<void>) | undefined;
   /** Why the deploy starts nothing more, or undefined while it goes on. */
   readonly stoppedBy?: () => 'user' | 'sibling-failure' | undefined;
   /** A replacement has deleted the old resource, so its create is all that puts one back. */
@@ -95,6 +106,7 @@ export function deferReadiness(
     inContext: AsyncLocalStorage.snapshot(),
     kind: options.kind ?? 'skipped-wait',
     ...(options.remainingMs !== undefined && { remainingMs: options.remainingMs }),
+    ...(options.notAfterRefusal === true && { notAfterRefusal: true }),
   });
 }
 
@@ -120,6 +132,11 @@ export function deployStopCause(
 
 export function createRestoresDeleted(logicalId: string, resourceType: string): boolean {
   return anchoredScope(logicalId, resourceType)?.oldDeleted?.() === true;
+}
+
+export function unreadyUpstreamOf(logicalId: string): (() => Promise<void>) | undefined {
+  const scope = storage.getStore();
+  return scope?.logicalId === logicalId ? scope.unreadyUpstream?.() : undefined;
 }
 
 export function currentDeferredReadinessScope(): DeferredReadinessScope | undefined {

@@ -59,6 +59,7 @@ import {
 } from './deploy-engine/masking.js';
 import { AttributeHealer } from './deploy-engine/attribute-healer.js';
 import type { DeferredReadinessRun } from './deferred-readiness-run.js';
+import { unreadyUpstreamOf } from '../provisioning/deferred-readiness.js';
 import type { DeleteDeps } from './deploy-engine/delete.js';
 import type { EarlierRun } from './deploy-engine/earlier-run.js';
 import type { UntrimmedRun } from './deploy-engine/untrimmed-run.js';
@@ -618,6 +619,7 @@ export class DeployEngine {
           this.deployStateResources
         ),
       ...(initialDelayMs !== undefined && { initialDelayMs }),
+      unreadyUpstream: () => unreadyUpstreamOf(logicalId),
       ...(replaysAmbiguousCreate(provider, createOfType) && { replayAmbiguousSocketError: true }),
       // An update() that re-creates marks its error too; only a resuming type may replay it.
       ...(replaysCreatedResource(provider, createOfType ?? updateOfType) && {

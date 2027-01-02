@@ -6,6 +6,7 @@ import {
   isTerminalDbWaitStatus,
 } from './deletion-protection-compensation.js';
 import { deadlineRetrySleep, throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
+import { endWaitIfInterrupted } from '../interrupt-watch.js';
 import { type OnInterrupt, waitReads } from '../status-read-again.js';
 
 export const INSTANCE_MODIFY_RETRY_WAIT_MS = 30 * 60_000;
@@ -67,7 +68,8 @@ export async function modifyDbInstanceWhenAvailable(
   const budgetMs = deadlineBound ? opts.remainingMs - DEADLINE_MARGIN_MS : capMs;
   const startTime = Date.now();
   let delay = 5_000;
-  const reads = waitReads(opts.logger, `${opts.label} ${opts.logicalId}`, opts.onInterrupt);
+  const what = `${opts.label} ${opts.logicalId}`;
+  const reads = waitReads(opts.logger, what, opts.onInterrupt);
   let refusals = 0;
   let lastStatus: string | undefined;
   let lastRefusal: unknown;
@@ -117,6 +119,7 @@ export async function modifyDbInstanceWhenAvailable(
         delay = Math.min(delay * 2, 10_000);
         const read = await reads.answer(() => opts.readStatus());
         if (read === undefined) continue;
+        if (opts.onInterrupt === 'ends-on-interrupt') endWaitIfInterrupted(what);
         const status = read.value;
         lastStatus = status;
         if (status === undefined || isProceedDbStatus(status)) break;

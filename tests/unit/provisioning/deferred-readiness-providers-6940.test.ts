@@ -228,6 +228,10 @@ describe.each(cases)('$label readiness under --no-wait (#6940)', (c) => {
     await withDeferredReadinessScope(scope, run);
     expect(wasWaited()).toBe(false);
     expect([...scope.deferred.keys()]).toStrictEqual([c.id]);
+    // #10034: a certificate can wait for its DNS records until somebody adds them.
+    expect(scope.deferred.get(c.id)!.notAfterRefusal).toBe(
+      c.type === 'AWS::CertificateManager::Certificate' ? true : undefined
+    );
 
     const signal = new AbortController().signal;
     await scope.deferred.get(c.id)!.wait(signal);
@@ -283,6 +287,8 @@ describe('ECS Service update readiness under --no-wait (#6940)', () => {
     await withDeferredReadinessScope(scope, update);
     expect(waitUntilServicesStableMock).not.toHaveBeenCalled();
     expect([...scope.deferred.keys()]).toHaveLength(1);
+    // #10034: AWS accepts references to a service that is not steady yet.
+    expect([...scope.deferred.values()][0]!.notAfterRefusal).toBe(true);
 
     const controller = new AbortController();
     await [...scope.deferred.values()][0]!.wait(controller.signal);

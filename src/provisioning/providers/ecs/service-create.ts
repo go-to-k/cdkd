@@ -645,7 +645,10 @@ export async function settleService(
     await waitSteady();
     return;
   }
-  deferReadiness(logicalId, 'AWS::ECS::Service', serviceRef, waitSteady);
+  // A service whose tasks never start would hold an unrelated refusal until the wait limit.
+  deferReadiness(logicalId, 'AWS::ECS::Service', serviceRef, waitSteady, {
+    notAfterRefusal: true,
+  });
 
   const aws = pasteableAwsCommand(log.mask);
   const clusterArg = cluster ? aws` --cluster ${cluster}` : aws``;

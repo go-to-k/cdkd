@@ -37,6 +37,7 @@ import {
   mayHaveMadeUnnamed,
   speaksOfPermission,
 } from './retryable-errors/fresh-principal-provenance.js';
+import { mayClearOnceUpstreamIsReady } from './retryable-errors/unready-upstream-refusal.js';
 import {
   LATE_ROLE_REFUSAL_INITIAL_DELAY_MS,
   LATE_ROLE_REFUSAL_MAX_DELAY_MS,
@@ -112,6 +113,11 @@ export interface WithRetryOptions {
   freshPrincipalAtMs?: FreshPrincipalAtMs;
   /** When this run last wrote the role AWS says it could not assume. Read at each failure. */
   freshRoleAtMs?: (role: UnassumedRole) => number | undefined;
+  /**
+   * Read before each attempt: what this resource depends on and AWS has not finished (--no-wait).
+   * After a refusal the returned wait runs, and the call is sent once more.
+   */
+  unreadyUpstream?: () => (() => Promise<void>) | undefined;
   now?: () => number;
 }
 
@@ -172,7 +178,10 @@ export async function withRetry<T>(
       ? markReplayMayCollide(markAuxiliaryFailure(error, RETRY_AUXILIARY_OWNER))
       : error;
 
+  let upstreamAwaited = false;
+
   for (let attempt = 0; attempt <= attemptCeiling; attempt++) {
+    const awaitUpstream = upstreamAwaited ? undefined : opts.unreadyUpstream?.();
     try {
       return await operation();
     } catch (error) {
@@ -279,6 +288,29 @@ export async function withRetry<T>(
       if (freshPrincipalOpaque && mayHaveMadeUnnamed(error)) replayMayCollide = true;
       const attemptLimit = sawPropagation ? IAM_PROPAGATION_MAX_RETRIES : maxRetries;
       if ((!retryable && !freshPrincipalOpaque && !lateRoleRetry) || attempt >= attemptLimit) {
+        if (
+          awaitUpstream !== undefined &&
+          !shapeRefused &&
+          mayClearOnceUpstreamIsReady(error, classifyText) &&
+          !hasCreatedBeforeFailure(error) &&
+          !(opts.stopAtResourceDeadline === true && enclosingDeadlineExpired()) &&
+          opts.isInterrupted?.() !== true
+        ) {
+          upstreamAwaited = true;
+          await awaitUpstream();
+          if (opts.isInterrupted?.() === true) {
+            throw carryCreatedBeforeFailure(
+              previousError,
+              opts.onInterrupted ? opts.onInterrupted() : new Error('Interrupted')
+            );
+          }
+          if (opts.stopAtResourceDeadline === true && enclosingDeadlineExpired()) {
+            throw settle(error);
+          }
+          // Send once more, even when the schedule is used up.
+          attempt -= 1;
+          continue;
+        }
         if (
           propagationRetries > 0 ||
           serverErrorRetries > 0 ||

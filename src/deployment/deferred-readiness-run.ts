@@ -33,6 +33,7 @@ interface DeferredEntry {
   readonly physicalIds: readonly string[];
   readonly waits: readonly DeferredReadinessEntry[];
   promise?: Promise<void>;
+  ready?: boolean;
 }
 
 function isIamPropagation(entry: DeferredEntry): boolean {
@@ -92,11 +93,28 @@ export class DeferredReadinessRun {
     if (entry.promise === undefined) {
       // Run in the deferring operation's async context (its masking bags), not this consumer's.
       const started = entry.waits[0]!.inContext(() => this.run(logicalId, entry, reason));
-      started.catch(() => undefined);
+      started.then(
+        () => {
+          entry.ready = true;
+        },
+        () => undefined
+      );
       entry.promise = started;
     }
     return entry.promise.catch((error: unknown) => {
       throw this.consumerError(logicalId, entry, reason, error);
+    });
+  }
+
+  /** The resources whose skipped wait a refused dependent should run before it is sent again. */
+  unreadyAmong(logicalIds: Iterable<string>): string[] {
+    return [...logicalIds].filter((id) => {
+      const entry = this.entries.get(id);
+      return (
+        entry !== undefined &&
+        entry.ready !== true &&
+        entry.waits.some((w) => w.kind !== 'iam-propagation' && w.notAfterRefusal !== true)
+      );
     });
   }
 

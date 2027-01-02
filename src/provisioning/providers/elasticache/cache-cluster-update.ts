@@ -1,6 +1,7 @@
 import type { ElastiCacheProvider } from '../elasticache-provider.js';
 import {
   ModifyCacheClusterCommand,
+  type ModifyCacheClusterCommandInput,
   AddTagsToResourceCommand,
   RemoveTagsFromResourceCommand,
   type AZMode,
@@ -22,6 +23,7 @@ import {
   removalWarnings,
 } from './shared.js';
 import { cacheClusterAttributes } from './cache-cluster-attributes.js';
+import { sendWhenCacheClusterAvailable } from './cache-cluster.js';
 import { keptFields } from '../../kept-list-members.js';
 
 export async function updateCacheCluster(
@@ -49,51 +51,54 @@ export async function updateCacheCluster(
 
     // Sent on every update, as CloudFormation does, so a drifted live node type is scaled back.
     const desiredNodeType = properties['CacheNodeType'] as string | undefined;
-    const nodeChanges = await this.planNodeChanges(
-      logicalId,
-      physicalId,
-      resourceType,
-      properties,
-      previousProperties
-    );
-    const placement = nodeChanges.placement;
-    this.warnNotAppliedInPlace(logicalId, properties, previousProperties, placement);
+    const planNodes = (): ReturnType<typeof this.planNodeChanges> =>
+      this.planNodeChanges(logicalId, physicalId, resourceType, properties, previousProperties);
+    let nodeChanges = await planNodes();
+    this.warnNotAppliedInPlace(logicalId, properties, previousProperties, nodeChanges.placement);
 
-    await this.getClient().send(
-      new ModifyCacheClusterCommand({
-        CacheClusterId: physicalId,
-        NumCacheNodes:
-          properties['NumCacheNodes'] != null ? Number(properties['NumCacheNodes']) : undefined,
-        ...(desiredNodeType !== undefined && { CacheNodeType: desiredNodeType }),
-        ...(placement && {
-          NewAvailabilityZones: placement.newAvailabilityZones,
-          ...(placement.azMode !== undefined && { AZMode: placement.azMode }),
-        }),
-        ...(nodeChanges.removeIds.length > 0 && {
-          CacheNodeIdsToRemove: nodeChanges.removeIds,
-        }),
-        SecurityGroupIds: sgIds,
-        CacheParameterGroupName: properties['CacheParameterGroupName'] as string | undefined,
-        EngineVersion: properties['EngineVersion'] as string | undefined,
-        PreferredMaintenanceWindow: properties['PreferredMaintenanceWindow'] as string | undefined,
-        SnapshotRetentionLimit:
-          properties['SnapshotRetentionLimit'] != null
-            ? Number(properties['SnapshotRetentionLimit'])
-            : undefined,
-        SnapshotWindow: properties['SnapshotWindow'] as string | undefined,
-        AutoMinorVersionUpgrade: properties['AutoMinorVersionUpgrade'] as boolean | undefined,
-        NotificationTopicArn: notificationTopicArn,
-        ...(notificationTopicArn !== undefined && { NotificationTopicStatus: 'active' }),
-        LogDeliveryConfigurations: this.buildLogDeliveryConfigurationsForUpdate(
-          properties['LogDeliveryConfigurations'] as LogDeliveryConfigurationRequest[] | undefined,
-          previousProperties['LogDeliveryConfigurations'] as
-            | LogDeliveryConfigurationRequest[]
-            | undefined
-        ),
-        IpDiscovery: properties['IpDiscovery'] as IpDiscovery | undefined,
-        ApplyImmediately: true,
-      })
-    );
+    const modify = ({
+      placement,
+      removeIds,
+    }: typeof nodeChanges): ModifyCacheClusterCommandInput => ({
+      CacheClusterId: physicalId,
+      NumCacheNodes:
+        properties['NumCacheNodes'] != null ? Number(properties['NumCacheNodes']) : undefined,
+      ...(desiredNodeType !== undefined && { CacheNodeType: desiredNodeType }),
+      ...(placement && {
+        NewAvailabilityZones: placement.newAvailabilityZones,
+        ...(placement.azMode !== undefined && { AZMode: placement.azMode }),
+      }),
+      ...(removeIds.length > 0 && {
+        CacheNodeIdsToRemove: removeIds,
+      }),
+      SecurityGroupIds: sgIds,
+      CacheParameterGroupName: properties['CacheParameterGroupName'] as string | undefined,
+      EngineVersion: properties['EngineVersion'] as string | undefined,
+      PreferredMaintenanceWindow: properties['PreferredMaintenanceWindow'] as string | undefined,
+      SnapshotRetentionLimit:
+        properties['SnapshotRetentionLimit'] != null
+          ? Number(properties['SnapshotRetentionLimit'])
+          : undefined,
+      SnapshotWindow: properties['SnapshotWindow'] as string | undefined,
+      AutoMinorVersionUpgrade: properties['AutoMinorVersionUpgrade'] as boolean | undefined,
+      NotificationTopicArn: notificationTopicArn,
+      ...(notificationTopicArn !== undefined && { NotificationTopicStatus: 'active' }),
+      LogDeliveryConfigurations: this.buildLogDeliveryConfigurationsForUpdate(
+        properties['LogDeliveryConfigurations'] as LogDeliveryConfigurationRequest[] | undefined,
+        previousProperties['LogDeliveryConfigurations'] as
+          | LogDeliveryConfigurationRequest[]
+          | undefined
+      ),
+      IpDiscovery: properties['IpDiscovery'] as IpDiscovery | undefined,
+      ApplyImmediately: true,
+    });
+    let refused = false;
+    await sendWhenCacheClusterAvailable.call(this, logicalId, physicalId, 'deploy', async () => {
+      // A cluster that is not available can list no nodes, so plan again from what it has now.
+      if (refused) nodeChanges = await planNodes();
+      refused = true;
+      await this.getClient().send(new ModifyCacheClusterCommand(modify(nodeChanges)));
+    });
 
     this.logger.debug(`Successfully updated CacheCluster ${logicalId}`);
 

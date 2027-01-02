@@ -109,6 +109,7 @@ const WAITS: Record<string, WaitClass> = {
       `${P}ec2/subnet-attributes.ts#deleteSubnet`,
       `${P}ec2/vpc.ts#deleteVpc`,
       `${P}efs/file-system.ts#deleteFileSystem`,
+      `${P}elasticache/cache-cluster.ts#sendWhenCacheClusterAvailable`,
       `${P}eventbridge-bus-delete.ts#deleteBusOnceManagedRulesClear`,
       `${P}firehose/encryption.ts#sendWhenSettled`,
       `${P}firehose/encryption.ts#waitForEncryption`,
